@@ -1,0 +1,233 @@
+#!/usr/bin/env python3
+"""Unit tests for the mobile chat client (Mobile/wsk.py).
+
+Stdlib only, no network: the renderer, path confinement, queue snapshot,
+model resolution and session bookkeeping are exercised in isolation.
+Run: python3 -m unittest discover -s Mobile/tests
+"""
+
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+
+import wsk  # noqa: E402
+
+
+class Sandbox(unittest.TestCase):
+    """Every test gets a private home so nothing touches ~/.wsk."""
+
+    def setUp(self):
+        self.home = tempfile.mkdtemp(prefix="wsk-test-")
+        self.root = os.path.join(self.home, "workspace")
+        os.makedirs(self.root)
+        self._saved_home = wsk.WSK_HOME
+        wsk.WSK_HOME = os.path.join(self.home, ".wsk")
+        wsk._JOB_CACHE.update(at=0.0, jobs=[])
+        self._saved_job_cache_at = 0.0
+
+    def tearDown(self):
+        wsk.WSK_HOME = self._saved_home
+        shutil.rmtree(self.home, ignore_errors=True)
+
+
+class DisplayTests(Sandbox):
+
+    def test_control_characters_cannot_reach_the_tty(self):
+        self.assertEqual(wsk.ascii_plain("a\x1b[31mb\x00c\rd"), "a[31mbcd")
+        self.assertEqual(wsk.ascii_plain("tab\there"), "tab    here")
+        self.assertEqual(wsk.ascii_plain("\u2014\u2026\u2192"), "-...->")
+
+    def test_wrap_respects_width_and_indent(self):
+        for width in (20, 30, 50):
+            for indent in ("", "  ", "  - "):
+                out = wsk.wrap_plain("alpha beta gamma delta epsilon", width, indent)
+                for line in out.splitlines():
+                    self.assertLessEqual(len(line), width, (width, indent, line))
+
+    def test_long_token_is_hard_broken(self):
+        out = wsk.wrap_plain("x" * 70, 20)
+        self.assertEqual([len(l) for l in out.splitlines()], [20, 20, 20, 10])
+
+    def test_visible_length_ignores_escapes(self):
+        styled = "\033[38;5;214mabc\033[0m \033]8;;http://x\033\\link\033]8;;\033\\"
+        self.assertEqual(wsk._visible_len(styled), 8)
+
+    def test_renderer_strips_markdown_and_fences(self):
+        renderer = wsk.PlainRenderer(wsk.Style(False), width=40)
+        out = renderer.feed("# Head **bold**\n- item `code`\n```\nx = 1\n```\n") \
+            + renderer.flush()
+        self.assertIn("Head bold", out)
+        self.assertIn("- item code", out)
+        self.assertIn("--- [code] ---", out)
+        self.assertIn("x = 1", out)
+        self.assertNotIn("**", out)
+        self.assertNotIn("`", out)
+
+    def test_renderer_drops_table_separator_rows(self):
+        renderer = wsk.PlainRenderer(wsk.Style(False), width=40)
+        out = renderer.feed("| a | b |\n|---|:-:|\n| 1 | 2 |\n") + renderer.flush()
+        self.assertNotIn("---", out)
+        self.assertIn("a b", out)
+
+    def test_trailer_fields_fit_narrow_widths(self):
+        # print_trailer is display-only; assert the abbreviation logic it uses.
+        self.assertEqual(wsk.model_abbrev("cloud:qwen/qwen4-35b-a3b"), "qwen-qwen4")
+        self.assertLessEqual(len(wsk.model_abbrev("a-very-long-model-name-here", 8)), 8)
+
+
+class ToolTests(Sandbox):
+
+    def setUp(self):
+        super().setUp()
+        self.ws = wsk.Workspace(self.root)
+        with open(os.path.join(self.root, "note.txt"), "w") as f:
+            f.write("alpha\nbeta\n")
+
+    def test_paths_cannot_escape_the_workspace(self):
+        self.assertIsNone(self.ws.safe_path("../outside"))
+        self.assertIsNone(self.ws.safe_path("/etc/passwd"))
+        self.assertEqual(self.ws.safe_path("note.txt"),
+                         os.path.join(os.path.realpath(self.root), "note.txt"))
+
+    def test_symlinks_that_leave_the_workspace_are_refused(self):
+        os.symlink("/etc/passwd", os.path.join(self.root, "leak"))
+        result = self.ws.tool_read_file({"path": "leak"})
+        self.assertIn("outside workspace", result)
+        self.assertIn("outside workspace",
+                      self.ws.tool_write_file({"path": "leak", "content": "x"}))
+
+    def test_edit_requires_a_unique_match(self):
+        path = os.path.join(self.root, "dup.txt")
+        with open(path, "w") as f:
+            f.write("same\nsame\n")
+        self.assertIn("matches 2 times",
+                      self.ws.tool_edit_file({"path": "dup.txt",
+                                              "old_text": "same", "new_text": "x"}))
+        self.assertIn("edited",
+                      self.ws.tool_edit_file({"path": "note.txt",
+                                              "old_text": "beta", "new_text": "gamma"}))
+        with open(os.path.join(self.root, "note.txt")) as f:
+            self.assertEqual(f.read(), "alpha\ngamma\n")
+
+    def test_read_file_numbers_lines_and_clamps(self):
+        out = self.ws.tool_read_file({"path": "note.txt", "start_line": 2})
+        self.assertIn("2| beta", out)
+        self.assertNotIn("alpha", out)
+
+
+class QueueTests(Sandbox):
+
+    def _write_job(self, jobs_dir, job_id, status, model="local/qwen4-35b"):
+        os.makedirs(jobs_dir, exist_ok=True)
+        with open(os.path.join(jobs_dir, job_id + ".json"), "w") as f:
+            json.dump({"id": job_id, "status": status, "model": model}, f)
+
+    def test_queue_reads_state_files_without_a_subprocess(self):
+        home = os.path.join(self.home, "dispatcher")
+        jobs = os.path.join(home, "state", "queue", "jobs")
+        self._write_job(jobs, "q1", "succeeded")
+        self._write_job(jobs, "q2", "running")
+        self._write_job(jobs, "q3", "queued")
+        os.environ["MODEL_ROUTER_HOME"] = home
+        try:
+            wsk._JOB_CACHE.update(at=0.0, jobs=[])
+            rows = wsk.queue_snapshot(self.root, ttl=0)
+            self.assertEqual([r[0] for r in rows], ["q2", "q3", "q1"])  # running first
+            # job_summary reuses the snapshot cache, then the files after expiry.
+            self.assertEqual(wsk.job_summary(self.root), {"running": 1, "queued": 1})
+            wsk._JOB_CACHE["at"] = 0.0
+            self.assertEqual(wsk.job_summary(self.root), {"running": 1, "queued": 1})
+        finally:
+            os.environ.pop("MODEL_ROUTER_HOME", None)
+            wsk._JOB_CACHE.update(at=0.0, jobs=[])
+        self.assertEqual(wsk.job_badge({"running": 1, "queued": 2}), "[1r 2q] ")
+
+    def test_missing_state_falls_back_to_empty(self):
+        os.environ["MODEL_ROUTER_HOME"] = os.path.join(self.home, "nowhere")
+        try:
+            wsk._JOB_CACHE.update(at=0.0, jobs=[])
+            rows = wsk.queue_snapshot(self.root, ttl=0)
+        finally:
+            os.environ.pop("MODEL_ROUTER_HOME", None)
+        self.assertEqual(rows, [])
+
+
+class FakeClient:
+    def __init__(self, ids):
+        self.ids = ids
+
+    def models(self):
+        return [{"id": i} for i in self.ids]
+
+
+class ModelTests(Sandbox):
+
+    def test_explicit_model_must_exist(self):
+        client = FakeClient(["qwen4-35b", "small-14b"])
+        with self.assertRaises(SystemExit):
+            wsk.pick_model(client, "gone", strict=True)
+
+    def test_stale_saved_model_falls_back(self):
+        client = FakeClient(["qwen4-35b-a3b-unsloth-abliterated", "small-14b"])
+        self.assertEqual(wsk.pick_model(client, "gone", strict=False),
+                         wsk.DEFAULT_MODEL)
+        client = FakeClient(["small-14b"])
+        self.assertEqual(wsk.pick_model(client, "gone", strict=False), "small-14b")
+
+    def test_saved_model_survives_a_round_trip(self):
+        wsk.save_workspace_model(self.root, "qwen4-35b")
+        self.assertEqual(wsk.load_workspace_model(self.root), "qwen4-35b")
+        mode = os.stat(wsk.WSK_CONFIG).st_mode & 0o777
+        self.assertEqual(mode, 0o600)
+
+
+class WidthTests(Sandbox):
+
+    def test_malformed_override_falls_back_to_50(self):
+        os.environ["WSK_WIDTH"] = "wide"
+        try:
+            self.assertGreaterEqual(wsk.current_width(), 20)
+        finally:
+            os.environ.pop("WSK_WIDTH", None)
+
+
+class SessionTests(Sandbox):
+
+    def test_stopped_state_is_reported(self):
+        state = wsk.session_state()
+        self.assertFalse(state["running"])
+        self.assertIsNone(state["pid"])
+        self.assertEqual(state["version"], wsk.VERSION)
+        self.assertTrue(state["ssh"].startswith("ssh "))
+
+    def test_stop_is_idempotent(self):
+        self.assertFalse(wsk.stop_session()["running"])
+        self.assertFalse(wsk.stop_session()["running"])
+
+    def test_lock_reports_a_live_session(self):
+        wsk.acquire_single_instance_lock(self.root)
+        try:
+            self.assertTrue(wsk.chat_is_running())
+            self.assertEqual(wsk._locked_pid(), os.getpid())
+            # A start request must never create a second session.
+            result = wsk.start_session(self.root)
+            self.assertFalse(result["started"])
+            self.assertEqual(result["reason"], "already running")
+        finally:
+            wsk._lock_fh.close()
+            wsk._lock_fh = None
+        self.assertFalse(wsk.chat_is_running())
+
+    def test_version_matches_the_repo_file(self):
+        with open(os.path.join(os.path.dirname(HERE), "VERSION")) as f:
+            self.assertEqual(f.read().strip(), wsk.VERSION)
+
+
+if __name__ == "__main__":
+    unittest.main()

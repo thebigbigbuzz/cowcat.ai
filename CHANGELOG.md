@@ -4,6 +4,27 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "BionicMetal"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## Unreleased — mobile chat
+### Added
+- **Mobile chat (⇧⌘B).** The SSH/screen workspace chat that used to live only
+  in a skill folder now ships inside the app (`Mobile/wsk.py`, client 2.9.0)
+  and can be started and stopped from a pane: status, folder, model, and the
+  exact SSH command to attach from a phone. Session rules live in one place —
+  `--state`, `--start` and `--stop` are the only interface — so the app and the
+  skill cannot disagree about what is running.
+- The queue badge is read straight from `state/queue/jobs` instead of spawning
+  `router.py` at every prompt (80 ms and a 54 MB process → about 2 ms).
+
+### Fixed
+- A server that drops the connection mid-answer reports "response cut off"
+  instead of presenting partial text as a complete reply. A connection closed
+  before the response starts prints one error line and keeps the session alive
+  instead of exiting with a Python traceback.
+- A saved model that is no longer on the server no longer blocks startup; the
+  client falls back to the default and says so.
+- The narrow two-line banner wraps instead of overflowing a 24-column terminal,
+  and a malformed `WSK_WIDTH` is ignored.
+
 ## v0.48.0 — 2026-12-16
 ### Added
 - **`web_search` tool for the chat agent.** The agent can now search the public

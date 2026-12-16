@@ -34,6 +34,12 @@ cp Dispatcher/router.py Dispatcher/registry.json Dispatcher/VERSION \
 mkdir -p "$DISPATCHER_DST/docs"
 cp Dispatcher/docs/*.md "$DISPATCHER_DST/docs/" 2>/dev/null || true
 
+# Mobile chat client ships the same way: the app never depends on a copy
+# installed in a skill folder, and an app upgrade cannot leave an older one.
+MOBILE_DST="$APP/Contents/Resources/Mobile"
+mkdir -p "$MOBILE_DST"
+cp Mobile/wsk.py Mobile/VERSION "$MOBILE_DST/"
+
 # Legal texts travel with the binary: GPL-2.0 requires the license to accompany
 # distributed builds, and the bundled CPython needs its PSF license shipped.
 LEGAL_DST="$APP/Contents/Resources/legal"

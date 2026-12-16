@@ -93,15 +93,16 @@ Release gate — run before tagging, and by CI on every push:
 ```
 
 It fails a release when `VERSION` has no `## v<version>` changelog entry, when
-`DispatcherCoreInfo.version` disagrees with `Dispatcher/VERSION`, when a
-registered self-test is not wired into CI, or when CI runs a flag the app no
-longer registers.
+`DispatcherCoreInfo.version` disagrees with `Dispatcher/VERSION`, when
+`MobileCoreInfo.version`, `Mobile/VERSION` and the client's own `VERSION`
+disagree, when a registered self-test is not wired into CI, or when CI runs a
+flag the app no longer registers.
 
 ## Versioning
 
-`VERSION` (app) and `Dispatcher/VERSION` move independently; both are shown in
-the app's status strip, and the self-test plus release gate enforce that the
-Swift constant matches the dispatcher version file.
+`VERSION` (app), `Dispatcher/VERSION` and `Mobile/VERSION` move independently;
+the dispatcher version is shown in the app's status strip, and the self-test
+plus release gate enforce that each Swift constant matches its version file.
 
 ## Environment overrides
 

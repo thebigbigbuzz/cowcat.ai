@@ -20,6 +20,14 @@ CONST=$(grep -oE 'public static let version = "[^"]+"' Sources/CowcatAI/Dispatch
         | head -1 | sed -E 's/.*"([^"]+)"/\1/')
 [[ "$CONST" == "$DISP_VERSION" ]] || fail "DispatcherCoreInfo.version ($CONST) != Dispatcher/VERSION ($DISP_VERSION)"
 
+# 1b. Mobile chat: Swift const == Mobile/VERSION == Mobile/wsk.py.
+MOBILE_VERSION="$(tr -d '[:space:]' < Mobile/VERSION)"
+MCONST=$(grep -oE 'static let version = "[^"]+"' Sources/CowcatAI/MobileSession.swift \
+        | head -1 | sed -E 's/.*"([^"]+)"/\1/')
+[[ "$MCONST" == "$MOBILE_VERSION" ]] || fail "MobileCoreInfo.version ($MCONST) != Mobile/VERSION ($MOBILE_VERSION)"
+grep -qxF "VERSION = \"$MOBILE_VERSION\"" Mobile/wsk.py \
+    || fail "Mobile/wsk.py VERSION does not match Mobile/VERSION ($MOBILE_VERSION)"
+
 # 2. CHANGELOG must document the current app version.
 grep -q "^## v$APP_VERSION" CHANGELOG.md || fail "CHANGELOG.md has no '## v$APP_VERSION' entry"
 
@@ -43,5 +51,5 @@ for flag in ${(f)CI_FLAGS}; do
   printf '%s\n' "$APP_FLAGS" | grep -qx -- "$flag" || fail "CI runs $flag but the app does not register it"
 done
 
-(( FAIL == 0 )) && note "OK - app $APP_VERSION, dispatcher $DISP_VERSION, CI current"
+(( FAIL == 0 )) && note "OK - app $APP_VERSION, dispatcher $DISP_VERSION, mobile $MOBILE_VERSION, CI current"
 exit $FAIL

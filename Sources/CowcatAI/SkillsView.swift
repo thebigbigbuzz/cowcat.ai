@@ -4,6 +4,7 @@ import AppKit
 extension Notification.Name {
     static let showSkillsViewer = Notification.Name("cowcat.ai.ShowSkillsViewer")
     static let showModelServer = Notification.Name("cowcat.ai.ShowModelServer")
+    static let showMobile = Notification.Name("cowcat.ai.ShowMobile")
     static let showShortcuts = Notification.Name("cowcat.ai.ShowShortcuts")
     static let showResearch = Notification.Name("cowcat.ai.ShowResearch")
     static let showRouter = Notification.Name("cowcat.ai.ShowRouter")

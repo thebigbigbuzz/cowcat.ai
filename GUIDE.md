@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | App version | 0.48.0 (dispatcher 0.6.10) |
-| Guide revision | 24 |
+| Guide revision | 25 |
 | Updated | 2026-12-16 |
 
 ## Welcome
@@ -219,6 +219,29 @@ Scans the workspace folder for Markdown files and renders the selected one
 read-only with the app's own renderer — handy for reading reports or notes the
 agent produced without leaving cowcat.ai.
 
+## Mobile chat (⇧⌘B)
+
+cowcat.ai can serve one workspace to your phone as a narrow, text-only chat over
+SSH. It runs on this Mac with the same agent tools, so the phone can read and
+edit files, search, and run shell commands in the workspace folder.
+
+1. Turn on **Remote Login** (System Settings → General → Sharing).
+2. Open **Mobile chat** (⇧⌘B) and press **Start**. The panel shows the folder,
+   the model, and the exact command to copy.
+3. From the phone, run the `ssh ...` command shown — or attach locally with
+   `screen -r wsk-mobile`.
+
+Good to know:
+
+- Exactly one session exists at a time, system-wide; a lock in `~/.wsk` enforces
+  it. Starting again reports the running session instead of creating a second.
+- The chat runs in a detached `screen` window, so quitting cowcat.ai does not
+  interrupt it.
+- Inside the chat, `/help` lists commands (`/model`, `/jobs`, `/thinking`,
+  `/paste`, `/undo`); `@mobile` stops the session.
+- Shell commands ask for confirmation on the phone unless you answer `always`
+  or start the session with `--yes`.
+
 ## Privacy & security
 
 - Your conversations and files stay on your Mac, in your workspace folder.
@@ -258,6 +281,7 @@ agent produced without leaving cowcat.ai.
 | `⇧⌘M` | Markdown viewer |
 | `⇧⌘K` | Skills manager |
 | `⇧⌘L` | Model server panel |
+| `⇧⌘B` | Mobile chat |
 | `⇧⌘R` | Deep Research |
 | `⇧⌘D` | Usage & routing dashboard |
 | `⇧⌘/` | Keyboard shortcuts |

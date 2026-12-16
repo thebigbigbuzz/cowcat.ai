@@ -2079,6 +2079,44 @@ enum SelfTest {
         return String(text.dropFirst().dropLast())
     }
 
+    /// Mobile chat wiring: the shipped client must be locatable, runnable by
+    /// the bundled interpreter, and version-locked to the app's constant.
+    static func mobileTest() -> Never {
+        var checks: [String: Bool] = [:]
+        let python = RouterClient.locatePython()
+        let script = MobileSession.locateScript()
+        checks["script_located"] = script != nil
+        let run = script.map {
+            MobileSession.cli(python: python, script: $0, args: ["--state"])
+        }
+        checks["state_exits_clean"] = (run?.status == 0)
+        let decoded = run.flatMap {
+            try? JSONDecoder().decode(MobileState.self, from: $0.out)
+        }
+        checks["state_decodes"] = decoded != nil
+        checks["reports_client_version"] = (decoded?.version == MobileCoreInfo.version)
+        checks["attach_command"] = (decoded?.ssh?.hasPrefix("ssh ") ?? false)
+
+        // Three places carry the version: Mobile/VERSION, the client source
+        // and MobileCoreInfo. They must agree or a release ships a mismatch.
+        let versionFile = script?.deletingLastPathComponent()
+            .appendingPathComponent("VERSION")
+        let fileText = versionFile.flatMap {
+            try? String(contentsOf: $0, encoding: .utf8)
+        }
+        checks["version_file_matches"] = (fileText?
+            .trimmingCharacters(in: .whitespacesAndNewlines) == MobileCoreInfo.version)
+        let source = script.flatMap {
+            try? String(contentsOf: $0, encoding: .utf8)
+        }
+        checks["source_version_matches"] =
+            (source?.contains("VERSION = \"\(MobileCoreInfo.version)\"") == true)
+
+        emit(["status": checks.values.allSatisfy { $0 } ? "ok" : "error",
+              "checks": checks])
+        exit(checks.values.allSatisfy { $0 } ? 0 : 1)
+    }
+
     private static func emitDispatcherReport(_ payload: [String: Any]) -> Never {
         if let data = try? JSONSerialization.data(withJSONObject: payload,
                                                   options: [.prettyPrinted, .sortedKeys]),

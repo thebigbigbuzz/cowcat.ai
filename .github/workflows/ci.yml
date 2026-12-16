@@ -22,6 +22,9 @@ jobs:
       - name: Dispatcher core tests (bundled in Dispatcher/)
         run: python3 -m unittest discover -s Dispatcher/tests
 
+      - name: Mobile chat client tests (bundled in Mobile/)
+        run: python3 -m unittest discover -s Mobile/tests
+
       - name: Build (debug)
         run: swift build
 
@@ -42,6 +45,9 @@ jobs:
 
       - name: Verify shell timeout kills background grandchildren
         run: .build/debug/CowcatAI --shelltimeout
+
+      - name: Verify mobile chat session wiring
+        run: .build/debug/CowcatAI --mobile-test
 
       - name: Verify web search tool wiring
         run: .build/debug/CowcatAI --web-search-test

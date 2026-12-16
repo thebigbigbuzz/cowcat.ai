@@ -168,6 +168,7 @@ private final class UIState: ObservableObject {
     @Published var showRemoteFiles = false
     @Published var showSkills = false
     @Published var showModelServer = false
+    @Published var showMobile = false
     @Published var showShortcuts = false
     @Published var showResearch = false
     @Published var showRouter = false
@@ -228,6 +229,10 @@ struct ContentView: View {
         .sheet(isPresented: $ui.showModelServer) {
             ModelServerView(chat: panes.primary, store: modelServer)
         }
+        .sheet(isPresented: $ui.showMobile) {
+            MobileView(workspace: panes.primary.workspaceURL,
+                       workspaceIsLocal: panes.primary.activeWorkspace.isLocal)
+        }
         .sheet(isPresented: $ui.showShortcuts) {
             ShortcutsView()
         }
@@ -262,6 +267,9 @@ struct ContentView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .showModelServer)) { _ in
             ui.showModelServer = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .showMobile)) { _ in
+            ui.showMobile = true
         }
         .onReceive(NotificationCenter.default.publisher(for: .showShortcuts)) { _ in
             ui.showShortcuts = true

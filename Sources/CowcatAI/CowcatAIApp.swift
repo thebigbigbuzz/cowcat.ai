@@ -124,6 +124,9 @@ struct CowcatAIApp: App {
         if args.contains("--perf") {
             SelfTest.perf()
         }
+        if args.contains("--mobile-test") {
+            SelfTest.mobileTest()
+        }
         if args.contains("--selftest") {
             SelfTest.run()  // prints JSON report and exits
         }
@@ -158,6 +161,10 @@ struct CowcatAIApp: App {
                     NotificationCenter.default.post(name: .showModelServer, object: nil)
                 }
                 .keyboardShortcut("l", modifiers: [.command, .shift])
+                Button("Mobile Chat...") {
+                    NotificationCenter.default.post(name: .showMobile, object: nil)
+                }
+                .keyboardShortcut("b", modifiers: [.command, .shift])
                 Button("Deep Research...") {
                     NotificationCenter.default.post(name: .showResearch, object: nil)
                 }
