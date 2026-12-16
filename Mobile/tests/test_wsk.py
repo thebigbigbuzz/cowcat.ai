@@ -189,10 +189,18 @@ class ModelTests(Sandbox):
 
 class WidthTests(Sandbox):
 
-    def test_malformed_override_falls_back_to_50(self):
+    def test_malformed_override_keeps_real_width(self):
         os.environ["WSK_WIDTH"] = "wide"
         try:
+            # A malformed cap is ignored; the autosized width stays usable.
             self.assertGreaterEqual(wsk.current_width(), 20)
+        finally:
+            os.environ.pop("WSK_WIDTH", None)
+
+    def test_explicit_cap_is_respected(self):
+        os.environ["WSK_WIDTH"] = "40"
+        try:
+            self.assertLessEqual(wsk.current_width(), 40)
         finally:
             os.environ.pop("WSK_WIDTH", None)
 

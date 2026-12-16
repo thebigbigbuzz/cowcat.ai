@@ -31,6 +31,11 @@ VERSION = "2.9.0"
 SCREEN_NAME = "wsk-mobile"  # the one allowed screen session; not configurable
 DEFAULT_MODEL = "qwen4-35b-a3b-unsloth-abliterated"  # when nothing else is chosen
 
+# Comfortable reading width for a phone in landscape. Autosize targets the
+# terminal's real width; this is the fallback when the pty reports no window
+# size (a detached screen before a client attaches). WSK_WIDTH still caps it.
+LANDSCAPE_COLS = 100
+
 # ---------------------------------------------------------------- display ---
 
 class Style:
@@ -104,23 +109,27 @@ class Style:
 def _term_width():
     try:
         cols = os.get_terminal_size(sys.stdout.fileno()).columns
-        return cols if cols > 0 else 80  # 0 = pty without a window size
+        return cols if cols > 0 else LANDSCAPE_COLS  # 0 = pty without a size
     except (OSError, ValueError):
-        return 80
+        return LANDSCAPE_COLS
 
 
 def current_width():
-    """Live width: configured cap vs the terminal's real column count.
+    """Live width, autosized to the terminal's real column count.
 
     Recomputed per line so a client attaching/resizing mid-session (e.g. a
-    phone with fewer columns) is tracked; stale widths cause double-wrapped
-    rows and broken cursor math when the user backspaces.
+    phone turned sideways or reconnecting) is tracked; stale widths cause
+    double-wrapped rows and broken cursor math when the user backspaces.
+    The terminal's own width is used as-is; WSK_WIDTH, when set, caps it.
     """
-    try:
-        cap = int(os.environ.get("WSK_WIDTH", "50"))
-    except ValueError:
-        cap = 50  # a malformed override must never break rendering
-    return min(cap, max(_term_width(), 20))
+    width = _term_width()
+    raw = os.environ.get("WSK_WIDTH")
+    if raw:
+        try:
+            width = min(width, int(raw))
+        except ValueError:
+            pass  # a malformed override must never break rendering
+    return max(width, 20)
 
 
 
@@ -1243,10 +1252,12 @@ def start_session(root, model=None):
     if r.returncode != 0:
         return dict(state, started=False,
                     reason=(r.stderr or r.stdout or "screen exited").strip())
-    # A phone that reports its size resizes the window on attach; pin a sane
-    # width now so a detached session does not start at 80 columns.
+    # A phone that reports its size resizes the window on attach; pin a
+    # comfortable landscape width so a detached session is readable before
+    # the first client attaches.
     try:
-        subprocess.run(["screen", "-S", SCREEN_NAME, "-X", "width", "50"],
+        subprocess.run(["screen", "-S", SCREEN_NAME, "-X", "width",
+                        str(LANDSCAPE_COLS)],
                        capture_output=True, timeout=5)
     except (OSError, subprocess.TimeoutExpired):
         pass
@@ -1277,9 +1288,9 @@ def system_prompt(ws_root):
         f"Your working directory is {ws_root}. Use the provided tools to read and "
         "modify files, search code, and run shell commands instead of guessing. "
         "Prefer relative paths. Keep answers short; show code only when useful. "
-        "Reply in plain text only (no markdown, tables, or emoji) and keep lines "
-        "under 50 characters where practical. Mobile display is narrow, so you "
-        "are authorized to use dense, compact technical terminology and "
+        "Reply in plain text only (no markdown, tables, or emoji). The display "
+        "is a phone in landscape, so keep lines comfortably short; you are "
+        "authorized to use dense, compact technical terminology and "
         "abbreviations to keep reports brief. When a task is done, say so plainly."
     )
 
