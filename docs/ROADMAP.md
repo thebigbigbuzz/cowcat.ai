@@ -47,9 +47,9 @@ prompt, and a context-size estimate in the input bar.
 | Bionic parity milestones | Proposed | Workflow parity list (migration, capabilities); not scheduled |
 | Open-network providers | Inactive | Endpoints for 8 providers are defined but disabled with zero models; enable with your own keys |
 | Intel / Windows builds | Declined | Apple silicon only; documented as unsupported |
-| Release 0.47.5 | **Shipped** | `v0.47.5` is the latest published release: runs without LM Studio, LAN discovery, dispatcher review fixes, wake local models, new icon | 
-| Releases 0.47.6–0.48.0 | **Shipped** | Published on GitHub (v0.48.0 is Latest) with installer assets; installers also in Drive `dist/<version>` |
-| Release 0.49.0 | **Prepared** | Mobile chat ships in the app (⇧⌘B); installer built and in Drive `dist/0.49.0`; tag and publish on the user's order |
+| Release 0.47.5 | **Shipped** | Published release: runs without LM Studio, LAN discovery, dispatcher review fixes, wake local models, new icon |
+| Releases 0.47.6–0.48.0 | **Shipped** | Published on GitHub with installer assets; installers also in Drive `dist/<version>` |
+| Release 0.49.0 | **Shipped** | `v0.49.0` is the latest published release: mobile chat ships in the app (⇧⌘B); installer on the releases page and in Drive `dist/0.49.0` |
 
 ## Security posture
 
