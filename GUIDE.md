@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| App version | 0.48.0 (dispatcher 0.6.10) |
+| App version | 0.49.0 (dispatcher 0.6.10) |
 | Guide revision | 25 |
 | Updated | 2026-12-16 |
 
@@ -316,3 +316,4 @@ Good to know:
 | 22 | 0.47.6 | 2026-12-16 | Dispatcher 0.6.9: local and LM Link models indexed automatically. |
 | 23 | 0.47.7 | 2026-12-16 | Readable registry errors; scrollable thinking pane; tighter chrome; self-explaining errors; compact dispatcher protocol (−40 tokens/request). |
 | 24 | 0.48.0 | 2026-12-16 | New `web_search` agent tool: public web results (title, URL, snippet), read-only, governed by the tool policy. |
+| 25 | 0.49.0 | 2026-12-16 | Mobile chat (⇧⌘B): the SSH/screen workspace chat ships in the app and starts from a pane, with stream-loss and model-selection fixes. |

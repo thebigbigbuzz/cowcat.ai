@@ -4,7 +4,7 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "BionicMetal"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
-## Unreleased — mobile chat
+## v0.49.0 — 2026-12-16
 ### Added
 - **Mobile chat (⇧⌘B).** The SSH/screen workspace chat that used to live only
   in a skill folder now ships inside the app (`Mobile/wsk.py`, client 2.9.0)
