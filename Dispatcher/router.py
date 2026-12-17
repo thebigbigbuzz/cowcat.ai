@@ -4822,15 +4822,35 @@ def cmd_queue_submit(args):
         if not _registry_model(reg, fb)[1]:
             fail(EXIT_POLICY, "unknown_model",
                  "fallback model '%s' is not in the registry" % fb)
+    # The UI-selected primary conversation model never takes dispatch work —
+    # a subtask would bounce back to the model already waiting on it.
+    primary = _primary_model_ident()
+    if primary:
+        for candidate in [args.model] + fallback_models:
+            if _is_primary(candidate, primary):
+                fail(EXIT_FAIL, "primary_model",
+                     "%s is the primary conversation model; the dispatcher never "
+                     "gives it dispatch work" % candidate, model=candidate)
     if getattr(args, "idempotency_key", None):
+        # Idempotency is controller-scoped: the same key under a different
+        # controller is a separate handoff and must not replay someone else's.
+        new_controller = args.controller or args.workspace or workspace_label()
         with state_lock():
             for existing in queue_all():
-                if existing.get("idempotency_key") == args.idempotency_key \
-                        and existing.get("status") in ("queued", "running", "succeeded"):
-                    print(json.dumps({"id": existing["id"],
-                                      "status": existing["status"],
-                                      "deduplicated": True}, indent=2))
-                    return 0
+                if existing.get("idempotency_key") != args.idempotency_key:
+                    continue
+                if existing.get("status") not in ("queued", "running",
+                                                  "succeeded"):
+                    continue
+                existing_controller = \
+                    (existing.get("handoff") or {}).get("controller") \
+                    or existing.get("workspace") or ""
+                if existing_controller != new_controller:
+                    continue
+                print(json.dumps({"id": existing["id"],
+                                  "status": existing["status"],
+                                  "deduplicated": True}, indent=2))
+                return 0
     job_id = "q" + secrets.token_hex(6)
     prompt_path = body_path = None
     if args.body_file:

@@ -2479,5 +2479,93 @@ class DeliveryRecoveryTest(unittest.TestCase):
         self.assertTrue(os.path.exists(self.job_path(bad)))
 
 
+class HandoffGateTest(unittest.TestCase):
+    """Idempotency is controller-scoped; primary exclusion and the duplicate-work
+    gate still cover every handoff submission path."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="router-gate-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        for name in ("router.py", "registry.json"):
+            shutil.copy(os.path.join(ROOT, name), self.tmp)
+        with open(os.path.join(self.tmp, "config.json"), "w") as f:
+            json.dump({"api_key": "dummy"}, f)
+
+    def run_router(self, *args, timeout=60, env=None):
+        run_env = os.environ.copy()
+        run_env["COWCAT_AI_WAKE_LOCAL_MODELS"] = "0"
+        if env:
+            run_env.update(env)
+        return subprocess.run(
+            [sys.executable, os.path.join(self.tmp, "router.py")] + list(args),
+            cwd=self.tmp, capture_output=True, text=True, timeout=timeout,
+            env=run_env)
+
+    def submit(self, key, controller=None, *extra):
+        args = ["queue", "submit", "--model",
+                "models/gemini-flash-lite-latest", "--prompt", "gate test",
+                "--no-start", "--idempotency-key", key, "--json"]
+        if controller:
+            args += ["--controller", controller]
+        p = self.run_router(*(args + list(extra)))
+        return p
+
+    def job_file(self, job_id):
+        path = os.path.join(self.tmp, "state", "queue", "jobs", job_id + ".json")
+        with open(path) as f:
+            return json.load(f)
+
+    def test_same_key_different_controller_not_deduped(self):
+        first = self.submit("K", controller="wsA/sess1")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        second = self.submit("K", controller="wsB/sess2")
+        self.assertEqual(second.returncode, 0, second.stderr)
+        payload = json.loads(second.stdout)
+        self.assertNotIn("deduplicated", payload)
+        self.assertNotEqual(payload["id"], json.loads(first.stdout)["id"])
+
+    def test_same_key_same_controller_replays_original(self):
+        first = self.submit("K", controller="wsA/sess1")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        job_id = json.loads(first.stdout)["id"]
+        second = self.submit("K", controller="wsA/sess1")
+        self.assertEqual(second.returncode, 0, second.stderr)
+        payload = json.loads(second.stdout)
+        self.assertTrue(payload.get("deduplicated"))
+        self.assertEqual(payload["id"], job_id)
+        # The original envelope is returned unchanged.
+        job = self.job_file(job_id)
+        self.assertEqual(job["handoff"]["controller"], "wsA/sess1")
+        self.assertEqual(job["handoff"]["delivery_state"], "waiting")
+
+    def test_handoff_submit_refuses_primary_model(self):
+        p = self.run_router(
+            "queue", "submit", "--model", "models/gemini-flash-lite-latest",
+            "--prompt", "primary test", "--no-start", "--controller",
+            "ws/s", "--json",
+            env={"MODEL_ROUTER_PRIMARY_MODEL": "models/gemini-flash-lite-latest"})
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertEqual(json.loads(p.stderr)["error"], "primary_model")
+
+    def test_handoff_fallback_refuses_primary_as_fallback(self):
+        p = self.run_router(
+            "queue", "submit", "--model", "models/gemini-flash-lite-latest",
+            "--fallback-models", "models/gemini-3.5-flash",
+            "--prompt", "primary fallback test", "--no-start",
+            "--controller", "ws/s", "--json",
+            env={"MODEL_ROUTER_PRIMARY_MODEL": "models/gemini-3.5-flash"})
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertEqual(json.loads(p.stderr)["error"], "primary_model")
+
+    def test_duplicate_work_gate_still_blocks(self):
+        a = self.run_router("announce", "--event", "start",
+                            "--task", "dup handoff task", "--workspace", "A")
+        self.assertEqual(a.returncode, 0, a.stderr)
+        b = self.run_router("interact", "--task", "dup handoff task",
+                            "--workspace", "B", "--no-start", "--json")
+        self.assertEqual(b.returncode, 3, b.stdout + b.stderr)
+        self.assertIn("duplicate", (b.stderr or "").lower())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
