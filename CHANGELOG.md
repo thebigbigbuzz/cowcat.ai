@@ -4,6 +4,15 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "BionicMetal"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## Unreleased — mobile token budget
+### Changed
+- Mobile client 2.9.2 cuts what tool use costs the conversation. `read_file`
+  returns a 200-line page with a `start_line` continuation hint instead of up to
+  2,000 lines, line numbers lose their 6-column padding, `list_dir` drops byte
+  sizes, and `search` stops at 100 hits. Per-tool history caps (12K read, 10K
+  command, 8K search/list) and a 120K-character total ceiling bound a long
+  session; the tool schemas were shortened to one line each.
+
 ## v0.50.0 — 2026-12-16
 ### Added
 - **Workspace memory and skills reach every request.** A chat in a workspace

@@ -187,6 +187,50 @@ class ModelTests(Sandbox):
         self.assertEqual(mode, 0o600)
 
 
+class ContextBudgetTests(Sandbox):
+
+    def _conversation(self, tool_chars, count=30):
+        messages = [{"role": "system", "content": "prompt"}]
+        for i in range(count):
+            messages.append({"role": "user", "content": "ask %d" % i})
+            messages.append({"role": "tool", "tool_call_id": "c%d" % i,
+                             "content": "x" * tool_chars})
+        return messages
+
+    def test_budget_trims_old_tool_results_and_keeps_recent(self):
+        messages = self._conversation(10_000)
+        last_eight = [len(m.get("content") or "") for m in messages[-8:]]
+        wsk._enforce_budget(messages, budget=50_000)
+        total = sum(len(str(m.get("content") or "")) for m in messages)
+        self.assertLessEqual(total, 50_000)
+        self.assertEqual([len(m.get("content") or "") for m in messages[-8:]],
+                         last_eight)  # recent turns survive untouched
+        self.assertTrue(any("older tool result trimmed" in str(m.get("content"))
+                            for m in messages))
+
+    def test_budget_leaves_small_conversations_alone(self):
+        messages = self._conversation(100, count=3)
+        before = [str(m.get("content")) for m in messages]
+        wsk._enforce_budget(messages, budget=50_000)
+        self.assertEqual([str(m.get("content")) for m in messages], before)
+
+    def test_budget_never_trims_user_or_assistant_text(self):
+        messages = [{"role": "system", "content": "prompt"},
+                    {"role": "user", "content": "u" * 40_000},
+                    {"role": "assistant", "content": "a" * 40_000},
+                    {"role": "tool", "tool_call_id": "c", "content": "t" * 40_000},
+                    {"role": "user", "content": "recent"}]
+        wsk._enforce_budget(messages, budget=60_000, keep_recent=1)
+        self.assertEqual(messages[1]["content"], "u" * 40_000)
+        self.assertEqual(messages[2]["content"], "a" * 40_000)
+        self.assertIn("trimmed", messages[3]["content"])
+
+    def test_caps_stay_within_the_budget(self):
+        for cap in wsk.TOOL_RESULT_CAPS.values():
+            self.assertLessEqual(cap, wsk.CONTEXT_CHAR_BUDGET // 4)
+        self.assertLessEqual(wsk.DEFAULT_RESULT_CAP, 12_000)
+
+
 class WidthTests(Sandbox):
 
     def test_malformed_override_keeps_real_width(self):

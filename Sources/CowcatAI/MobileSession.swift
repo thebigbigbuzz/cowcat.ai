@@ -8,7 +8,7 @@ import Foundation
 /// never disagree about what is running.
 enum MobileCoreInfo {
     /// Must match Mobile/VERSION; scripts/release_check.sh enforces it.
-    static let version = "2.9.1"
+    static let version = "2.9.2"
 }
 
 /// Shape of the JSON printed by `wsk.py --state` (and `--start`/`--stop`).

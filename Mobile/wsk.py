@@ -27,7 +27,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "2.9.1"
+VERSION = "2.9.2"
 SCREEN_NAME = "wsk-mobile"  # the one allowed screen session; not configurable
 DEFAULT_MODEL = "qwen4-35b-a3b-unsloth-abliterated"  # when nothing else is chosen
 
@@ -711,10 +711,16 @@ class Workspace:
         except OSError as e:
             return f"error: {e}"
         start = max(1, int(args.get("start_line", 1) or 1))
-        count = min(int(args.get("max_lines", 2000) or 2000), 5000)
+        # A page, not the whole file: one bounded unit stays under the history
+        # cap, and the header teaches the model how to continue.
+        count = min(int(args.get("max_lines", 200) or 200), 5000)
         chunk = lines[start - 1:start - 1 + count]
-        body = "".join(f"{start + i:>6}| {ln}" for i, ln in enumerate(chunk))
-        head = f"{args['path']} ({len(lines)} lines)\n"
+        body = "".join(f"{start + i}| {ln}" for i, ln in enumerate(chunk))
+        shown = start - 1 + len(chunk)
+        head = f"{args['path']} ({len(lines)} lines"
+        if shown < len(lines):
+            head += f"; showing {start}-{shown}, continue at start_line={shown + 1}"
+        head += ")\n"
         return truncate(head + (body or "(empty file)"), 100_000)
 
     def tool_write_file(self, args):
@@ -783,11 +789,8 @@ class Workspace:
                 if count > 500:
                     out.append("...[too many entries]")
                     return "\n".join(out)
-                try:
-                    size = os.path.getsize(os.path.join(dirpath, name))
-                except OSError:
-                    size = -1
-                out.append(f"F {prefix}{name}  ({size} B)")
+                # Sizes were pure overhead for the model; names carry meaning.
+                out.append(f"F {prefix}{name}")
         return truncate("\n".join(out), 50_000)
 
     def tool_search(self, args):
@@ -823,7 +826,7 @@ class Workspace:
                             if rx.search(line):
                                 rel = os.path.relpath(full, self.root)
                                 hits.append(f"{rel}:{i}: {line.rstrip()[:200]}")
-                                if len(hits) >= 200:
+                                if len(hits) >= 100:
                                     return truncate("\n".join(hits), 50_000)
                 except OSError:
                     continue
@@ -858,30 +861,33 @@ class Workspace:
                 f"--- stderr ---\n{truncate(err or '', 10_000)}")
 
 
+# Repeated on every request, so the prose stays terse: names and required
+# parameters carry the meaning, and each description is one line.
 TOOL_DEFS = [
     {"type": "function", "function": {
-        "name": "read_file", "description": "Read a text file from the workspace. Returns numbered lines.",
+        "name": "read_file", "description": "Read a workspace text file as numbered lines; page with start_line.",
         "parameters": {"type": "object", "properties": {
-            "path": {"type": "string", "description": "File path relative to workspace root or absolute inside it."},
-            "start_line": {"type": "integer"}, "max_lines": {"type": "integer"}},
+            "path": {"type": "string"}, "start_line": {"type": "integer"},
+            "max_lines": {"type": "integer"}},
             "required": ["path"]}}},
     {"type": "function", "function": {
-        "name": "write_file", "description": "Create or overwrite a file in the workspace with the given content.",
+        "name": "write_file", "description": "Create or overwrite a workspace file.",
         "parameters": {"type": "object", "properties": {
             "path": {"type": "string"}, "content": {"type": "string"}},
             "required": ["path", "content"]}}},
     {"type": "function", "function": {
-        "name": "edit_file", "description": "Replace a unique exact text snippet in a file.",
+        "name": "edit_file", "description": "Replace one unique exact snippet in a file.",
         "parameters": {"type": "object", "properties": {
-            "path": {"type": "string"}, "old_text": {"type": "string"}, "new_text": {"type": "string"}},
+            "path": {"type": "string"}, "old_text": {"type": "string"},
+            "new_text": {"type": "string"}},
             "required": ["path", "old_text", "new_text"]}}},
     {"type": "function", "function": {
-        "name": "list_dir", "description": "List workspace directory contents (recursive up to depth).",
+        "name": "list_dir", "description": "List a workspace directory, recursively to depth.",
         "parameters": {"type": "object", "properties": {
             "path": {"type": "string"}, "depth": {"type": "integer"}},
             "required": ["path"]}}},
     {"type": "function", "function": {
-        "name": "search", "description": "Regex search across text files in the workspace. Returns file:line matches.",
+        "name": "search", "description": "Regex search workspace text files; returns file:line hits.",
         "parameters": {"type": "object", "properties": {
             "pattern": {"type": "string"}, "path": {"type": "string"}},
             "required": ["pattern"]}}},
@@ -1316,6 +1322,17 @@ def _preview(text, limit=None):  # fits width incl the '    -> ' indent
 
 MAX_TOOL_ROUNDS = 20
 
+# Ceiling on what each tool leaves in the conversation. Display can be longer;
+# the history is resent on every round, so it is capped per tool. Large reads
+# are paged with start_line instead of being resent verbatim.
+TOOL_RESULT_CAPS = {"read_file": 12_000, "run_command": 10_000,
+                    "search": 8_000, "list_dir": 8_000}
+DEFAULT_RESULT_CAP = 12_000
+
+# Total conversation ceiling (~33k tokens at 3.6 chars/token), enforced after
+# the per-message pass so long sessions cannot creep past it.
+CONTEXT_CHAR_BUDGET = 120_000
+
 
 def _prune_context(messages, keep_recent=24):
     """Shrink old tool results so long sessions stay within context limits."""
@@ -1324,6 +1341,28 @@ def _prune_context(messages, keep_recent=24):
     for m in messages[1:-keep_recent]:
         if m.get("role") == "tool" and len(str(m.get("content", ""))) > 400:
             m["content"] = "[older tool result trimmed to save context]"
+
+
+def _enforce_budget(messages, budget=CONTEXT_CHAR_BUDGET, keep_recent=8):
+    """Hard ceiling on total conversation size.
+
+    The per-tool caps bound one result; this bounds the sum, so a long session
+    cannot creep past the budget however many messages it accumulates. Only
+    older tool results are spared nothing: the prompt, recent turns and the
+    assistant's replies always survive.
+    """
+    def total():
+        return sum(len(str(m.get("content") or "")) for m in messages)
+
+    if total() <= budget:
+        return
+    for m in messages[1:-keep_recent]:
+        if m.get("role") != "tool":
+            continue
+        if len(str(m.get("content") or "")) > 200:
+            m["content"] = "[older tool result trimmed to save context]"
+            if total() <= budget:
+                return
 
 
 def run_turn(client, model, ws, messages, style, session, show_meta=True):
@@ -1350,6 +1389,7 @@ def _run_turn_steps(client, model, ws, messages, style, session, show_meta):
     rounds = 0
     while True:
         _prune_context(messages)
+        _enforce_budget(messages)
         renderer = PlainRenderer(style)
         thinking = ThinkingStream(style)
         think_open = False
@@ -1454,7 +1494,9 @@ def _run_turn_steps(client, model, ws, messages, style, session, show_meta):
                     print(style.amber_dim(wrap_plain(f"-> {preview}",
                                                       current_width(), indent="    ")))
             messages.append({"role": "tool", "tool_call_id": call["id"],
-                             "content": truncate(str(result), 30_000)})
+                             "content": truncate(
+                                 str(result),
+                                 TOOL_RESULT_CAPS.get(name, DEFAULT_RESULT_CAP))})
 
 
 def chat_model_ids(client):
