@@ -2699,6 +2699,8 @@ extension SelfTest {
         checks["wake_default_on"] = RouterControlSettings.wakeLocalModelsEnabled(defaults: wakeSuite)
         wakeSuite.set(false, forKey: RouterControlSettings.wakeLocalKey)
         checks["wake_off_persists"] = !RouterControlSettings.wakeLocalModelsEnabled(defaults: wakeSuite)
+        checks["mobile_dispatcher_off_by_default"] =
+            !RouterControlSettings.mobileDispatcherEnabled(defaults: wakeSuite)
         checks["wake_env_maps_on"] = RouterClient.wakeLocalEnvironmentValue(true) == "1"
         checks["wake_env_maps_off"] = RouterClient.wakeLocalEnvironmentValue(false) == "0"
         let dispatcherSpecs = ToolRegistry.specs(includeWorkspace: false,

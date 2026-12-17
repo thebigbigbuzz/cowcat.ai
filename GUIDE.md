@@ -245,6 +245,10 @@ Good to know:
   `/paste`, `/undo`); `@mobile` stops the session.
 - Shell commands ask for confirmation on the phone unless you answer `always`
   or start the session with `--yes`.
+- Dispatcher calls made through the phone client run in **mobile mode**: they
+  route for speed and cap output at 700 tokens with a terseness instruction.
+  Settings → *Treat dispatcher calls as mobile* applies the same to every
+  dispatcher call from this Mac.
 
 ## Privacy & security
 

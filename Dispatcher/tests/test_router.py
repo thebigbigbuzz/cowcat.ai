@@ -235,7 +235,7 @@ class RouterTest(unittest.TestCase):
 
     def test_mobile_flag_is_accepted_everywhere(self):
         """Every command that can spend tokens takes --mobile."""
-        for command in ("call", "openai-call", "dispatch", "interact"):
+        for command in ("call", "stream", "openai-call", "dispatch", "interact"):
             p = self.run_router(command, "--help")
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertIn("--mobile", p.stdout, command)

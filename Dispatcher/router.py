@@ -1532,6 +1532,17 @@ MOBILE_INSTRUCTION = (
 )
 
 
+def _apply_mobile_gemini(body):
+    """Cap a Gemini request and add the terse-reply instruction in place."""
+    gc = body.setdefault("generationConfig", {})
+    gc.setdefault("maxOutputTokens", MOBILE_OUTPUT_TOKENS)
+    parts = (body.get("systemInstruction") or {}).get("parts") or []
+    text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
+    body["systemInstruction"] = {"parts": [
+        {"text": (text + "\n\n" if text else "") + MOBILE_INSTRUCTION}]}
+    return body
+
+
 def mobile_mode(args=None, environment=None):
     """True when the caller is a phone session.
 
@@ -1597,13 +1608,7 @@ def cmd_call(args):
             body["generationConfig"] = gc
 
     if mobile_mode(args):
-        # Cap spend and steer the reply shape without touching the task text.
-        gc = body.setdefault("generationConfig", {})
-        gc.setdefault("maxOutputTokens", MOBILE_OUTPUT_TOKENS)
-        parts = (body.get("systemInstruction") or {}).get("parts") or []
-        text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
-        body["systemInstruction"] = {"parts": [
-            {"text": (text + "\n\n" if text else "") + MOBILE_INSTRUCTION}]}
+        _apply_mobile_gemini(body)
 
     estimated_input = max(1, len(json.dumps(body)) // 4)
 
@@ -1884,6 +1889,9 @@ def cmd_stream(args):
             gc["thinkingConfig"] = {"thinkingBudget": args.thinking_budget}
         if gc:
             body["generationConfig"] = gc
+    if mobile_mode(args):
+        _apply_mobile_gemini(body)
+
     estimated_input = max(1, len(json.dumps(body)) // 4)
 
     gate_state = load_state()
@@ -5169,6 +5177,8 @@ def main():
     sp.add_argument("--allow-self-approval", action="store_true")
     sp.add_argument("--allow-corrupt-reset", action="store_true")
     sp.add_argument("--workspace")
+    sp.add_argument("--mobile", action="store_true",
+                    help="phone session: cap output tokens and ask for terse replies")
     sp.set_defaults(func=cmd_stream)
 
     sp = sub.add_parser("log", help="record LM Studio (session-based) calls")

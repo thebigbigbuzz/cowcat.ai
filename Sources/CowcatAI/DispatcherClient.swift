@@ -224,6 +224,8 @@ public struct RouterClient: Sendable {
             }
             env["COWCAT_AI_WAKE_LOCAL_MODELS"] = Self.wakeLocalEnvironmentValue(
                 RouterControlSettings.wakeLocalModelsEnabled())
+            env["COWCAT_AI_MOBILE_MODE"] = RouterControlSettings.mobileDispatcherEnabled()
+                ? "1" : "0"
             process.environment = env
 
             let outPipe = Pipe()
@@ -507,6 +509,8 @@ public struct RouterClient: Sendable {
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         env["COWCAT_AI_WAKE_LOCAL_MODELS"] = Self.wakeLocalEnvironmentValue(
             RouterControlSettings.wakeLocalModelsEnabled())
+        env["COWCAT_AI_MOBILE_MODE"] = RouterControlSettings.mobileDispatcherEnabled()
+            ? "1" : "0"
         process.environment = env
 
         let outPipe = Pipe()

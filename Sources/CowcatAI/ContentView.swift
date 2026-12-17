@@ -1051,6 +1051,13 @@ private struct SettingsView: View {
                 Text("Starts the LM Studio server when the dispatcher needs local "
                      + "or LM Link models; they load just in time on first use.")
                     .font(.caption).opacity(0.6)
+                Toggle("Treat dispatcher calls as mobile",
+                       isOn: $routerControl.mobileDispatcher)
+                    .toggleStyle(.switch)
+                Text("Routes for speed and caps output at 700 tokens with terse "
+                     + "replies. The mobile chat sets this for itself; this switch "
+                     + "does it for every dispatcher call from this Mac.")
+                    .font(.caption).opacity(0.6)
             }
             Divider()
             VStack(alignment: .leading, spacing: 8) {

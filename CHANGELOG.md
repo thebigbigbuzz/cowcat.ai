@@ -14,6 +14,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
   **Show tool calls** is on in the tool menu (existing installs keep their saved
   choice), and the mobile client hides `tool:`/`->` lines until `/tools` or
   `--tools` asks for them. Approvals still always appear.
+- Dispatcher 0.6.11 also covers `stream`, and the app gains a **Treat dispatcher
+  calls as mobile** switch (off by default) that puts every dispatcher call from
+  this Mac into the same speed-first, token-capped mode the phone client uses.
 - Mobile client 2.9.2 cuts what tool use costs the conversation. `read_file`
   returns a 200-line page with a `start_line` continuation hint instead of up to
   2,000 lines, line numbers lose their 6-column padding, `list_dir` drops byte

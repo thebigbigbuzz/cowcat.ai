@@ -51,6 +51,7 @@ passing `--mobile`.
   over several.
 - `interact` applies both: the queued job gets the cap and the worker sees the
   instruction as part of its task.
+- `stream` gets the same cap and instruction as `call`.
 
 Do not enable mobile mode for desktop work - terseness there reads as a worse
 answer, not a faster one. Mobile mode never changes what is asked, only how
