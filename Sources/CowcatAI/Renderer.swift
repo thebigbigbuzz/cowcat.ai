@@ -59,6 +59,8 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
     private var lastRasterKey = ""
     private var pendingTranscript: NSAttributedString?
     private var transcriptDirty = true
+    /// Coalesces throttle deferrals; see rebuildTranscriptIfNeeded.
+    private var deferralPending = false
     private var lastTranscriptHash = ""
     private var lastTextureBuild = Date.distantPast
     private var scrollOffset: Float = 0
@@ -169,10 +171,18 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
             if elapsed < interval {
                 // Defer to the end of the throttle window; paused views draw only
                 // on demand, so without this the last tokens would never appear.
-                DispatchQueue.main.asyncAfter(
-                    deadline: .now() + (interval - elapsed)) { [weak self] in
-                    guard let self, self.transcriptDirty else { return }
-                    self.attachedView?.needsDisplay = true
+                // At most ONE deferral is ever outstanding: every throttled draw
+                // used to schedule its own timer, a self-amplifying storm of
+                // asyncAfter callbacks during streaming.
+                if !deferralPending {
+                    deferralPending = true
+                    DispatchQueue.main.asyncAfter(
+                        deadline: .now() + (interval - elapsed)) { [weak self] in
+                        guard let self else { return }
+                        self.deferralPending = false
+                        guard self.transcriptDirty else { return }
+                        self.attachedView?.needsDisplay = true
+                    }
                 }
                 return
             }
@@ -213,29 +223,45 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
     }
 
     /// Queues a background rasterisation. The previous texture keeps drawing
-    /// meanwhile, so a slow raster can never block a frame; results that were
-    /// superseded while in flight are dropped.
+    /// meanwhile, so a slow raster can never block a frame. One raster at a
+    /// time: content that changes while a raster runs simply marks the
+    /// transcript dirty again and is picked up when the in-flight one lands,
+    /// which keeps background CPU and texture memory bounded.
     private func requestRaster(_ attr: NSAttributedString, offsetPixels: Int) {
+        guard !rasterInFlight else {
+            transcriptDirty = true
+            return
+        }
         rasterGeneration += 1
         let generation = rasterGeneration
         let snapshot = NSAttributedString(attributedString: attr)
         let width = layoutWidthPixels > 0 ? layoutWidthPixels : Self.transcriptWidth
         let scale = layoutWidthPixels > 0 ? layoutScale : 1
+        // Captured on the main thread: the raster must never write into the
+        // texture the GPU may be sampling right now (ping-pong).
+        let displayed = transcriptTexture
         rasterInFlight = true
         rasterQueue.async { [weak self] in
             guard let self else { return }
             let result = self.rasterize(snapshot, width: width, scale: scale,
                                         offsetPixels: offsetPixels,
-                                        viewportPixels: self.viewportHeightPixels)
+                                        viewportPixels: self.viewportHeightPixels,
+                                        displayed: displayed)
             DispatchQueue.main.async {
-                guard generation == self.rasterGeneration else { return }
                 self.rasterInFlight = false
+                guard generation == self.rasterGeneration else {
+                    // Superseded while in flight: redo with the latest text.
+                    self.attachedView?.needsDisplay = true
+                    return
+                }
                 if let (texture, w, h) = result {
                     self.transcriptTexture = texture
                     self.backWidth = w
                     self.backHeight = h
-                    self.attachedView?.needsDisplay = true
                 }
+                // Content changed while this raster ran: draw again so the
+                // dirty flag triggers a fresh raster.
+                self.attachedView?.needsDisplay = true
             }
         }
     }
@@ -261,7 +287,8 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
     /// visible lines are ever drawn or uploaded.
     private func rasterize(_ attr: NSAttributedString, width: Int, scale: CGFloat,
                            offsetPixels: Int,
-                           viewportPixels: Int) -> (MTLTexture, Int, Int)? {
+                           viewportPixels: Int,
+                           displayed: MTLTexture?) -> (MTLTexture, Int, Int)? {
         let inset = Self.transcriptInset
         let widthPoints = CGFloat(width) / scale
         let framesetter = CTFramesetterCreateWithAttributedString(attr)
@@ -325,16 +352,38 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
         ctx.restoreGState()
 
         guard let data = ctx.data else { return nil }
-        let desc = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: .rgba8Unorm, width: width, height: slicePixels,
-            mipmapped: false)
-        desc.usage = [.shaderRead]
-        desc.storageMode = device.hasUnifiedMemory ? .shared : .managed
-        guard let tex = device.makeTexture(descriptor: desc) else { return nil }
+        // Reuse a pooled texture of the same size instead of allocating a
+        // viewport-sized texture per raster (several MB of churn at 30 Hz).
+        // The texture currently on screen is off-limits: the GPU may still be
+        // sampling it, so the pool entry matching `displayed` is skipped.
+        let tex: MTLTexture
+        if let reusable = rasterTexturePool.first(where: {
+            $0.width == width && $0.height == slicePixels && $0 !== displayed
+        }) {
+            tex = reusable
+        } else {
+            let desc = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: .rgba8Unorm, width: width, height: slicePixels,
+                mipmapped: false)
+            desc.usage = [.shaderRead]
+            desc.storageMode = device.hasUnifiedMemory ? .shared : .managed
+            guard let created = device.makeTexture(descriptor: desc) else { return nil }
+            tex = created
+            rasterTexturePool.append(created)
+            if rasterTexturePool.count > 4 {
+                // Size change (resize/zoom): drop textures of the old geometry.
+                rasterTexturePool.removeAll {
+                    $0.width != width || $0.height != slicePixels
+                }
+            }
+        }
         tex.replace(region: MTLRegionMake2D(0, 0, width, slicePixels),
                     mipmapLevel: 0, withBytes: data, bytesPerRow: width * 4)
         return (tex, width, slicePixels)
     }
+
+    /// Small ring of raster targets, rasterQueue-confined; see rasterize().
+    private var rasterTexturePool: [MTLTexture] = []
 
     // Queue-confined bitmap context cache for the windowed raster.
     private var rasterContext: CGContext?

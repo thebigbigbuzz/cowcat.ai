@@ -45,17 +45,28 @@ enum MarkdownRenderer {
 
     /// Atkinson Hyperlegible Mono with a graceful fallback to the system
     /// monospaced face.
+    ///
+    /// Results are cached: this is called per rendered line, and building the
+    /// variable-axis CTFontDescriptor + NSFont each time was a measurable cost
+    /// in every transcript rebuild. NSCache is thread-safe (the Metal raster
+    /// queue renders off the main thread) and bounds the pool under pressure.
+    private static let monoCache = NSCache<NSString, NSFont>()
+
     static func mono(_ size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
         // The installed family is variable-weight and name lookup lands on its
         // thinnest instance, so pick the 'wght' axis explicitly through
         // CoreText (NSFontDescriptor.variation is ignored for this family).
         let wght: CGFloat = weight == .semibold ? 600
             : (weight == .bold || weight == .heavy || weight == .black ? 700 : 400)
+        let key = "\(size)|\(Int(wght))" as NSString
+        if let cached = monoCache.object(forKey: key) { return cached }
         let axis = NSNumber(value: 0x7767_6874)          // 'wght'
         let base = CTFontDescriptorCreateWithNameAndSize(familyName as CFString, size)
         let varied = CTFontDescriptorCreateCopyWithVariation(base, axis, wght)
-        return NSFont(descriptor: varied as NSFontDescriptor, size: size)
+        let font = NSFont(descriptor: varied as NSFontDescriptor, size: size)
             ?? NSFont.monospacedSystemFont(ofSize: size, weight: weight)
+        monoCache.setObject(font, forKey: key)
+        return font
     }
 
     static func bold(_ font: NSFont) -> NSFont {

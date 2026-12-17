@@ -296,6 +296,53 @@ enum SelfTest {
             dispatcherLive = true
         }
 
+        // Streaming publish regression: the conversation pane froze for whole
+        // streams because ChatModel republished the SAME NSMutableAttributedString
+        // instance per flush and MetalView skips re-feeding on identity match.
+        // Every flush must publish a fresh snapshot carrying the new text.
+        var streamingPublishOK = false
+        do {
+            let temp = FileManager.default.temporaryDirectory
+                .appendingPathComponent("mb-publish-\(UUID().uuidString.prefix(6))")
+            try? FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+            let previousWorkspace = ProcessInfo.processInfo.environment["COWCAT_AI_WORKSPACE"]
+            setenv("COWCAT_AI_WORKSPACE", temp.path, 1)
+            final class PublishBox: @unchecked Sendable {
+                var done = false
+                var ok = false
+            }
+            let box = PublishBox()
+            Task { @MainActor in
+                let model = ChatModel()
+                model.messages.append(ChatModel.Message(role: .user, text: "hi"))
+                model.messages.append(ChatModel.Message(role: .assistant, text: "he"))
+                model.refreshTranscript()
+                let first = model.transcript
+                model.messages[model.messages.count - 1].text += "llo"
+                model.refreshTranscript()
+                let second = model.transcript
+                box.ok = first !== second && second.string.contains("hello")
+                box.done = true
+            }
+            let deadline = Date().addingTimeInterval(20)
+            while !box.done, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+            streamingPublishOK = box.ok
+            if let previousWorkspace {
+                setenv("COWCAT_AI_WORKSPACE", previousWorkspace, 1)
+            } else {
+                unsetenv("COWCAT_AI_WORKSPACE")
+            }
+            try? FileManager.default.removeItem(at: temp)
+        }
+
+        // Font cache: the per-line renderer must hand back the same instance
+        // for the same (size, weight) instead of rebuilding a CTFont per line.
+        let fontCacheOK = MarkdownRenderer.mono(13) === MarkdownRenderer.mono(13)
+            && MarkdownRenderer.mono(13) !== MarkdownRenderer.mono(14)
+            && MarkdownRenderer.mono(13, weight: .bold) !== MarkdownRenderer.mono(13)
+
         // ---- GPU checks ----
         var report: [String: Any] = ["status": "error"]
         var transcriptTextOK = false
@@ -419,6 +466,7 @@ enum SelfTest {
                     && workspacesOK && urlOK && tokenOK && windowingOK && tokenizerOK
                     && charBudgetOK && sseEventOK && boundedReadOK
                     && markdownViewerOK && memoryOK && schemeOK && normOK && hintOK
+                    && streamingPublishOK && fontCacheOK
                 report = [
                     "status": ok ? "ok" : "error",
                     "gpu": device.name,
@@ -436,7 +484,9 @@ enum SelfTest {
                                   "models_parse": modelsOK,
                                   "gemini_parse": geminiOK,
                                   "transcript_text": transcriptTextOK,
-                                  "transcript_render": transcriptRenderOK],
+                                  "transcript_render": transcriptRenderOK,
+                                  "streaming_publish": streamingPublishOK,
+                                  "font_cache": fontCacheOK],
                     "tools": ["sandbox_io": toolsOK, "escape_blocked": escapeBlocked,
                               "tool_stream_parse": toolParseOK,
                               "run_shell": shellOK, "shell_pipe_overflow": shellPipeOK,

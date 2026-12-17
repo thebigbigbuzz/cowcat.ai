@@ -95,6 +95,10 @@ final class ChatModel: ObservableObject {
     private static var sessionClaims: [String: SessionClaim] = [:]
     private var ownedSessionKeys: Set<String> = []
     private var runToken = UUID()
+    /// AgentContext built once per run (keyed by runToken); see streamOnce.
+    private var runContextCache: (token: UUID, text: String)?
+    /// Throttles dispatcher inbox polls (each is a router subprocess).
+    private var lastInboxPoll = Date.distantPast
     /// Bumped whenever the active client changes; stale model refreshes drop out.
     private var clientGeneration = 0
     private var streamTask: Task<Void, Never>?
@@ -115,12 +119,13 @@ final class ChatModel: ObservableObject {
     @Published var conversationTextSize: CGFloat =
         ChatModel.storedSize("BionicMetalLeftFontSize") {
         didSet { ChatModel.storeSize(conversationTextSize, "BionicMetalLeftFontSize")
+                 invalidateActivityCache()
                  rebuildTranscriptCache(); rebuildActivity() }
     }
     @Published var activityTextSize: CGFloat =
         ChatModel.storedSize("BionicMetalRightFontSize") {
         didSet { ChatModel.storeSize(activityTextSize, "BionicMetalRightFontSize")
-                 rebuildActivity() }
+                 invalidateActivityCache(); rebuildActivity() }
     }
     static let defaultTextSize: CGFloat = 20
     static let textSizes: [Int] = [10, 12, 14, 16, 18, 20, 22, 24, 28, 32]
@@ -155,13 +160,24 @@ final class ChatModel: ObservableObject {
         refreshTranscript(force: true)
     }
 
-    private func refreshTranscript(force: Bool = false) {
+    /// Publishes an immutable snapshot of the cache. MetalView skips
+    /// re-feeding when the published object's identity is unchanged, and the
+    /// cache is mutated in place between flushes - publishing the same
+    /// instance froze the conversation pane for entire streams (text only
+    /// appeared when the message count changed). The copy is bounded by the
+    /// transcript window (~24k chars) and costs microseconds per flush.
+    private func publishTranscript() {
+        transcript = NSAttributedString(attributedString: transcriptCache)
+    }
+
+    /// Internal (not private) so SelfTest can drive the streaming flush path.
+    func refreshTranscript(force: Bool = false) {
         if messages.isEmpty {
             transcriptCache = NSMutableAttributedString(
                 attributedString: TranscriptBuilder.welcome())
             transcriptLastBlockRange = nil
             renderedMessageCount = 0
-            transcript = transcriptCache
+            publishTranscript()
             contextMessageTokens = 0
             // The right-hand panes still need their headers and empty states.
             rebuildActivity()
@@ -242,7 +258,7 @@ final class ChatModel: ObservableObject {
             estimates: visible.map(\.estimate))
         let cache = NSMutableAttributedString()
         if dropped > 0 { cache.append(TranscriptBuilder.marker(size: conversationTextSize)) }
-        let ordinals = TranscriptBuilder.toolOrdinals(messages)
+        let ordinals = toolOrdinals()
         var lastRange = NSRange(location: 0, length: 0)
         for message in window {
             let start = cache.length
@@ -256,7 +272,7 @@ final class ChatModel: ObservableObject {
         transcriptCache = cache
         transcriptLastBlockRange = lastRange
         renderedMessageCount = messages.count
-        transcript = transcriptCache
+        publishTranscript()
         refreshContextTokens()
         rebuildActivity()
     }
@@ -272,6 +288,17 @@ final class ChatModel: ObservableObject {
 
     /// Rebuilds the right-hand panel: current thinking text plus the tool log
     /// (windowed by characters so the GPU texture stays within bounds).
+    ///
+    /// The tool section and dispatcher trace only change when the message set
+    /// does, so they are cached by (count, last id): a thinking-only flush
+    /// must not re-render every tool block. While a turn streams, thinking is
+    /// rendered as plain text - re-parsing the whole buffer as Markdown per
+    /// flush was quadratic on long reasoning streams; the finished turn
+    /// re-renders once with full styling.
+    private var cachedToolSection: NSAttributedString?
+    private var activityFingerprint: (count: Int, lastID: UUID?) =
+        (-1, nil)
+
     private func rebuildActivity() {
         let out = NSMutableAttributedString()
         out.append(header("THINKING + TOOLS", theme: Self.activityTheme))
@@ -281,12 +308,40 @@ final class ChatModel: ObservableObject {
                                              weight: .semibold),
                 .foregroundColor: Self.activityTheme.accent,
             ]))
-            out.append(MarkdownRenderer.attributed(from: thinking,
-                                                   baseSize: activityTextSize,
-                                                   theme: Self.activityTheme))
+            if isStreaming {
+                out.append(NSAttributedString(string: thinking + "\n", attributes: [
+                    .font: MarkdownRenderer.mono(max(11, activityTextSize - 2)),
+                    .foregroundColor: Self.activityTheme.body,
+                ]))
+            } else {
+                out.append(MarkdownRenderer.attributed(from: thinking,
+                                                       baseSize: activityTextSize,
+                                                       theme: Self.activityTheme))
+            }
             out.append(NSAttributedString(string: "\n", attributes: [
                 .font: NSFont.systemFont(ofSize: 6)]))
         }
+        let fingerprint = (count: messages.count, lastID: messages.last?.id)
+        if cachedToolSection == nil
+            || activityFingerprint.count != fingerprint.count
+            || activityFingerprint.lastID != fingerprint.lastID {
+            cachedToolSection = makeToolSection()
+            activityFingerprint = fingerprint
+            rebuildDispatcherTranscript()
+        }
+        if let section = cachedToolSection { out.append(section) }
+        activityTranscript = out
+    }
+
+    /// Font-size changes restyle every block, so the cached section built at
+    /// the old size must be dropped.
+    private func invalidateActivityCache() {
+        cachedToolSection = nil
+        activityFingerprint = (-1, nil)
+    }
+
+    private func makeToolSection() -> NSAttributedString {
+        let out = NSMutableAttributedString()
         let tools = messages.filter { $0.role == .tool }
         var kept: [Message] = []
         var chars = 0
@@ -299,7 +354,7 @@ final class ChatModel: ObservableObject {
             chars += message.text.count
         }
         if kept.count < tools.count { out.append(TranscriptBuilder.marker(size: activityTextSize)) }
-        let ordinals = TranscriptBuilder.toolOrdinals(messages)
+        let ordinals = toolOrdinals()
         for message in kept.reversed() {
             out.append(TranscriptBuilder.block(for: message,
                                                theme: Self.activityTheme,
@@ -307,8 +362,37 @@ final class ChatModel: ObservableObject {
                                                panel: .activity,
                                                toolOrdinal: ordinals[message.id]))
         }
-        activityTranscript = out
-        rebuildDispatcherTranscript()
+        return out
+    }
+
+    /// Tool ordinals over the whole message list, memoised by message-set
+    /// fingerprint: the streaming flush path used to rebuild this dictionary
+    /// on every 80 ms tick.
+    private var ordinalsCache: [UUID: Int] = [:]
+    private var ordinalsFingerprint: (count: Int, lastID: UUID?) = (-1, nil)
+
+    private func toolOrdinals() -> [UUID: Int] {
+        if ordinalsFingerprint.count == messages.count,
+           ordinalsFingerprint.lastID == messages.last?.id {
+            return ordinalsCache
+        }
+        ordinalsCache = TranscriptBuilder.toolOrdinals(messages)
+        ordinalsFingerprint = (messages.count, messages.last?.id)
+        return ordinalsCache
+    }
+
+    /// Thinking text that arrived since the last activity flush.
+    private var pendingThinking = ""
+    private var lastThinkingFlush = Date.distantPast
+
+    private func flushThinking() {
+        guard !pendingThinking.isEmpty else { return }
+        thinking += pendingThinking
+        pendingThinking = ""
+        if thinking.count > 200_000 {
+            thinking = String(thinking.suffix(150_000))
+        }
+        rebuildActivity()
     }
 
     /// Compact trace of dispatcher exchanges: submit / poll / result lines.
@@ -363,8 +447,7 @@ final class ChatModel: ObservableObject {
                                     theme: Self.conversationTheme,
                                     size: conversationTextSize,
                                     panel: .conversation,
-                                    toolOrdinal: TranscriptBuilder
-                                        .toolOrdinals(messages)[last.id]))
+                                    toolOrdinal: toolOrdinals()[last.id]))
         // Terminal-style block cursor: a single blinking underscore while the
         // model is streaming (the flush cadence supplies the redraws).
         if isStreaming, Int(Date().timeIntervalSince1970 * 2).isMultiple(of: 2) {
@@ -375,7 +458,7 @@ final class ChatModel: ObservableObject {
         }
         transcriptCache.append(block)
         transcriptLastBlockRange = NSRange(location: range.location, length: block.length)
-        transcript = transcriptCache
+        publishTranscript()
     }
 
     init() {
@@ -853,6 +936,7 @@ final class ChatModel: ObservableObject {
 
     private func runAgent() {
         thinking = ""
+        pendingThinking = ""
         rebuildActivity()
         let modelId = selectedModel
         let (provider, modelName) = AppModel.parse(modelId)
@@ -894,6 +978,12 @@ final class ChatModel: ObservableObject {
                         }
                     }
                     if Task.isCancelled { break }
+                    // Re-validate immediately before execution: approval can
+                    // sit unanswered for minutes while the user is away, and a
+                    // Stop or workspace switch in that window supersedes this
+                    // run. A superseded run's side effects must never execute,
+                    // even when their result would be discarded afterwards.
+                    guard token == self.runToken, !Task.isCancelled else { return }
                     let result: ToolResult
                     if approved {
                         self.status = "running \(call.name)..."
@@ -976,7 +1066,17 @@ final class ChatModel: ObservableObject {
             var prefixes: [String] = []
             // Standing rules and the skill index travel with the workspace, so a
             // workflow moved in from another harness keeps its conventions.
-            let context = AgentContext.build(workspaceURL: workspaceURL)
+            // Built once per run: the agent loop re-enters streamOnce for every
+            // tool round, and the build scans the skills folder and memory file
+            // on disk. A stable prefix also keeps the server-side prompt cache
+            // hot across rounds (real token savings).
+            let context: String
+            if let cached = runContextCache, cached.token == token {
+                context = cached.text
+            } else {
+                context = AgentContext.build(workspaceURL: workspaceURL)
+                runContextCache = (token, context)
+            }
             if !context.isEmpty { prefixes.append(context) }
             if RouterControlSettings.shared.enabled {
                 let capabilities = await RouterCapabilityContext.shared.prompt()
@@ -994,8 +1094,14 @@ final class ChatModel: ObservableObject {
             if dispatcherActive, provider == .lmstudio {
                 // Deliver completions the model would otherwise have to
                 // remember to poll for, then tell it how to use the broker.
-                if let pending = await DispatcherTools.pendingNotifications() {
-                    prefixes.append(pending)
+                // The inbox poll is a router subprocess on the request path;
+                // the agent loop re-enters streamOnce for every tool round, so
+                // it is throttled to one poll per few seconds per pane.
+                if Date().timeIntervalSince(lastInboxPoll) >= 10 {
+                    lastInboxPoll = Date()
+                    if let pending = await DispatcherTools.pendingNotifications() {
+                        prefixes.append(pending)
+                    }
                 }
                 prefixes.append(DispatcherTools.usageHint)
             }
@@ -1038,11 +1144,15 @@ final class ChatModel: ObservableObject {
                     }
                 case .reasoning(let delta):
                     // Provider thinking streams to the right panel only.
-                    thinking += delta
-                    if thinking.count > 200_000 {
-                        thinking = String(thinking.suffix(150_000))
+                    // Buffered and flushed on the text cadence: an uncoalesced
+                    // rebuild per delta re-rendered the whole activity panel
+                    // (and its tool log) once per token.
+                    pendingThinking += delta
+                    let now = Date()
+                    if now.timeIntervalSince(lastThinkingFlush) >= 0.12 {
+                        flushThinking()
+                        lastThinkingFlush = now
                     }
-                    rebuildActivity()
                 case .toolCalls(let c):
                     calls = c
                 }
@@ -1053,8 +1163,10 @@ final class ChatModel: ObservableObject {
                 }
                 refreshTranscript()
             }
+            flushThinking()
         } catch {
             guard token == runToken else { return [] }
+            flushThinking()   // keep partial reasoning visible on failure
             // Local and linked-device models ride on the LM Studio server. If
             // it is down, start it once and retry instead of failing the turn.
             if provider == .lmstudio, !serverRetried, !Task.isCancelled,
