@@ -4888,6 +4888,105 @@ def cmd_queue_cancel(args):
     return 0
 
 
+def _parse_aware(iso_text):
+    """Parse an ISO timestamp this module produced; None when unusable."""
+    try:
+        dt = datetime.fromisoformat(iso_text)
+    except (TypeError, ValueError):
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=PACIFIC)
+    return dt
+
+
+def cmd_queue_claim(args):
+    """Atomically claim a ready handoff for delivery (claim/ack protocol).
+
+    The claim token + lease make double-delivery impossible across consumers:
+    only one live claim exists at a time, and an expired claim returns the
+    handoff to its owner's next attempt. All state changes go through here —
+    consumers never write core JSON directly.
+    """
+    lease_s = max(1, int(getattr(args, "lease", 120)))
+    controller = args.controller or workspace_label()
+    with state_lock():
+        job = queue_load(args.id)
+        if not job:
+            fail(EXIT_TASK, "queue_not_found", "no queue job '%s'" % args.id)
+        handoff = job.get("handoff")
+        if not isinstance(handoff, dict):
+            fail(EXIT_TASK, "not_claimable",
+                 "job '%s' carries no handoff envelope" % args.id)
+        state = handoff.get("delivery_state")
+        if state == "delivered":
+            # Idempotent skip signal: this handoff was already delivered.
+            print(json.dumps({"schema": 1, "id": job["id"],
+                              "state": "delivered"}, indent=2))
+            return 0
+        if not _queue_terminal(job):
+            fail(EXIT_TASK, "not_claimable",
+                 "job '%s' is %s; only terminal handoffs are claimable"
+                 % (args.id, job.get("status")))
+        now = datetime.now(PACIFIC)
+        if state == "waiting":
+            fail(EXIT_TASK, "not_claimable",
+                 "handoff delivery for '%s' is not ready yet" % args.id)
+        if state == "claimed":
+            expires = _parse_aware(handoff.get("claim_expires"))
+            if expires and expires > now:
+                fail(EXIT_TASK, "claim_conflict",
+                     "job '%s' is claimed until %s"
+                     % (args.id, handoff.get("claim_expires")))
+        if handoff.get("controller") != controller:
+            fail(EXIT_TASK, "controller_mismatch",
+                 "handoff belongs to controller '%s'"
+                 % handoff.get("controller"), requested=controller)
+        token = secrets.token_hex(8)
+        handoff["delivery_state"] = "claimed"
+        handoff["claim_token"] = token
+        handoff["claim_expires"] = (now + timedelta(seconds=lease_s)).isoformat()
+        handoff.setdefault("events", []).append(
+            {"ts": now.isoformat(), "kind": "claim"})
+        job["updated"] = now.isoformat()
+        queue_save(job)
+    print(json.dumps({"schema": 1, "id": job["id"], "state": "claimed",
+                      "token": token, "lease_s": lease_s}, indent=2))
+    return 0
+
+
+def cmd_queue_ack(args):
+    """Acknowledge a claimed handoff: the consumer durably inserted it into
+    the conversation. A wrong or expired token fails closed (claim_expired);
+    the consumer re-claims after expiry rather than acking blind."""
+    via = getattr(args, "via", None) or "notify"
+    with state_lock():
+        job = queue_load(args.id)
+        if not job:
+            fail(EXIT_TASK, "queue_not_found", "no queue job '%s'" % args.id)
+        handoff = job.get("handoff")
+        if not isinstance(handoff, dict):
+            fail(EXIT_TASK, "not_claimable",
+                 "job '%s' carries no handoff envelope" % args.id)
+        now = datetime.now(PACIFIC)
+        expires = _parse_aware(handoff.get("claim_expires"))
+        valid = (handoff.get("delivery_state") == "claimed"
+                 and handoff.get("claim_token") == args.token
+                 and expires is not None and expires > now)
+        if not valid:
+            fail(EXIT_TASK, "claim_expired",
+                 "no live claim with that token for '%s'; re-claim after expiry"
+                 % args.id)
+        handoff["delivery_state"] = "delivered"
+        handoff["delivered_via"] = via
+        handoff.setdefault("events", []).append(
+            {"ts": now.isoformat(), "kind": "ack", "detail": via})
+        job["updated"] = now.isoformat()
+        queue_save(job)
+    print(json.dumps({"schema": 1, "id": job["id"], "state": "delivered",
+                      "via": via}, indent=2))
+    return 0
+
+
 def cmd_queue_wait(args):
     deadline = time.time() + args.timeout
     while time.time() < deadline:
@@ -5454,6 +5553,23 @@ def main():
                     help="how results reach the controller; unavailable modes fall back to notify")
     qp.add_argument("--json", action="store_true")
     qp.set_defaults(func=cmd_queue_submit)
+
+    qp = qs.add_parser("claim",
+                       help="atomically claim a ready handoff for delivery")
+    qp.add_argument("--id", required=True)
+    qp.add_argument("--controller")
+    qp.add_argument("--lease", type=int, default=120)
+    # Output is always JSON; the flag exists so every command accepts it.
+    qp.add_argument("--json", action="store_true")
+    qp.set_defaults(func=cmd_queue_claim)
+
+    qp = qs.add_parser("ack",
+                       help="acknowledge a claimed handoff as delivered")
+    qp.add_argument("--id", required=True)
+    qp.add_argument("--token", required=True)
+    qp.add_argument("--via", choices=list(_DELIVERY_MODES))
+    qp.add_argument("--json", action="store_true")
+    qp.set_defaults(func=cmd_queue_ack)
 
     qp = qs.add_parser("list", help="list tracked queue jobs")
     qp.add_argument("--limit", type=int, default=50)

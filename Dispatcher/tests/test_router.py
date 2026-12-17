@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
+from datetime import datetime, timedelta
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -2264,6 +2265,137 @@ class TerminalTransitionTest(unittest.TestCase):
             job = self.job_file(bad_id)
             self.assertEqual(job["status"], "failed", job.get("error"))
             self.assertEqual(job["handoff"]["delivery_state"], "ready")
+
+
+class ClaimAckTest(unittest.TestCase):
+    """Core-owned claim/ack delivery protocol with leases and controller scope."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="router-claim-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        for name in ("router.py", "registry.json"):
+            shutil.copy(os.path.join(ROOT, name), self.tmp)
+        with open(os.path.join(self.tmp, "config.json"), "w") as f:
+            json.dump({"api_key": "dummy"}, f)
+
+    def run_router(self, *args, timeout=30, env=None):
+        run_env = os.environ.copy()
+        run_env["COWCAT_AI_WAKE_LOCAL_MODELS"] = "0"
+        if env:
+            run_env.update(env)
+        return subprocess.run(
+            [sys.executable, os.path.join(self.tmp, "router.py")] + list(args),
+            cwd=self.tmp, capture_output=True, text=True, timeout=timeout,
+            env=run_env)
+
+    def ready_handoff(self):
+        """Submit a handoff and drive it terminal via cancel (a real transition)."""
+        p = self.run_router("queue", "submit", "--model",
+                            "models/gemini-flash-lite-latest", "--prompt",
+                            "claim test", "--no-start", "--controller",
+                            "ws/sess", "--delivery", "notify", "--json")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        job_id = json.loads(p.stdout)["id"]
+        c = self.run_router("queue", "cancel", "--id", job_id)
+        self.assertEqual(c.returncode, 0, c.stderr)
+        return job_id
+
+    def job_file(self, job_id):
+        path = os.path.join(self.tmp, "state", "queue", "jobs", job_id + ".json")
+        with open(path) as f:
+            return json.load(f)
+
+    def save_job(self, job_id, job):
+        path = os.path.join(self.tmp, "state", "queue", "jobs", job_id + ".json")
+        with open(path, "w") as f:
+            json.dump(job, f)
+
+    def test_claim_then_ack_roundtrip(self):
+        job_id = self.ready_handoff()
+        p = self.run_router("queue", "claim", "--id", job_id,
+                            "--controller", "ws/sess", "--json")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        payload = json.loads(p.stdout)
+        self.assertEqual(payload["state"], "claimed")
+        self.assertTrue(payload["token"])
+        self.assertEqual(payload["lease_s"], 120)
+        job = self.job_file(job_id)
+        self.assertEqual(job["handoff"]["delivery_state"], "claimed")
+        kinds = [e.get("kind") for e in job["handoff"].get("events", [])]
+        self.assertIn("claim", kinds)
+        a = self.run_router("queue", "ack", "--id", job_id,
+                            "--token", payload["token"], "--via", "notify",
+                            "--json")
+        self.assertEqual(a.returncode, 0, a.stderr)
+        job = self.job_file(job_id)
+        self.assertEqual(job["handoff"]["delivery_state"], "delivered")
+        self.assertEqual(job["handoff"]["delivered_via"], "notify")
+
+    def test_second_claim_conflicts_while_lease_valid(self):
+        job_id = self.ready_handoff()
+        first = self.run_router("queue", "claim", "--id", job_id,
+                                "--controller", "ws/sess", "--json")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        second = self.run_router("queue", "claim", "--id", job_id,
+                                 "--controller", "other/ws", "--json")
+        self.assertEqual(second.returncode, 3, second.stdout + second.stderr)
+        self.assertEqual(json.loads(second.stderr)["error"], "claim_conflict")
+
+    def test_ack_wrong_token_fails_and_expired_claim_returns_to_ready(self):
+        job_id = self.ready_handoff()
+        first = json.loads(self.run_router(
+            "queue", "claim", "--id", job_id,
+            "--controller", "ws/sess", "--json").stdout)
+        bad = self.run_router("queue", "ack", "--id", job_id,
+                              "--token", "deadbeef", "--json")
+        self.assertEqual(bad.returncode, 3, bad.stdout + bad.stderr)
+        self.assertEqual(json.loads(bad.stderr)["error"], "claim_expired")
+        # Crash-after-claim: the lease expires and the handoff is claimable
+        # again. Backdate past the full default lease (120 s) so expiry is real.
+        job = self.job_file(job_id)
+        expires = datetime.fromisoformat(job["handoff"]["claim_expires"])
+        job["handoff"]["claim_expires"] = (
+            expires - timedelta(seconds=300)).isoformat()
+        self.save_job(job_id, job)
+        again = self.run_router("queue", "claim", "--id", job_id,
+                                "--controller", "ws/sess", "--json")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        payload = json.loads(again.stdout)
+        self.assertEqual(payload["state"], "claimed")
+        self.assertNotEqual(payload["token"], first["token"])
+
+    def test_reclaim_delivered_job_returns_skip_signal(self):
+        job_id = self.ready_handoff()
+        claim = json.loads(self.run_router(
+            "queue", "claim", "--id", job_id,
+            "--controller", "ws/sess", "--json").stdout)
+        a = self.run_router("queue", "ack", "--id", job_id,
+                            "--token", claim["token"], "--via", "notify")
+        self.assertEqual(a.returncode, 0, a.stderr)
+        again = self.run_router("queue", "claim", "--id", job_id,
+                                "--controller", "ws/sess", "--json")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        payload = json.loads(again.stdout)
+        self.assertEqual(payload["state"], "delivered")
+        self.assertNotIn("token", payload)
+
+    def test_controller_mismatch_exit_3(self):
+        job_id = self.ready_handoff()
+        p = self.run_router("queue", "claim", "--id", job_id,
+                            "--controller", "other/ws", "--json")
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+        self.assertEqual(json.loads(p.stderr)["error"], "controller_mismatch")
+
+    def test_claim_non_terminal_not_claimable(self):
+        p = self.run_router("queue", "submit", "--model",
+                            "models/gemini-flash-lite-latest", "--prompt",
+                            "queued not claimable", "--no-start", "--controller",
+                            "ws/sess", "--delivery", "notify", "--json")
+        job_id = json.loads(p.stdout)["id"]
+        c = self.run_router("queue", "claim", "--id", job_id,
+                            "--controller", "ws/sess", "--json")
+        self.assertEqual(c.returncode, 3, c.stdout + c.stderr)
+        self.assertEqual(json.loads(c.stderr)["error"], "not_claimable")
 
 
 if __name__ == "__main__":
