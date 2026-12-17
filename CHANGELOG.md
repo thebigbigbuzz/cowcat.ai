@@ -4,6 +4,50 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "BionicMetal"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.61.0 — 2026-12-16
+### Fixed
+- **Streaming could freeze the conversation pane.** Each 80 ms flush republished
+  the same attributed-string instance, and the renderer skips re-feeding an
+  unchanged object — so text appeared only when a tool message or the end of the
+  stream changed the message count. Every flush now publishes an immutable
+  snapshot (measured 0.001 ms at the full transcript window).
+- **Long reasoning streams could stall the app.** Every streamed thinking token
+  re-rendered the whole activity panel — a full Markdown parse of the accumulated
+  thinking plus every tool block, on the main thread. Thinking is now buffered to
+  the same ~12 Hz cadence as text, rendered plain while streaming, and the tool
+  log is cached until the message set changes.
+- A run superseded by Stop or a workspace switch while its approval prompt was
+  open could still execute the tool, with its side effects invisible. The run is
+  re-validated immediately before execution.
+
+### Changed
+- **Workspace menu grouped by machine.** The dropdown heads each group —
+  **THIS MAC**, **LM LINK**, **REMOTE** — with icons, shows live state per
+  workspace (models loaded, online/offline, SSH host) and marks the active one.
+- **Chats are titled and headed.** The pane bar shows the open chat's title;
+  its menu is headed "Chats — <machine>" and opens with a single click. Delete
+  is one entry for the current chat.
+- **Decluttered command bar.** Per-pane text sizes moved to
+  Settings → *Appearance*; the tools menu folded into Settings → *Tools*
+  (Markdown Viewer, Skills, Shortcuts, Remote Workspace Files); the folder menu
+  keeps only project switching. "Find models on the network" and "Choose
+  another folder" only opened Settings — they are Settings now.
+- **Dispatcher dashboard** (formerly *Router Dashboard*, ⇧⌘D). It leads with the
+  dispatcher's role and live mode — Dispatch/Single, policy, mobile routing,
+  wake-models and paid switches inline — then Routing today, tasks, queue,
+  fleet, blacklist and cost.
+- **Model-check reviews prefer a second model.** The reviewing model is now the
+  largest same-endpoint alternative, or an already-loaded LM Link model; the
+  primary model reviews its own calls only when no secondary is reachable
+  (bounded at 45 s).
+- Session history is read and decoded off the main thread; switching chats no
+  longer stalls the window.
+- Renderer: Metal textures are pooled instead of allocated per raster, throttle
+  deferrals are coalesced (one outstanding), and rasters are serialized.
+  Fonts are cached; token maps, tool ordinals and the workspace agent-context
+  block are built once per run instead of per flush. The dispatcher inbox poll
+  is throttled to one check per 10 s.
+
 ## v0.60.0 "Buzzwald" — 2026-12-16
 ### Added
 - **Buzzwald.** First release of the 0.60 line. Everything below arrived after

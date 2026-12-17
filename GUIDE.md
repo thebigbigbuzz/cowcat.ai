@@ -2,8 +2,8 @@
 
 | | |
 | --- | --- |
-| App version | 0.60.0 "Buzzwald" (dispatcher 0.6.11) |
-| Guide revision | 27 |
+| App version | 0.61.0 (dispatcher 0.6.11) |
+| Guide revision | 28 |
 | Updated | 2026-12-16 |
 
 ## Welcome
@@ -56,12 +56,15 @@ The model list refreshes automatically when you start the server or load a model
 - The **model menu** groups models by where they live: this Mac, a linked
   device, or a remote server. Cloud models get their own sections — Gemini's
   free tier, and LM Studio cloud models when the server offers them.
+- The **chat menu** (left of the model menu) is headed with the machine the
+  chat belongs to, shows the open chat's title in the bar, and opens any past
+  chat with one click; **Delete This Chat…** removes the open one.
 - The **Single / Dispatch** switch in the chat toolbar picks the protocol.
   **Single** sends every message to the model you selected. **Dispatch** adds
   delegation: the agent can hand work to the dispatcher — policy-based model
   choice, durable queue, retries — and keep chatting while it runs. The
   dispatcher's policy and its **Dispatcher controls routing** switch live in
-  the Router Dashboard (⇧⌘D).
+  the Dispatcher dashboard (⇧⌘D).
 - The dispatcher's model list can be refreshed on request: ask the assistant
   to update its models (it uses the registry-refresh tool), or run
   `refresh --probe --update-registry` in the dispatcher folder. It adds new
@@ -78,7 +81,7 @@ The model list refreshes automatically when you start the server or load a model
 - The transcript splits into two panes: the **conversation** (with tool
   notices) on the left and streamed **thinking + tool output** on the right.
   The divider is draggable (double-click to equalize), and each pane has its
-  own font size (L / R menu, 10–32 pt, remembered).
+  own font size (Settings → Appearance, 10–32 pt, remembered).
 - Drag files onto the prompt to insert their paths; the input bar shows an
   approximate context estimate ("ctx 3.4k") for the next request.
 - ANSI colours from tool and shell output are rendered; other escape sequences
@@ -98,14 +101,16 @@ device**, or **Remote endpoint · workspace**. Models on linked devices can be
 loaded and unloaded through the same panel; models on other remote servers are
 shown read-only and must be managed on their own machine.
 
-## Router dashboard (⇧⌘D)
+## Dispatcher dashboard (⇧⌘D)
 
-The Router Dashboard shows the dispatcher's state across all workspaces:
-quota per provider, queue counts and recent jobs (with cancel and retry),
-the model blacklist, and actual/notional cost from the shared ledger. The
-**Dispatcher controls routing** switch and the policy picker live here —
-`balanced`, `fastest`, `cheapest`, `best quality`, `private`, and
-`high stakes`.
+The dashboard opens with the dispatcher's **role and live mode**: whether chat
+is in Single or Dispatch mode, the routing policy (`balanced`, `fastest`,
+`cheapest`, `best quality`, `private`, `high stakes`), and switches for
+**mobile routing**, **wake models** and **paid models** — the same switches
+are also in Settings. Below that it shows Routing today (free-tier quota per
+provider), open tasks, the request queue with cancel and retry, the fleet of
+workspaces active today, the model blacklist, and actual/notional cost from the
+shared ledger.
 
 With routing control on, chat and Deep Research let the dispatcher choose
 models; with it off, your selected model leads and only delegated work follows
@@ -173,7 +178,10 @@ report with citations.
 
 ## Workspaces
 
-cowcat.ai can switch between different contexts using the workspace menu:
+cowcat.ai can switch between different contexts using the workspace menu. The
+menu is grouped by the machine that owns each workspace — **THIS MAC**,
+**LM LINK** and **REMOTE** — and each row shows its state (models loaded,
+online or offline, SSH host) with a checkmark on the active one:
 
 - **This Mac** — models on LM Studio running here, and files in your local folder.
 - **Linked devices** — models on another Mac shared through LM Link. Picking a
@@ -272,7 +280,7 @@ Good to know:
   in Settings (the dispatcher stores it in a 0600 file outside the app).
 - **Loading a large model takes a long time** — this is normal; keep the panel
   open to watch progress.
-- **Dispatch work seems stuck** — open the Router Dashboard (⇧⌘D) and check the
+- **Dispatch work seems stuck** — open the Dispatcher dashboard (⇧⌘D) and check the
   queue; entries can be cancelled or retried there, and the protocol trace in
   the right pane shows the last exchanges.
 - **"Gatekeeper will not open the pkg"** — right-click the pkg and choose
@@ -327,3 +335,4 @@ Good to know:
 | 25 | 0.49.0 | 2026-12-16 | Mobile chat (⇧⌘B): the SSH/screen workspace chat ships in the app and starts from a pane, with stream-loss and model-selection fixes. |
 | 26 | 0.50.0 | 2026-12-16 | Workspace memory and skill index reach every request; mobile chat autosizes to the terminal width instead of a fixed 50 columns. |
 | 27 | 0.60.0 | 2026-12-16 | "Buzzwald": dispatcher 0.6.11 mobile mode (fast routing, capped output, terse replies) with an opt-in Mac-wide switch; tool calls hidden by default; mobile client 2.9.2 costs less per turn; import preview fixed. |
+| 28 | 0.61.0 | 2026-12-16 | Streaming freeze fixed; reasoning renders coalesced; machine-grouped workspace menu; titled chats; command-bar cleanup (sizes and tools under Settings); Dispatcher dashboard; model-check prefers a secondary reviewer. |
