@@ -4720,7 +4720,67 @@ def cmd_queue_watch(args):
         job = queue_load(args.id) or job
 
 
+def _queue_delivery_recovery():
+    """Rebuild derived inbox hints from canonical terminal handoff jobs.
+
+    The job file is the durable floor (delivery_state=ready travels with the
+    terminal status in one save); inbox entries are convenience hints that a
+    crash between saves can lose. This scan restores missing hints so no ready
+    handoff goes unannounced, and it runs at runner startup and on every inbox
+    read — kqueue wakeups are an optimization, never the event log.
+
+    Fail-closed: an unreadable/corrupt job file is warned about and skipped,
+    never quarantined or treated as undelivered. An expired claim counts as
+    ready-equivalent (the claiming consumer crashed before acking).
+    """
+    _queue_dirs()
+    repaired = 0
+    inbox = load_json(QUEUE_INBOX_PATH, [])
+    if not isinstance(inbox, list):
+        inbox = []
+    known = {e.get("job_id") for e in inbox if isinstance(e, dict)}
+    now = datetime.now(PACIFIC)
+    for name in sorted(os.listdir(QUEUE_JOBS_DIR)):
+        if not name.endswith(".json"):
+            continue
+        path = os.path.join(QUEUE_JOBS_DIR, name)
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                job = json.load(f)
+        except (OSError, ValueError):
+            WARNINGS.append(
+                "WARNING: queue job %s unreadable; delivery recovery skipped"
+                % path)
+            continue
+        if not isinstance(job, dict) or not job.get("id"):
+            continue
+        handoff = job.get("handoff")
+        if not isinstance(handoff, dict):
+            continue
+        state = handoff.get("delivery_state")
+        recoverable = False
+        if state == "ready" and _queue_terminal(job):
+            recoverable = True
+        elif state == "claimed":
+            expires = _parse_aware(handoff.get("claim_expires"))
+            if expires and expires <= now:
+                recoverable = True
+        if not recoverable or job["id"] in known:
+            continue
+        inbox.append({"ts": now.isoformat(), "job_id": job["id"],
+                      "workspace": job.get("workspace", ""),
+                      "state": job.get("status", ""),
+                      "model": job.get("model", ""),
+                      "error": job.get("error"), "read": False})
+        known.add(job["id"])
+        repaired += 1
+    if repaired:
+        save_json(QUEUE_INBOX_PATH, inbox[-1000:])
+    return repaired
+
+
 def cmd_queue_inbox(args):
+    _queue_delivery_recovery()
     with state_lock():
         inbox = load_json(QUEUE_INBOX_PATH, [])
         if args.workspace:
@@ -5021,6 +5081,8 @@ def cmd_queue_run(args):
         except BlockingIOError:
             print("queue runner already active")
             return 0
+        with state_lock():
+            _queue_delivery_recovery()
         wake_local()  # jobs may target local/LM Link models; JIT loads them
         # Single runner owns the queue. Any running job from a previous runner
         # is requeued so it survives crashes/restarts; its orphaned worker (if

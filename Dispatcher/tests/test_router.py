@@ -2398,5 +2398,86 @@ class ClaimAckTest(unittest.TestCase):
         self.assertEqual(json.loads(c.stderr)["error"], "not_claimable")
 
 
+class DeliveryRecoveryTest(unittest.TestCase):
+    """Inbox hints are derived: the canonical job file is the durable floor and
+    a scan restores missing hints. Corrupt job files fail closed (warn+skip)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="router-recovery-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        for name in ("router.py", "registry.json"):
+            shutil.copy(os.path.join(ROOT, name), self.tmp)
+        with open(os.path.join(self.tmp, "config.json"), "w") as f:
+            json.dump({"api_key": "dummy"}, f)
+
+    def run_router(self, *args, timeout=60, env=None):
+        run_env = os.environ.copy()
+        run_env["COWCAT_AI_WAKE_LOCAL_MODELS"] = "0"
+        if env:
+            run_env.update(env)
+        return subprocess.run(
+            [sys.executable, os.path.join(self.tmp, "router.py")] + list(args),
+            cwd=self.tmp, capture_output=True, text=True, timeout=timeout,
+            env=run_env)
+
+    def ready_handoff(self):
+        p = self.run_router("queue", "submit", "--model",
+                            "models/gemini-flash-lite-latest", "--prompt",
+                            "recovery test", "--no-start", "--controller",
+                            "ws/sess", "--delivery", "notify", "--json")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        job_id = json.loads(p.stdout)["id"]
+        c = self.run_router("queue", "cancel", "--id", job_id)
+        self.assertEqual(c.returncode, 0, c.stderr)
+        return job_id
+
+    def job_path(self, job_id):
+        return os.path.join(self.tmp, "state", "queue", "jobs", job_id + ".json")
+
+    def inbox_rows(self, job_id=None):
+        path = os.path.join(self.tmp, "state", "queue", "inbox.json")
+        if not os.path.exists(path):
+            return []
+        with open(path) as f:
+            rows = json.load(f)
+        if job_id is None:
+            return rows
+        return [r for r in rows if r.get("job_id") == job_id]
+
+    def write_inbox(self, rows):
+        path = os.path.join(self.tmp, "state", "queue", "inbox.json")
+        with open(path, "w") as f:
+            json.dump(rows, f)
+
+    def test_scan_restores_missing_inbox_hint(self):
+        job_id = self.ready_handoff()
+        # A crash between the job save and the inbox write loses the hint.
+        self.write_inbox([])
+        p = self.run_router("queue", "inbox", "--json")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        rows = self.inbox_rows(job_id)
+        self.assertEqual(len(rows), 1, "hint restored exactly once")
+        # Scanning again must not duplicate it.
+        p2 = self.run_router("queue", "inbox", "--json")
+        self.assertEqual(p2.returncode, 0, p2.stderr)
+        self.assertEqual(len(self.inbox_rows(job_id)), 1)
+
+    def test_corrupt_job_file_warns_and_skips(self):
+        good = self.ready_handoff()
+        bad = self.ready_handoff()
+        with open(self.job_path(bad), "w") as f:
+            f.write("{not json at all")
+        self.write_inbox([])
+        # Scan through `queue inbox`: it triggers recovery without the runner's
+        # queue_all() pass (which quarantines corrupt files for its own loop).
+        p = self.run_router("queue", "inbox", "--json")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("delivery recovery skipped", p.stderr)
+        # The healthy handoff is still repaired; the corrupt one fails closed:
+        # warned about, skipped, and left in place (never reset to undelivered).
+        self.assertEqual(len(self.inbox_rows(good)), 1)
+        self.assertTrue(os.path.exists(self.job_path(bad)))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
