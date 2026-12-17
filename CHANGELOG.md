@@ -10,6 +10,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
   (`COWCAT_AI_MOBILE_MODE=1`, which the mobile client sets, or `--mobile`), dispatch
   routes for speed and the call paths cap output at 700 tokens with a terseness
   instruction. Desktop calls are unchanged.
+- Tool calls are hidden by default. The chat transcript shows them only when
+  **Show tool calls** is on in the tool menu (existing installs keep their saved
+  choice), and the mobile client hides `tool:`/`->` lines until `/tools` or
+  `--tools` asks for them. Approvals still always appear.
 - Mobile client 2.9.2 cuts what tool use costs the conversation. `read_file`
   returns a 200-line page with a `start_line` continuation hint instead of up to
   2,000 lines, line numbers lose their 6-column padding, `list_dir` drops byte

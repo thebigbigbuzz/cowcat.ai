@@ -231,6 +231,59 @@ class ContextBudgetTests(Sandbox):
         self.assertLessEqual(wsk.DEFAULT_RESULT_CAP, 12_000)
 
 
+class _ToolThenAnswer:
+    """Minimal client: one tool call, then a final answer."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def chat_stream(self, model, messages, tools):
+        self.calls += 1
+        if self.calls == 1:
+            yield ("content", "checking")
+            yield ("done", {"role": "assistant", "content": "checking",
+                             "tool_calls": [{"id": "c1", "type": "function",
+                                              "function": {
+                                                  "name": "read_file",
+                                                  "arguments": "{\"path\": \"note.txt\"}"}}]})
+            yield ("complete", True)
+        else:
+            yield ("content", "done")
+            yield ("done", {"role": "assistant", "content": "done"})
+            yield ("complete", True)
+
+
+class ToolVisibilityTests(Sandbox):
+
+    def _run(self, session):
+        import contextlib
+        import io
+        with open(os.path.join(self.root, "note.txt"), "w") as f:
+            f.write("alpha\n")
+        ws = wsk.Workspace(self.root)
+        messages = [{"role": "system", "content": "s"}]
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            wsk._run_turn_steps(_ToolThenAnswer(), "m", ws, messages,
+                                wsk.Style(False), session, True)
+        return buf.getvalue()
+
+    def test_tool_calls_are_hidden_by_default(self):
+        out = self._run({"auto_yes": True})
+        self.assertIn("done", out)
+        self.assertNotIn("tool: read_file", out)
+        self.assertNotIn("-> ", out)
+
+    def test_switch_shows_tool_calls_and_previews(self):
+        out = self._run({"auto_yes": True, "show_tools": True})
+        self.assertIn("tool: read_file note.txt", out)
+        self.assertIn("-> ", out)
+
+    def test_tools_is_a_listed_command(self):
+        self.assertIn("/tools", wsk.COMMANDS)
+        self.assertTrue(any(name == "/tools" for name, _ in wsk.HELP_ROWS))
+
+
 class WidthTests(Sandbox):
 
     def test_malformed_override_keeps_real_width(self):

@@ -142,6 +142,10 @@ lists always-allowed tools with a Revoke button. Dispatcher tools are approved
 automatically: they are broker calls governed by the dispatcher's own quota and
 billing gates.
 
+**Tool calls are hidden by default.** The transcript shows the answer, not the
+machinery; turn on **Show tool calls** in the tool menu (or Settings) to see
+each call and its result. Approvals always appear, whatever the switch says.
+
 Safety rules:
 
 - The agent can only touch files inside your workspace folder.

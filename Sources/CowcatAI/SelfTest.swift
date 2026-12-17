@@ -441,7 +441,11 @@ enum SelfTest {
                               "tool_stream_parse": toolParseOK,
                               "run_shell": shellOK, "shell_pipe_overflow": shellPipeOK,
                               "bounded_read": boundedReadOK,
-                              "symlink_escape_blocked": symlinkBlocked],
+                              "symlink_escape_blocked": symlinkBlocked,
+                              "calls_hidden_by_default": (ToolDefaults.showToolCalls == false),
+                              "tool_rows_shown_when_on": ToolVisibility.shouldDisplay(
+                                  role: "tool", text: "x", hasToolCalls: false,
+                                  includeToolCalls: true)],
                     "dispatcher": ["tools_registered": dispatcherRegistered,
                                    "bundled_version_matches": bundledVersionMatches as Any,
                                    "resolves_from_bundle": resolvesFromBundle as Any,

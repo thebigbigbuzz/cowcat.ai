@@ -982,6 +982,7 @@ class LMStudioClient:
 # ------------------------------------------------------------ input UX -----
 
 COMMANDS = ("/help", "/clear", "/undo", "/paste", "/model", "/thinking",
+            "/tools",
             "/jobs", "/exit")
 
 # Rendered as an aligned list by /help: command, then its description.
@@ -991,6 +992,7 @@ HELP_ROWS = (
     ("/paste", "multi-line block; finish with a lone '.'"),
     ("/model", "[n] list, pick by number or id"),
     ("/thinking", "show or hide model reasoning"),
+    ("/tools", "show or hide tool calls (hidden by default)"),
     ("/jobs", "dispatcher queue: running, queued, finished"),
     ("/exit", "end the chat"),
     ("@mobile", "stop this session (toggle off)"),
@@ -1466,8 +1468,9 @@ def _run_turn_steps(client, model, ws, messages, style, session, show_meta):
                                 f"{call['function']['arguments'][:200]!r}")})
                 continue
             label = args.get("path") or args.get("pattern") or args.get("command") or ""
-            print(style.amber_dim(wrap_plain(f"tool: {name} {label}",
-                                              current_width(), indent="  ")))
+            if session.get("show_tools"):
+                print(style.amber_dim(wrap_plain(f"tool: {name} {label}",
+                                                  current_width(), indent="  ")))
             try:
                 if name == "run_command" and not session.get("auto_yes"):
                     mode = confirm_shell(style, str(args.get("command", "")))
@@ -1490,7 +1493,7 @@ def _run_turn_steps(client, model, ws, messages, style, session, show_meta):
                 return
             except Exception as e:  # keep the session alive on tool failures
                 result = f"error: {type(e).__name__}: {e}"
-            if show_meta:
+            if show_meta and session.get("show_tools"):
                 preview = _preview(result)
                 if preview:
                     print(style.amber_dim(wrap_plain(f"-> {preview}",
@@ -1540,6 +1543,8 @@ def main():
     ap.add_argument("--no-color", action="store_true")
     ap.add_argument("--thinking", action="store_true",
                     help="show model reasoning (off by default)")
+    ap.add_argument("--tools", action="store_true",
+                    help="show tool calls (hidden by default; /tools toggles)")
     # Session control: no terminal, no model server, JSON out. The app and the
     # skill both drive the one session through these instead of re-implementing
     # the lock, kill and screen logic.
@@ -1588,10 +1593,12 @@ def main():
         messages = [{"role": "system", "content": system_prompt(root)},
                     {"role": "user", "content": args.once}]
         run_turn(client, model, ws, messages, style,
-                 {"auto_yes": args.yes, "show_thinking": args.thinking}, show_meta=False)
+                 {"auto_yes": args.yes, "show_thinking": args.thinking,
+                  "show_tools": args.tools}, show_meta=False)
         return
 
-    session = {"auto_yes": args.yes, "show_thinking": args.thinking}
+    session = {"auto_yes": args.yes, "show_thinking": args.thinking,
+               "show_tools": args.tools}
     acquire_single_instance_lock(root)
     setup_readline(root)
 
@@ -1716,6 +1723,10 @@ def main():
                     print(style.red(wrap_plain(f"error: {e}")))
                 except urllib.error.URLError as e:
                     print(style.red(wrap_plain(f"error: server unreachable: {e}")))
+            elif cmd == "/tools":
+                session["show_tools"] = not session.get("show_tools")
+                print(style.amber_dim("tool calls "
+                                      + ("on" if session["show_tools"] else "off")))
             elif cmd == "/thinking":
                 session["show_thinking"] = not session.get("show_thinking")
                 print(style.amber_dim("thinking display "

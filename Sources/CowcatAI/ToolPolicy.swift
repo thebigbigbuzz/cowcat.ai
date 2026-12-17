@@ -93,6 +93,12 @@ enum ToolPolicyDecision: Equatable {
     }
 }
 
+/// Defaults that tests and the UI share without touching UserDefaults.
+enum ToolDefaults {
+    /// Tool calls are a debugging view: hidden until the user asks for them.
+    static let showToolCalls = false
+}
+
 enum ToolVisibility {
     static func shouldDisplay(role: String, text: String,
                               hasToolCalls: Bool,
@@ -152,8 +158,10 @@ final class ToolPreferences: ObservableObject {
         executionPolicy = ToolExecutionPolicy(
             rawValue: defaults.string(forKey: Self.policyKey) ?? "")
             ?? .askEveryTime
+        // Tool calls are a debugging view, not part of the answer: hidden
+        // until the user asks for them with the switch in Settings.
         if defaults.object(forKey: Self.showCallsKey) == nil {
-            showToolCalls = true
+            showToolCalls = ToolDefaults.showToolCalls
         } else {
             showToolCalls = defaults.bool(forKey: Self.showCallsKey)
         }
