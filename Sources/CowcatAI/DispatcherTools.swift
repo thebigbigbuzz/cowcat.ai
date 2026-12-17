@@ -150,7 +150,8 @@ enum DispatcherTools {
                             task: String(prompt.prefix(200)), prompt: prompt,
                             model: nil, policy: "balanced", complexity: "medium",
                             needs: nil, maxOutputTokens: maxOut,
-                            delivery: delivery)
+                            delivery: delivery,
+                            controller: RouterController.identity)
                     }
                     return .ok(text)
                 }
@@ -176,7 +177,8 @@ enum DispatcherTools {
                     priority: nonEmpty(args["priority"]) ?? "normal",
                     maxOutputTokens: int(args["max_output_tokens"]),
                     maxAttempts: int(args["max_attempts"]),
-                    delivery: nonEmpty(args["delivery"]) ?? "notify")
+                    delivery: nonEmpty(args["delivery"]) ?? "notify",
+                    controller: RouterController.identity)
                 payload.removeValue(forKey: "poll")
                 payload["next"] = "Keep working. Collect the answer with "
                     + "dispatcher_result {\"id\": \"\(payload["interaction_id"] as? String ?? "<id>")\"}"
@@ -251,37 +253,160 @@ enum DispatcherTools {
         }
     }
 
-    /// Unread completions for the active workspace, as a system-prompt note.
+    // MARK: - Handoff delivery (claim/ack)
+
+    /// What a notification round produced: the note text, the claims to
+    /// acknowledge after the request carrying the note succeeds, and flags the
+    /// bulk mark-read safety rule needs.
+    struct PendingDelivery {
+        let note: String
+        let claims: [(jobId: String, token: String)]
+        let legacySeen: Bool
+        let sawInert: Bool
+    }
+
+    enum ClaimOutcome {
+        case claimed(token: String)
+        case deliveredSkip          // core says already delivered: inert
+        case ackedOnly              // delivery log had it; core loop closed, no note
+        case conflict               // lease held (e.g. an earlier round): inert now
+        case legacy(reason: String) // no handoff envelope: best-effort once
+    }
+
+    /// Pure partition of inbox rows by pre-resolved claim outcomes. Rows are
+    /// considered in order, capped at `limit`; a missing outcome is inert so an
+    /// unresolved job can never produce a silent duplicate note.
+    static func classifyNotifications(rows: [[String: Any]], limit: Int,
+                                      outcomes: [String: ClaimOutcome]) -> PendingDelivery {
+        var noteLines: [String] = []
+        var claims: [(jobId: String, token: String)] = []
+        var legacySeen = false
+        var sawInert = false
+        for row in rows.suffix(max(0, limit)) {
+            let id = row["job_id"] as? String ?? "?"
+            switch outcomes[id] ?? .deliveredSkip {
+            case .claimed(let token):
+                noteLines.append(noteLine(for: row))
+                claims.append((jobId: id, token: token))
+            case .legacy:
+                noteLines.append(noteLine(for: row))
+                legacySeen = true
+            case .deliveredSkip, .ackedOnly, .conflict:
+                sawInert = true
+            }
+        }
+        return PendingDelivery(note: noteLines.joined(separator: "\n"),
+                               claims: claims, legacySeen: legacySeen,
+                               sawInert: sawInert)
+    }
+
+    private static func noteLine(for row: [String: Any]) -> String {
+        let id = row["job_id"] as? String ?? "?"
+        let state = row["state"] as? String ?? "?"
+        let model = row["model"] as? String ?? ""
+        var line = "- \(id) \(state)" + (model.isEmpty ? "" : " via \(model)")
+        if let error = row["error"] as? String, !error.isEmpty {
+            line += " - error: \(error)"
+        }
+        return line
+    }
+
+    /// Resolve one inbox row into a claim outcome against the core. The
+    /// conversation-side delivery log short-circuits ids already inserted
+    /// (crash between insert and ack): close the loop in the core without
+    /// re-inserting. Controller mismatches are inert — another session owns it.
+    private static func resolveClaimOutcome(_ row: [String: Any], router: RouterClient,
+                                            identity: String,
+                                            deliveredIds: Set<String>) async -> ClaimOutcome {
+        let id = row["job_id"] as? String ?? "?"
+        if deliveredIds.contains(id) {
+            if let claim = try? await router.queueClaim(id: id, controller: identity),
+               let token = claim["token"] as? String {
+                _ = try? await router.queueAck(id: id, token: token, via: "notify")
+                return .ackedOnly
+            }
+            return .deliveredSkip
+        }
+        do {
+            let claim = try await router.queueClaim(id: id, controller: identity)
+            if (claim["state"] as? String) == "delivered" { return .deliveredSkip }
+            if let token = claim["token"] as? String { return .claimed(token: token) }
+            return .conflict
+        } catch {
+            if let failure = error as? RouterClient.Failure {
+                switch failure.kind {
+                case "not_claimable": return .legacy(reason: failure.detail)
+                case "controller_mismatch", "claim_conflict": return .conflict
+                default: return .deliveredSkip // stale hint or IO issue: inert
+                }
+            }
+            return .deliveredSkip
+        }
+    }
+
+    /// Unread completions for this pane's conversation, as a system-prompt note.
     ///
     /// This is how an issuing model gets *told* rather than having to remember
-    /// to poll: every new turn starts with whatever finished since the last one.
-    /// Returns nil when there is nothing to report.
-    static func pendingNotifications(limit: Int = 10) async -> String? {
-        guard let router = RouterClient() else { return nil }
+    /// to poll — and delivery is claim-gated, never mark-read-gated: the core's
+    /// delivery state (claim/ack) plus the conversation-side delivery log decide
+    /// what re-surfaces. The old flow marked the whole inbox read before the
+    /// request completed; a crash, Stop, or session switch then lost the notice
+    /// forever. Claims are acknowledged only after the request that carries the
+    /// note completes successfully (finishDelivery); a failed or cancelled
+    /// request leaves the claim to expire and the notice re-delivers.
+    static func pendingNotifications(limit: Int = 10,
+                                     client: RouterClient? = nil) async -> PendingDelivery? {
+        guard let router = client ?? RouterClient() else { return nil }
         let workspace = RouterClient.workspaceID
         guard let payload = try? await router.queueInbox(workspace: workspace,
                                                          markRead: false),
               let rows = payload["notifications"] as? [[String: Any]] else { return nil }
         let unread = rows.filter { ($0["read"] as? Bool) != true }
         guard !unread.isEmpty else { return nil }
-        _ = try? await router.queueInbox(workspace: workspace, markRead: true)
 
-        var lines = ["Dispatcher results since your previous turn "
-                     + "(use dispatcher_result with the id to read the data):"]
+        let identity = RouterController.identity ?? workspace
+        let deliveredIds = DispatcherDeliveryLog.deliveredIds(identity: identity)
+        var outcomes: [String: ClaimOutcome] = [:]
         for row in unread.suffix(limit) {
-            let id = row["job_id"] as? String ?? "?"
-            let state = row["state"] as? String ?? "?"
-            let model = row["model"] as? String ?? ""
-            var line = "- \(id) \(state)" + (model.isEmpty ? "" : " via \(model)")
-            if let error = row["error"] as? String, !error.isEmpty {
-                line += " - error: \(error)"
+            if let id = row["job_id"] as? String {
+                outcomes[id] = await resolveClaimOutcome(row, router: router,
+                                                         identity: identity,
+                                                         deliveredIds: deliveredIds)
             }
-            lines.append(line)
         }
-        if unread.count > limit {
-            lines.append("- ...and \(unread.count - limit) more (dispatcher_inbox)")
+        var pending = classifyNotifications(rows: unread, limit: limit,
+                                            outcomes: outcomes)
+        guard !pending.note.isEmpty else { return nil }
+        // Legacy (no-envelope) rows keep the old best-effort semantics: cleared
+        // by a bulk mark-read, but only on a round with no outstanding handoff
+        // claims and no inert handoff rows — marking while either exists could
+        // strand an unacked handoff whose hint is the only path back to it.
+        // Handoff re-delivery never depends on the read flag.
+        if pending.legacySeen && pending.claims.isEmpty && !pending.sawInert {
+            _ = try? await router.queueInbox(workspace: workspace, markRead: true)
         }
-        return lines.joined(separator: "\n")
+        let header = "Dispatcher results since your previous turn "
+            + "(use dispatcher_result with the id to read the data):"
+        return PendingDelivery(note: header + "\n" + pending.note,
+                               claims: pending.claims,
+                               legacySeen: pending.legacySeen,
+                               sawInert: pending.sawInert)
+    }
+
+    /// Record durable insertions and acknowledge claims after the request that
+    /// carried a notification completed successfully. Failures leave claims to
+    /// expire so the notice re-delivers on a later round instead of vanishing.
+    static func finishDelivery(_ claims: [(jobId: String, token: String)]) async {
+        guard !claims.isEmpty else { return }
+        let identity = RouterController.identity ?? RouterClient.workspaceID
+        let router = RouterClient()
+        for claim in claims {
+            DispatcherDeliveryLog.record(identity: identity, handoffId: claim.jobId)
+            if let router {
+                _ = try? await router.queueAck(id: claim.jobId, token: claim.token,
+                                               via: "notify")
+            }
+        }
     }
 
     /// One-line hint appended to the capability prompt so a routed model knows

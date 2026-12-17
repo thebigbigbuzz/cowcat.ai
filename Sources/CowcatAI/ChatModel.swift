@@ -951,7 +951,15 @@ final class ChatModel: ObservableObject {
         cont.resume(returning: approved)
     }
 
+    /// Keep the dispatcher's controller identity aligned with the conversation
+    /// this pane owns so handoff completions land here and nowhere else.
+    private func syncDispatcherIdentity() {
+        RouterController.identity = RouterController.make(
+            workspace: activeWorkspaceID, session: currentSessionId)
+    }
+
     private func runAgent() {
+        syncDispatcherIdentity()
         thinking = ""
         pendingThinking = ""
         rebuildActivity()
@@ -1078,6 +1086,9 @@ final class ChatModel: ObservableObject {
         messages.append(Message(role: .assistant, text: ""))
         refreshTranscript()
         var calls: [ToolCall] = []
+        // Claims for notifications carried by this request; acknowledged only
+        // after the stream completes successfully (see finishDelivery).
+        var deferredClaims: [(jobId: String, token: String)] = []
         do {
             var history = messages.dropLast().map { chatMessage($0) }
             var prefixes: [String] = []
@@ -1117,7 +1128,8 @@ final class ChatModel: ObservableObject {
                 if Date().timeIntervalSince(lastInboxPoll) >= 10 {
                     lastInboxPoll = Date()
                     if let pending = await DispatcherTools.pendingNotifications() {
-                        prefixes.append(pending)
+                        prefixes.append(pending.note)
+                        deferredClaims = pending.claims
                     }
                 }
                 prefixes.append(DispatcherTools.usageHint)
@@ -1199,6 +1211,12 @@ final class ChatModel: ObservableObject {
             return []
         }
         guard token == runToken else { return [] }
+        if !deferredClaims.isEmpty {
+            // The request carrying these notices completed: record the durable
+            // insertions and acknowledge so they never re-deliver. Failure
+            // paths above leave claims to expire instead (re-delivery, not loss).
+            await DispatcherTools.finishDelivery(deferredClaims)
+        }
         if let last = messages.indices.last {
             if calls.isEmpty && messages[last].text.isEmpty {
                 messages.removeLast()
@@ -1402,6 +1420,7 @@ final class ChatModel: ObservableObject {
         let fresh = String(UUID().uuidString.prefix(8)).lowercased()
         _ = takeOwnership(of: "\(activeWorkspaceID)/\(fresh)")
         currentSessionId = fresh
+        syncDispatcherIdentity()
         messages = []
         refreshTranscript()
         status = status.isEmpty ? "new session" : status
@@ -1427,6 +1446,7 @@ final class ChatModel: ObservableObject {
         if safe == currentSessionId {
             currentSessionId = String(UUID().uuidString.prefix(8)).lowercased()
             _ = takeOwnership(of: "\(workspaceID)/\(currentSessionId)")
+            syncDispatcherIdentity()
             messages = []
             refreshTranscript()
             saveCurrent()   // enqueued after the delete: creates the fresh session
@@ -1477,6 +1497,7 @@ final class ChatModel: ObservableObject {
         sessionLoadGeneration &+= 1
         let generation = sessionLoadGeneration
         currentSessionId = id
+        syncDispatcherIdentity()
         let workspaceID = activeWorkspaceID
         let url = sessionsDir.appendingPathComponent(id + ".json")
         // Never leave the previous conversation visible under the new title

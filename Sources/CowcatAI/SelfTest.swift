@@ -2780,6 +2780,65 @@ extension SelfTest {
             deadlineOut.text == "a:running\nb:running"
             && deadlineOut.elapsed >= 0.25 && deadlineOut.elapsed < 1.5
 
+        // Controller identity (Task 8): stable <workspace>/<session>, sanitized.
+        checks["identity_sanitize"] = RouterController.sanitize("My WS") == "My_WS"
+            && RouterController.sanitize("a/b c") == "a_b_c"
+        checks["identity_make"] =
+            RouterController.make(workspace: "My WS", session: "sess 1")
+                == "My_WS/sess_1"
+
+        // Delivery log (Task 8): roundtrip + bounded prune, in a temp dir.
+        let logDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cowcat.ai-delivery-\(UUID().uuidString.prefix(8))")
+        checks["delivery_log_roundtrip"] = {
+            DispatcherDeliveryLog.record(identity: "ws/s1", handoffId: "qA",
+                                         directory: logDir)
+                && DispatcherDeliveryLog.deliveredIds(identity: "ws/s1",
+                                                      directory: logDir) == ["qA"]
+        }()
+        checks["delivery_log_prunes_to_max"] = {
+            for i in 0...(DispatcherDeliveryLog.maxEntries + 5) {
+                DispatcherDeliveryLog.record(identity: "ws/p", handoffId: "id\(i)",
+                                             directory: logDir)
+            }
+            let ids = DispatcherDeliveryLog.deliveredIds(identity: "ws/p",
+                                                         directory: logDir)
+            return ids.count == DispatcherDeliveryLog.maxEntries
+                && !ids.contains("id0") && ids.contains("id\(DispatcherDeliveryLog.maxEntries + 5)")
+        }()
+
+        // classifyNotifications (Task 8): pure partition of inbox rows by
+        // pre-resolved claim outcome; a claimed-but-unacked job is reported
+        // again when it becomes re-claimable.
+        let rows: [[String: Any]] = [
+            ["job_id": "q1", "state": "succeeded", "model": "m1"],
+            ["job_id": "q2", "state": "failed", "model": ""],
+            ["job_id": "q3", "state": "cancelled", "model": ""],
+        ]
+        let scripted: [String: DispatcherTools.ClaimOutcome] = [
+            "q1": .claimed(token: "T1"), "q2": .conflict,
+            "q3": .legacy(reason: "not_claimable"),
+        ]
+        let classified = DispatcherTools.classifyNotifications(
+            rows: rows, limit: 10, outcomes: scripted)
+        checks["classify_note_lines"] = classified.note
+            == "- q1 succeeded via m1\n- q3 cancelled"
+        checks["classify_claims_and_legacy"] =
+            classified.claims.count == 1 && classified.claims[0].token == "T1"
+            && classified.legacySeen && classified.sawInert
+        // Round two: the unacked claim is re-claimable and must resurface.
+        let reclassified = DispatcherTools.classifyNotifications(
+            rows: rows, limit: 10,
+            outcomes: ["q1": .claimed(token: "T2")])
+        checks["classify_unacked_resurfaces"] =
+            reclassified.note.contains("- q1 succeeded via m1")
+            && reclassified.claims.first?.token == "T2"
+        // Missing outcomes default to inert (deliveredSkip): never a silent note.
+        let missing = DispatcherTools.classifyNotifications(
+            rows: [rows[0]], limit: 10, outcomes: [:])
+        checks["classify_missing_outcome_inert"] =
+            missing.note.isEmpty && missing.claims.isEmpty && missing.sawInert
+
         // v1 advertises notify only in the single-form schema enum.
         if let spec = DispatcherTools.specs.first(where: {
             ($0["function"] as? [String: Any])?["name"] as? String

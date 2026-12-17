@@ -19,6 +19,26 @@ enum RouterPrimaryModel {
     nonisolated(unsafe) static var identifier: String?
 }
 
+/// Stable conversation identity for dispatcher handoffs: <workspace>/<session>.
+/// ChatModel keeps it aligned with the pane's active session, and every tool
+/// submission passes it as --controller so completions land in the right
+/// conversation — never merely the right workspace.
+enum RouterController {
+    nonisolated(unsafe) static var identity: String?
+
+    /// Map anything outside letters/numbers/._- to "_" so an identity is safe
+    /// inside a path segment and a filename; make() adds the single "/"
+    /// separator between workspace and session.
+    static func sanitize(_ raw: String) -> String {
+        let mapped = raw.map { $0.isLetter || $0.isNumber || "._-".contains($0) ? $0 : "_" }
+        return mapped.isEmpty ? "_" : String(mapped.prefix(64))
+    }
+
+    static func make(workspace: String, session: String) -> String {
+        "\(sanitize(workspace))/\(sanitize(session))"
+    }
+}
+
 public struct RouterClient: Sendable {
     public struct ModelInfo: Sendable, Identifiable {
         public let name: String
@@ -421,6 +441,26 @@ public struct RouterClient: Sendable {
 
     public func queueGet(id: String) async throws -> [String: Any] {
         let data = try await run(["queue", "get", "--id", id, "--json"])
+        return (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+    }
+
+    /// Atomically claim a ready handoff for delivery (claim/ack protocol).
+    /// A delivered job returns {"state": "delivered"} with no token: the
+    /// consumer's skip signal. Conflicts and scope errors throw.
+    public func queueClaim(id: String, controller: String? = nil,
+                           lease: Int? = nil) async throws -> [String: Any] {
+        var args = ["queue", "claim", "--id", id, "--json"]
+        if let controller { args += ["--controller", controller] }
+        if let lease { args += ["--lease", String(lease)] }
+        let data = try await run(args)
+        return (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+    }
+
+    /// Acknowledge a claimed handoff after its result was durably inserted.
+    public func queueAck(id: String, token: String,
+                         via: String = "notify") async throws -> [String: Any] {
+        let data = try await run(["queue", "ack", "--id", id, "--token", token,
+                                  "--via", via, "--json"])
         return (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
     }
 
