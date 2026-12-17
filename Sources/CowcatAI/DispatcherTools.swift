@@ -92,7 +92,7 @@ enum DispatcherTools {
                                 "description": "Reply cap in characters. Default 400 (batch 200)."],
                   "id": ["type": "string"],
                   "timeout_seconds": ["type": "number",
-                                      "description": "Wait up to this long (0-600) for completion. Default 0."]],
+                                      "description": "Wait up to this long (0-600) for completion; in the ids[] batch form it is one overall deadline, not per id. Default 0."]],
                  []),
             spec("dispatcher_jobs",
                  """
@@ -197,25 +197,14 @@ enum DispatcherTools {
                 if let ids = args["ids"] as? [String], !ids.isEmpty {
                     let includeDone = args["include_done"] as? Bool ?? false
                     let cap = min(max(int(args["max_chars"]) ?? 200, 120), 8000)
-                    var lines: [String] = []
-                    for id in ids.prefix(16) {
-                        guard let job = try? await router.queueGet(id: id) else {
-                            lines.append("\(id):unknown"); continue
-                        }
-                        let state = (job["status"] as? String) ?? "?"
-                        let terminal = state == "succeeded" || state == "failed"
-                        if terminal && !includeDone { continue }
-                        if let result = job["result"] as? [String: Any],
-                           let reply = result["reply"] as? String {
-                            lines.append("\(id):\(state): "
-                                + String(reply.prefix(cap)))
-                        } else if let error = job["error"] as? String {
-                            lines.append("\(id):\(state): \(error.prefix(160))")
-                        } else {
-                            lines.append("\(id):\(state)")
-                        }
+                    // One overall deadline for the whole batch — never timeout × ids.
+                    let timeout = min(max(double(args["timeout_seconds"]) ?? 0, 0), 600)
+                    let text = await DispatcherTools.runBatchWait(
+                        Array(ids.prefix(16)), timeoutSeconds: timeout,
+                        includeDone: includeDone, cap: cap) { id in
+                        try await router.queueGet(id: id)
                     }
-                    return .ok(lines.isEmpty ? "all done" : lines.joined(separator: "\n"))
+                    return .ok(text.isEmpty ? "all done" : text)
                 }
                 guard let id = nonEmpty(args["id"]) else { return .error("id is required") }
                 let timeout = min(max(double(args["timeout_seconds"]) ?? 0, 0), 600)
@@ -234,12 +223,7 @@ enum DispatcherTools {
                 // Compact by default: id + state only, unless detail is asked.
                 if args["detail"] as? Bool == true { return .ok(jsonText(payload)) }
                 let jobs = (payload["jobs"] as? [[String: Any]]) ?? []
-                let lines = jobs.prefix(limit).map { job -> String in
-                    let id = job["id"] as? String ?? "?"
-                    let state = (job["status"] as? String) ?? "?"
-                    let model = (job["model"] as? String).map { " \($0.suffix(24))" } ?? ""
-                    return "\(id):\(state)\(model)"
-                }
+                let lines = jobs.prefix(limit).map { DispatcherTools.jobLine($0) }
                 return .ok(lines.isEmpty ? "no jobs" : lines.joined(separator: "\n"))
 
             case "dispatcher_inbox":
@@ -372,6 +356,78 @@ enum DispatcherTools {
             }
         }
         return lines.isEmpty ? "submit failed" : lines.joined(separator: "\n")
+    }
+
+    static func isTerminalState(_ state: String) -> Bool {
+        // Cancellation is a third terminal outcome: it will never complete.
+        state == "succeeded" || state == "failed" || state == "cancelled"
+    }
+
+    /// Format one compact line per polled job (the dispatcher_result batch
+    /// format): terminal jobs are omitted unless includeDone; replies cap at
+    /// `cap` chars; a missing job renders "<id>:unknown".
+    static func batchResultLines(_ entries: [(id: String, job: [String: Any]?)],
+                                 includeDone: Bool, cap: Int) -> [String] {
+        var lines: [String] = []
+        for entry in entries {
+            guard let job = entry.job else {
+                lines.append("\(entry.id):unknown")
+                continue
+            }
+            let state = (job["status"] as? String) ?? "?"
+            if isTerminalState(state) && !includeDone { continue }
+            if let result = job["result"] as? [String: Any],
+               let reply = result["reply"] as? String {
+                lines.append("\(entry.id):\(state): " + String(reply.prefix(cap)))
+            } else if let error = job["error"] as? String {
+                lines.append("\(entry.id):\(state): \(error.prefix(160))")
+            } else {
+                lines.append("\(entry.id):\(state)")
+            }
+        }
+        return lines
+    }
+
+    /// Poll ids until all are terminal or ONE overall deadline elapses (never
+    /// timeout × ids). `fetch` is injectable so the offline selftest exercises
+    /// the real loop. A failed poll keeps the last known state and is retried
+    /// within the window; timeout 0 means a single immediate poll.
+    static func runBatchWait(
+        _ ids: [String], timeoutSeconds: Double, includeDone: Bool, cap: Int,
+        fetch: @escaping @Sendable (_ id: String) async throws -> [String: Any]
+    ) async -> String {
+        let deadline = Date().addingTimeInterval(max(0, min(timeoutSeconds, 600)))
+        var latest: [(id: String, job: [String: Any]?)] = ids.map { ($0, nil) }
+        while true {
+            for index in latest.indices {
+                if let job = latest[index].job,
+                   isTerminalState((job["status"] as? String) ?? "") { continue }
+                if let fresh = try? await fetch(latest[index].id) {
+                    latest[index].job = fresh
+                }
+            }
+            let allTerminal = latest.allSatisfy { entry in
+                guard let job = entry.job else { return false }
+                return isTerminalState((job["status"] as? String) ?? "")
+            }
+            if allTerminal || Date() >= deadline { break }
+            try? await Task.sleep(nanoseconds: 400_000_000)
+        }
+        return batchResultLines(latest, includeDone: includeDone, cap: cap)
+            .joined(separator: "\n")
+    }
+
+    /// Compact dispatcher_jobs line; handoff jobs append their delivery state.
+    static func jobLine(_ job: [String: Any]) -> String {
+        let id = job["id"] as? String ?? "?"
+        let state = (job["status"] as? String) ?? "?"
+        var line = "\(id):\(state)"
+        if let handoff = job["handoff"] as? [String: Any],
+           let ds = handoff["delivery_state"] as? String, !ds.isEmpty {
+            line += ":\(ds)"
+        }
+        if let model = job["model"] as? String { line += " \(model.suffix(24))" }
+        return line
     }
 
     // MARK: - Helpers

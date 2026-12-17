@@ -2719,6 +2719,67 @@ extension SelfTest {
         fallbackSem.wait()
         checks["fallback_marker"] = fallbackBox.text == "q9:queued:fallback:push"
 
+        // dispatcher_result batch formatting (Task 7): terminal jobs are
+        // omitted unless include_done; a missing job renders <id>:unknown.
+        let entries: [(id: String, job: [String: Any]?)] = [
+            ("q1", ["status": "succeeded",
+                    "result": ["reply": "hello world"]]),
+            ("q2", ["status": "running"]),
+            ("q3", nil),
+        ]
+        // Default omits the terminal q1; running q2 and missing q3 remain.
+        checks["batch_lines_default"] =
+            DispatcherTools.batchResultLines(entries, includeDone: false, cap: 400)
+                == ["q2:running", "q3:unknown"]
+        checks["batch_lines_include_done"] =
+            DispatcherTools.batchResultLines(entries, includeDone: true, cap: 400).count == 3
+
+        // dispatcher_jobs line format (Task 7): delivery state for handoffs only.
+        checks["job_line_plain"] =
+            DispatcherTools.jobLine(["id": "q1", "status": "succeeded"]) == "q1:succeeded"
+        checks["job_line_handoff"] = DispatcherTools.jobLine(
+            ["id": "q2", "status": "failed",
+             "handoff": ["delivery_state": "ready"], "model": "models/x"])
+            == "q2:failed:ready models/x"
+
+        // Batch wait (Task 7): polls until terminal within ONE overall deadline.
+        final class WaitBox: @unchecked Sendable { var polls = 0 }
+        let waitBox = WaitBox()
+        final class WaitOut: @unchecked Sendable { var text = ""; var elapsed = 0.0 }
+        let waitOut = WaitOut()
+        let waitSem = DispatchSemaphore(value: 0)
+        Task {
+            // Flips to succeeded on the second poll: proves the loop waits.
+            waitOut.text = await DispatcherTools.runBatchWait(
+                ["qA"], timeoutSeconds: 5, includeDone: true, cap: 400) { _ in
+                waitBox.polls += 1
+                return waitBox.polls >= 2
+                    ? ["status": "succeeded", "result": ["reply": "done"]]
+                    : ["status": "running"]
+            }
+            waitSem.signal()
+        }
+        waitSem.wait()
+        checks["batch_wait_polls_until_terminal"] =
+            waitBox.polls >= 2 && waitOut.text == "qA:succeeded: done"
+
+        // Deadline case: always-running stub, one bounded window (not timeout×ids).
+        let deadlineOut = WaitOut()
+        let deadlineSem = DispatchSemaphore(value: 0)
+        Task {
+            let start = Date()
+            deadlineOut.text = await DispatcherTools.runBatchWait(
+                ["a", "b"], timeoutSeconds: 0.3, includeDone: false, cap: 400) { _ in
+                ["status": "running"]
+            }
+            deadlineOut.elapsed = Date().timeIntervalSince(start)
+            deadlineSem.signal()
+        }
+        deadlineSem.wait()
+        checks["batch_wait_single_deadline_window"] =
+            deadlineOut.text == "a:running\nb:running"
+            && deadlineOut.elapsed >= 0.25 && deadlineOut.elapsed < 1.5
+
         // v1 advertises notify only in the single-form schema enum.
         if let spec = DispatcherTools.specs.first(where: {
             ($0["function"] as? [String: Any])?["name"] as? String
