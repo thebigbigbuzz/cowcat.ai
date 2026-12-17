@@ -2163,5 +2163,108 @@ class HandoffEnvelopeTest(unittest.TestCase):
         self.assertNotIn("handoff", job)
 
 
+class TerminalTransitionTest(unittest.TestCase):
+    """Every terminal transition sets handoff delivery_state=ready in the same
+    job save: success, definite failure, cancellation, and restart exhaustion."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="router-terminal-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        for name in ("router.py", "registry.json"):
+            shutil.copy(os.path.join(ROOT, name), self.tmp)
+        with open(os.path.join(self.tmp, "config.json"), "w") as f:
+            json.dump({"api_key": "dummy"}, f)
+
+    def run_router(self, *args, timeout=60, env=None):
+        run_env = os.environ.copy()
+        run_env["COWCAT_AI_WAKE_LOCAL_MODELS"] = "0"
+        if env:
+            run_env.update(env)
+        return subprocess.run(
+            [sys.executable, os.path.join(self.tmp, "router.py")] + list(args),
+            cwd=self.tmp, capture_output=True, text=True, timeout=timeout,
+            env=run_env)
+
+    def set_api_base(self, port):
+        path = os.path.join(self.tmp, "router.py")
+        with open(path) as f:
+            text = f.read()
+        text = text.replace(
+            'API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"',
+            'API_BASE = "http://127.0.0.1:%d/v1beta/models"' % port)
+        with open(path, "w") as f:
+            f.write(text)
+
+    def submit_handoff(self, *extra):
+        p = self.run_router("queue", "submit", "--model",
+                            "models/gemini-flash-lite-latest", "--prompt",
+                            "terminal test", "--no-start", "--controller",
+                            "ws/sess", "--delivery", "notify", "--json",
+                            *extra)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout)["id"]
+
+    def job_file(self, job_id):
+        path = os.path.join(self.tmp, "state", "queue", "jobs", job_id + ".json")
+        with open(path) as f:
+            return json.load(f)
+
+    def inbox_rows(self):
+        path = os.path.join(self.tmp, "state", "queue", "inbox.json")
+        if not os.path.exists(path):
+            return []
+        with open(path) as f:
+            return json.load(f)
+
+    def test_cancel_sets_ready_in_same_save(self):
+        job_id = self.submit_handoff()
+        p = self.run_router("queue", "cancel", "--id", job_id)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        job = self.job_file(job_id)
+        # One file, one save: terminal status and ready travel together.
+        self.assertEqual(job["status"], "cancelled")
+        self.assertEqual(job["handoff"]["delivery_state"], "ready")
+
+    def test_restart_exhaustion_produces_one_durable_ready_failure(self):
+        job_id = self.submit_handoff("--max-attempts", "1")
+        # Simulate an orphaned running job whose attempts are exhausted.
+        path = os.path.join(self.tmp, "state", "queue", "jobs", job_id + ".json")
+        with open(path) as f:
+            job = json.load(f)
+        job.update(status="running", attempts=1, pid=None)
+        with open(path, "w") as f:
+            json.dump(job, f)
+        run = self.run_router("queue", "run", "--workers", "1",
+                              "--idle-timeout", "1")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        job = self.job_file(job_id)
+        self.assertEqual(job["status"], "failed")
+        self.assertIn("runner restarted", job.get("error") or "")
+        self.assertEqual(job["handoff"]["delivery_state"], "ready")
+        rows = [r for r in self.inbox_rows() if r.get("job_id") == job_id]
+        self.assertEqual(len(rows), 1, "exactly one durable inbox hint")
+
+    def test_success_and_failure_paths_set_ready(self):
+        with StubServer() as server:
+            self.set_api_base(server.port)
+            ok_id = self.submit_handoff()
+            run = self.run_router("queue", "run", "--workers", "1",
+                                  "--idle-timeout", "2")
+            self.assertEqual(run.returncode, 0, run.stderr)
+            job = self.job_file(ok_id)
+            self.assertEqual(job["status"], "succeeded", job.get("error"))
+            self.assertEqual(job["handoff"]["delivery_state"], "ready")
+        with StubServer(mode="fail_once") as server:
+            self.set_api_base(server.port)
+            bad_id = self.submit_handoff("--max-attempts", "1",
+                                         "--retry-backoff", "0.2")
+            run = self.run_router("queue", "run", "--workers", "1",
+                                  "--idle-timeout", "2")
+            self.assertEqual(run.returncode, 0, run.stderr)
+            job = self.job_file(bad_id)
+            self.assertEqual(job["status"], "failed", job.get("error"))
+            self.assertEqual(job["handoff"]["delivery_state"], "ready")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

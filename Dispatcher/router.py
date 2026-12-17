@@ -4296,9 +4296,19 @@ def _queue_update(job_id, event=None, **fields):
                 "message": event or ("%s → %s" % (before, after)),
                 "error": job.get("error"),
             })
+        terminal_transition = (
+            after in ("succeeded", "failed", "cancelled")
+            and before not in ("succeeded", "failed", "cancelled"))
+        if terminal_transition and isinstance(job.get("handoff"), dict):
+            # Durable delivery floor: ready travels in the SAME save as the
+            # terminal status, so a crash can never leave a terminal job
+            # without it. The inbox hint below is only a derived convenience.
+            handoff = job["handoff"]
+            handoff["delivery_state"] = "ready"
+            handoff.setdefault("events", []).append(
+                {"ts": job["updated"], "kind": "ready"})
         queue_save(job)
-        if after in ("succeeded", "failed", "cancelled") \
-                and before not in ("succeeded", "failed", "cancelled"):
+        if terminal_transition:
             inbox = load_json(QUEUE_INBOX_PATH, [])
             inbox.append({"ts": job["updated"], "job_id": job_id,
                           "workspace": job.get("workspace", ""),
@@ -4306,6 +4316,18 @@ def _queue_update(job_id, event=None, **fields):
                           "error": job.get("error"), "read": False})
             save_json(QUEUE_INBOX_PATH, inbox[-1000:])
         return job
+
+
+def queue_terminal(job_id, status, result=None, error=None, **extra):
+    """The single terminal-transition helper: every path that ends a job
+    (worker success/failure, cancellation, runner-restart exhaustion) funnels
+    through the same transition logic so handoff delivery_state=ready is set
+    atomically with the terminal status. Extra fields merge into the update."""
+    fields = {"status": status, "finished": now_iso(), "error": error}
+    if result is not None:
+        fields["result"] = result
+    fields.update(extra)
+    return _queue_update(job_id, **fields)
 
 
 def _queue_claim():
@@ -4908,13 +4930,15 @@ def cmd_queue_run(args):
             if job.get("status") == "running":
                 _terminate_worker(job.get("pid"))
                 if int(job.get("attempts", 0)) >= int(job.get("max_attempts", 3)):
-                    job["status"] = "failed"
-                    job["error"] = "runner restarted after maximum attempts"
-                    job["finished"] = now_iso()
-                else:
-                    job["status"] = "queued"
-                    job["run_after"] = now_iso()
-                    job["note"] = "requeued after runner restart"
+                    # Terminal via the single helper: durable ready + inbox
+                    # hint in one save (this path used to bypass both).
+                    queue_terminal(job["id"], "failed",
+                                   error="runner restarted after maximum attempts",
+                                   pid=None, heartbeat=None)
+                    continue
+                job["status"] = "queued"
+                job["run_after"] = now_iso()
+                job["note"] = "requeued after runner restart"
                 job["pid"] = None
                 job["heartbeat"] = None
                 job["updated"] = now_iso()
