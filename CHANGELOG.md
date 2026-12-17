@@ -4,6 +4,24 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "BionicMetal"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.50.0 — 2026-12-16
+### Added
+- **Workspace memory and skills reach every request.** A chat in a workspace
+  that carries `.engramory-memory/MEMORY.md` now receives those standing rules
+  (capped at 4 KiB, cut at a line boundary, UTF-8 safe) plus a bounded, sorted
+  index of installed skills, as a system message on every turn. It is rebuilt
+  per request and never written into the transcript or the session file. This is
+  what lets a workflow moved in from another harness keep its conventions;
+  `--agent-context-test` (12 checks, in CI) covers it.
+- **Mobile chat autosizes to the terminal.** The client no longer caps at 50
+  columns: it follows the terminal's real width, re-measured per line, with a
+  100-column landscape fallback when a detached pty reports no size and
+  `WSK_WIDTH` still able to cap it.
+
+### Changed
+- Roadmap realigned around the session-migration milestones (M0–M4); mobile
+  client 2.9.1.
+
 ## v0.49.0 — 2026-12-16
 ### Added
 - **Mobile chat (⇧⌘B).** The SSH/screen workspace chat that used to live only

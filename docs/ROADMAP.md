@@ -47,7 +47,7 @@ cowcat.ai. Milestones run in order; each has its own exit criteria.
 | # | Milestone | State | Exit criterion |
 | --- | --- | --- | --- |
 | M0 | Verification pass | CLI part done, GUI deferred | Every requirement below has recorded evidence; gaps confirmed or corrected |
-| M1 | Memory & skills continuity | **Implemented** (`--agent-context-test`, 12 checks) | The agent applies the standing rules without being told where memory lives |
+| M1 | Memory & skills continuity | **Shipped in 0.50.0** (`--agent-context-test`, 12 checks) | The agent applies the standing rules without being told where memory lives |
 | M2 | Import fidelity | Proposed | An imported session round-trips visibly identical, tool calls included |
 | M3 | Release-workflow parity | Proposed | Build → dist → publish stays inside cowcat.ai; publishing still gated on order |
 | M4 | Cutover & rollback | Not started | Two consecutive real tasks completed in cowcat.ai end to end |
@@ -76,7 +76,8 @@ can only be done by clicking through the app.
 | Intel / Windows builds | Declined | Apple silicon only; documented as unsupported |
 | Release 0.47.5 | **Shipped** | Published release: runs without LM Studio, LAN discovery, dispatcher review fixes, wake local models, new icon |
 | Releases 0.47.6–0.48.0 | **Shipped** | Published on GitHub with installer assets; installers also in Drive `dist/<version>` |
-| Release 0.49.0 | **Shipped** | `v0.49.0` is the latest published release: mobile chat ships in the app (⇧⌘B); installer on the releases page and in Drive `dist/0.49.0` |
+| Release 0.49.0 | **Shipped** | Mobile chat ships in the app (⇧⌘B); installer on the releases page and in Drive `dist/0.49.0` |
+| Release 0.50.0 | **Shipped** | `v0.50.0` is the latest published release: workspace memory and skill index reach every request (M1); mobile chat autosizes to the terminal; installer in Drive `dist/0.50.0` |
 
 ## Security posture
 

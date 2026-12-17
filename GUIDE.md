@@ -2,8 +2,8 @@
 
 | | |
 | --- | --- |
-| App version | 0.49.0 (dispatcher 0.6.10) |
-| Guide revision | 25 |
+| App version | 0.50.0 (dispatcher 0.6.10) |
+| Guide revision | 26 |
 | Updated | 2026-12-16 |
 
 ## Welcome
@@ -317,3 +317,4 @@ Good to know:
 | 23 | 0.47.7 | 2026-12-16 | Readable registry errors; scrollable thinking pane; tighter chrome; self-explaining errors; compact dispatcher protocol (−40 tokens/request). |
 | 24 | 0.48.0 | 2026-12-16 | New `web_search` agent tool: public web results (title, URL, snippet), read-only, governed by the tool policy. |
 | 25 | 0.49.0 | 2026-12-16 | Mobile chat (⇧⌘B): the SSH/screen workspace chat ships in the app and starts from a pane, with stream-loss and model-selection fixes. |
+| 26 | 0.50.0 | 2026-12-16 | Workspace memory and skill index reach every request; mobile chat autosizes to the terminal width instead of a fixed 50 columns. |

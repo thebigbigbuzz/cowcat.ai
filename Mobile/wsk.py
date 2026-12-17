@@ -27,7 +27,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "2.9.0"
+VERSION = "2.9.1"
 SCREEN_NAME = "wsk-mobile"  # the one allowed screen session; not configurable
 DEFAULT_MODEL = "qwen4-35b-a3b-unsloth-abliterated"  # when nothing else is chosen
 
