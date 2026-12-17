@@ -333,6 +333,8 @@ def _dispatcher_home():
 def _dispatcher_env():
     env = dict(os.environ)
     env.setdefault("MODEL_ROUTER_HOME", _dispatcher_home())
+    # Phone session: the dispatcher routes for speed and caps output.
+    env["COWCAT_AI_MOBILE_MODE"] = "1"
     return env
 
 

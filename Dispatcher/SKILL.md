@@ -37,6 +37,25 @@ All state lives in the dispatcher home's `state/` — beside the script from a c
 2. **LM Studio cloud** (DeepSeek V4.x, GLM-5.x, Kimi K3.x, Muse Spark, Beam): credit-based but **use freely at any level — no gating**. Invoke via Bionic sessions, then record: `router.py log --model cloud:... --tokens-in N --tokens-out N --duration-s S`.
 3. **Gemini paid/pro**: high-priority issues only. Fail-closed gate: requires `billing_active: true` in `registry.json` (verify at https://aistudio.google.com/rate-limit) **and** `--approval-topic T` naming a poll recorded today via `decision` with `approves >= 2`, `denies >= 0`, and a majority. Paid-tier limits (`paid_rpm`/`paid_rpd`) switch on automatically with billing.
 
+## Mobile mode (speed and tokens first)
+
+The caller says the user is on a phone by setting `COWCAT_AI_MOBILE_MODE=1` in the
+environment (the mobile chat client sets it for every dispatcher call) or by
+passing `--mobile`.
+
+- `dispatch` forces latency-sensitive scoring, so `fast` models beat slower ones
+  of equal quality, and the JSON result carries `"mobile": true`.
+- `call` and `openai-call` cap output at 700 tokens when the caller does not set
+  `--max-output-tokens`, and add one instruction to the system prompt: answer
+  first, a few short lines, plain ASCII, no markdown or preamble, one command
+  over several.
+- `interact` applies both: the queued job gets the cap and the worker sees the
+  instruction as part of its task.
+
+Do not enable mobile mode for desktop work - terseness there reads as a worse
+answer, not a faster one. Mobile mode never changes what is asked, only how
+much is said and how fast the model is picked.
+
 ## Command reference
 
 ```bash

@@ -6,6 +6,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
 ## Unreleased — mobile token budget
 ### Changed
+- Dispatcher 0.6.11 adds mobile mode: when the caller is a phone session
+  (`COWCAT_AI_MOBILE_MODE=1`, which the mobile client sets, or `--mobile`), dispatch
+  routes for speed and the call paths cap output at 700 tokens with a terseness
+  instruction. Desktop calls are unchanged.
 - Mobile client 2.9.2 cuts what tool use costs the conversation. `read_file`
   returns a 200-line page with a `start_line` continuation hint instead of up to
   2,000 lines, line numbers lose their 6-column padding, `list_dir` drops byte

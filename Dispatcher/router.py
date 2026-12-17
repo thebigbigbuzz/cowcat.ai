@@ -1520,6 +1520,31 @@ def _backoff_delay(attempt, retry_after, max_backoff):
     return min(max_backoff, (2 ** attempt) + random.uniform(0, 0.5))
 
 
+# ---------------------------------------------------------------- mobile ---
+
+# Mobile mode: the caller is a phone over SSH. Speed and tokens first.
+MOBILE_OUTPUT_TOKENS = 700
+MOBILE_INSTRUCTION = (
+    "Mobile mode: the user is on a phone over SSH. Be fast and economical. "
+    "Lead with the answer, then at most a few short lines. Plain ASCII; no "
+    "markdown, tables, headings or preamble. Prefer one command over several, "
+    "and skip explanation that does not change what the user does next."
+)
+
+
+def mobile_mode(args=None, environment=None):
+    """True when the caller is a phone session.
+
+    Set COWCAT_AI_MOBILE_MODE=1 (the mobile client does this for every dispatcher
+    subprocess) or pass --mobile. Anything else is desktop.
+    """
+    if getattr(args, "mobile", False):
+        return True
+    env = os.environ if environment is None else environment
+    return (env.get("COWCAT_AI_MOBILE_MODE") or "").strip().lower() in (
+        "1", "true", "yes", "on")
+
+
 def cmd_call(args):
     reg = load_registry_strict()
     model = args.model.replace("models/", "")
@@ -1570,6 +1595,15 @@ def cmd_call(args):
             gc["thinkingConfig"] = {"thinkingBudget": args.thinking_budget}
         if gc:
             body["generationConfig"] = gc
+
+    if mobile_mode(args):
+        # Cap spend and steer the reply shape without touching the task text.
+        gc = body.setdefault("generationConfig", {})
+        gc.setdefault("maxOutputTokens", MOBILE_OUTPUT_TOKENS)
+        parts = (body.get("systemInstruction") or {}).get("parts") or []
+        text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
+        body["systemInstruction"] = {"parts": [
+            {"text": (text + "\n\n" if text else "") + MOBILE_INSTRUCTION}]}
 
     estimated_input = max(1, len(json.dumps(body)) // 4)
 
@@ -2266,6 +2300,14 @@ def cmd_openai_call(args):
     body["stream"] = False
     if args.max_output_tokens is not None:
         body["max_tokens"] = args.max_output_tokens
+    if mobile_mode(args):
+        body.setdefault("max_tokens", MOBILE_OUTPUT_TOKENS)
+        msgs = body.setdefault("messages", [])
+        if msgs and msgs[0].get("role") == "system":
+            msgs[0]["content"] = (str(msgs[0].get("content") or "") + "\n\n"
+                                  + MOBILE_INSTRUCTION)
+        else:
+            msgs.insert(0, {"role": "system", "content": MOBILE_INSTRUCTION})
     if provider == "open-net":
         endpoint = next((e for e in open_net_endpoints(reg)
                          if e.get("id") == entry.get("endpoint")), None)
@@ -2849,6 +2891,10 @@ def cmd_dispatch(args):
     evals = _evals_by_model()
     billing_active = bool(reg.get("billing_active"))
 
+    # Mobile mode routes for speed: force latency-sensitive scoring.
+    mobile = mobile_mode(args)
+    if mobile and not getattr(args, "latency_sensitive", False):
+        args.latency_sensitive = True
     policy_name = getattr(args, "policy", "balanced") or "balanced"
     policy_modes = reg.get("policy_modes") or {}
     weights = policy_modes.get(policy_name) or policy_modes.get("balanced") or {
@@ -3109,7 +3155,7 @@ def cmd_dispatch(args):
               "task": args.task[:300], "complexity": args.complexity,
               "priority": args.priority, "latency_sensitive": args.latency_sensitive,
               "policy": policy_name, "profile": profile,
-              "warnings": warnings,
+              "mobile": mobile, "warnings": warnings,
               "primary": primary, "fallbacks": fallbacks,
               "candidates_considered": len(cands),
               "circuit_open": circuit_skipped,
@@ -4942,6 +4988,13 @@ def cmd_queue_purge(args):
 def cmd_interact(args):
     """Dispatch and enqueue an external-model interaction asynchronously."""
     local_wake = wake_local()
+    mobile = mobile_mode(args)
+    if mobile and args.max_output_tokens is None:
+        args.max_output_tokens = MOBILE_OUTPUT_TOKENS
+    if mobile and not args.body_file and not args.prompt_file:
+        # The worker sees the phone constraint as part of the task text.
+        args.prompt = ((args.prompt or args.task).rstrip()
+                       + "\n\n" + MOBILE_INSTRUCTION)
     if args.model:
         dispatch = {"primary": {"model": args.model}, "fallbacks": [],
                     "policy": args.policy, "profile": {"task_class": classify_task(args.task)},
@@ -4954,6 +5007,8 @@ def cmd_interact(args):
             dargs += ["--needs", args.needs]
         if args.private_only:
             dargs.append("--private-only")
+        if mobile:
+            dargs.append("--mobile")
         if args.workspace:
             dargs += ["--workspace", args.workspace]
         proc = subprocess.run(dargs, capture_output=True, text=True)
@@ -5004,6 +5059,7 @@ def cmd_interact(args):
         "local_wake": local_wake,
         "policy": dispatch.get("policy", args.policy),
         "profile": dispatch.get("profile", {}),
+        "mobile": mobile,
         "warnings": dispatch.get("warnings", []),
         "poll": {
             "status": "python3 router.py queue get --id %s --json" % job_id,
@@ -5075,6 +5131,8 @@ def main():
                     help="admit even if quota state was quarantined")
     sp.add_argument("--workspace")
     sp.add_argument("--json", action="store_true")
+    sp.add_argument("--mobile", action="store_true",
+                    help="phone session: cap output tokens and ask for terse replies")
     sp.set_defaults(func=cmd_call)
 
     sp = sub.add_parser("http", help="narrow Gemini API proxy for managed research")
@@ -5093,6 +5151,8 @@ def main():
     sp.add_argument("--timeout", type=int, default=600)
     sp.add_argument("--workspace")
     sp.add_argument("--json", action="store_true")
+    sp.add_argument("--mobile", action="store_true",
+                    help="phone session: cap output tokens and ask for terse replies")
     sp.set_defaults(func=cmd_openai_call)
 
     sp = sub.add_parser("stream", help="stream Gemini SSE with quota/gate/ledger")
@@ -5152,6 +5212,8 @@ def main():
                     help="override duplicate-work block (exit 3 without it)")
     sp.add_argument("--workspace")
     sp.add_argument("--json", action="store_true")
+    sp.add_argument("--mobile", action="store_true",
+                    help="phone session: route for speed (forces latency-sensitive)")
     sp.set_defaults(func=cmd_dispatch)
 
     sp = sub.add_parser("announce", help="task lifecycle (start/finish/fail/heartbeat/note)")
@@ -5273,6 +5335,8 @@ def main():
     # Output is always JSON; the flag exists so every command accepts it and
     # clients (RouterClient) need no per-command special case.
     sp.add_argument("--json", action="store_true")
+    sp.add_argument("--mobile", action="store_true",
+                    help="phone session: fast routing, capped output, terse replies")
     sp.set_defaults(func=cmd_interact)
 
     q = sub.add_parser("queue", help="durable concurrent request queue")

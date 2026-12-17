@@ -3,6 +3,15 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.6.11 — 2026-12-16
+### Added
+- Mobile mode: `COWCAT_AI_MOBILE_MODE=1` (set by the mobile chat client for every
+  dispatcher call) or `--mobile` on `dispatch`, `call`, `openai-call` and
+  `interact`. Dispatch forces latency-sensitive scoring and reports
+  `"mobile": true`; the call paths cap output at 700 tokens unless the caller
+  sets a budget, and add one terse-reply instruction to the system prompt;
+  `interact` applies both. Desktop behaviour is unchanged.
+
 ## v0.6.10 — 2026-12-16
 ### Fixed
 - Missing/corrupt registry reports the exact path in the failure detail;

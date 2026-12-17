@@ -233,6 +233,56 @@ class RouterTest(unittest.TestCase):
         self.assertIn("dispatcher_interact", p.stdout)
         self.assertNotIn("Available models:", p.stdout)
 
+    def test_mobile_flag_is_accepted_everywhere(self):
+        """Every command that can spend tokens takes --mobile."""
+        for command in ("call", "openai-call", "dispatch", "interact"):
+            p = self.run_router(command, "--help")
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertIn("--mobile", p.stdout, command)
+
+    def test_mobile_mode_caps_output_and_asks_for_terse_replies(self):
+        with StubServer(mode="openai") as server:
+            p = self.run_router("openai-call", "--model", "cloud:test/fixture-model",
+                                "--prompt", "hi", "--mobile", "--json",
+                                env={"LMSTUDIO_BASE_URL":
+                                     "http://127.0.0.1:%d/v1" % server.port})
+            self.assertEqual(p.returncode, 0, p.stderr)
+            body = json.loads(server.last_body)
+            self.assertEqual(body["max_tokens"], 700)
+            self.assertEqual(body["messages"][0]["role"], "system")
+            self.assertIn("Mobile mode", body["messages"][0]["content"])
+            self.assertLessEqual(len(body["messages"][0]["content"]), 400)
+
+    def test_mobile_env_has_the_same_effect_as_the_flag(self):
+        with StubServer(mode="openai") as server:
+            p = self.run_router("openai-call", "--model", "cloud:test/fixture-model",
+                                "--prompt", "hi", "--json",
+                                env={"COWCAT_AI_MOBILE_MODE": "1",
+                                     "LMSTUDIO_BASE_URL":
+                                     "http://127.0.0.1:%d/v1" % server.port})
+            self.assertEqual(p.returncode, 0, p.stderr)
+            body = json.loads(server.last_body)
+            self.assertEqual(body["max_tokens"], 700)
+
+    def test_desktop_call_is_unchanged(self):
+        with StubServer(mode="openai") as server:
+            p = self.run_router("openai-call", "--model", "cloud:test/fixture-model",
+                                "--prompt", "hi", "--json",
+                                env={"LMSTUDIO_BASE_URL":
+                                     "http://127.0.0.1:%d/v1" % server.port})
+            self.assertEqual(p.returncode, 0, p.stderr)
+            body = json.loads(server.last_body)
+            self.assertIsNone(body.get("max_tokens"))
+            self.assertEqual([m["role"] for m in body["messages"]], ["user"])
+
+    def test_dispatch_in_mobile_mode_is_latency_sensitive(self):
+        p = self.run_router("dispatch", "--task", "rename a variable", "--json",
+                            "--mobile", env={"COWCAT_AI_WAKE_LOCAL_MODELS": "0"})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        payload = json.loads(p.stdout)
+        self.assertTrue(payload["mobile"])
+        self.assertTrue(payload["latency_sensitive"])
+
     def test_missing_registry_error_names_path(self):
         os.remove(self.registry)
         p = self.run_router("dispatch", "--task", "summarize", "--json",
