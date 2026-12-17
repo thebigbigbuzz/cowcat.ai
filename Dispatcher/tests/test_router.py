@@ -2093,5 +2093,75 @@ class SettlementIdempotencyTest(unittest.TestCase):
                          "unknown keeps the slot counted; a late failure must not release it")
 
 
+class HandoffEnvelopeTest(unittest.TestCase):
+    """Handoff envelope on submission + delivery availability (controller v1)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="router-handoff-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        for name in ("router.py", "registry.json"):
+            shutil.copy(os.path.join(ROOT, name), self.tmp)
+        with open(os.path.join(self.tmp, "registry.json")) as f:
+            reg = json.load(f)
+        cloud = reg.setdefault("lmstudio-cloud", {}).setdefault("models", [])
+        if not any(m.get("id") == "cloud:test/fixture-model" for m in cloud):
+            cloud.append({"id": "cloud:test/fixture-model",
+                          "api_model": "test/fixture-model",
+                          "tier": "paid", "family": "lmstudio-cloud",
+                          "capabilities": {"text": True, "stream": True},
+                          "privacy": "hosted", "max_concurrency": 2,
+                          "capability_class": "strong"})
+        with open(os.path.join(self.tmp, "registry.json"), "w") as f:
+            json.dump(reg, f)
+        with open(os.path.join(self.tmp, "config.json"), "w") as f:
+            json.dump({"api_key": "dummy", "paid_enabled": True}, f)
+
+    def run_router(self, *args, env=None):
+        run_env = os.environ.copy()
+        # Deterministic availability: no consumer flags unless a test sets them.
+        for var in ("COWCAT_AI_DELIVERY_INJECT", "COWCAT_AI_PUSH_WATCH"):
+            run_env.pop(var, None)
+        if env:
+            run_env.update(env)
+        return subprocess.run(
+            [sys.executable, os.path.join(self.tmp, "router.py")] + list(args),
+            cwd=self.tmp, capture_output=True, text=True, timeout=30,
+            env=run_env)
+
+    def submit(self, *extra):
+        p = self.run_router("queue", "submit", "--model",
+                            "cloud:test/fixture-model", "--prompt",
+                            "handoff test", "--no-start", "--json", *extra)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout)
+
+    def test_submit_stores_handoff_envelope(self):
+        job = self.submit("--controller", "ws/sess", "--delivery", "notify")
+        handoff = job.get("handoff") or {}
+        self.assertEqual(handoff.get("controller"), "ws/sess")
+        self.assertEqual(handoff.get("requested_delivery"), "notify")
+        self.assertEqual(handoff.get("delivery_state"), "waiting")
+
+    def test_unavailable_delivery_falls_back_with_event(self):
+        job = self.submit("--controller", "ws/sess", "--delivery", "push")
+        handoff = job["handoff"]
+        # The request is immutable; the fallback is recorded as an event.
+        self.assertEqual(handoff["requested_delivery"], "push")
+        kinds = [e.get("kind") for e in handoff.get("events", [])]
+        self.assertIn("fallback", kinds)
+
+    def test_available_deliveries_defaults_notify_only(self):
+        mod = load_router_module(self.tmp, "router_handoff_%d" % id(self))
+        d = mod.available_deliveries(environment={})
+        self.assertEqual(d, {"notify": True, "inject": False, "push": False})
+        d2 = mod.available_deliveries(
+            environment={"COWCAT_AI_PUSH_WATCH": "1"})
+        self.assertTrue(d2["push"])
+
+    def test_legacy_submit_has_no_handoff_field(self):
+        job = self.submit()
+        self.assertNotIn("handoff", job)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

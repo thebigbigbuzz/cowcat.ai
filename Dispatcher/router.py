@@ -2838,6 +2838,46 @@ def circuit_snapshot():
     return out
 
 
+# ---------- handoff delivery availability (controller v1) ----------
+
+_DELIVERY_MODES = ("notify", "inject", "push")
+_DELIVERY_TRUTHY = ("1", "true", "on", "yes")
+
+
+def _env_truthy(name, environment=None):
+    env = os.environ if environment is None else environment
+    value = env.get(name)
+    return bool(value) and value.strip().lower() in _DELIVERY_TRUTHY
+
+
+def available_deliveries(environment=None):
+    """Delivery modes the current consumers can honor right now.
+
+    notify is the universal floor (always available). inject/push depend on
+    app-side consumer flags: the app sets COWCAT_AI_DELIVERY_INJECT /
+    COWCAT_AI_PUSH_WATCH when its injection loop / push watcher are running.
+    Idle-vs-busy is a delivery-time decision and never gates availability.
+    """
+    return {"notify": True,
+            "inject": _env_truthy("COWCAT_AI_DELIVERY_INJECT", environment),
+            "push": _env_truthy("COWCAT_AI_PUSH_WATCH", environment)}
+
+
+def handoff_envelope(controller, requested_delivery):
+    """The controller envelope stamped on a queue job. The request is
+    immutable; an unavailable mode is honored as notify and recorded as an
+    event (delivery_state transitions are owned by the terminal/claim paths)."""
+    events = []
+    if not available_deliveries().get(requested_delivery):
+        events.append({"ts": now_iso(), "kind": "fallback",
+                       "detail": "requested %s unavailable" % requested_delivery})
+    return {"controller": controller,
+            "requested_delivery": requested_delivery,
+            "delivery_state": "waiting",
+            "delivered_via": None,
+            "events": events}
+
+
 # ---------- commands: dispatch ----------
 
 def _evals_by_model():
@@ -4743,6 +4783,11 @@ def cmd_queue_submit(args):
            "run_after": ts,
            "events": [{"ts": ts, "state": "queued", "message": "submitted", "error": None}],
            "pid": None, "result": None, "error": None}
+    if getattr(args, "controller", None) is not None or \
+            getattr(args, "delivery", None) is not None:
+        job["handoff"] = handoff_envelope(
+            args.controller or workspace_label(),
+            args.delivery or "notify")
     with state_lock():
         queue_save(job)
     started = False
@@ -5049,6 +5094,10 @@ def cmd_interact(args):
         qargs += ["--idempotency-key", args.idempotency_key]
     if args.workspace:
         qargs += ["--workspace", args.workspace]
+    if getattr(args, "controller", None) is not None or \
+            getattr(args, "delivery", None) is not None:
+        qargs += ["--controller", args.controller or workspace_label(),
+                  "--delivery", args.delivery or "notify"]
     if args.no_start:
         qargs.append("--no-start")
     qproc = subprocess.run(qargs, capture_output=True, text=True)
@@ -5347,6 +5396,10 @@ def main():
     sp.add_argument("--json", action="store_true")
     sp.add_argument("--mobile", action="store_true",
                     help="phone session: fast routing, capped output, terse replies")
+    sp.add_argument("--controller",
+                    help="stable conversation identity; defaults to workspace label")
+    sp.add_argument("--delivery", choices=list(_DELIVERY_MODES), default=None,
+                    help="how results reach the controller; unavailable modes fall back to notify")
     sp.set_defaults(func=cmd_interact)
 
     q = sub.add_parser("queue", help="durable concurrent request queue")
@@ -5371,6 +5424,10 @@ def main():
     qp.add_argument("--dispatch-why", dest="dispatch_why",
                     help="why this model was chosen (shown in the response)")
     qp.add_argument("--no-start", action="store_true")
+    qp.add_argument("--controller",
+                    help="stable conversation identity; defaults to workspace label")
+    qp.add_argument("--delivery", choices=list(_DELIVERY_MODES), default=None,
+                    help="how results reach the controller; unavailable modes fall back to notify")
     qp.add_argument("--json", action="store_true")
     qp.set_defaults(func=cmd_queue_submit)
 
