@@ -362,7 +362,9 @@ public struct RouterClient: Sendable {
                          maxOutputTokens: Int? = nil, maxAttempts: Int? = nil,
                          timeout: Int? = nil,
                          workspace: String? = nil,
-                         noStart: Bool = false) async throws -> [String: Any] {
+                         noStart: Bool = false,
+                         delivery: String = "notify",
+                         controller: String? = nil) async throws -> [String: Any] {
         var args = ["interact", "--task", task, "--policy", policy,
                     "--complexity", complexity, "--priority", priority,
                     "--json"]
@@ -376,6 +378,10 @@ public struct RouterClient: Sendable {
         if let timeout { args += ["--timeout", String(timeout)] }
         if let workspace { args += ["--workspace", workspace] }
         if noStart { args.append("--no-start") }
+        // Handoff delivery: the core validates availability and records a
+        // fallback event when the requested mode is not currently honored.
+        args += ["--delivery", delivery]
+        if let controller { args += ["--controller", controller] }
         let data = try await run(args)
         return (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
     }

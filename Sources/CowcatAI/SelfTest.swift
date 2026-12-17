@@ -2670,6 +2670,68 @@ extension SelfTest {
             DispatcherLog.line(toolName: "run_shell", text: "{}") == nil
         checks["jobs_line"] = DispatcherLog.line(
             toolName: "dispatcher_jobs", text: "q1:running\nq2:queued") == "* jobs 2"
+
+        // Batch decoding: strings and objects both work; unusable items are nil.
+        checks["batch_plain_string"] =
+            DispatcherTools.decodeBatchItem("plain")?.prompt == "plain"
+            && DispatcherTools.decodeBatchItem("plain")?.delivery == "notify"
+        checks["batch_object_item"] = {
+            guard let d = DispatcherTools.decodeBatchItem(
+                    ["prompt": "obj task", "delivery": "notify"]) else { return false }
+            return d.prompt == "obj task" && d.delivery == "notify"
+        }()
+        checks["batch_empty_is_nil"] = DispatcherTools.decodeBatchItem("") == nil
+        checks["batch_missing_prompt_is_nil"] =
+            DispatcherTools.decodeBatchItem(["delivery": "notify"]) == nil
+        checks["batch_non_string_is_nil"] = DispatcherTools.decodeBatchItem(42) == nil
+
+        // A mixed batch yields exactly one line per input item, in order;
+        // the unusable item produces an explicit error line, never vanishes.
+        let mixed: [Any] = ["plain string",
+                            ["prompt": "obj task", "delivery": "notify"], ""]
+        final class BatchBox: @unchecked Sendable { var text = "" }
+        let batchBox = BatchBox()
+        let batchSem = DispatchSemaphore(value: 0)
+        Task {
+            batchBox.text = await DispatcherTools.runDispatcherBatch(
+                mixed, maxOutputTokens: nil) { prompt, _, _ in
+                ["job_id": "q:" + prompt, "status": "queued"]
+            }
+            batchSem.signal()
+        }
+        batchSem.wait()
+        checks["mixed_batch_lines"] = batchBox.text ==
+            "q:plain string:queued\nq:obj task:queued\nerror:2:invalid_item"
+
+        // A core-recorded fallback surfaces on the line (stages 3-4 light this up).
+        final class FallbackBox: @unchecked Sendable { var text = "" }
+        let fallbackBox = FallbackBox()
+        let fallbackSem = DispatchSemaphore(value: 0)
+        Task {
+            fallbackBox.text = await DispatcherTools.runDispatcherBatch(
+                ["x"], maxOutputTokens: nil) { _, _, _ in
+                ["job_id": "q9", "status": "queued",
+                 "handoff": ["requested_delivery": "push",
+                             "events": [["kind": "fallback"]]]]
+            }
+            fallbackSem.signal()
+        }
+        fallbackSem.wait()
+        checks["fallback_marker"] = fallbackBox.text == "q9:queued:fallback:push"
+
+        // v1 advertises notify only in the single-form schema enum.
+        if let spec = DispatcherTools.specs.first(where: {
+            ($0["function"] as? [String: Any])?["name"] as? String
+                == "dispatcher_interact"
+        }), let params = ((spec["function"] as? [String: Any])?["parameters"]
+            as? [String: Any]), let props = params["properties"] as? [String: Any],
+            let delivery = props["delivery"] as? [String: Any],
+            let enumValues = delivery["enum"] as? [String] {
+            checks["schema_delivery_enum_notify_only"] = enumValues == ["notify"]
+        } else {
+            checks["schema_delivery_enum_notify_only"] = false
+        }
+
         emit(["status": checks.values.allSatisfy { $0 } ? "ok" : "error",
               "checks": checks])
         exit(checks.values.allSatisfy { $0 } ? 0 : 1)

@@ -36,8 +36,15 @@ enum DispatcherTools {
                  Returns ids immediately; collect later with dispatcher_result. \
                  Use for parallel or independent subtasks.
                  """,
-                 ["tasks": ["type": "array", "items": ["type": "string"],
-                            "description": "Batch form: up to 8 self-contained subtask prompts submitted in one call; returns their ids. Prefer this over several single submits."],
+                 ["tasks": ["type": "array",
+                            "description": "Batch form: up to 8 self-contained subtask prompts submitted in one call; returns one id line per item. Items are strings or {\"prompt\": \"...\", \"delivery\": \"notify\"} objects. Prefer this over several single submits.",
+                            "items": ["anyOf": [["type": "string"],
+                                                ["type": "object",
+                                                 "properties": [
+                                                     "prompt": ["type": "string"],
+                                                     "delivery": ["type": "string", "enum": ["notify"]],
+                                                 ],
+                                                 "required": ["prompt"]]]]],
                   "max_prompt_chars": ["type": "integer",
                                        "description": "Prompt cap (default 6000). Longer prompts are truncated with a marker."],
                   "task": ["type": "string",
@@ -58,7 +65,9 @@ enum DispatcherTools {
                                    "description": "Restrict to on-device models (nothing leaves the machine)."],
                   "max_output_tokens": ["type": "integer"],
                   "max_attempts": ["type": "integer",
-                                   "description": "Retries with fallback models on failure. Default 3."]],
+                                   "description": "Retries with fallback models on failure. Default 3."],
+                  "delivery": ["type": "string", "enum": ["notify"],
+                               "description": "How the finished result reaches you. v1 offers notify only (collect with dispatcher_result); more modes appear here as they become available."]],
                  ["task"]),
             spec("dispatcher_updates",
                  """
@@ -130,25 +139,20 @@ enum DispatcherTools {
             switch name {
             case "dispatcher_interact":
                 // Batch form: tasks[] submits several subtasks in one call and
-                // returns their ids as compact "id:state" lines.
-                if let tasks = args["tasks"] as? [String], !tasks.isEmpty {
-                    let capped = tasks.prefix(8).map {
-                        String($0.trimmingCharacters(in: .whitespacesAndNewlines)
-                            .prefix(6_000))
-                    }
-                    var lines: [String] = []
-                    for task in capped where !task.isEmpty {
-                        guard let payload = try? await router.interact(
-                            task: String(task.prefix(200)), prompt: task,
+                // returns their ids as compact "id:state" lines. Items are
+                // strings or {prompt, delivery} objects; every input item gets
+                // exactly one result line (errors explicit, never silent skips).
+                if let tasks = args["tasks"] as? [Any], !tasks.isEmpty {
+                    let text = await DispatcherTools.runDispatcherBatch(
+                        tasks, maxOutputTokens: int(args["max_output_tokens"])) {
+                        prompt, delivery, maxOut in
+                        try await router.interact(
+                            task: String(prompt.prefix(200)), prompt: prompt,
                             model: nil, policy: "balanced", complexity: "medium",
-                            needs: nil, maxOutputTokens: int(args["max_output_tokens"]))
-                        else { continue }
-                        let id = payload["job_id"] as? String
-                            ?? payload["id"] as? String ?? "?"
-                        let state = (payload["status"] as? String) ?? "queued"
-                        lines.append("\(id):\(state)")
+                            needs: nil, maxOutputTokens: maxOut,
+                            delivery: delivery)
                     }
-                    return .ok(lines.isEmpty ? "submit failed" : lines.joined(separator: "\n"))
+                    return .ok(text)
                 }
                 let task = (args["task"] as? String)?
                     .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -171,7 +175,8 @@ enum DispatcherTools {
                     privateOnly: bool(args["private_only"]) ?? false,
                     priority: nonEmpty(args["priority"]) ?? "normal",
                     maxOutputTokens: int(args["max_output_tokens"]),
-                    maxAttempts: int(args["max_attempts"]))
+                    maxAttempts: int(args["max_attempts"]),
+                    delivery: nonEmpty(args["delivery"]) ?? "notify")
                 payload.removeValue(forKey: "poll")
                 payload["next"] = "Keep working. Collect the answer with "
                     + "dispatcher_result {\"id\": \"\(payload["interaction_id"] as? String ?? "<id>")\"}"
@@ -303,6 +308,71 @@ enum DispatcherTools {
     ids[]. Replies cap at 400 chars; never restate context a subtask can read \
     from a file. The dispatcher never routes work back to you.
     """
+
+    // MARK: - Batch handoffs
+
+    /// Delivery modes batch items may request. The decoder accepts all three
+    /// for forward compatibility; v1 schemas advertise notify only and the
+    /// core validates availability and records fallbacks at submission.
+    static let batchDeliveries: Set<String> = ["notify", "inject", "push"]
+
+    /// Decode one `tasks[]` item: a plain string or an object with "prompt"
+    /// (required) and optional "delivery". nil means unusable — callers emit
+    /// an explicit error line so nothing vanishes silently.
+    static func decodeBatchItem(_ item: Any) -> (prompt: String, delivery: String)? {
+        let prompt: String
+        var delivery = "notify"
+        if let s = item as? String {
+            prompt = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        } else if let obj = item as? [String: Any] {
+            guard let p = obj["prompt"] as? String else { return nil }
+            prompt = p.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let d = obj["delivery"] as? String, batchDeliveries.contains(d) {
+                delivery = d
+            }
+        } else {
+            return nil
+        }
+        guard !prompt.isEmpty else { return nil }
+        return (prompt, delivery)
+    }
+
+    /// Submit decoded batch items through `submit`, returning exactly one
+    /// result line per input item in order: "<id>:<state>" on success (with a
+    /// ":fallback:<mode>" marker when the core recorded an unavailable-mode
+    /// fallback), "error:<index>:<kind>" on failure. Injectable so the offline
+    /// selftest exercises the real pipeline.
+    static func runDispatcherBatch(
+        _ items: [Any], maxOutputTokens: Int?,
+        submit: @escaping @Sendable (_ prompt: String, _ delivery: String,
+                                     _ maxOutputTokens: Int?) async throws -> [String: Any]
+    ) async -> String {
+        var lines: [String] = []
+        for (index, item) in items.prefix(8).enumerated() {
+            guard let decoded = decodeBatchItem(item) else {
+                lines.append("error:\(index):invalid_item")
+                continue
+            }
+            do {
+                let payload = try await submit(String(decoded.prompt.prefix(6_000)),
+                                               decoded.delivery, maxOutputTokens)
+                let id = payload["job_id"] as? String
+                    ?? payload["id"] as? String ?? "?"
+                let state = (payload["status"] as? String) ?? "queued"
+                var line = "\(id):\(state)"
+                if let handoff = payload["handoff"] as? [String: Any],
+                   let events = handoff["events"] as? [[String: Any]],
+                   events.contains(where: { ($0["kind"] as? String) == "fallback" }) {
+                    line += ":fallback:\((handoff["requested_delivery"] as? String) ?? "?")"
+                }
+                lines.append(line)
+            } catch {
+                let kind = (error as? RouterClient.Failure)?.kind ?? "submit_failed"
+                lines.append("error:\(index):\(kind)")
+            }
+        }
+        return lines.isEmpty ? "submit failed" : lines.joined(separator: "\n")
+    }
 
     // MARK: - Helpers
 
