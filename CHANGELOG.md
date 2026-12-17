@@ -4,19 +4,21 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "BionicMetal"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
-## Unreleased — mobile token budget
+## v0.51.0 — 2026-12-16
+### Added
+- **Mobile mode for the dispatcher (0.6.11).** `COWCAT_AI_MOBILE_MODE=1` — which the
+  mobile chat client sets for every dispatcher call — or `--mobile` on `dispatch`,
+  `call`, `stream`, `openai-call` and `interact`: dispatch routes for speed
+  (latency-sensitive scoring, `"mobile": true` in the result), the call paths cap
+  output at 700 tokens and append one terseness instruction, and `interact`
+  applies both. Settings → *Treat dispatcher calls as mobile* does the same for
+  every dispatcher call from this Mac; it is off by default.
+
 ### Changed
-- Dispatcher 0.6.11 adds mobile mode: when the caller is a phone session
-  (`COWCAT_AI_MOBILE_MODE=1`, which the mobile client sets, or `--mobile`), dispatch
-  routes for speed and the call paths cap output at 700 tokens with a terseness
-  instruction. Desktop calls are unchanged.
 - Tool calls are hidden by default. The chat transcript shows them only when
   **Show tool calls** is on in the tool menu (existing installs keep their saved
   choice), and the mobile client hides `tool:`/`->` lines until `/tools` or
   `--tools` asks for them. Approvals still always appear.
-- Dispatcher 0.6.11 also covers `stream`, and the app gains a **Treat dispatcher
-  calls as mobile** switch (off by default) that puts every dispatcher call from
-  this Mac into the same speed-first, token-capped mode the phone client uses.
 - Mobile client 2.9.2 cuts what tool use costs the conversation. `read_file`
   returns a 200-line page with a `start_line` continuation hint instead of up to
   2,000 lines, line numbers lose their 6-column padding, `list_dir` drops byte

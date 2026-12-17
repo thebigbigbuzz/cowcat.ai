@@ -78,6 +78,7 @@ can only be done by clicking through the app.
 | Releases 0.47.6–0.48.0 | **Shipped** | Published on GitHub with installer assets; installers also in Drive `dist/<version>` |
 | Release 0.49.0 | **Shipped** | Mobile chat ships in the app (⇧⌘B); installer on the releases page and in Drive `dist/0.49.0` |
 | Release 0.50.0 | **Shipped** | `v0.50.0` is the latest published release: workspace memory and skill index reach every request (M1); mobile chat autosizes to the terminal; installer in Drive `dist/0.50.0` |
+| Release 0.51.0 | **Local build** | Installer built as `dist/cowcat.ai-0.51.0` and not published: dispatcher mobile mode, hidden tool calls, leaner mobile payloads |
 
 ## Security posture
 
