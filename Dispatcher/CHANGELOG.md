@@ -3,6 +3,48 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.7.0 — 2026-12-17
+### Added
+- **Controller v1: handoffs with claim/ack delivery.** `interact` and
+  `queue submit` accept `--delivery notify|inject|push` and `--controller ID`;
+  submissions carry a handoff envelope on the job record (the single canonical
+  state): immutable `requested_delivery`, independent `delivery_state`
+  (`waiting → ready → claimed → delivered`), `delivered_via`, event log.
+- `available_deliveries()` reports the live mode set from app consumer flags
+  (`COWCAT_AI_DELIVERY_INJECT`, `COWCAT_AI_PUSH_WATCH`); an unavailable mode falls
+  back to `notify` with a recorded `fallback` event. Idle-vs-busy is a
+  delivery-time decision, never an admission filter.
+- `queue claim` / `queue ack`: core-owned delivery protocol — atomic claim with
+  token + lease (default 120 s), controller-scoped, idempotent delivered-skip;
+  exactly-once durable insertion into a conversation when combined with the
+  app-side delivery log. Failure kinds: `claim_conflict`,
+  `controller_mismatch`, `not_claimable`, `claim_expired` (all exit 3).
+- Delivery recovery scan at runner startup and on every inbox read: missing
+  inbox hints are rebuilt from canonical terminal jobs; corrupt job files fail
+  closed (warn + skip, never reset to undelivered); expired claims count as
+  ready-equivalent.
+- Controller-scoped queue idempotency: the same key under a different
+  controller is a separate handoff. `queue submit` now refuses the primary
+  conversation model — and the primary as a fallback (exit 1 `primary_model`).
+
+### Changed
+- Every terminal transition (success, failure, cancellation, runner-restart
+  exhaustion) sets `delivery_state=ready` in the same job save; restart
+  exhaustion no longer bypasses the inbox hint.
+- App side: notifications are claim-gated instead of mark-read-gated (the old
+  flow could lose a notice on crash/Stop/session switch); controller identity
+  is `<workspace>/<session>` so completions land in one conversation, never
+  merely one workspace; batch `tasks[]` items accept `{prompt, delivery}`
+  objects with per-item error lines and an overall-deadline batch wait.
+
+### Verified
+- 20 new dispatcher tests (envelope + availability fallbacks, terminal
+  transitions incl. restart exhaustion, claim/ack races + lease expiry,
+  recovery scan + corrupt fail-closed, controller-scoped idempotency, primary
+  refusal, duplicate gate); Swift offline dispatcher checks grew from 4 to 26
+  (identity sanitization, delivery-log prune, notification classification,
+  batch decoding, overall-deadline waits). Full suites green.
+
 ## v0.6.11 — 2026-12-16
 ### Added
 - Mobile mode: `COWCAT_AI_MOBILE_MODE=1` (set by the mobile chat client for every

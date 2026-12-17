@@ -75,7 +75,7 @@ router.py stream --model M [--prompt P|--prompt-file F|--body-file B] [--system 
                  # Gemini SSE to stdout; key/quota/gate stay in Python
 router.py openai-call --model M [--prompt P|--prompt-file F|--body-file B]
 router.py interact --task "DESC" [--model M] [--policy ...] [--needs ...]
-                  [--workspace W] [--no-start] [--json]
+                  [--workspace W] [--no-start] [--delivery MODE] [--controller ID] [--json]
 router.py http --method GET|POST --path v1beta/... [--body-file B] [--timeout S]
                  # narrow Gemini API proxy for the optional managed-research adapter
 router.py log --model M [--family F] [--tokens-in N --tokens-out N --requests N]
@@ -102,7 +102,8 @@ router.py key status|set|clear [--json]
 router.py queue submit --model M [--prompt P|--prompt-file F|--body-file B]
                   [--fallback-models M1,M2] [--priority normal|high]
                   [--max-attempts 3] [--timeout 600] [--retry-backoff S]
-                  [--idempotency-key K] [--workspace W] [--no-start] [--json]
+                  [--idempotency-key K] [--workspace W] [--no-start]
+                  [--delivery notify|inject|push] [--controller ID] [--json]
 router.py queue list [--limit N] [--json]
 router.py queue get --id JOB [--json]
 router.py queue wait --id JOB [--timeout S] [--json]
@@ -114,6 +115,10 @@ router.py queue cancel --id JOB
 router.py queue retry --id JOB [--no-start]
 router.py queue purge [--days N]
 router.py queue run [--workers 4] [--idle-timeout 120]
+router.py queue claim --id JOB [--controller C] [--lease S]
+                  # atomically claim a ready handoff; returns token + lease
+router.py queue ack --id JOB --token T [--via MODE]
+                  # acknowledge durable delivery of a claimed handoff
 ```
 
 **Exit codes:** 0 ok · 1 request/IO failure · 2 quota refused · 3 task conflict (missing/closed/duplicate-work/not-owner) · 4 gated but billing unverified · 5 gated but no approving poll · 6 policy/registry/state unreadable · 7 idempotency conflict (same key in flight).
@@ -251,6 +256,35 @@ fail loudly with `empty_reply` or `truncated` (a reasoning model that hit
 `max_tokens` before answering) so you never receive a silent empty "success";
 the adapter first retries with a wider token budget, then rotates to a fallback
 model. Read the job's `error` field to see why.
+
+## Handoffs & delivery (controller v1)
+
+`interact` and `queue submit` accept `--delivery notify|inject|push` and
+`--controller ID`; the submission is stamped with a handoff envelope on the job
+record — the single canonical state, no second store:
+
+- **Envelope**: immutable `requested_delivery`, independent `delivery_state`
+  (`waiting → ready → claimed → delivered`), `delivered_via`, event log.
+- **Availability** (`available_deliveries()`): `notify` is always available;
+  `inject`/`push` require the app's consumer flags (`COWCAT_AI_DELIVERY_INJECT`,
+  `COWCAT_AI_PUSH_WATCH`). An unavailable mode falls back to `notify` with a
+  recorded `fallback` event. Idle-vs-busy is a delivery-time decision, never an
+  admission filter.
+- **Claim/ack**: every terminal transition (success, failure, cancellation,
+  runner-restart exhaustion) sets `delivery_state=ready` in the same job save.
+  A consumer claims atomically (`queue claim`, token + lease defaulting to
+  120 s), durably inserts the result into its conversation, then acknowledges
+  (`queue ack`). Expired claims are re-claimable; delivered jobs return a skip
+  signal. Controller mismatches are rejected (exit 3) — completions land in one
+  conversation, never merely one workspace.
+- **Recovery**: inbox entries and push events are derived hints. Runner startup
+  and every inbox read rebuild missing hints from canonical terminal jobs;
+  corrupt job files fail closed (warn + skip) and are never treated as
+  undelivered.
+- **Idempotency** is controller-scoped: the same key under a different
+  controller is a separate handoff. The primary conversation model (and the
+  primary as a fallback) is refused on every submission path (exit 1
+  `primary_model`).
 
 ## cowcat.ai dispatcher control
 

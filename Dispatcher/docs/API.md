@@ -97,7 +97,9 @@ than reporting a silent success.
 | `feedback --model M --success true\|false --quality 1..5` | Record outcome telemetry |
 | `blacklist --add\|--remove --model M` | Hide models from dispatch |
 | `note-running --model M [--device D]` | Record observed running model |
-| `interact --task "..." [...]` | Dispatch + enqueue an async external-model interaction |
+| `interact --task "..." [...]` | Dispatch + enqueue an async external-model interaction (`--delivery`, `--controller`) |
+| `queue claim --id J [--controller C] [--lease S]` | Atomically claim a ready handoff for delivery |
+| `queue ack --id J --token T [--via MODE]` | Acknowledge durable delivery of a claimed handoff |
 | `compact [--dry-run]` | Expire/prune state |
 
 ---
@@ -293,6 +295,35 @@ Sparse models shrink toward neutral priors and receive an exploration bonus.
 
 Inspect it with `python3 router.py dispatch --task ... --json` (the `observed`
 block) or read the file directly. No model participates in scoring.
+
+### Handoffs and delivery (claim/ack)
+
+`interact` / `queue submit` accept `--delivery notify|inject|push` and
+`--controller ID`. Stamped submissions carry a `handoff` envelope on the job
+record — the single canonical state:
+
+```json
+{"handoff": {"controller": "ws/sess", "requested_delivery": "notify",
+             "delivery_state": "waiting", "delivered_via": null,
+             "events": [{"ts": "...", "kind": "fallback|ready|claim|ack"}]}}
+```
+
+`delivery_state` moves `waiting → ready → claimed → delivered`, independently of
+execution status. `ready` is set in the same save as every terminal transition.
+`queue claim --id J [--controller C] [--lease S]` atomically claims a ready
+handoff (token + lease, default 120 s) and returns
+`{"state":"claimed","token":...,"lease_s":N}` — or `{"state":"delivered"}` as a
+skip signal. `queue ack --id J --token T [--via MODE]` marks it delivered.
+
+Failure kinds (all exit 3): `claim_conflict` (live lease held),
+`controller_mismatch` (another conversation owns it), `not_claimable`
+(non-terminal or no envelope), `claim_expired` (wrong/stale ack token).
+Availability comes from `available_deliveries()`: `notify` always; `inject` /
+`push` gated by the app's consumer flags, with a recorded `fallback` event when
+a requested mode is unavailable. Inbox entries are derived hints: a recovery
+scan at runner startup and on every inbox read rebuilds missing ones from
+canonical jobs; corrupt job files warn and skip (fail closed). Queue
+idempotency keys are controller-scoped.
 
 ## 7. State
 
