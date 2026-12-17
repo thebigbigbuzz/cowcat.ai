@@ -363,16 +363,16 @@ enum DispatcherTools {
             switch failure.kind {
             case "registry": hint = "The dispatcher's registry is missing or corrupt; reinstall cowcat.ai."
             case "unknown_model": hint = "That model is not in the dispatcher registry; pick another or ask it to refresh."
-            case "paid_disabled": hint = "Paid models are off; enable them in the Router Dashboard."
+            case "paid_disabled": hint = "Paid models are off; enable them in the Dispatcher dashboard."
             case "network": hint = "The provider could not be reached; check the server or network."
             case "timeout": hint = "The provider did not answer in time; retry or pick another model."
-            default: hint = "Check the Router Dashboard for details."
+            default: hint = "Check the Dispatcher dashboard for details."
             }
             return "Dispatcher error (\(failure.kind), code \(failure.code)): "
                 + "\(failure.detail). \(hint)"
         }
         return "Dispatcher failed: \(error.localizedDescription). "
-            + "Check the Router Dashboard for details."
+            + "Check the Dispatcher dashboard for details."
     }
 
     /// Keep the model's context small: a full job record carries paths,

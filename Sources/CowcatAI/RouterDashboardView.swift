@@ -96,10 +96,11 @@ struct RouterDashboardView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         if let error = model.error { warning(error) }
+                        roleSection
                         quotaSection
-                        workspaceSection
                         taskSection
                         queueSection
+                        workspaceSection
                         blacklistSection
                         costSection
                         privacyNote
@@ -118,18 +119,111 @@ struct RouterDashboardView: View {
         .task { await model.refresh() }
     }
 
+    /// The dispatcher's role, stated once, with the switches that decide how
+    /// it behaves. The old header was a status strip of quota facts; this is
+    /// the identity of the thing the window is about.
+    private var roleSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Label(routerControl.enabled ? "Dispatch mode" : "Single-model mode",
+                      systemImage: routerControl.enabled
+                        ? "arrow.triangle.branch" : "circle.dashed")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(routerControl.enabled ? AppTheme.accent
+                                                          : .white.opacity(0.62))
+                if routerControl.enabled {
+                    Text(routerControl.policy).chip()
+                }
+                if routerControl.mobileDispatcher {
+                    Label("mobile routing", systemImage: "iphone")
+                        .font(AppTheme.Text.micro).chip(color: .cyan)
+                        .help("Dispatcher calls route for speed and cap output at 700 tokens.")
+                }
+                if routerControl.wakeLocalModels {
+                    Label("wakes models", systemImage: "moon.zzz")
+                        .font(AppTheme.Text.micro).chip()
+                }
+                if model.paidEnabled {
+                    Label("paid allowed", systemImage: "creditcard")
+                        .font(AppTheme.Text.micro).chip(color: .orange)
+                }
+                Spacer(minLength: 8)
+                if let date = model.status["date"] as? String {
+                    Text(date).font(AppTheme.Text.micro)
+                        .foregroundStyle(.white.opacity(0.62))
+                }
+                Button(model.loading ? "Refreshing..." : "Refresh") {
+                    Task { await model.refresh() }
+                }
+                .font(AppTheme.Text.label)
+                .disabled(model.loading)
+            }
+            Text(routerControl.enabled
+                 ? "Your chosen model stays the conversation partner. Independent "
+                   + "work is split into subtasks and routed free first - free, "
+                   + "then free-complex, then paid only when allowed."
+                 : "The chosen model executes everything itself. Turn on Dispatch "
+                   + "to let it split independent work across the model fleet.")
+                .font(AppTheme.Text.label)
+                .foregroundStyle(.white.opacity(0.7))
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 14) {
+                Picker("Protocol", selection: Binding(
+                    get: { routerControl.enabled },
+                    set: { newValue in routerControl.enabled = newValue })) {
+                    Text("Single model").tag(false)
+                    Text("Dispatcher").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 190)
+                .font(AppTheme.Text.micro)
+                Picker("Policy", selection: $routerControl.policy) {
+                    ForEach(RouterControlSettings.policies, id: \.self) { policy in
+                        Text(policy).tag(policy)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 120)
+                .disabled(!routerControl.enabled)
+                Toggle("Mobile routing", isOn: $routerControl.mobileDispatcher)
+                    .toggleStyle(.switch).controlSize(.mini)
+                    .help("Route for speed and cap output at 700 tokens. The mobile "
+                          + "chat sets this for itself; this switch applies it to "
+                          + "every dispatcher call from this Mac.")
+                Toggle("Wake models", isOn: $routerControl.wakeLocalModels)
+                    .toggleStyle(.switch).controlSize(.mini)
+                    .help("Start the LM Studio server when the dispatcher needs "
+                          + "local or LM Link models.")
+                Toggle("Paid", isOn: Binding(
+                    get: { model.paidEnabled },
+                    set: { newValue in Task { await model.setPaid(newValue) } }))
+                    .toggleStyle(.switch).controlSize(.mini)
+                    .help("One switch for every cowcat.ai instance on this Mac. Off "
+                          + "by default: free models are tried first.")
+                Toggle("Task text", isOn: $showTaskText)
+                    .toggleStyle(.checkbox)
+                Spacer(minLength: 4)
+            }
+            .font(AppTheme.Text.micro)
+            .lineLimit(1)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12)
+        .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8)
+            .stroke(AppTheme.separator, lineWidth: 1))
+    }
+
     private var header: some View {
         // Two rows: identity + status on top, controls below. A single row
         // wrapped mid-word at narrow widths ("Paid mod-els") and broke the
         // layout; every label here is now single-line and fixed-size.
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                SheetTitle(systemImage: "chart.bar.doc.horizontal",
-                           title: "Router Dashboard")
-                if let date = model.status["date"] as? String {
-                    Text(date).font(AppTheme.Text.label)
-                        .foregroundStyle(.white.opacity(0.62))
-                }
+                SheetTitle(systemImage: "arrow.triangle.branch",
+                           title: "Dispatcher")
                 if let key = model.status["gemini_key_present"] as? Bool {
                     Text(key ? "key: present" : "key: missing")
                         .font(AppTheme.Text.micro)
@@ -150,54 +244,13 @@ struct RouterDashboardView: View {
             }
             .lineLimit(1)
             .fixedSize(horizontal: false, vertical: true)
-
-            HStack(spacing: 10) {
-                Toggle("Paid", isOn: Binding(
-                    get: { model.paidEnabled },
-                    set: { newValue in Task { await model.setPaid(newValue) } }))
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-                .lineLimit(1)
-                .fixedSize()
-                .help("One switch for every cowcat.ai instance on this Mac. Off by "
-                      + "default: free models are always tried first (free -> free "
-                      + "complex -> paid -> paid complex).")
-                Picker("Protocol", selection: Binding(
-                    get: { routerControl.enabled },
-                    set: { newValue in routerControl.enabled = newValue })) {
-                    Text("Single model").tag(false)
-                    Text("Dispatcher").tag(true)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 190)
-                .font(AppTheme.Text.micro)
-                Picker("Policy", selection: $routerControl.policy) {
-                    ForEach(RouterControlSettings.policies, id: \.self) { policy in
-                        Text(policy).tag(policy)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 120)
-                .disabled(!routerControl.enabled)
-                Toggle("Show task text", isOn: $showTaskText)
-                    .toggleStyle(.checkbox)
-                    .font(AppTheme.Text.micro)
-                    .lineLimit(1)
-                    .fixedSize()
-                Spacer(minLength: 8)
-                Button(model.loading ? "Refreshing..." : "Refresh") {
-                    Task { await model.refresh() }
-                }
-                .disabled(model.loading)
-            }
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
     }
 
     private var quotaSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("QUOTA - TODAY (PACIFIC)").sectionHeader()
+            Text("ROUTING TODAY - FREE-TIER QUOTA (PACIFIC)").sectionHeader()
             if families.isEmpty {
                 Text("No quota data yet.").muted()
             } else {
@@ -248,7 +301,7 @@ struct RouterDashboardView: View {
 
     private var workspaceSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("WORKSPACES ACTIVE TODAY").sectionHeader()
+            Text("FLEET - WORKSPACES ACTIVE TODAY").sectionHeader()
             if workspaces.isEmpty {
                 Text("No workspace usage recorded today.").muted()
             } else {
@@ -452,6 +505,25 @@ struct RouterDashboardView: View {
         if percent >= 90 { return .red }
         if percent >= 70 { return .orange }
         return .green
+    }
+}
+
+private struct ChipStyle: ViewModifier {
+    var color: Color = .white.opacity(0.62)
+
+    func body(content: Content) -> some View {
+        content
+            .font(AppTheme.Text.micro)
+            .foregroundStyle(color)
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(color.opacity(0.12), in: Capsule())
+            .overlay(Capsule().stroke(color.opacity(0.35), lineWidth: 1))
+    }
+}
+
+private extension View {
+    func chip(color: Color = .white.opacity(0.62)) -> some View {
+        modifier(ChipStyle(color: color))
     }
 }
 

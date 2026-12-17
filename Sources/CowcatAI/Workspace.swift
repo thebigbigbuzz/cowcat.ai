@@ -32,6 +32,26 @@ struct Workspace: Identifiable, Codable, Hashable {
                          identity: sshIdentity ?? "", root: sshRoot ?? "~")
     }
 
+    /// One-line state shown next to the name in the workspace menu, so the
+    /// dropdown says who is reachable without opening Settings.
+    var menuDetail: String {
+        switch kind {
+        case .local:
+            return "LM Studio"
+        case .linkDevice:
+            guard !loadedModels.isEmpty else { return "connected" }
+            return loadedModels.count == 1 ? "1 loaded" : "\(loadedModels.count) loaded"
+        case .remoteHTTP:
+            switch online {
+            case true?: return modelCount.map { "online - \($0) models" } ?? "online"
+            case false?: return "offline"
+            case nil: return ""
+            }
+        case .ssh:
+            return sshHost ?? ""
+        }
+    }
+
     var subtitle: String {
         switch kind {
         case .local: return "local server"

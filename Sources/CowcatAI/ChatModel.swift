@@ -99,6 +99,9 @@ final class ChatModel: ObservableObject {
     private var runContextCache: (token: UUID, text: String)?
     /// Throttles dispatcher inbox polls (each is a router subprocess).
     private var lastInboxPoll = Date.distantPast
+    /// Same-endpoint models that may review tool calls under Model-check;
+    /// refreshed with the catalog (see refreshModels).
+    private var reviewCandidates: [ToolReviewCandidate] = []
     /// Bumped whenever the active client changes; stale model refreshes drop out.
     private var clientGeneration = 0
     private var streamTask: Task<Void, Never>?
@@ -792,6 +795,20 @@ final class ChatModel: ObservableObject {
         guard generation == clientGeneration else { return }
         catalog += await ModelCatalog.geminiModels(using: RouterClient())
         models = catalog
+        // Reviewer pool for the Model-check policy: same-endpoint, non-cloud
+        // chat models with inventory sizes where the workspace has them.
+        reviewCandidates = catalog
+            .filter { $0.provider == .lmstudio && !$0.isLMStudioCloud
+                      && !$0.name.lowercased().contains("embedding") }
+            .map { model in
+                ToolReviewCandidate(
+                    modelID: model.id,
+                    name: model.name,
+                    label: model.label,
+                    origin: model.origin,
+                    sizeBytes: inventory.first { $0.modelKey == model.name }?
+                        .sizeBytes)
+            }
         if selectedModel.isEmpty || !catalog.contains(where: { $0.id == selectedModel }) {
             // On a linked device, prefer that device's own models - never
             // silently fall back to a This-Mac model after a device switch.
@@ -1222,10 +1239,20 @@ final class ChatModel: ObservableObject {
     }
 
     private func modelCheck(_ call: ToolCall, token: UUID) async -> ToolCheckReview {
-        let (provider, modelName) = AppModel.parse(selectedModel)
+        let (provider, primaryName) = AppModel.parse(selectedModel)
         guard provider == .lmstudio else {
             return .malformed(reason: "model checking requires an LM Studio model")
         }
+        // Prefer a good secondary (see ToolReviewer): a model reviewing its own
+        // tool calls can be talked into approving them by the same text that
+        // proposed the call. Self-review is the fallback for when no credible
+        // second model is reachable - never the silent default.
+        let primarySize = reviewCandidates
+            .first { $0.modelID == selectedModel }?.sizeBytes
+        let secondary = ToolReviewer.pick(primaryModelID: selectedModel,
+                                          primarySizeBytes: primarySize,
+                                          candidates: reviewCandidates)
+        let reviewModel = secondary?.name ?? primaryName
         let request = messages.last(where: { $0.role == .user })?.text ?? ""
         let arguments = String(call.arguments.prefix(6_000))
         let truncated = call.arguments.count > arguments.count ? "\n[arguments truncated]" : ""
@@ -1243,22 +1270,56 @@ final class ChatModel: ObservableObject {
 
         Return JSON only, exactly: {"allow":true|false,"reason":"short reason"}
         """
-        var text = ""
-        do {
-            for try await event in client.streamChat(
-                model: modelName,
-                messages: [.init(role: "system", content: "You are a strict tool-safety reviewer."),
-                           .init(role: "user", content: prompt)],
-                tools: nil,
-                reasoning: "off") {
-                if Task.isCancelled || token != runToken { break }
-                if case .text(let delta) = event { text += delta }
+        func runReview(_ model: String) async -> Result<String, Error> {
+            var text = ""
+            // Bounded: an unloaded secondary can JIT-load for minutes, and the
+            // approval path must never look hung. A timeout counts as "no good
+            // secondary available" and falls back to self-review.
+            let deadline = Date().addingTimeInterval(45)
+            do {
+                for try await event in client.streamChat(
+                    model: model,
+                    messages: [.init(role: "system",
+                                     content: "You are a strict tool-safety reviewer."),
+                               .init(role: "user", content: prompt)],
+                    tools: nil,
+                    reasoning: "off") {
+                    if Task.isCancelled || token != runToken || Date() > deadline {
+                        break
+                    }
+                    if case .text(let delta) = event { text += delta }
+                }
+            } catch {
+                return .failure(error)
             }
-        } catch {
-            return .malformed(reason: error.localizedDescription)
+            return .success(text)
+        }
+
+        var reviewerNote = ""
+        var text: String
+        if secondary != nil {
+            switch await runReview(reviewModel) {
+            case .success(let value)
+                where !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
+                text = value
+            case .success, .failure:
+                let error = NSError(
+                    domain: "cowcat.ai", code: 1,
+                    userInfo: [NSLocalizedDescriptionKey: "empty or failed review response"])
+                // Secondary unreachable: self-review is allowed here because no
+                // good secondary was available in practice.
+                reviewerNote = "secondary reviewer \(reviewModel) unavailable (\(error.localizedDescription)); primary reviewed its own call"
+                text = (try? await runReview(primaryName).get()) ?? ""
+            }
+        } else {
+            text = (try? await runReview(primaryName).get()) ?? ""
         }
         guard token == runToken else { return .malformed(reason: "run stopped") }
-        return ToolCheckReview.parse(text)
+        var review = ToolCheckReview.parse(text)
+        if case .malformed = review, !reviewerNote.isEmpty {
+            review = .malformed(reason: reviewerNote)
+        }
+        return review
     }
 
     private func chatMessage(_ m: Message) -> ChatMessage {
@@ -1397,6 +1458,15 @@ final class ChatModel: ObservableObject {
         return id
     }
 
+    /// Bumped per load; a stale completion (user switched again mid-read) is
+    /// dropped instead of overwriting the newer session.
+    private var sessionLoadGeneration = 0
+
+    /// Reads and decodes the session file on the session I/O queue: a long
+    /// history is megabytes of JSON, and decoding it on the main actor stalled
+    /// the window on every session switch. Ownership and `currentSessionId`
+    /// are claimed synchronously, so callers can still rely on them
+    /// immediately; only the message array arrives a beat later.
     private func loadSession(id: String) {
         guard let id = safeSessionID(id) else { messages = []; return }
         let key = "\(activeWorkspaceID)/\(id)"
@@ -1404,28 +1474,46 @@ final class ChatModel: ObservableObject {
             status = "session \(id) is open in another window"
             return
         }
+        sessionLoadGeneration &+= 1
+        let generation = sessionLoadGeneration
         currentSessionId = id
+        let workspaceID = activeWorkspaceID
         let url = sessionsDir.appendingPathComponent(id + ".json")
-        guard let data = try? Data(contentsOf: url),
-              let stored = try? JSONDecoder().decode(StoredSession.self, from: data) else {
-            // Missing or unreadable history must not present an empty workspace:
-            // open a fresh session instead of a blank pane.
-            messages = []
-            currentSessionId = ""
-            status = "session \(id) could not be opened - started a new session"
-            newSession()
-            return
-        }
-        messages = stored.messages.map {
-            Message(role: Role(rawValue: $0.role) ?? .assistant, text: $0.text,
-                    toolCallId: $0.toolCallId, toolName: $0.toolName,
-                    toolCalls: $0.toolCalls ?? [])
-        }
-        if !stored.model.isEmpty {
-            selectedModel = stored.model  // provider-qualified; legacy ids still work
-        }
-        reasoning = stored.reasoning ?? "auto"
+        // Never leave the previous conversation visible under the new title
+        // while the file is being read.
+        messages = []
         refreshTranscript()
+        Self.sessionIOQueue.async { [weak self] in
+            let data = try? Data(contentsOf: url)
+            let stored = data.flatMap {
+                try? JSONDecoder().decode(StoredSession.self, from: $0)
+            }
+            DispatchQueue.main.async {
+                guard let self,
+                      generation == self.sessionLoadGeneration,
+                      workspaceID == self.activeWorkspaceID,
+                      self.currentSessionId == id else { return }
+                guard let stored else {
+                    // Missing or unreadable history must not present an empty
+                    // workspace: open a fresh session instead of a blank pane.
+                    self.messages = []
+                    self.currentSessionId = ""
+                    self.status = "session \(id) could not be opened - started a new session"
+                    self.newSession()
+                    return
+                }
+                self.messages = stored.messages.map {
+                    Message(role: Role(rawValue: $0.role) ?? .assistant, text: $0.text,
+                            toolCallId: $0.toolCallId, toolName: $0.toolName,
+                            toolCalls: $0.toolCalls ?? [])
+                }
+                if !stored.model.isEmpty {
+                    self.selectedModel = stored.model  // provider-qualified; legacy ids too
+                }
+                self.reasoning = stored.reasoning ?? "auto"
+                self.refreshTranscript()
+            }
+        }
     }
 
     /// True when a different live window owns the session file.

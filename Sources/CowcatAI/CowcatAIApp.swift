@@ -172,7 +172,7 @@ struct CowcatAIApp: App {
                     NotificationCenter.default.post(name: .showResearch, object: nil)
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
-                Button("Router Dashboard...") {
+                Button("Dispatcher Dashboard...") {
                     NotificationCenter.default.post(name: .showRouter, object: nil)
                 }
                 .keyboardShortcut("d", modifiers: [.command, .shift])

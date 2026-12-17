@@ -616,6 +616,41 @@ enum SelfTest {
         checks["status_offline"] = ChatStatusClassifier.activity(
             isStreaming: false, hasApproval: false,
             status: "LM Studio offline - cloud models only") == .offline
+        // Model-check reviewer hierarchy: secondary preferred, self-review only
+        // when no good secondary exists (user directive 2026-12-16).
+        func candidate(_ name: String, _ origin: ModelOrigin,
+                       _ size: Int64?) -> ToolReviewCandidate {
+            ToolReviewCandidate(modelID: "lmstudio:" + name, name: name,
+                                label: name, origin: origin, sizeBytes: size)
+        }
+        let primaryID = "lmstudio:primary"
+        let primary = candidate("primary", .local, 20_000_000_000)
+        let roles: [ToolReviewCandidate] = [
+            primary,
+            candidate("link-small", .lmLink(deviceName: "Studio"), 12_000_000_000),
+            candidate("local-big", .local, 40_000_000_000),
+            candidate("local-small", .local, 4_000_000_000),
+        ]
+        let pick1 = ToolReviewer.pick(primaryModelID: primaryID, primarySizeBytes: 20_000_000_000,
+                                      candidates: roles)
+        checks["reviewer_prefers_largest_local"] = pick1?.name == "local-big"
+        let pick2 = ToolReviewer.pick(
+            primaryModelID: primaryID, primarySizeBytes: 20_000_000_000,
+            candidates: [primary,
+                         candidate("link-small", .lmLink(deviceName: "Studio"), 12_000_000_000)])
+        checks["reviewer_falls_back_to_smaller_link"] = pick2?.name == "link-small"
+        let pick3 = ToolReviewer.pick(
+            primaryModelID: primaryID, primarySizeBytes: 20_000_000_000,
+            candidates: [primary,
+                         candidate("link-big", .lmLink(deviceName: "Studio"), 40_000_000_000),
+                         candidate("local-bigger", .local, 50_000_000_000)])
+        checks["reviewer_prefers_loaded_link"] = pick3?.name == "link-big"
+        checks["reviewer_nil_when_alone"] = ToolReviewer.pick(
+            primaryModelID: primaryID, primarySizeBytes: 20_000_000_000,
+            candidates: [primary]) == nil
+        checks["reviewer_nil_when_empty"] = ToolReviewer.pick(
+            primaryModelID: primaryID, candidates: []) == nil
+
         let ok = checks.values.allSatisfy { $0 }
         emit(["status": ok ? "ok" : "error", "checks": checks])
         exit(ok ? 0 : 1)

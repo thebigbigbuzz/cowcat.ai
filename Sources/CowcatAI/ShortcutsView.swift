@@ -15,7 +15,7 @@ struct ShortcutsView: View {
             ("Shift+Cmd+K", "Open Skills manager"),
             ("Shift+Cmd+L", "Open Local Model Server"),
             ("Shift+Cmd+R", "Open Deep Research"),
-            ("Shift+Cmd+D", "Open Router Dashboard"),
+            ("Shift+Cmd+D", "Open Dispatcher dashboard"),
             ("Shift+Cmd+/", "Show keyboard shortcuts"),
         ]),
         ("Chat", [

@@ -213,7 +213,20 @@ struct ContentView: View {
         // chrome still set their own sizes explicitly.
         .font(.custom(MarkdownRenderer.familyName, size: MarkdownRenderer.baseSize))
         .tint(AppTheme.accent)
-        .sheet(isPresented: $ui.showSettings) { SettingsView(panes: panes) }
+        .sheet(isPresented: $ui.showSettings) {
+            SettingsView(panes: panes) { tool in
+                // Sheets cannot stack: close Settings, then open the tool.
+                ui.showSettings = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    switch tool {
+                    case .markdown: ui.showMarkdown = true
+                    case .skills: ui.showSkills = true
+                    case .shortcuts: ui.showShortcuts = true
+                    case .remoteFiles: ui.showRemoteFiles = true
+                    }
+                }
+            }
+        }
         .sheet(isPresented: $ui.showMarkdown) {
             MarkdownViewerView(workspace: panes.primary.workspaceURL)
         }
@@ -359,12 +372,10 @@ struct ContentView: View {
                 }
                 Divider()
                 Button("Refresh project list") { panes.refreshBionicProjects() }
+                // Import / network discovery / folder picking live in Settings;
+                // this menu is for switching projects.
                 Button("Import from Bionic...") { ui.showBionicImport = true }
-                Button("Find models on the network...") { ui.showSettings = true }
-                Button("Choose another folder...") { ui.showSettings = true }
-                Button("Reveal in Finder") {
-                    NSWorkspace.shared.open(panes.primary.workspaceURL)
-                }
+                Button("More workspace options...") { ui.showSettings = true }
             } label: {
                 HStack(spacing: 3) {
                     Image(systemName: "folder")
@@ -392,10 +403,9 @@ struct ContentView: View {
                 ui.showResearch = true
             }
             AppBarAction(icon: "chart.bar.doc.horizontal",
-                         help: "Router Dashboard (Shift+Cmd+D)") {
+                         help: "Dispatcher dashboard (Shift+Cmd+D)") {
                 ui.showRouter = true
             }
-            toolsMenu
             AppBarAction(icon: panes.isSplit
                          ? "rectangle.split.2x1.fill" : "rectangle.split.2x1",
                          help: "Toggle side-by-side panes") {
@@ -419,28 +429,6 @@ struct ContentView: View {
         .overlay(alignment: .bottom) {
             Rectangle().fill(AppTheme.separator).frame(height: 1)
         }
-    }
-
-    private var toolsMenu: some View {
-        Menu {
-            Button("Markdown Viewer...") { ui.showMarkdown = true }
-            Button("Skills...") { ui.showSkills = true }
-            Button("Router Dashboard...") { ui.showRouter = true }
-            if panes.primary.activeWorkspace.sshConfig != nil {
-                Divider()
-                Button("Remote Workspace Files...") { ui.showRemoteFiles = true }
-            }
-            Divider()
-            Button("Keyboard Shortcuts...") { ui.showShortcuts = true }
-        } label: {
-            Image(systemName: "wrench.and.screwdriver")
-                .frame(minWidth: AppTheme.hitTarget, minHeight: 20)
-                .contentShape(Rectangle())
-        }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
-        .help("Tools")
-        .accessibilityLabel("Tools")
     }
 
     private func splitPanes(_ secondary: ChatModel) -> some View {
@@ -473,14 +461,34 @@ struct ContentView: View {
         }
     }
 
+    /// Machines group the workspace list: every workspace belongs to the
+    /// machine that runs its models, and the menu says so with a headed
+    /// section per machine instead of one flat list.
     private var workspaceMenu: some View {
         Menu {
-            ForEach(panes.primary.workspaces) { ws in
-                Button {
-                    panes.switchWorkspace(ws.id)
-                } label: {
-                    Label(ws.name,
-                          systemImage: workspaceIcon(ws))
+            let all = panes.primary.workspaces
+            let local = all.filter { $0.kind == .local }
+            let links = all.filter { $0.kind == .linkDevice }
+            let remotes = all.filter { $0.kind == .remoteHTTP || $0.kind == .ssh }
+            if !local.isEmpty {
+                Section {
+                    ForEach(local) { workspaceRow($0) }
+                } header: {
+                    Label("THIS MAC", systemImage: "desktopcomputer")
+                }
+            }
+            if !links.isEmpty {
+                Section {
+                    ForEach(links) { workspaceRow($0) }
+                } header: {
+                    Label("LM LINK", systemImage: "link")
+                }
+            }
+            if !remotes.isEmpty {
+                Section {
+                    ForEach(remotes) { workspaceRow($0) }
+                } header: {
+                    Label("REMOTE", systemImage: "network")
                 }
             }
             Divider()
@@ -497,6 +505,24 @@ struct ContentView: View {
         }
         .menuStyle(.borderlessButton)
         .frame(width: 150, alignment: .leading)
+    }
+
+    private func workspaceRow(_ ws: Workspace) -> some View {
+        Button {
+            panes.switchWorkspace(ws.id)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: workspaceIcon(ws))
+                Text(ws.name)
+                if !ws.menuDetail.isEmpty {
+                    Text(verbatim: " - " + ws.menuDetail)
+                        .foregroundStyle(.secondary)
+                }
+                if ws.id == panes.primary.activeWorkspaceID {
+                    Image(systemName: "checkmark")
+                }
+            }
+        }
     }
 
     private func workspaceIcon(_ ws: Workspace) -> String {
@@ -624,45 +650,56 @@ struct ChatPaneView: View {
             .allowsHitTesting(false)
     }
 
-    /// Compact per-pane size selector (size only; the face is fixed).
-    private func fontSizeMenu(_ side: String, size: Binding<CGFloat>) -> some View {
-        Menu {
-            ForEach(ChatModel.textSizes, id: \.self) { value in
-                Button("\(value) pt") { size.wrappedValue = CGFloat(value) }
-            }
-        } label: {
-            Text(verbatim: "\(side) \(Int(size.wrappedValue))")
-                .font(AppTheme.Text.label)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(.white.opacity(0.08), in: Capsule())
-        }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
-        .help(side == "L" ? "Left (conversation) pane text size"
-                          : "Right (activity) pane text size")
-        .accessibilityLabel(side == "L" ? "Conversation pane font size"
-                                        : "Activity pane font size")
+    /// Title of the open chat, shown in the pane bar so the active conversation
+    /// is identifiable at a glance instead of hiding behind a bare icon.
+    private var currentChatTitle: String {
+        chat.sessions.first { $0.id == chat.currentSessionId }?.title ?? "New chat"
     }
 
     private var paneBar: some View {
         HStack(spacing: 8) {
             Menu {
-                ForEach(chat.sessions) { session in
-                    Menu(session.title) {
-                        Button("Open") { chat.selectSession(session.id) }
-                        Button("Delete...", role: .destructive) {
-                            sessionPendingDelete = session
+                // Chats belong to the machine/workspace above them; the header
+                // names it so a pane's history is never ambiguous.
+                Section("Chats - \(chat.activeWorkspace.name)") {
+                    if chat.sessions.isEmpty {
+                        Text("No chats yet")
+                    }
+                    ForEach(chat.sessions) { session in
+                        Button {
+                            chat.selectSession(session.id)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text(session.title)
+                                if session.id == chat.currentSessionId {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
                         }
                     }
                 }
                 Divider()
-                Button("New Session") { chat.newSession() }
+                Button("New Chat") { chat.newSession() }
+                if chat.sessions.contains(where: { $0.id == chat.currentSessionId }) {
+                    Button("Delete This Chat...", role: .destructive) {
+                        sessionPendingDelete = chat.sessions.first {
+                            $0.id == chat.currentSessionId
+                        }
+                    }
+                }
             } label: {
-                Image(systemName: "rectangle.stack")
+                HStack(spacing: 5) {
+                    Image(systemName: "rectangle.stack")
+                    Text(currentChatTitle)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .font(AppTheme.Text.label)
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(.white.opacity(0.08), in: Capsule())
             }
             .menuStyle(.borderlessButton)
-            .frame(width: 24)
+            .frame(maxWidth: 190, alignment: .leading)
             .confirmationDialog(
                 "Delete \u{201C}\(sessionPendingDelete?.title ?? "session")\u{201D}?",
                 isPresented: Binding(
@@ -746,10 +783,8 @@ struct ChatPaneView: View {
             .help("Single: the chosen model executes everything itself. Dispatch: the chosen model stays your conversation partner and can split the task into parallel subtasks through the dispatcher.")
             .accessibilityLabel("Dispatcher control")
 
-            // Independent text sizes: L = conversation pane, R = activity pane.
-            fontSizeMenu("L", size: $chat.conversationTextSize)
-            fontSizeMenu("R", size: $chat.activityTextSize)
-
+            // Per-pane text sizes live in Settings > Appearance: they are a
+            // once-in-a-while adjustment and were crowding the working bar.
             toolModeMenu
 
             // Activity is shown by the banner above the conversation while a
@@ -956,6 +991,14 @@ private final class SettingsDraft: ObservableObject {
     @Published var sshRoot = "~"
 }
 
+/// Secondary sheets Settings can open once it closes itself.
+enum SettingsTool {
+    case markdown
+    case skills
+    case shortcuts
+    case remoteFiles
+}
+
 private struct SettingsView: View {
     @State private var apiKeyField = ""
     @State private var keyStatus: APIKeyStore.Status?
@@ -963,6 +1006,7 @@ private struct SettingsView: View {
     @ObservedObject private var toolPrefs = ToolPreferences.shared
     @ObservedObject private var routerControl = RouterControlSettings.shared
     @ObservedObject var panes: PaneStore
+    let openTool: (SettingsTool) -> Void
     @Environment(\.dismiss) private var dismiss
     @StateObject private var draft = SettingsDraft()
 
@@ -998,8 +1042,41 @@ private struct SettingsView: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Spacer()
+                    Button("Reveal in Finder") {
+                        NSWorkspace.shared.open(chat.workspaceURL)
+                    }
                     Button("Choose...") { chooseFolder() }
                 }
+            }
+            // Per-pane text sizes: a once-in-a-while adjustment that used to
+            // sit in the working bar of every chat pane.
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Appearance").font(.subheadline).bold()
+                HStack(spacing: 12) {
+                    Text("Conversation pane")
+                        .frame(width: 130, alignment: .leading)
+                    Picker("", selection: Binding(
+                        get: { Int(chat.conversationTextSize) },
+                        set: { chat.conversationTextSize = CGFloat($0) })) {
+                        ForEach(ChatModel.textSizes, id: \.self) { value in
+                            Text(verbatim: "\(value) pt").tag(value)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 90)
+                    Text("Activity pane")
+                        .frame(width: 100, alignment: .leading)
+                    Picker("", selection: Binding(
+                        get: { Int(chat.activityTextSize) },
+                        set: { chat.activityTextSize = CGFloat($0) })) {
+                        ForEach(ChatModel.textSizes, id: \.self) { value in
+                            Text(verbatim: "\(value) pt").tag(value)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 90)
+                }
+                .font(AppTheme.Text.label)
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text("LM Studio server (OpenAI-compatible base URL)")
@@ -1161,6 +1238,19 @@ private struct SettingsView: View {
                      + "Agent tools run remotely inside that path.")
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
+            }
+            Divider()
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Tools").font(.subheadline).bold()
+                HStack(spacing: 8) {
+                    Button("Markdown Viewer...") { openTool(.markdown) }
+                    Button("Skills...") { openTool(.skills) }
+                    Button("Keyboard Shortcuts...") { openTool(.shortcuts) }
+                    Button("Remote Workspace Files...") { openTool(.remoteFiles) }
+                        .disabled(chat.activeWorkspace.sshConfig == nil)
+                }
+                Text("Remote files are available in SSH workspaces.")
+                    .font(.caption).opacity(0.6)
             }
             Divider()
             DiscoverySection(panes: panes)
