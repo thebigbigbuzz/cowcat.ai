@@ -2117,6 +2117,91 @@ enum SelfTest {
         exit(checks.values.allSatisfy { $0 } ? 0 : 1)
     }
 
+    /// M1 (session migration): the workspace context that carries standing
+    /// rules and the skill index into every request. Hermetic - temp folders
+    /// only, no model, no window.
+    static func agentContextTest() -> Never {
+        var checks: [String: Bool] = [:]
+        let temp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cowcat.ai-agent-context-\(UUID().uuidString.prefix(6))")
+        try? FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+        func position(_ text: String, _ needle: String) -> Int {
+            guard let range = text.range(of: needle) else { return -1 }
+            return text.distance(from: text.startIndex, to: range.lowerBound)
+        }
+
+        // 1. Nothing to say means no context at all (never an empty system turn).
+        checks["empty_workspace_is_empty"] =
+            AgentContext.build(workspaceURL: temp, skills: []).isEmpty
+
+        let memoryDir = temp.appendingPathComponent(".engramory-memory", isDirectory: true)
+        try? FileManager.default.createDirectory(at: memoryDir, withIntermediateDirectories: true)
+        let memoryFile = memoryDir.appendingPathComponent("MEMORY.md")
+
+        // 2. Standing rules travel verbatim when they fit.
+        try? "# Memory\n- always ask before email\n".write(to: memoryFile,
+                                                           atomically: true, encoding: .utf8)
+        let small = AgentContext.build(workspaceURL: temp, skills: [])
+        checks["memory_verbatim"] = small.contains("always ask before email")
+            && !small.contains("[memory truncated")
+
+        // 3. Oversized memory is cut at a line boundary and says so.
+        let big = (0..<200).map { "rule \($0): " + String(repeating: "x", count: 60) }
+            .joined(separator: "\n")
+        try? big.write(to: memoryFile, atomically: true, encoding: .utf8)
+        let cut = AgentContext.cutToBudget(big, budget: 512)
+        checks["oversized_truncates"] = cut.contains("[memory truncated")
+            && Data(cut.utf8).count <= 512 + 96
+        // The block carries the marker too; its header is not part of the budget.
+        let block = AgentContext.memoryBlock(workspaceURL: temp, budgetBytes: 512) ?? ""
+        checks["block_marks_truncation"] = block.contains("[memory truncated")
+
+        // 4. A cut inside a multi-byte character must not corrupt the text.
+        try? String(repeating: "\u{00e9}\u{2014}", count: 400)
+            .write(to: memoryFile, atomically: true, encoding: .utf8)
+        let utf8Cut = AgentContext.memoryBlock(workspaceURL: temp, budgetBytes: 137) ?? ""
+        checks["utf8_boundary_safe"] = !utf8Cut.contains("\u{FFFD}")
+
+        // 5. The skill index is sorted, capped and hides model-disabled skills.
+        func skill(_ name: String, disabled: Bool = false) -> SkillInfo {
+            SkillInfo(id: name, folder: temp, source: "project", name: name,
+                      displayName: name, description: "does \(name)",
+                      disableModelInvocation: disabled, userInvocable: true,
+                      configFiles: [])
+        }
+        let many = (0..<30).map { skill(String(format: "s%02d", $0)) }
+            + [skill("zz-disabled", disabled: true)]
+        let index = AgentContext.skillIndex(skills: many, limit: 25) ?? ""
+        checks["skill_index_capped"] = index.contains("- s00:")
+            && index.contains("...5 more not listed")
+        checks["skill_index_sorted"] = position(index, "- s00:") >= 0
+            && position(index, "- s00:") < position(index, "- s24:")
+        checks["disabled_skill_hidden"] = !index.contains("zz-disabled")
+
+        // 6. Memory precedes the skill list, deterministically.
+        let both = AgentContext.build(workspaceURL: temp, skills: many)
+        checks["ordering_memory_first"] = position(both, "Standing rules") >= 0
+            && position(both, "Standing rules") < position(both, "Installed skills")
+
+        // 7. Prefix injection keeps order and never mutates the history.
+        let history = [ChatMessage(role: "user", content: "hi")]
+        let applied = AgentContext.apply(prefixes: ["A", "", "B"], to: history)
+        checks["prefix_order"] = applied.count == 3 && applied[0].content == "A"
+            && applied[1].content == "B" && applied[2].role == "user"
+        checks["history_untouched"] = history.count == 1
+
+        // 8. The workflow the agent must be able to run stays wired up.
+        let names = Set(ToolRegistry.specs(includeWorkspace: true, includeDispatcher: false)
+            .compactMap { ($0["function"] as? [String: Any])?["name"] as? String })
+        checks["workflow_tools_present"] = ["list_dir", "read_file", "write_file",
+                                            "run_shell", "web_search"]
+            .allSatisfy { names.contains($0) }
+
+        emit(["status": checks.values.allSatisfy { $0 } ? "ok" : "error",
+              "checks": checks])
+        exit(checks.values.allSatisfy { $0 } ? 0 : 1)
+    }
+
     private static func emitDispatcherReport(_ payload: [String: Any]) -> Never {
         if let data = try? JSONSerialization.data(withJSONObject: payload,
                                                   options: [.prettyPrinted, .sortedKeys]),

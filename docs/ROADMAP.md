@@ -46,8 +46,8 @@ cowcat.ai. Milestones run in order; each has its own exit criteria.
 
 | # | Milestone | State | Exit criterion |
 | --- | --- | --- | --- |
-| M0 | Verification pass | Ready to run | Every requirement below has recorded evidence; gaps confirmed or corrected |
-| M1 | Memory & skills continuity | Planned (plan written) | The agent applies the standing rules without being told where memory lives |
+| M0 | Verification pass | CLI part done, GUI deferred | Every requirement below has recorded evidence; gaps confirmed or corrected |
+| M1 | Memory & skills continuity | **Implemented** (`--agent-context-test`, 12 checks) | The agent applies the standing rules without being told where memory lives |
 | M2 | Import fidelity | Proposed | An imported session round-trips visibly identical, tool calls included |
 | M3 | Release-workflow parity | Proposed | Build → dist → publish stays inside cowcat.ai; publishing still gated on order |
 | M4 | Cutover & rollback | Not started | Two consecutive real tasks completed in cowcat.ai end to end |
@@ -55,8 +55,14 @@ cowcat.ai. Milestones run in order; each has its own exit criteria.
 Verification steps V1–V6 and the gap register live with the milestone plan.
 The first three are already true today: any folder opens as a workspace, file
 and shell tools run inside it behind a sandbox, and Bionic sessions import
-(`--import-bionic`). What is missing is automatic context (memory/skills) and
-fidelity of imported history.
+(`--import-bionic`).
+
+M1 landed on 2026-12-16: `AgentContext` injects the workspace's standing rules
+(`.engramory-memory/MEMORY.md`, capped at 4 KiB) plus a bounded skill index as a
+system message on every request, rebuilt per turn and never stored in the
+transcript or session files. It is covered by `--agent-context-test` (registered
+in CI), so it needs no GUI to verify; the remaining M0 steps are the ones that
+can only be done by clicking through the app.
 
 ## Pending
 

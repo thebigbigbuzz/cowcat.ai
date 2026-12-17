@@ -52,6 +52,9 @@ jobs:
       - name: Verify web search tool wiring
         run: .build/debug/CowcatAI --web-search-test
 
+      - name: Verify workspace memory context injection
+        run: .build/debug/CowcatAI --agent-context-test
+
       - name: Verify workspace switching and folder changes
         run: .build/debug/CowcatAI --ws-switch-test
 

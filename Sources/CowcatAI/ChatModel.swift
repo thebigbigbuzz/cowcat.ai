@@ -974,6 +974,10 @@ final class ChatModel: ObservableObject {
         do {
             var history = messages.dropLast().map { chatMessage($0) }
             var prefixes: [String] = []
+            // Standing rules and the skill index travel with the workspace, so a
+            // workflow moved in from another harness keeps its conventions.
+            let context = AgentContext.build(workspaceURL: workspaceURL)
+            if !context.isEmpty { prefixes.append(context) }
             if RouterControlSettings.shared.enabled {
                 let capabilities = await RouterCapabilityContext.shared.prompt()
                 if !capabilities.isEmpty {
@@ -995,9 +999,9 @@ final class ChatModel: ObservableObject {
                 }
                 prefixes.append(DispatcherTools.usageHint)
             }
-            for prefix in prefixes.reversed() {
-                history.insert(ChatMessage(role: "system", content: prefix), at: 0)
-            }
+            // System messages are rebuilt per request and never stored, so the
+            // transcript and session files stay free of injected context.
+            history = AgentContext.apply(prefixes: prefixes, to: history)
             let stream: AsyncThrowingStream<StreamEvent, Error>
             switch provider {
             case .lmstudio:

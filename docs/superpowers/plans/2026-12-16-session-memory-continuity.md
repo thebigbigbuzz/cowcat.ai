@@ -47,23 +47,31 @@ every message through `jsonObject()`, and `LLMClient.geminiBody` folds them into
 **Interfaces (produces):**
 - `enum AgentContext { static func build(workspaceURL: URL, memoryBudgetBytes: Int = 4096, skillLimit: Int = 25) -> String }`
 
-- [ ] Steps: write failing checks in a new `--agent-context-test` selftest — missing folder → `""`; plain index returned verbatim; oversized file truncated at a line boundary with an explicit marker; skills listed by name and description, capped at `skillLimit`; ordering deterministic across runs. Watch RED, implement, GREEN, commit.
+- [x] Steps: write failing checks in a new `--agent-context-test` selftest — missing folder → `""`; plain index returned verbatim; oversized file truncated at a line boundary with an explicit marker; skills listed by name and description, capped at `skillLimit`; ordering deterministic across runs. Watch RED, implement, GREEN, commit.
 
 ### Task 2: Inject into the chat request
 
 **Files:** Modify `Sources/CowcatAI/ChatModel.swift` (`send()`), Test in `SelfTest.swift`.
 
-- [ ] Steps: expose a pure helper that returns `[ChatMessage]` for a given history plus context (so it is testable without a server); assert the system message is first, absent when empty, and never appended to the stored history; wire `send()` to use it. Watch RED, implement, GREEN, commit.
+- [x] Steps: expose a pure helper that returns `[ChatMessage]` for a given history plus context (so it is testable without a server); assert the system message is first, absent when empty, and never appended to the stored history; wire `send()` to use it. Watch RED, implement, GREEN, commit.
+  Done as `AgentContext.apply(prefixes:to:)`; `ChatModel.runAgent` now builds its
+  prefixes (context, capabilities, dispatcher hints) through it.
 
 ### Task 3: Register the gate
 
 **Files:** Modify `Sources/CowcatAI/CowcatAIApp.swift`, `.github/workflows/ci.yml`.
 
-- [ ] Steps: register `--agent-context-test`; add the CI step; run `./scripts/release_check.sh` and confirm it passes with the new flag wired. Commit.
+- [x] Steps: register `--agent-context-test`; add the CI step; run `./scripts/release_check.sh` and confirm it passes with the new flag wired. Commit.
+  Registered in `CowcatAIApp.swift` and `.github/workflows/ci.yml`; gate reports
+  `OK - app 0.49.0, dispatcher 0.6.10, mobile 2.9.0, CI current`.
 
 ### Task 4: Verify against the real workspace (M0/V3)
 
 - [ ] Steps: open this repository in cowcat.ai, ask "read `.engramory-memory/MEMORY.md` and list the standing rules" **without** naming a path; confirm it names *always ask before email*, *installer to Drive on every version change* and *publish releases only on direct order*. Record the result in the migration plan.
+  Deferred by decision (2026-12-16): GUI verification is out of scope for now.
+  The headless equivalent passes - `--agent-context-test` proves injection, budget
+  handling and ordering, and this workspace's `MEMORY.md` (1,673 B) fits the 4 KiB
+  budget with room to spare.
 
 ## Out of scope for M1
 

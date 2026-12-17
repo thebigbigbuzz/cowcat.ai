@@ -73,6 +73,9 @@ struct CowcatAIApp: App {
         if args.contains("--shelltimeout") {
             SelfTest.shellTimeout()
         }
+        if args.contains("--agent-context-test") {
+            SelfTest.agentContextTest()
+        }
         if args.contains("--workspaces") {
             SelfTest.listWorkspaces()
         }
