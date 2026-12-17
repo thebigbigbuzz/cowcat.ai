@@ -1,6 +1,6 @@
 # Status and roadmap
 
-Current release: **0.47.5** (dispatcher **0.6.8**). The app is self-contained:
+Current release: **0.49.0** (dispatcher **0.6.10**). The app is self-contained:
 it bundles its own Python runtime. LM Studio is optional — models can come
 from any OpenAI-compatible server on the network, found through discovery in
 Settings; LM Link peers require the user-installed llmster.
@@ -15,7 +15,8 @@ deep research with citations, split transcript panes, per-pane font sizes,
 workspaces (folders, LM Link devices, SSH, remote HTTP), skills, model server
 management for linked devices, dispatcher routing with quota and cost tracking,
 a dispatcher-owned 0600 Gemini key (no Keychain prompts), automatic server
-recovery.
+recovery, and the mobile chat pane (⇧⌘B) that serves one workspace to a phone
+over SSH.
 
 ## Requested by users in public discussion
 
@@ -27,7 +28,7 @@ does not have yet.
 | --- | --- | --- |
 | Local web search for models | Shipped (0.48.0) | The research stack's DuckDuckGo search is now exposed to the chat agent as a read-only `web_search` tool |
 | Telegram / Discord bridge | Planned | "If they add telegram it will become my main harness" - remote control of a running session |
-| Phone companion (Android / iPhone) | Planned | Chat with the machine's models from a phone; must stay LAN-only |
+| Phone companion (Android / iPhone) | Partially covered | 0.49.0 serves one workspace to a phone over SSH/screen (⇧⌘B); a native app or LAN chat is still open, and must stay LAN-only |
 | Scheduled jobs (cron) | Planned | Run an agent task on a schedule without the window open |
 | Model load progress percentage | Nice to have | Loads report start/finish today; a percentage needs the CLI's TTY stream |
 | Multi-user auth | Not planned | Deliberately single-user and LAN-only; conflicting goals |
@@ -37,6 +38,26 @@ Already delivered ahead of the requests: SSH workspaces, per-workspace folders
 GPL-2.0-only licensing, no account or telemetry, file drag-and-drop into the
 prompt, and a context-size estimate in the input bar.
 
+## Next up: session migration
+
+The priority now is moving an existing agent workflow — workspace, history,
+standing rules and the release loop — out of a general-purpose harness and into
+cowcat.ai. Milestones run in order; each has its own exit criteria.
+
+| # | Milestone | State | Exit criterion |
+| --- | --- | --- | --- |
+| M0 | Verification pass | Ready to run | Every requirement below has recorded evidence; gaps confirmed or corrected |
+| M1 | Memory & skills continuity | Planned (plan written) | The agent applies the standing rules without being told where memory lives |
+| M2 | Import fidelity | Proposed | An imported session round-trips visibly identical, tool calls included |
+| M3 | Release-workflow parity | Proposed | Build → dist → publish stays inside cowcat.ai; publishing still gated on order |
+| M4 | Cutover & rollback | Not started | Two consecutive real tasks completed in cowcat.ai end to end |
+
+Verification steps V1–V6 and the gap register live with the milestone plan.
+The first three are already true today: any folder opens as a workspace, file
+and shell tools run inside it behind a sandbox, and Bionic sessions import
+(`--import-bionic`). What is missing is automatic context (memory/skills) and
+fidelity of imported history.
+
 ## Pending
 
 | Item | State | Notes |
@@ -44,7 +65,7 @@ prompt, and a context-size estimate in the input bar.
 | Notarized distribution | Deferred | Ad-hoc signing; first launch needs right-click Open. Developer ID + notarytool when ready |
 | Peer workspace access | Not started | Read-only browse and chat between cowcat.ai instances over the LAN; design and plan written |
 | CI coverage for new selftests | **Enforced** | Release gate `scripts/release_check.sh` (a CI step) fails any release whose registered selftests are not run by CI |
-| Bionic parity milestones | Proposed | Workflow parity list (migration, capabilities); not scheduled |
+| Bionic parity milestones | Partially superseded | Migration and capability parity now tracked as M0–M4 above; the remaining workflow-parity list stays open |
 | Open-network providers | Inactive | Endpoints for 8 providers are defined but disabled with zero models; enable with your own keys |
 | Intel / Windows builds | Declined | Apple silicon only; documented as unsupported |
 | Release 0.47.5 | **Shipped** | Published release: runs without LM Studio, LAN discovery, dispatcher review fixes, wake local models, new icon |
