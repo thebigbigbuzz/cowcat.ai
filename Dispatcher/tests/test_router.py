@@ -15,7 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -2336,10 +2336,16 @@ class ClaimAckTest(unittest.TestCase):
         first = self.run_router("queue", "claim", "--id", job_id,
                                 "--controller", "ws/sess", "--json")
         self.assertEqual(first.returncode, 0, first.stderr)
+        # Same controller, live lease: exactly one winner (acceptance #3).
         second = self.run_router("queue", "claim", "--id", job_id,
-                                 "--controller", "other/ws", "--json")
+                                 "--controller", "ws/sess", "--json")
         self.assertEqual(second.returncode, 3, second.stdout + second.stderr)
         self.assertEqual(json.loads(second.stderr)["error"], "claim_conflict")
+        # A different controller is scoped out before any state result.
+        other = self.run_router("queue", "claim", "--id", job_id,
+                                "--controller", "other/ws", "--json")
+        self.assertEqual(other.returncode, 3, other.stdout + other.stderr)
+        self.assertEqual(json.loads(other.stderr)["error"], "controller_mismatch")
 
     def test_ack_wrong_token_fails_and_expired_claim_returns_to_ready(self):
         job_id = self.ready_handoff()
@@ -2565,6 +2571,177 @@ class HandoffGateTest(unittest.TestCase):
                             "--workspace", "B", "--no-start", "--json")
         self.assertEqual(b.returncode, 3, b.stdout + b.stderr)
         self.assertIn("duplicate", (b.stderr or "").lower())
+
+
+class FinalReviewFixTest(unittest.TestCase):
+    """Regression tests for the final whole-branch review's core findings
+    (I7, I8, I3, I1-ordering, I4, C3a, I6b). Each test reproduces a confirmed
+    defect before its fix lands."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="router-finalfix-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        for name in ("router.py", "registry.json"):
+            shutil.copy(os.path.join(ROOT, name), self.tmp)
+        with open(os.path.join(self.tmp, "config.json"), "w") as f:
+            json.dump({"api_key": "dummy"}, f)
+
+    def run_router(self, *args, timeout=60, env=None):
+        run_env = os.environ.copy()
+        run_env["COWCAT_AI_WAKE_LOCAL_MODELS"] = "0"
+        if env:
+            run_env.update(env)
+        return subprocess.run(
+            [sys.executable, os.path.join(self.tmp, "router.py")] + list(args),
+            cwd=self.tmp, capture_output=True, text=True, timeout=timeout,
+            env=run_env)
+
+    def job_path(self, job_id):
+        return os.path.join(self.tmp, "state", "queue", "jobs", job_id + ".json")
+
+    def load_job(self, job_id):
+        with open(self.job_path(job_id)) as f:
+            return json.load(f)
+
+    def save_job(self, job_id, job):
+        with open(self.job_path(job_id), "w") as f:
+            json.dump(job, f)
+
+    def submit_handoff(self, *extra):
+        p = self.run_router("queue", "submit", "--model",
+                            "models/gemini-flash-lite-latest", "--prompt",
+                            "final fix test", "--no-start", "--controller",
+                            "ws/sess", "--delivery", "notify", "--json",
+                            *extra)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout)["id"]
+
+    def ready_handoff(self):
+        job_id = self.submit_handoff()
+        c = self.run_router("queue", "cancel", "--id", job_id)
+        self.assertEqual(c.returncode, 0, c.stderr)
+        return job_id
+
+    # --- I7: dedupe and envelope must resolve the controller identically ---
+
+    def test_explicit_workspace_dedupe_matches_envelope_controller(self):
+        args = ("queue", "submit", "--model",
+                "models/gemini-flash-lite-latest", "--prompt", "ws key test",
+                "--no-start", "--workspace", "ExplicitWS", "--delivery",
+                "notify", "--idempotency-key", "WK", "--json")
+        first = self.run_router(*args)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        second = self.run_router(*args)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        payload = json.loads(second.stdout)
+        self.assertTrue(payload.get("deduplicated"),
+                        "same key + same explicit workspace must dedupe")
+        job = self.load_job(json.loads(first.stdout)["id"])
+        self.assertEqual(job["handoff"]["controller"], "ExplicitWS",
+                         "envelope controller must equal the dedupe identity")
+
+    # --- I8: recovery serializes under the lock and guards terminal status ---
+
+    def test_recovery_skips_expired_claim_on_nonterminal_job(self):
+        job_id = self.submit_handoff()
+        job = self.load_job(job_id)
+        past = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+        job["handoff"].update(delivery_state="claimed", claim_token="t",
+                              claim_expires=past)
+        self.save_job(job_id, job)
+        inbox_path = os.path.join(self.tmp, "state", "queue", "inbox.json")
+        if os.path.exists(inbox_path):
+            os.remove(inbox_path)
+        p = self.run_router("queue", "inbox", "--json")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        rows = []
+        if os.path.exists(inbox_path):
+            with open(inbox_path) as f:
+                rows = json.load(f)
+        self.assertEqual([r for r in rows if r.get("job_id") == job_id], [],
+                         "a non-terminal job with an expired claim is not a completion")
+
+    # --- I3 + I1: claim fails closed on unknown states; controller checked first ---
+
+    def test_claim_unknown_delivery_state_fails_closed(self):
+        job_id = self.ready_handoff()
+        job = self.load_job(job_id)
+        job["handoff"]["delivery_state"] = "delivered-corrupt"
+        self.save_job(job_id, job)
+        p = self.run_router("queue", "claim", "--id", job_id,
+                            "--controller", "ws/sess", "--json")
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+        self.assertEqual(json.loads(p.stderr)["error"], "not_claimable")
+
+    def test_delivered_claim_checks_controller_before_skip(self):
+        job_id = self.ready_handoff()
+        claim = json.loads(self.run_router(
+            "queue", "claim", "--id", job_id,
+            "--controller", "ws/sess", "--json").stdout)
+        a = self.run_router("queue", "ack", "--id", job_id,
+                            "--token", claim["token"], "--via", "notify")
+        self.assertEqual(a.returncode, 0, a.stderr)
+        p = self.run_router("queue", "claim", "--id", job_id,
+                            "--controller", "other/ws", "--json")
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+        self.assertEqual(json.loads(p.stderr)["error"], "controller_mismatch")
+
+    # --- I4: retrying delivered work creates a new handoff with retry_of ---
+
+    def test_retry_of_delivered_handoff_creates_new_job(self):
+        job_id = self.ready_handoff()
+        claim = json.loads(self.run_router(
+            "queue", "claim", "--id", job_id,
+            "--controller", "ws/sess", "--json").stdout)
+        a = self.run_router("queue", "ack", "--id", job_id,
+                            "--token", claim["token"], "--via", "notify")
+        self.assertEqual(a.returncode, 0, a.stderr)
+        r = self.run_router("queue", "retry", "--id", job_id,
+                            "--no-start")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        new_id = json.loads(r.stdout)["id"]
+        self.assertNotEqual(new_id, job_id,
+                            "delivered work retries as a NEW handoff")
+        new_job = self.load_job(new_id)
+        self.assertEqual(new_job["status"], "queued")
+        self.assertEqual(new_job["handoff"]["delivery_state"], "waiting")
+        self.assertEqual(new_job.get("retry_of"), job_id)
+        old_job = self.load_job(job_id)
+        self.assertEqual(old_job["handoff"]["delivery_state"], "delivered",
+                         "the delivered record stays immutable")
+
+    # --- C3a: ack clears the derived inbox hint for that job ---
+
+    def test_ack_clears_inbox_hint(self):
+        job_id = self.ready_handoff()
+        claim = json.loads(self.run_router(
+            "queue", "claim", "--id", job_id,
+            "--controller", "ws/sess", "--json").stdout)
+        a = self.run_router("queue", "ack", "--id", job_id,
+                            "--token", claim["token"], "--via", "notify")
+        self.assertEqual(a.returncode, 0, a.stderr)
+        inbox_path = os.path.join(self.tmp, "state", "queue", "inbox.json")
+        rows = []
+        if os.path.exists(inbox_path):
+            with open(inbox_path) as f:
+                rows = json.load(f)
+        self.assertEqual([r for r in rows if r.get("job_id") == job_id], [],
+                         "the delivered hint is removed so it cannot starve the window")
+
+    # --- I6b: interact surfaces the handoff envelope (fallback marker path) ---
+
+    def test_interact_payload_carries_handoff_envelope(self):
+        p = self.run_router("interact", "--task", "envelope passthrough",
+                            "--model", "models/gemini-flash-lite-latest",
+                            "--no-start", "--controller", "ws/sess",
+                            "--delivery", "push", "--json")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        payload = json.loads(p.stdout)
+        handoff = payload.get("handoff") or {}
+        self.assertEqual(handoff.get("requested_delivery"), "push")
+        kinds = [e.get("kind") for e in handoff.get("events", [])]
+        self.assertIn("fallback", kinds,
+                      "unavailable push must be recorded so Swift can mark it")
 
 
 if __name__ == "__main__":

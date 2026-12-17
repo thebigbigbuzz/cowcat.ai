@@ -2863,6 +2863,13 @@ def available_deliveries(environment=None):
             "push": _env_truthy("COWCAT_AI_PUSH_WATCH", environment)}
 
 
+def _submit_controller(args):
+    """One identity for both the dedupe comparison and the envelope, so a
+    submission can never store one controller and compare against another."""
+    return getattr(args, "controller", None) or \
+        getattr(args, "workspace", None) or workspace_label()
+
+
 def handoff_envelope(controller, requested_delivery):
     """The controller envelope stamped on a queue job. The request is
     immutable; an unavailable mode is honored as notify and recorded as an
@@ -4731,8 +4738,18 @@ def _queue_delivery_recovery():
 
     Fail-closed: an unreadable/corrupt job file is warned about and skipped,
     never quarantined or treated as undelivered. An expired claim counts as
-    ready-equivalent (the claiming consumer crashed before acking).
+    ready-equivalent (the claiming consumer crashed before acking) — but only
+    for terminal jobs; a stale claim on requeued work is not a completion.
+
+    The read-modify-write of the shared inbox runs under state_lock so two
+    concurrent pollers cannot overwrite each other's hints. Callers must NOT
+    hold that lock (flock does not nest across file descriptors).
     """
+    with state_lock():
+        return _queue_delivery_recovery_locked()
+
+
+def _queue_delivery_recovery_locked():
     _queue_dirs()
     repaired = 0
     inbox = load_json(QUEUE_INBOX_PATH, [])
@@ -4761,7 +4778,7 @@ def _queue_delivery_recovery():
         recoverable = False
         if state == "ready" and _queue_terminal(job):
             recoverable = True
-        elif state == "claimed":
+        elif state == "claimed" and _queue_terminal(job):
             expires = _parse_aware(handoff.get("claim_expires"))
             if expires and expires <= now:
                 recoverable = True
@@ -4834,7 +4851,7 @@ def cmd_queue_submit(args):
     if getattr(args, "idempotency_key", None):
         # Idempotency is controller-scoped: the same key under a different
         # controller is a separate handoff and must not replay someone else's.
-        new_controller = args.controller or args.workspace or workspace_label()
+        new_controller = _submit_controller(args)
         with state_lock():
             for existing in queue_all():
                 if existing.get("idempotency_key") != args.idempotency_key:
@@ -4888,8 +4905,7 @@ def cmd_queue_submit(args):
     if getattr(args, "controller", None) is not None or \
             getattr(args, "delivery", None) is not None:
         job["handoff"] = handoff_envelope(
-            args.controller or workspace_label(),
-            args.delivery or "notify")
+            _submit_controller(args), args.delivery or "notify")
     with state_lock():
         queue_save(job)
     started = False
@@ -4997,7 +5013,14 @@ def cmd_queue_claim(args):
         if not isinstance(handoff, dict):
             fail(EXIT_TASK, "not_claimable",
                  "job '%s' carries no handoff envelope" % args.id)
+        # Scope is checked before any state-specific result: another
+        # conversation never even learns the delivery state of this handoff.
+        if handoff.get("controller") != controller:
+            fail(EXIT_TASK, "controller_mismatch",
+                 "handoff belongs to controller '%s'"
+                 % handoff.get("controller"), requested=controller)
         state = handoff.get("delivery_state")
+        now = datetime.now(PACIFIC)
         if state == "delivered":
             # Idempotent skip signal: this handoff was already delivered.
             print(json.dumps({"schema": 1, "id": job["id"],
@@ -5007,20 +5030,18 @@ def cmd_queue_claim(args):
             fail(EXIT_TASK, "not_claimable",
                  "job '%s' is %s; only terminal handoffs are claimable"
                  % (args.id, job.get("status")))
-        now = datetime.now(PACIFIC)
-        if state == "waiting":
-            fail(EXIT_TASK, "not_claimable",
-                 "handoff delivery for '%s' is not ready yet" % args.id)
         if state == "claimed":
             expires = _parse_aware(handoff.get("claim_expires"))
             if expires and expires > now:
                 fail(EXIT_TASK, "claim_conflict",
                      "job '%s' is claimed until %s"
                      % (args.id, handoff.get("claim_expires")))
-        if handoff.get("controller") != controller:
-            fail(EXIT_TASK, "controller_mismatch",
-                 "handoff belongs to controller '%s'"
-                 % handoff.get("controller"), requested=controller)
+        elif state != "ready":
+            # Unknown/corrupt delivery states fail closed: never claim what
+            # the protocol does not recognize (acceptance #11).
+            fail(EXIT_TASK, "not_claimable",
+                 "job '%s' has unrecognized delivery state %r"
+                 % (args.id, state))
         token = secrets.token_hex(8)
         handoff["delivery_state"] = "claimed"
         handoff["claim_token"] = token
@@ -5062,6 +5083,15 @@ def cmd_queue_ack(args):
             {"ts": now.isoformat(), "kind": "ack", "detail": via})
         job["updated"] = now.isoformat()
         queue_save(job)
+        # The delivered hint has served its purpose: remove it so stale rows
+        # cannot crowd the unread window and starve older ready handoffs.
+        # Hints are derived data; the job record stays canonical.
+        inbox = load_json(QUEUE_INBOX_PATH, [])
+        if isinstance(inbox, list):
+            kept = [e for e in inbox if not (
+                isinstance(e, dict) and e.get("job_id") == args.id)]
+            if len(kept) != len(inbox):
+                save_json(QUEUE_INBOX_PATH, kept)
     print(json.dumps({"schema": 1, "id": job["id"], "state": "delivered",
                       "via": via}, indent=2))
     return 0
@@ -5101,8 +5131,7 @@ def cmd_queue_run(args):
         except BlockingIOError:
             print("queue runner already active")
             return 0
-        with state_lock():
-            _queue_delivery_recovery()
+        _queue_delivery_recovery()  # takes state_lock itself
         wake_local()  # jobs may target local/LM Link models; JIT loads them
         # Single runner owns the queue. Any running job from a previous runner
         # is requeued so it survives crashes/restarts; its orphaned worker (if
@@ -5201,15 +5230,48 @@ def cmd_queue_retry(args):
             fail(EXIT_TASK, "queue_not_found", "no queue job '%s'" % args.id)
         if job.get("status") not in ("failed", "cancelled"):
             fail(EXIT_FAIL, "queue", "only failed/cancelled jobs can be retried")
-        job.update(status="queued", attempts=0, error=None, result=None,
-                   started=None, finished=None, heartbeat=None, pid=None,
-                   cancel_requested=False, run_after=now_iso(),
-                   updated=now_iso())
-        queue_save(job)
+        handoff = job.get("handoff")
+        delivered_retry = (isinstance(handoff, dict)
+                           and handoff.get("delivery_state") == "delivered")
+        if delivered_retry:
+            # Delivered work retries as a NEW handoff: the old record (and its
+            # delivery-log identity) stays immutable, so the consumer's dedup
+            # can never suppress the retry's fresh result.
+            new_id = "q" + secrets.token_hex(6)
+            ts = now_iso()
+            clone = dict(job)
+            clone.update(id=new_id, status="queued", created=ts, updated=ts,
+                         started=None, finished=None, heartbeat=None, pid=None,
+                         attempts=0, error=None, result=None,
+                         cancel_requested=False, run_after=ts,
+                         retry_of=args.id,
+                         handoff={"controller": handoff.get("controller", ""),
+                                  "requested_delivery":
+                                      handoff.get("requested_delivery", "notify"),
+                                  "delivery_state": "waiting",
+                                  "delivered_via": None,
+                                  "events": [{"ts": ts, "kind": "retry_of",
+                                              "detail": args.id}]})
+            queue_save(clone)
+            retry_id = new_id
+        else:
+            job.update(status="queued", attempts=0, error=None, result=None,
+                       started=None, finished=None, heartbeat=None, pid=None,
+                       cancel_requested=False, run_after=now_iso(),
+                       updated=now_iso())
+            if isinstance(handoff, dict):
+                # Undelivered handoffs retry in place with a fresh generation.
+                handoff["delivery_state"] = "waiting"
+                handoff.pop("claim_token", None)
+                handoff.pop("claim_expires", None)
+                handoff.setdefault("events", []).append(
+                    {"ts": now_iso(), "kind": "retry"})
+            queue_save(job)
+            retry_id = args.id
     started = False
     if not args.no_start:
         started = _queue_ensure_runner(args.workers)
-    print(json.dumps({"id": args.id, "status": "queued",
+    print(json.dumps({"id": retry_id, "status": "queued",
                       "runner_started": started}, indent=2))
     return 0
 
@@ -5312,6 +5374,7 @@ def cmd_interact(args):
              "interact_queue", detail[:2000])
     qjob = json.loads(qproc.stdout)
     job_id = qjob["id"]
+    handoff_out = qjob.get("handoff")
     payload = {
         "schema": 1, "protocol": "dispatcher",
         "interaction_id": job_id, "job_id": job_id,
@@ -5323,6 +5386,9 @@ def cmd_interact(args):
         "profile": dispatch.get("profile", {}),
         "mobile": mobile,
         "warnings": dispatch.get("warnings", []),
+        # The envelope lets clients surface an honored fallback (the
+        # ":fallback:<mode>" marker) without a second round-trip.
+        **({"handoff": handoff_out} if handoff_out else {}),
         "poll": {
             "status": "python3 router.py queue get --id %s --json" % job_id,
             "updates": "python3 router.py queue updates --id %s --json" % job_id,
