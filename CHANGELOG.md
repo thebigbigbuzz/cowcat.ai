@@ -4,14 +4,10 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "BionicMetal"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
-## Unreleased — bionic import preview
-### Fixed
-- `--import-bionic --dry-run` now reports sessions that already exist in the
-  workspace as `skipped_existing` instead of counting them as imports, so the
-  preview matches what the real run would do.
-
-## v0.51.0 — 2026-12-16
+## v0.60.0 "Buzzwald" — 2026-12-16
 ### Added
+- **Buzzwald.** First release of the 0.60 line. Everything below arrived after
+  0.50.0; the interim 0.51.0 build was local only.
 - **Mobile mode for the dispatcher (0.6.11).** `COWCAT_AI_MOBILE_MODE=1` — which the
   mobile chat client sets for every dispatcher call — or `--mobile` on `dispatch`,
   `call`, `stream`, `openai-call` and `interact`: dispatch routes for speed
@@ -31,6 +27,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
   sizes, and `search` stops at 100 hits. Per-tool history caps (12K read, 10K
   command, 8K search/list) and a 120K-character total ceiling bound a long
   session; the tool schemas were shortened to one line each.
+
+### Fixed
+- `--import-bionic --dry-run` reports sessions already in the workspace as
+  `skipped_existing` instead of counting them as imports, so the preview matches
+  what the real run would do.
 
 ## v0.50.0 — 2026-12-16
 ### Added
