@@ -308,7 +308,15 @@ enum BionicImporter {
         var report = BionicImportReport(dryRun: dryRun, imported: [], skippedExisting: 0,
                                         skippedEntries: [:], errors: [])
         if dryRun {
+            // The preview must predict the real run: sessions already in this
+            // workspace count as skipped, not as imports.
             for candidate in candidates {
+                let sessionURL = sessionsDir.appendingPathComponent(candidate.id + ".json")
+                if fm.fileExists(atPath: sessionURL.path)
+                    || indexEntries.contains(where: { $0.id == candidate.id }) {
+                    report.skippedExisting += 1
+                    continue
+                }
                 report.imported.append(BionicImportedSession(
                     id: candidate.id, title: candidate.title,
                     messageCount: candidate.messageCount))

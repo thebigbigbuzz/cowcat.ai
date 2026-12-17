@@ -271,6 +271,12 @@ extension SelfTest {
                 candidates, workspaceURL: workspace, dryRun: false)
             checks["import_one"] = first.importedCount == 1
             checks["import_messages"] = first.messageCount == 4
+            // A preview after the fact must agree with reality: nothing new,
+            // one session already present.
+            let after = try BionicImporter.importSessions(
+                candidates, workspaceURL: workspace, dryRun: true)
+            checks["dry_run_predicts_existing"] =
+                after.importedCount == 0 && after.skippedExisting == 1
             let sessionsDir = workspace
                 .appendingPathComponent(".bionic-metal/workspaces/local/sessions")
             let files = (try? fm.contentsOfDirectory(at: sessionsDir,

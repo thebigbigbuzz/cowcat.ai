@@ -4,6 +4,12 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "BionicMetal"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## Unreleased — bionic import preview
+### Fixed
+- `--import-bionic --dry-run` now reports sessions that already exist in the
+  workspace as `skipped_existing` instead of counting them as imports, so the
+  preview matches what the real run would do.
+
 ## v0.51.0 — 2026-12-16
 ### Added
 - **Mobile mode for the dispatcher (0.6.11).** `COWCAT_AI_MOBILE_MODE=1` — which the
