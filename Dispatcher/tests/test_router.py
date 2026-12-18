@@ -3060,5 +3060,46 @@ class ScheduleVerbTest(RouterTest):
                             "malformed schedule must be rejected")
 
 
+# --- C1 Task 2: explicit privacy domain (this-device | trusted-LAN | wan-allowed) ---
+
+class PrivacyDomainTest(RouterTest):
+    def _dispatch(self, *extra):
+        p = self.run_router("dispatch", "--task", "summarize a document",
+                            "--json", *extra)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout)
+
+    def test_this_device_rejects_wan(self):
+        r = self._dispatch("--privacy", "this-device")
+        self.assertEqual(r["primary"]["provider"], "lmstudio-local")
+        self.assertTrue(any("privacy" in v.lower()
+                            for v in r["rejected"].values()),
+                        "WAN candidates are privacy-rejected")
+
+    def test_trusted_lan_rejects_wan(self):
+        r = self._dispatch("--privacy", "trusted-LAN")
+        self.assertEqual(r["primary"]["provider"], "lmstudio-local",
+                         "trusted-LAN stays on-device until A1 adds LAN peers")
+
+    def test_wan_allowed_is_baseline(self):
+        r = self._dispatch("--privacy", "wan-allowed")
+        self.assertFalse(any("privacy" in v.lower()
+                             for v in r["rejected"].values()),
+                         "wan-allowed does not privacy-reject WAN")
+
+    def test_private_only_alias_maps_to_this_device(self):
+        r = self._dispatch("--private-only")
+        self.assertEqual(r["primary"]["provider"], "lmstudio-local",
+                         "private_only keeps the same on-device-only behavior")
+
+    def test_escape_hatch_cannot_bypass_privacy(self):
+        p = self.run_router("interact", "--task", "x", "--privacy", "this-device",
+                            "--model", "models/gemini-flash-latest",
+                            "--no-start", "--json")
+        self.assertNotEqual(p.returncode, 0,
+                            "a forced WAN model must not bypass a private domain")
+        self.assertIn("privacy", (p.stderr + p.stdout).lower())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

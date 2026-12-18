@@ -2985,6 +2985,19 @@ def _primary_model_ident():
     return raw
 
 
+_PRIVACY_DOMAINS = ("this-device", "trusted-LAN", "wan-allowed")
+
+
+def _privacy_allows(provider, domain):
+    """Provider is allowed under a privacy domain. wan-allowed permits WAN
+    egress; this-device/trusted-LAN do not. trusted-LAN will add LAN-peer pools
+    in A1; until then it is on-device-only for provider filtering."""
+    domain = (domain or "wan-allowed")
+    if domain == "wan-allowed":
+        return True
+    return provider == "lmstudio-local"
+
+
 def cmd_dispatch(args):
     # Local and LM Link models must be visible (and JIT-loadable) before any
     # routing decision is made. Best-effort: a dead server never blocks this.
@@ -3021,6 +3034,9 @@ def cmd_dispatch(args):
     if estimated_tokens > 100_000:
         needs.add("long-context")
     private_only = bool(getattr(args, "private_only", False)) or policy_name == "private"
+    privacy_domain = getattr(args, "privacy", None) or "wan-allowed"
+    if private_only:
+        privacy_domain = "this-device"
     risk = getattr(args, "risk", "normal") or "normal"
     callable_only = bool(getattr(args, "callable_only", False))
     allow_lite_high = bool(getattr(args, "allow_lite_high", False))
@@ -3047,6 +3063,9 @@ def cmd_dispatch(args):
                 continue
             if circuit_open(ident):
                 circuit_skipped.append(ident)
+                continue
+            if not _privacy_allows(provider, privacy_domain):
+                rejected[ident] = "privacy domain %s" % privacy_domain
                 continue
             if provider == "lmstudio-local" and model_excluded(m, excluded):
                 rejected[ident] = "excluded device"
@@ -5500,7 +5519,16 @@ def cmd_interact(args):
         # The worker sees the phone constraint as part of the task text.
         args.prompt = ((args.prompt or args.task).rstrip()
                        + "\n\n" + MOBILE_INSTRUCTION)
+    privacy_domain = getattr(args, "privacy", None) or "wan-allowed"
+    if getattr(args, "private_only", False):
+        privacy_domain = "this-device"
     if args.model:
+        if privacy_domain != "wan-allowed":
+            provider, _entry = _registry_model(load_registry_strict(), args.model)
+            if provider and not _privacy_allows(provider, privacy_domain):
+                fail(EXIT_POLICY, "privacy_domain",
+                     "model %s is %s; refused by privacy domain %s"
+                     % (args.model, provider, privacy_domain))
         dispatch = {"primary": {"model": args.model}, "fallbacks": [],
                     "policy": args.policy, "profile": {"task_class": classify_task(args.task)},
                     "warnings": []}
@@ -5510,6 +5538,8 @@ def cmd_interact(args):
                  "--policy", args.policy, "--risk", args.risk, "--json"]
         if args.needs:
             dargs += ["--needs", args.needs]
+        if getattr(args, "privacy", None):
+            dargs += ["--privacy", args.privacy]
         if args.private_only:
             dargs.append("--private-only")
         if mobile:
@@ -5715,6 +5745,8 @@ def main():
                     choices=["balanced", "fastest", "cheapest", "best_quality",
                              "private", "high_stakes"])
     sp.add_argument("--needs", help="comma list: vision,tools,json,long-context")
+    sp.add_argument("--privacy", choices=list(_PRIVACY_DOMAINS),
+                    help="data-locality domain; default wan-allowed (private_only forces this-device)")
     sp.add_argument("--private-only", action="store_true")
     sp.add_argument("--risk", default="normal", choices=["low", "normal", "high"])
     sp.add_argument("--callable-only", action="store_true",
@@ -5839,6 +5871,8 @@ def main():
     sp.add_argument("--needs")
     sp.add_argument("--schedule",
                     help="run_now|run_later|at:<ISO> (default run_now)")
+    sp.add_argument("--privacy", choices=list(_PRIVACY_DOMAINS),
+                    help="data-locality domain; default wan-allowed (private_only forces this-device)")
     sp.add_argument("--private-only", action="store_true")
     sp.add_argument("--risk", default="normal", choices=["low", "normal", "high"])
     sp.add_argument("--max-attempts", type=int, default=3)
