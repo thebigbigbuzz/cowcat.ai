@@ -4,6 +4,24 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "BionicMetal"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.62.5 — 2026-12-18
+### Added
+- **`--lmstudio-import-test`** (58 checks): the LM Studio import path, end to
+  end, against a fake `lms` — healthy inventory, command wiring, the 10 s cache
+  (asserted from the call log), forced refresh, empty catalog, malformed JSON,
+  failing CLI, dead LM Link read, the sheet's runtime refresh, `LMSInventory`
+  for workspace lists, the process runner's failure/timeout contract, and the
+  "Find models on the network" import block. Runs in CI, in
+  `scripts/pre_release_test.sh`, and in `scripts/make_dist.sh` against the built
+  `.app` before `pkgbuild`.
+### Fixed
+- **LAN host names no longer become https.** `studio.lan:1234` in *Add remote*
+  was normalized to `https://studio.lan:1234/v1`, a URL no LM Studio server
+  serves, so importing a LAN machine by name failed before connecting. `.lan`,
+  `.home`, `.home.arpa`, `.localdomain` and `.internal` now classify as local
+  domains and stay on http (`.local` and private IPs already did). Found by the
+  new import gate.
+
 ## v0.62.4 — 2026-12-18
 ### Changed
 - **The app mark is the product.** The app bar's `bolt.fill` is replaced by

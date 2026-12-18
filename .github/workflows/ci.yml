@@ -44,6 +44,9 @@ jobs:
       - name: Verify local model server logic
         run: .build/debug/CowcatAI --model-server-test
 
+      - name: Verify LM Studio import path (fake lms, cache, failure modes)
+        run: .build/debug/CowcatAI --lmstudio-import-test
+
       - name: Verify UI state logic
         run: .build/debug/CowcatAI --ui-test
 

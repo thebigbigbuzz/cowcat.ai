@@ -17,6 +17,21 @@ STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 
 [[ -d cowcat.ai.app ]] || ./scripts/make_app.sh
+
+# Every release artifact re-proves the LM Studio import path. It is the one
+# feature that depends on another application's CLI, so it is tested against a
+# fake `lms` (healthy, empty, broken link, malformed JSON, failing, wedged)
+# rather than against whatever happens to be installed on the build machine.
+LMS_REPORT="$(mktemp)"
+if ./cowcat.ai.app/Contents/MacOS/cowcat.ai --lmstudio-import-test >"$LMS_REPORT"; then
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("lmstudio import test: %s - %d checks" % (d["status"], len(d["checks"])))' "$LMS_REPORT"
+  rm -f "$LMS_REPORT"
+else
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("failed:", [k for k, v in d["checks"].items() if not v])' "$LMS_REPORT"
+  rm -f "$LMS_REPORT"
+  echo "make_dist: LM Studio import test failed" >&2
+  exit 1
+fi
 # Never package/upload an artifact that contains secrets or identifying data.
 ./scripts/scan_release_privacy.py cowcat.ai.app
 mkdir -p "$DIST" "$STAGE/Applications"

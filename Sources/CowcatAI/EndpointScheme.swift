@@ -41,9 +41,21 @@ enum EndpointSchemeResolver {
 
     static func classify(host: String) -> HostClass {
         if host == "localhost" || host == "::1" || host.hasPrefix("127.") { return .loopback }
-        if host.hasSuffix(".local") { return .localDomain }
+        if isLocalDomain(host) { return .localDomain }
         if isPrivateIPv4(host) || isPrivateIPv6(host) { return .privateNetwork }
         return .publicInternet
+    }
+
+    /// Names that can only resolve on a private network. `.local` is mDNS;
+    /// `.lan`, `.home`, `.home.arpa` and `.localdomain` are the names people
+    /// actually give LAN machines, and `.internal` is ICANN-reserved for
+    /// private use. Defaulting these to https meant a typed `studio.lan:1234`
+    /// became an https URL that no LM Studio server serves, so the LAN import
+    /// failed before it started.
+    private static func isLocalDomain(_ host: String) -> Bool {
+        let suffixes = [".local", ".lan", ".home", ".home.arpa",
+                        ".localdomain", ".internal"]
+        return suffixes.contains { host.hasSuffix($0) }
     }
 
     private static func isPrivateIPv4(_ host: String) -> Bool {

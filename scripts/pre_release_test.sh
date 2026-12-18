@@ -61,7 +61,7 @@ performance() {
 
 selftests() {
   local flags=(
-    --selftest --skills-test --model-server-test --ui-test --ui-ux-test --data-mining-test --api-tool-test --research-test
+    --selftest --skills-test --model-server-test --lmstudio-import-test --ui-test --ui-ux-test --data-mining-test --api-tool-test --research-test
     --shelltimeout --mobile-test --web-search-test --agent-context-test
     --ws-switch-test --model-selection-test --dispatch-catalog-test
     --device-policy-test --import-bionic-test --always-allow-test
