@@ -389,7 +389,8 @@ struct ContentView: View {
             if let secondary = panes.secondary {
                 splitPanes(secondary)
             } else {
-                ChatPaneView(chat: panes.primary, isFocused: false)
+                ChatPaneView(chat: panes.primary, panes: panes,
+                             isFocused: false, onManageWorkspaces: { ui.showSettings = true })
             }
             statusStrip
         }
@@ -457,7 +458,7 @@ struct ContentView: View {
         }
         .task {
             panes.refreshBionicProjects()
-            let serverRefresh = Task { await modelServer.refreshAll() }
+            let serverRefresh: Task<Void, Never> = Task { await modelServer.refreshAll() }
             await panes.refreshAll()
             await serverRefresh.value
         }
@@ -582,8 +583,9 @@ struct ContentView: View {
             let available = max(1, geometry.size.width - dividerWidth)
             let primaryWidth = available * CGFloat(panes.splitFraction)
             HStack(spacing: 0) {
-                ChatPaneView(chat: panes.primary,
-                             isFocused: panes.activePane == .primary)
+                ChatPaneView(chat: panes.primary, panes: panes,
+                             isFocused: panes.activePane == .primary,
+                             onManageWorkspaces: { ui.showSettings = true })
                     .frame(width: primaryWidth)
                     .simultaneousGesture(TapGesture().onEnded {
                         panes.activate(.primary)
@@ -596,8 +598,9 @@ struct ContentView: View {
                     onEnd: panes.endSplitDrag,
                     onReset: panes.resetSplit
                 )
-                ChatPaneView(chat: secondary,
-                             isFocused: panes.activePane == .secondary)
+                ChatPaneView(chat: secondary, panes: panes,
+                             isFocused: panes.activePane == .secondary,
+                             onManageWorkspaces: { ui.showSettings = true })
                     .frame(width: available - primaryWidth)
                     .simultaneousGesture(TapGesture().onEnded {
                         panes.activate(.secondary)
@@ -708,6 +711,7 @@ struct ContentView: View {
 
 struct ChatPaneView: View {
     @ObservedObject var chat: ChatModel
+    @ObservedObject var panes: PaneStore
     @ObservedObject private var toolPrefs = ToolPreferences.shared
     @ObservedObject private var routerControl = RouterControlSettings.shared
     @State private var sessionPendingDelete: SessionIndexEntry?
@@ -716,6 +720,9 @@ struct ChatPaneView: View {
     @State private var activityWidth: CGFloat = 420
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let isFocused: Bool
+    /// Opens Settings (owned by the sheet host, not the pane) for workspace
+    /// management from the pane bar's workspace chooser.
+    let onManageWorkspaces: () -> Void
 
     /// The badge already says "Connecting"; printing "connecting..." next to it
     /// is noise. Suppress the text when it only restates the badge.
@@ -909,6 +916,9 @@ struct ChatPaneView: View {
 
     private var paneBar: some View {
         HStack(spacing: 8) {
+            // Scope flows left → right: workspace → chat → model → dispatch.
+            // Each picker's menu is restricted to that scope's choices.
+            workspaceChooser
             Menu {
                 // Chats belong to the machine/workspace above them; the header
                 // names it so a pane's history is never ambiguous.
@@ -1016,17 +1026,6 @@ struct ChatPaneView: View {
                 .accessibilityIdentifier("pane.model")
 
             Menu {
-                ForEach(["auto", "off", "low", "medium", "high"], id: \.self) { level in
-                    Button(level) { chat.reasoning = level }
-                }
-            } label: {
-                Image(systemName: "brain")
-            }
-            .menuStyle(.borderlessButton)
-            .frame(width: 24)
-            .help("Reasoning level")
-            .accessibilityLabel("Reasoning level")
-
             // Dispatcher control belongs on the chat page: it decides which
             // model serves the next message, so it must be visible/toggleable
             // where the model is picked. It is disabled for Gemini primaries:
@@ -1052,6 +1051,17 @@ struct ChatPaneView: View {
                   ? "Dispatch tools require an LM Studio model; pick one from the model menu."
                   : "Single: the chosen model executes everything itself. Dispatch: the chosen model stays your conversation partner and can split the task into parallel subtasks through the dispatcher.")
             .accessibilityLabel("Dispatcher control")
+
+                ForEach(["auto", "off", "low", "medium", "high"], id: \.self) { level in
+                    Button(level) { chat.reasoning = level }
+                }
+            } label: {
+                Image(systemName: "brain")
+            }
+            .menuStyle(.borderlessButton)
+            .frame(width: 24)
+            .help("Reasoning level")
+            .accessibilityLabel("Reasoning level")
 
             // Per-pane text sizes live in Settings > Appearance: they are a
             // once-in-a-while adjustment and were crowding the working bar.
@@ -1085,6 +1095,71 @@ struct ChatPaneView: View {
         .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10)
             .stroke(AppTheme.separator, lineWidth: 1))
+    }
+
+    /// The leftmost picker in the pane bar: the scope that everything else on
+    /// the bar hangs under. Chat menu is restricted to this workspace, and the
+    /// model menu to what that workspace's machine can serve.
+    private var workspaceChooser: some View {
+        Menu {
+            let all = panes.primary.workspaces
+            let local = all.filter { $0.kind == .local }
+            let links = all.filter { $0.kind == .linkDevice }
+            let remotes = all.filter { $0.kind == .remoteHTTP || $0.kind == .ssh }
+            if !local.isEmpty {
+                Section {
+                    ForEach(local) { self.paneWorkspaceRow($0) }
+                } header: {
+                    Label("THIS MAC", systemImage: "desktopcomputer")
+                }
+            }
+            if !links.isEmpty {
+                Section {
+                    ForEach(links) { self.paneWorkspaceRow($0) }
+                } header: {
+                    Label("LM LINK", systemImage: "link")
+                }
+            }
+            if !remotes.isEmpty {
+                Section {
+                    ForEach(remotes) { self.paneWorkspaceRow($0) }
+                } header: {
+                    Label("REMOTE", systemImage: "network")
+                }
+            }
+            Divider()
+            Button("New workspace…") { onManageWorkspaces() }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: chat.activeWorkspace.systemImage)
+                Text(chat.activeWorkspace.name)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .font(AppTheme.Text.label)
+            .foregroundStyle(.white.opacity(0.88))
+            .padding(.horizontal, 7).padding(.vertical, 3)
+            .background(.white.opacity(0.08), in: Capsule())
+        }
+        .menuStyle(.borderlessButton)
+        .frame(maxWidth: 150, alignment: .leading)
+        .help("Machine that runs this conversation\'s models")
+        .accessibilityLabel("Workspace")
+        .accessibilityIdentifier("pane.workspace")
+    }
+
+    private func paneWorkspaceRow(_ ws: Workspace) -> some View {
+        Button {
+            panes.switchWorkspace(ws.id)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: ws.systemImage)
+                Text(ws.name)
+                if ws.id == chat.activeWorkspaceID {
+                    Image(systemName: "checkmark")
+                }
+            }
+        }
     }
 
     private var toolModeMenu: some View {

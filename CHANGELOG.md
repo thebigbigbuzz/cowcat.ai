@@ -4,6 +4,23 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "BionicMetal"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.62.9 — 2026-12-18
+### Changed
+- **The pane bar now reads left → right as one scope chain:** workspace chooser,
+  then conversation, then model, then the Single/Dispatch toggle, then
+  reasoning/tools/status/actions. The workspace chooser is new to the pane bar
+  (`pane.workspace`): machines are grouped (This Mac / LM Link / Remote), it
+  switches straight to the matching workspace, and a "New workspace…" entry
+  opens Settings. The Dispatch toggle moved so it sits directly next to the
+  model picker it governs.
+- **Chat scoping made explicit:** the conversation menu was always filtered to
+  the current workspace (legacy untagged entries stay visible); the bar now
+  makes that visible because the workspace chooser feeds it directly, so
+  switching workspace re-filters the list immediately (no stale chats from
+  other machines).
+- Fixed a type-checker timeout in the window's `.task` by explicitly typing the
+  parallel `modelServer` refresh task.
+
 ## v0.62.8 — 2026-12-18
 ### Fixed (full code review, 2026-12-18)
 - **Dispatch on a Gemini primary no longer silently calls no tools.** Only LM
