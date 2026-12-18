@@ -123,8 +123,14 @@ let args = CommandLine.arguments
 let prompt = args.contains("--prompt")
 if args.contains("--trust") {
     if prompt {
+        // Request Accessibility alone. Screen Recording is asked separately so
+        // that a run that only needs AX never triggers a second system prompt;
+        // the orchestrator opts into it with --ask-screen right before it would
+        // take a screenshot.
         _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
-        _ = CGRequestScreenCaptureAccess()
+        if args.contains("--ask-screen") {
+            _ = CGRequestScreenCaptureAccess()
+        }
     }
     emit(["ax": AXIsProcessTrusted(),
           "screen": CGPreflightScreenCaptureAccess()])

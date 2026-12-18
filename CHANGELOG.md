@@ -4,6 +4,24 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "BionicMetal"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.62.7 — 2026-12-18
+### Fixed
+- **The Accessibility prompt no longer loops.** The UI-automation gate compiled
+  its AX helper into `dist/`, and `make_dist` deletes `dist/` on every release,
+  so each gate run recompiled the helper into a new binary. macOS keys the
+  Accessibility grant to the binary's code signature, so the grant you had
+  already given stopped applying and the prompt came back every run (and again
+  after each reinstall). The helper now builds once into
+  `~/.cache/cowcat.ai/ax_helper` and is never recompiled automatically, so the
+  binary — and therefore the grant — persists across all sessions.
+  `--rebuild-helper` recompiles it explicitly (resetting the grant once).
+- **One permission prompt at a time.** The preflight used to request
+  Accessibility *and* Screen Recording together, then auto-opened both System
+  Settings panes, which made it feel like an endless nag. It now requests
+  Accessibility only, never opens System Settings on its own, and skips
+  screenshots (with a warning) when Screen Recording is not granted; pass
+  `--ask-screen` to request it.
+
 ## v0.62.6 — 2026-12-18
 ### Fixed
 - **Non-scrollable side panes no longer jitter.** All three panes share one

@@ -9,8 +9,14 @@ the test. If denied, the suite records SKIP and opens the Settings panes.
 import hashlib, json, os, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-HELPER = os.path.join(ROOT, "dist", "ax_helper")
 SOURCE = os.path.join(ROOT, "scripts", "ax_helper.swift")
+# The helper compiles to a stable cache location, never dist/. macOS keys the
+# Accessibility grant to the compiled binary's code signature, so a helper that
+# is recompiled every run (dist/ is wiped by make_dist) changes identity and
+# the grant does not carry over -- that was the repeated "grant Accessibility"
+# prompt even though it was already on.
+HELPER = os.path.join(os.path.expanduser("~"), ".cache", "cowcat.ai", "ax_helper")
+FLAG = "--rebuild-helper"
 OUT = os.path.join(ROOT, "dist", "ui_automation.json")
 CORE_IDS = [
     "appbar.research", "appbar.dispatcher", "appbar.split", "appbar.models",
@@ -29,12 +35,20 @@ def run(args, timeout=30):
     except subprocess.TimeoutExpired:
         return -1, {"error": "timeout"}, ""
 
-def ensure_helper():
-    if os.path.exists(HELPER) and os.path.getmtime(HELPER) > os.path.getmtime(SOURCE):
-        return True
+def ensure_helper(force=False):
     os.makedirs(os.path.dirname(HELPER), exist_ok=True)
+    if os.path.exists(HELPER) and not force:
+        if os.path.getmtime(SOURCE) > os.path.getmtime(HELPER):
+            print(("WARN ax_helper source changed; run with %s to rebuild "
+                   "(rebuilding re-requests Accessibility once).") % FLAG, file=sys.stderr)
+            with open(HELPER + ".src-hash", "w") as fh:
+                fh.write(hashlib.sha256(open(SOURCE, "rb").read()).hexdigest())
+        return True
     p = subprocess.run(["swiftc", "-O", SOURCE, "-o", HELPER],
                        capture_output=True, text=True, timeout=240)
+    if p.returncode == 0:
+        with open(HELPER + ".src-hash", "w") as fh:
+            fh.write(hashlib.sha256(open(SOURCE, "rb").read()).hexdigest())
     return p.returncode == 0
 
 def app_pid():
@@ -83,23 +97,34 @@ def write_report(status, checks, warnings, error=None):
     print(f"-> {OUT}")
 
 def main():
-    if not ensure_helper():
+    rebuild = FLAG in sys.argv
+    if rebuild:
+        print("INFO rebuilding ax_helper; the Accessibility grant will reset once.", file=sys.stderr)
+    if not ensure_helper(force=rebuild):
         write_report("failed", {}, [], "ax_helper compile failed")
         return 1
-    code, trust, _ = run(["--trust", "--prompt"])
+    # Request Accessibility only. Screen Recording is asked separately, and only
+    # if the caller explicitly opts in with --ask-screen; otherwise a missing
+    # Screen Recording grant just skips the screenshots. Prompting for both at
+    # once was the source of the double prompt, and auto-opening System Settings
+    # on every run made it feel like an endless nag.
+    args = ["--trust", "--prompt"]
+    ask_screen = "--ask-screen" in sys.argv
+    if ask_screen:
+        args.append("--ask-screen")
+    code, trust, _ = run(args)
     ax = bool(trust.get("ax"))
     screen = bool(trust.get("screen"))
     if not ax:
-        # Ask macOS for permission and open the exact panes.
-        subprocess.run(["open", "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"])
-        if not screen:
-            subprocess.run(["open", "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"])
         write_report("skipped", {}, [
-            "Accessibility permission is required for the process running this test (Bionic/Terminal).",
-            "Grant it in System Settings > Privacy & Security > Accessibility, then rerun.",
+            "Accessibility permission is not granted to the compiled test helper.",
+            "Grant it once in System Settings > Privacy & Security > Accessibility, then rerun.",
+            "The grant is tied to %s; it is reused as-is until a --rebuild-helper." % HELPER,
             "Screen Recording is optional (screenshots only).",
         ], "accessibility_permission")
         return 0
+    # The helper persists across runs, so once AX is granted we are done: no
+    # need to open the Settings panes (and none opens automatically).
 
     pid = app_pid()
     if not pid:
