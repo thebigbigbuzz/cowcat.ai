@@ -92,6 +92,9 @@ jobs:
       - name: Verify skill import (newer or missing)
         run: .build/debug/CowcatAI --import-skills-test
 
+      - name: Verify full skill import + transfer cycle (CLI)
+        run: .build/debug/CowcatAI --import-skills-cli-test
+
       - name: Verify always-allow approval persistence
         run: .build/debug/CowcatAI --always-allow-test
 

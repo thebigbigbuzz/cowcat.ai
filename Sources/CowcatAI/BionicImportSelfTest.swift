@@ -627,4 +627,146 @@ extension SelfTest {
         }
         exit((report["status"] as? String) == "ok" ? 0 : 1)
     }
+
+    /// Result of a full `--import-skills` run.
+    struct SkillImportRunResult {
+        var sourceRoot: String
+        var targetRoot: String
+        var count: Int
+        var entries: [(name: String, action: String)]
+    }
+
+    /// Full skill import + transfer cycle: copy each newer-or-absent skill
+    /// from `sourceRoot` into `targetRoot`, never overwriting a newer copy.
+    /// This is the function the `--import-skills` command and the CLI test both
+    /// drive, so the test exercises the same code path a real user hits.
+    static nonisolated func runSkillImport(sourceRoot: URL,
+                                           targetRoot: URL) -> SkillImportRunResult {
+        let fm = FileManager.default
+        // Ensure the cowcat.ai target skill folder exists before importing into it.
+        try? fm.createDirectory(at: targetRoot, withIntermediateDirectories: true)
+        // The importer applies the newer-or-absent rule and never overwrites a
+        // newer installed copy; it reads the whole directory of skills.
+        let report = SkillImporter.importIfNeeded(sourceRoot: sourceRoot,
+                                                  targetRoot: targetRoot)
+        let entries = report.entries.map { (name: $0.name, action: $0.action.actionLabel) }
+        return SkillImportRunResult(sourceRoot: sourceRoot.path,
+                                    targetRoot: targetRoot.path,
+                                    count: entries.count,
+                                    entries: entries)
+    }
+
+    /// `--import-skills [--source <path>] [--target <path>]`: production CLI
+    /// that imports the user's skills into a cowcat.ai-managed skill folder.
+    /// Defaults to the global `~/.lmstudio/skills` source and the workspace's
+    /// `skills/` folder as target; both are overridable for testing and
+    /// custom setups.
+    static func skillImportRun(args: [String]) -> Never {
+        func value(after flag: String) -> String? {
+            guard let i = args.firstIndex(of: flag), i + 1 < args.count else {
+                return nil
+            }
+            return args[i + 1]
+        }
+        let fm = FileManager.default
+        let source: URL
+        if let s = value(after: "--source") {
+            source = URL(fileURLWithPath: s)
+        } else {
+            source = fm.homeDirectoryForCurrentUser
+                .appendingPathComponent(".lmstudio/skills", isDirectory: true)
+        }
+        let target: URL
+        if let t = value(after: "--target") {
+            target = URL(fileURLWithPath: t)
+        } else {
+            target = WorkspaceLocation.resolve()
+                .appendingPathComponent("skills", isDirectory: true)
+        }
+        guard fm.fileExists(atPath: source.path) else {
+            emitImport(["status": "error", "stage": "source_missing",
+                        "source": source.path])
+        }
+        let result = runSkillImport(sourceRoot: source, targetRoot: target)
+        var payload: [String: Any] = [
+            "status": "ok",
+            "source": result.sourceRoot,
+            "target": result.targetRoot,
+            "count": result.count,
+        ]
+        payload["skills"] = result.entries.map { ["name": $0.name, "action": $0.action] }
+        emitImport(payload)
+    }
+
+    /// `--import-skills-cli-test`: full import + transfer cycle end-to-end
+    /// through the production import path, using throwaway source/target
+    /// folders so nothing on the user's machine is touched.
+    static func skillImportCliTest() -> Never {
+        var checks: [String: Bool] = [:]
+        var detail: [String: Any] = [:]
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory
+            .appendingPathComponent("bm-skillcli-\(UUID().uuidString.prefix(8))",
+                                    isDirectory: true)
+        let source = root.appendingPathComponent("src", isDirectory: true)
+        let target = root.appendingPathComponent("dst", isDirectory: true)
+
+        func writeSkill(_ parent: URL, name: String, version: String, config: String) {
+            let dir = parent.appendingPathComponent(name, isDirectory: true)
+            try! fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            let md = "---\nname: \(name)\nversion: \(version)\n---\n\n# \(name)\n"
+            try! md.data(using: .utf8)!.write(to: dir.appendingPathComponent("SKILL.md"))
+            try! config.data(using: .utf8)!.write(to: dir.appendingPathComponent("config.json"))
+        }
+        func cfg(_ name: String) -> String? {
+            try? String(contentsOf: target
+                .appendingPathComponent(name).appendingPathComponent("config.json"),
+                encoding: .utf8)
+        }
+        do {
+            try fm.createDirectory(at: source, withIntermediateDirectories: true)
+            try fm.createDirectory(at: target, withIntermediateDirectories: true)
+            // Newer source -> overwrites installed.
+            writeSkill(source, name: "skill-a", version: "3.1", config: "s3.1")
+            writeSkill(target, name: "skill-a", version: "2.0", config: "d2.0")
+            // Absent in target -> imported.
+            writeSkill(source, name: "skill-b", version: "1.0", config: "s1.0")
+            // Older source -> must never replace a newer installed copy.
+            writeSkill(source, name: "skill-d", version: "0.9", config: "s0.9")
+            writeSkill(target, name: "skill-d", version: "2.5", config: "d2.5")
+
+            // Drive the full cycle through the production import function.
+            let result = runSkillImport(sourceRoot: source, targetRoot: target)
+            let actions = Dictionary(uniqueKeysWithValues: result.entries.map {
+                ($0.name, $0.action)
+            })
+
+            checks["cycle_newer_overwrites"] = cfg("skill-a") == "s3.1"
+            checks["cycle_absent_imports"] = cfg("skill-b") == "s1.0"
+            checks["cycle_older_preserved"] = cfg("skill-d") == "d2.5"
+            checks["cycle_actions"] =
+                actions["skill-a"] == "imported"
+                && actions["skill-b"] == "imported"
+                && actions["skill-d"] == "skippedNewerInstalled"
+            checks["cycle_count"] = result.entries.count == 3
+
+            // Every decided skill really exists in the target with a SKILL.md
+            // that re-scans cleanly (a transfer, not just a report).
+            let names = Set(SkillImporter.scan(target).map(\.name))
+            checks["cycle_target_scan"] = ["skill-a", "skill-b", "skill-d"]
+                .allSatisfy { names.contains($0) }
+            detail["skills"] = result.entries.map {
+                ["name": $0.name, "action": $0.action]
+            }
+            detail["targetNames"] = Array(names)
+        } catch {
+            checks["threw"] = false
+            detail["error"] = error.localizedDescription
+        }
+
+        try? fm.removeItem(at: root)
+        let ok = !checks.isEmpty && checks.values.allSatisfy { $0 }
+        emitImport(["status": ok ? "ok" : "error", "checks": checks,
+                    "detail": detail])
+    }
 }

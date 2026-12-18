@@ -12,9 +12,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
   state, and exact source ordering incl. parallel tool calls. Tool payload
   strings round-trip byte-exact; re-import is idempotent. New `--import-skills`
   path brings existing skills into cowcat.ai when they are newer or not already
-  present and never overwrites a cowcat.ai copy with an older one
-  (`--import-skills-test`). All import code is cowcat.ai self-contained: no LM
-  Studio/LM Link code or resources are used.
+  present and never overwrites a cowcat.ai copy with an older one.
+  `cowcat.ai --import-skills` is fully implemented (default source
+  `~/.lmstudio/skills` -> workspace `skills/`, with `--source`/`--target`
+  overrides) and the full import/transfer cycle is verified end-to-end by the
+  new `--import-skills-cli-test` in addition to `--import-skills-test`. All
+  import code is cowcat.ai self-contained: no LM Studio/LM Link code or
+  resources are used.
 
 ### Changed
 - **Tightened model picker labels.** Gemini rows no longer carry a redundant
