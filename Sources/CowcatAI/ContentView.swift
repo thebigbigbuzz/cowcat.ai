@@ -296,16 +296,13 @@ private struct SplitHandleView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        // A layer-level opacity guard guarantees the center bar is fully
-        // invisible on rest (child opacities alone could leave a faint grey
-        // line). Only the (deliberately wider) invisible hit area stays live,
-        // so it fades in as a small line + grip on hover.
+        // A layer-level opacity guard keeps the handle fully invisible at rest
+        // (child opacities alone could leave a faint grey line). Only the
+        // (deliberately wider) invisible hit area stays live, so on hover just
+        // a small centred grip fades in — no full-height line.
         ZStack {
-            Rectangle()
-                .fill(AppTheme.focus.opacity(hovering ? 0.5 : 0))
-                .frame(width: 1)
             Capsule()
-                .fill(AppTheme.focus.opacity(hovering ? 0.78 : 0))
+                .fill(AppTheme.focus.opacity(hovering ? 0.85 : 0))
                 .frame(width: 3, height: 48)
             VStack(spacing: 3) {
                 ForEach(0..<3, id: \.self) { _ in
