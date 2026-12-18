@@ -4,6 +4,20 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "BionicMetal"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.62.6 — 2026-12-18
+### Fixed
+- **Non-scrollable side panes no longer jitter.** All three panes share one
+  scroll position, so dragging the overflowing conversation pane pushed the same
+  fraction into the dispatcher and thinking panes — even when their own text
+  fit and had no scroll range. Those panes were marked dirty on every sync step
+  and re-rasterised pointlessly, which read as shimmering/jittery text. Scroll
+  commands (`setScrollFraction`, `scrollToBottom`, `scrollToTop`, `scrollPage`)
+  now no-op on any pane whose content fits its viewport, leaving it pinned; the
+  draw path re-anchors as soon as the text grows. The rule lives in the shared
+  renderer, so every transcript pane in every window behaves the same way.
+- `--ui-ux-test` now pins this invariant: a `ScrollWindow` with no overflow has
+  no scroll range, cannot be moved by a fraction, and clamps to the top.
+
 ## v0.62.5 — 2026-12-18
 ### Added
 - **`--lmstudio-import-test`** (58 checks): the LM Studio import path, end to

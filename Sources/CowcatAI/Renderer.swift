@@ -151,6 +151,7 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
     /// Page through the transcript (PageUp/PageDown). Units are pixels, the
     /// same space the draw-time clamp uses.
     func scrollPage(up: Bool) {
+        guard scrolls else { return }
         let page = Float(max(1, viewportHeightPixels)) * 0.9
         scrollOffset += up ? -page : page
         stickToBottom = false
@@ -158,8 +159,21 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
         transcriptDirty = true
     }
 
+    /// A short transcript has no scroll range, so scroll commands must not
+    /// touch it: marking it dirty forced the rasterizer to churn on every
+    /// cross-pane sync step, which is exactly the "jittery text" reported in
+    /// side panes whose content already fits.
+    private var scrolls: Bool {
+        ScrollWindow(contentHeight: contentHeightPixels,
+                     viewportHeight: max(1, viewportHeightPixels)).maxOffset > 0
+    }
+
     /// Follow streaming output again.
     func scrollToBottom() {
+        // When the content fits, it is already at the bottom by definition;
+        // leave `stickToBottom` true (the draw path re-anchors as soon as the
+        // text grows past the viewport) without dirtying anything.
+        guard scrolls else { return }
         stickToBottom = true
         scrollDirty = true
         transcriptDirty = true
@@ -179,6 +193,7 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
     }
 
     func scrollToTop() {
+        guard scrolls else { return }
         scrollOffset = 0
         stickToBottom = false
         scrollDirty = true
@@ -211,6 +226,12 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
     }
 
     func setScrollFraction(_ fraction: Double) {
+        // Cross-pane sync pushes one fraction to all three panes. A pane whose
+        // content fits must hold still: applying (and re-rasterising) a fraction
+        // it cannot honour is what made short side panes shimmer on every drag
+        // of the main pane. `stickToBottom` stays as it is (true) so the pane
+        // re-anchors the moment it grows.
+        guard scrolls else { return }
         let window = ScrollWindow(contentHeight: contentHeightPixels,
                                   viewportHeight: max(1, viewportHeightPixels))
         let clamped = min(1, max(0, fraction))
