@@ -2892,6 +2892,30 @@ class RegistryMutabilityTest(unittest.TestCase):
         self.assertEqual(mod.load_registry_strict()["gemini"]["models"], [],
                          "strict loader reflects the overlay")
 
+    def test_overlay_does_not_override_signed_policy(self):
+        tmp = tempfile.mkdtemp(prefix="router-regmut-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        mod = self._load_router_copy(tmp)
+        # Signed registry policy: this model is paid.
+        with open(mod.REGISTRY_PATH, "r", encoding="utf-8") as f:
+            reg = json.load(f)
+        reg["gemini"] = {"models": [
+            {"name": "models/policy-model", "tier": "paid"}]}
+        with open(mod.REGISTRY_PATH, "w", encoding="utf-8") as f:
+            json.dump(reg, f)
+        # A stale discovery overlay claims it is free.
+        mod.save_discovery_overlay({"version": 1,
+                                    "updated": mod.pacific_today(),
+                                    "providers": {"gemini": {"models": [
+                                        {"name": "models/policy-model",
+                                         "tier": "free",
+                                         "family": "gemini-flash"}]}}})
+        merged = mod.load_registry_strict()
+        m = next(x for x in merged["gemini"]["models"]
+                 if x["name"] == "models/policy-model")
+        self.assertEqual(m["tier"], "paid",
+                         "signed policy wins over the overlay")
+
 
 # --- C0 Task 3: locked + fenced runner recovery ---
 
@@ -2940,6 +2964,42 @@ class RunnerRecoveryFencingTest(unittest.TestCase):
         job = mod.queue_load(jid) or {}
         self.assertEqual(job["status"], "cancelled",
                          "recovery honors an in-flight cancel, not a requeue")
+
+    def test_stale_worker_commit_is_fenced(self):
+        tmp = tempfile.mkdtemp(prefix="router-rec-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        mod = self._load_router(tmp)
+        # A running job owned by pid 111.
+        jid = self._seed_running(mod, pid=111)
+        # A now-stale worker (different pid) must not commit over the job.
+        stale = mod._queue_update(jid, expected_pid=999, status="succeeded",
+                                  result={"reply": "stale"},
+                                  finished=mod.now_iso(), pid=None)
+        self.assertIsNone(stale, "stale worker write is discarded")
+        job = mod.queue_load(jid) or {}
+        self.assertEqual(job.get("status"), "running", "job unchanged")
+        self.assertNotIn("result", job)
+        # The owning worker can commit normally.
+        ok = mod._queue_update(jid, expected_pid=111, status="succeeded",
+                               result={"reply": "ok"},
+                               finished=mod.now_iso(), pid=None)
+        self.assertIsNotNone(ok)
+        job = mod.queue_load(jid) or {}
+        self.assertEqual(job.get("status"), "succeeded")
+        self.assertEqual(job.get("result", {}).get("reply"), "ok")
+
+    def test_recovery_requeues_dead_worker(self):
+        tmp = tempfile.mkdtemp(prefix="router-rec-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        mod = self._load_router(tmp)
+        # A subprocess that ran and was reaped is confirmed dead (ESRCH).
+        p = subprocess.Popen([sys.executable, "-c", "pass"])
+        p.wait()
+        jid = self._seed_running(mod, pid=p.pid)
+        mod._reconcile_running_on_start()
+        job = mod.queue_load(jid) or {}
+        self.assertEqual(job.get("status"), "queued",
+                         "a confirmed-dead worker is requeued, not failed")
 
 
 if __name__ == "__main__":

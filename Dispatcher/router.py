@@ -508,10 +508,17 @@ def save_discovery_overlay(overlay):
     save_json(DISCOVERY_OVERLAY_PATH, overlay)
 
 
+_DISCOVERY_POLICY_KEYS = ("tier", "privacy", "family", "speed",
+                          "strengths", "capabilities", "capability_class",
+                          "context")
+
+
 def registry_with_discovery(reg):
     """Merge discovered model catalogs into a registry read. The overlay is
-    authoritative for the dynamic gemini/lmstudio-cloud/open-net lists; the
-    signed registry.json stays static and byte-immutable."""
+    authoritative for which models discovery has seen, but the signed registry
+    stays the policy authority: for a model that also exists in the signed
+    registry, the signed policy fields (tier/privacy/capabilities/...) win over
+    the overlay's, so a newer signed policy is never masked by persistent state."""
     overlay = load_discovery_overlay()
     providers = overlay.get("providers", {})
     for provider in ("gemini", "lmstudio-cloud", "open-net"):
@@ -521,8 +528,24 @@ def registry_with_discovery(reg):
         prov = reg.setdefault(provider, {})
         if not isinstance(prov, dict):
             continue
-        if "models" in ov:
-            prov["models"] = ov["models"]
+        signed_by_id = {}
+        for m in (prov.get("models") or []):
+            if isinstance(m, dict):
+                signed_by_id[m.get("id") or m.get("name")] = m
+        if "models" in ov and isinstance(ov["models"], list):
+            merged = []
+            for m in ov["models"]:
+                if not isinstance(m, dict):
+                    merged.append(m)
+                    continue
+                sm = signed_by_id.get(m.get("id") or m.get("name"))
+                if sm:
+                    m = dict(m)
+                    for k in _DISCOVERY_POLICY_KEYS:
+                        if k in sm:
+                            m[k] = sm[k]
+                merged.append(m)
+            prov["models"] = merged
         if "retired" in ov:
             prov["retired"] = ov["retired"]
     return reg
@@ -4001,10 +4024,11 @@ def cmd_probe_open_net(args):
                                 "models": len(res.get("models", [])),
                                 "ms": res.get("ms"), "at": pacific_today()}
         added = merge_open_networks(reg, results)
-        overlay = load_discovery_overlay()
-        overlay.setdefault("providers", {})["open-net"] = reg.get("open-net") or {}
-        overlay["updated"] = pacific_today()
-        save_discovery_overlay(overlay)
+        with state_lock():
+            overlay = load_discovery_overlay()
+            overlay.setdefault("providers", {})["open-net"] = reg.get("open-net") or {}
+            overlay["updated"] = pacific_today()
+            save_discovery_overlay(overlay)
     payload = {"probed": len(results),
                "summary": {k: {"kind": v["kind"],
                                "models": len(v.get("models", [])),
@@ -4325,10 +4349,14 @@ def _queue_terminal(job):
     return job.get("status") in ("succeeded", "failed", "cancelled")
 
 
-def _queue_update(job_id, event=None, **fields):
+def _queue_update(job_id, event=None, expected_pid=None, **fields):
     with state_lock():
         job = queue_load(job_id)
         if not job:
+            return None
+        if expected_pid is not None and job.get("pid") != expected_pid:
+            # A worker whose pid no longer matches was requeued/superseded;
+            # its write is stale and must not mutate the current job.
             return None
         before = job.get("status")
         job.update(fields)
@@ -4637,7 +4665,7 @@ def _queue_run_job(job):
             except subprocess.TimeoutExpired:
                 proc.kill()
             _queue_update(job_id, status="cancelled", finished=now_iso(),
-                          pid=None)
+                          pid=None, expected_pid=proc.pid)
             return
         if time.time() - started > timeout:
             timed_out = True
@@ -4647,14 +4675,12 @@ def _queue_run_job(job):
             except subprocess.TimeoutExpired:
                 proc.kill()
             break
-        _queue_update(job_id, heartbeat=now_iso())
+        _queue_update(job_id, heartbeat=now_iso(), expected_pid=proc.pid)
     out, err = proc.communicate()
     current = queue_load(job_id) or {}
-    if current.get("pid") != proc.pid:
-        # The job was requeued/superseded while we ran; our completion is stale.
-        return
     if current.get("cancel_requested"):
-        _queue_update(job_id, status="cancelled", finished=now_iso(), pid=None)
+        _queue_update(job_id, status="cancelled", finished=now_iso(),
+                      pid=None, expected_pid=proc.pid)
         return
     max_attempts = max(1, int(job.get("max_attempts", 3)))
     attempts = int(job.get("attempts", 1))
@@ -4672,7 +4698,7 @@ def _queue_run_job(job):
         payload = result if isinstance(result, dict) else {}
         _queue_update(job_id, status="succeeded", result=result,
                       error=None, finished=now_iso(), pid=None,
-                      heartbeat=None,
+                      heartbeat=None, expected_pid=proc.pid,
                       truncated=bool(payload.get("truncated")))
         try:
             reply = payload.get("reply")
@@ -4703,10 +4729,11 @@ def _queue_run_job(job):
         if next_entry:
             fields["provider"] = next_provider
             fields["family"] = next_entry.get("family") or next_provider
-        _queue_update(job_id, **fields)
+        _queue_update(job_id, expected_pid=proc.pid, **fields)
         return
     _queue_update(job_id, status="failed", error=detail,
-                  finished=now_iso(), pid=None, heartbeat=None)
+                  finished=now_iso(), pid=None, heartbeat=None,
+                  expected_pid=proc.pid)
     try:
         fitness_record(job.get("model"), job_task_class(job), False,
                        latency_s=time.time() - started,
@@ -5165,6 +5192,32 @@ def cmd_queue_wait(args):
          (args.id, args.timeout))
 
 
+def _worker_dead(pid):
+    """True only when the process is confirmed gone (ESRCH), not merely
+    present-but-ungraceable (EPERM, which reads as alive/unknown)."""
+    try:
+        os.kill(int(pid or 0), 0)
+    except (ValueError, TypeError):
+        return True
+    except ProcessLookupError:
+        return True
+    except (PermissionError, OSError):
+        return False
+    return False
+
+
+def _worker_recoverable(pid):
+    """True when we may safely requeue a leftover running job: no orphan worker
+    recorded, a confirmed-dead worker, or one we successfully stopped. False is
+    fail-closed (a live/unconfirmed worker must not re-run alongside a
+    successor)."""
+    if not pid:
+        return True
+    if _worker_dead(pid):
+        return True
+    return _terminate_worker(pid)
+
+
 def _apply_terminal_locked(job, status, error=None):
     """Terminal transition for recovery under a held state lock. Mirrors the
     durable `ready` delivery floor of queue_terminal so a recovered handoff is
@@ -5211,10 +5264,11 @@ def _reconcile_running_on_start():
                 continue
             if job.get("cancel_requested"):
                 _apply_terminal_locked(job, "cancelled", job.get("error"))
-            elif job.get("pid") and not _terminate_worker(job.get("pid")):
+            elif not _worker_recoverable(job.get("pid")):
                 _apply_terminal_locked(
                     job, "failed",
-                    "runner restart could not stop worker %r" % job.get("pid"))
+                    "runner restart could not confirm worker %r stopped"
+                    % job.get("pid"))
             elif int(job.get("attempts", 0)) >= int(job.get("max_attempts", 3)):
                 _apply_terminal_locked(
                     job, "failed", "runner restarted after maximum attempts")
