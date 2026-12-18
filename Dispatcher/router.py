@@ -676,18 +676,25 @@ def _llamaswap_config():
     `llamaswap` in the documented config; this still tolerates the nested form."""
     merged = {}
     keys = {}
-    for path in (CONFIG_PATH, os.path.join(SKILL_DIR, "config.json")):
+    servers = {}
+    # SKILL_DIR first, then CONFIG_PATH (the canonical/master home) so the master
+    # wins on conflicts. Servers are UNIONed by id, not replaced wholesale: the
+    # two files may each declare a different subset of hosts.
+    for path in (os.path.join(SKILL_DIR, "config.json"), CONFIG_PATH):
         cfg = load_json(path, {})
         blk = cfg.get("llamaswap") if isinstance(cfg, dict) else None
         if isinstance(blk, dict):
-            merged.update(blk)
+            for k, v in blk.items():
+                if k == "servers":
+                    continue
+                merged[k] = v
+            for s in (blk.get("servers") or []):
+                if isinstance(s, dict) and s.get("id"):
+                    servers[s["id"]] = s
         tk = cfg.get("llamaswap_keys") if isinstance(cfg, dict) else None
         if isinstance(tk, dict):
             keys.update(tk)
-    servers = merged.get("servers")
-    if not isinstance(servers, list):
-        servers = []
-    merged["servers"] = [s for s in servers if isinstance(s, dict)]
+    merged["servers"] = list(servers.values())
     if keys:
         merged["llamaswap_keys"] = keys
     return merged
@@ -762,6 +769,18 @@ def _llamaswap_pick_url(server, timeout=1.2):
     return cands[-1]
 
 
+def _llamaswap_server_is_lan(server):
+    """True if any configured URL is loopback or a private LAN address."""
+    if not isinstance(server, dict):
+        return False
+    for url in _llamaswap_url_candidates(server):
+        host = (urllib.parse.urlparse(url).hostname or "").lower()
+        if host in ("localhost", "127.0.0.1", "::1") or host.startswith(("192.168.", "10.")) \
+                or re.match(r"^172\.(1[6-9]|2[0-9]|3[01])\.", host):
+            return True
+    return False
+
+
 def _llamaswap_catalog(url, key, timeout=5):
     """GET /v1/models; returns list of model dicts. Raises on error."""
     req = urllib.request.Request(
@@ -781,7 +800,24 @@ def _llamaswap_status_map(url, key, timeout=5):
 
 
 def llswap_meta(api_model):
-    return _LLAMASWAP_META.get(str(api_model).lower(), _LLAMASWAP_META_DEFAULT)
+    """Routing metadata for a llama.cpp/llama-swap model. Exact curated keys
+    win; otherwise infer from the id/name (llama-server ids are file paths)."""
+    low = str(api_model).lower()
+    if low in _LLAMASWAP_META:
+        return dict(_LLAMASWAP_META[low])
+    base = dict(_LLAMASWAP_META_DEFAULT)
+    if "coder" in low or "-code" in low or "code-" in low or "starcoder" in low:
+        base["strengths"] = ["code", "reasoning", "chat"]
+        base["capability_class"] = "strong"
+        base["specialty"] = "code"
+    if any(t in low for t in ("30b", "32b", "34b", "35b", "40b", "70b", "72b")):
+        base["capability_class"] = "strong"
+    elif any(t in low for t in ("0.5b", "1.5b", "2b", "3b", "4b")) \
+            and base["capability_class"] != "strong":
+        base["capability_class"] = "lite"
+    if "vl" in low or "vision" in low or "llava" in low:
+        base["strengths"] = list(dict.fromkeys(base["strengths"] + ["vision"]))
+    return base
 
 
 def llamaswap_inventory_entries(servers=None):
@@ -815,10 +851,12 @@ def llamaswap_inventory_entries(servers=None):
                 "tier": "free",
                 "privacy": "remote",
                 "max_concurrency": 1,
-                "context": int(m.get("context_length") or 0) or None,
+                "context": (int(m.get("context_length")
+                                    or (m.get("meta") or {}).get("n_ctx") or 0) or None),
                 "capability_class": meta["capability_class"],
                 "speed": meta["speed"],
                 "strengths": meta["strengths"],
+                "specialty": meta.get("specialty"),
                 "capabilities": {
                     "text": True,
                     "vision": bool("image" in modalities),
@@ -3604,21 +3642,22 @@ def _privacy_allows(provider, domain, model=None):
     - wan-allowed: any egress.
     - this-device: an actually-on-device model (lmstudio-local AND privacy
       'local').
-    - trusted-LAN: on-device models AND LM Link peers. An LM Link peer is a
-      secure, encrypted LAN connection to a device you own, so it is trusted-LAN
-      (privacy field 'remote' on an lmstudio-local peer) — not on-device, but not
-      WAN egress either."""
+    - trusted-LAN: on-device models, LM Link peers, and self-hosted llama.cpp
+      servers reachable over a loopback/LAN address. These are secure LAN
+      connections to hardware you own — not WAN egress."""
     domain = (domain or "wan-allowed")
     if domain == "wan-allowed":
         return True
-    if provider != "lmstudio-local":
+    if provider == "lmstudio-local":
+        priv = (model.get("privacy") if isinstance(model, dict) else "") or ""
+        if domain == "this-device":
+            return priv == "local"
+        if domain == "trusted-LAN":
+            return priv in ("local", "remote")
         return False
-    priv = (model.get("privacy") if isinstance(model, dict) else "") or ""
-    if domain == "this-device":
-        return priv == "local"
-    if domain == "trusted-LAN":
-        # on-device OR an LM Link peer (secure LAN connection to your own device)
-        return priv in ("local", "remote")
+    if provider == "llamaswap" and domain == "trusted-LAN":
+        sid = (model.get("server") if isinstance(model, dict) else "") or ""
+        return _llamaswap_server_is_lan(_llamaswap_server_by_id(sid))
     return False
 
 
@@ -3855,11 +3894,19 @@ def cmd_dispatch(args):
                 score += 1.5 * (cc_rank - 1) * float(weights.get("latency", 0.6))
                 if cc_rank <= 0:
                     rationale.append("lite for low complexity")
+            # A model that specializes in this exact task class (e.g. a coder
+            # model for code) beats a general model that merely lists it as a
+            # strength. This is the metadata signal that distinguishes them.
+            if m.get("specialty") and m.get("specialty") == task_class:
+                score -= 2.5 * float(weights.get("quality", 1.0))
+                rationale.append("specialty %s" % task_class)
             # An LM Link peer under trusted-LAN is a secure connection to your
             # own device: treat its privacy like on-device (no WAN penalty).
-            trusted_peer = (privacy == "remote"
-                            and privacy_domain == "trusted-LAN"
-                            and provider == "lmstudio-local")
+            _lsw_srv = (_llamaswap_server_by_id(m.get("server"))
+                        if provider == "llamaswap" else None)
+            trusted_peer = (privacy_domain == "trusted-LAN" and (
+                (provider == "lmstudio-local" and privacy == "remote")
+                or (provider == "llamaswap" and _llamaswap_server_is_lan(_lsw_srv))))
             if privacy == "local" or trusted_peer:
                 score -= 3.0 * float(weights.get("privacy", 0.4))
                 rationale.append("local privacy" if privacy == "local"
@@ -3897,7 +3944,10 @@ def cmd_dispatch(args):
     # locally available through LM Studio (this Mac / linked devices), then LM
     # Studio cloud, open networks, and finally Gemini. Score breaks ties.
     tier_rank = {"free": 0, "paid": 1, "gated": 1}
-    provider_rank = {"lmstudio-local": 0, "llamaswap": 1,
+    # Self-hosted llama.cpp servers (llama-swap hosts, LAN llama-servers) rank
+    # alongside LM Studio local: they are your own hardware, so the model score
+    # (capability/strength/specialty/price) decides between them, not provider.
+    provider_rank = {"lmstudio-local": 0, "llamaswap": 0,
                      "lmstudio-cloud": 1, "open-net": 2, "gemini": 3}
     cands.sort(key=lambda c: (tier_rank.get(c["tier"], 1),
                               provider_rank.get(c["provider"], 9),
