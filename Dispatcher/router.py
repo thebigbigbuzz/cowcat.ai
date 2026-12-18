@@ -20,6 +20,7 @@ Exit codes:
 """
 import argparse
 import concurrent.futures
+import tempfile
 import fcntl
 import hashlib
 import json
@@ -5509,6 +5510,9 @@ def _forward_child_failure(proc, fallback_kind, passthrough_codes=(3, 6)):
          fallback_kind, detail[:2000])
 
 
+_INTERACT_ARGV_LIMIT = 16384
+
+
 def cmd_interact(args):
     """Dispatch and enqueue an external-model interaction asynchronously."""
     local_wake = wake_local()
@@ -5558,12 +5562,24 @@ def cmd_interact(args):
              "--model", primary, "--json", "--dispatch-why", why]
     if fallbacks:
         qargs += ["--fallback-models", ",".join(fallbacks)]
+    _tmp_prompt = None
     if args.body_file:
         qargs += ["--body-file", args.body_file]
     elif args.prompt_file:
         qargs += ["--prompt-file", args.prompt_file]
     else:
-        qargs += ["--prompt", args.prompt or args.task]
+        # Large payloads (or --prompt-stdin) travel by file, never by argv, so
+        # a multi-hundred-KB prompt cannot hit ARG_MAX on the submit hop.
+        prompt_text = (sys.stdin.read() if getattr(args, "prompt_stdin", False)
+                       else "") or args.prompt or args.task
+        if getattr(args, "prompt_stdin", False) \
+                or len(prompt_text) > _INTERACT_ARGV_LIMIT:
+            fd, _tmp_prompt = tempfile.mkstemp(prefix="interact_", suffix=".prompt")
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(prompt_text)
+            qargs += ["--prompt-file", _tmp_prompt]
+        else:
+            qargs += ["--prompt", prompt_text]
     if getattr(args, "schedule", None):
         qargs += ["--schedule", args.schedule]
     qargs += ["--priority", args.priority,
@@ -5582,7 +5598,14 @@ def cmd_interact(args):
                   "--delivery", args.delivery or "notify"]
     if args.no_start:
         qargs.append("--no-start")
-    qproc = subprocess.run(qargs, capture_output=True, text=True)
+    try:
+        qproc = subprocess.run(qargs, capture_output=True, text=True)
+    finally:
+        if _tmp_prompt:
+            try:
+                os.unlink(_tmp_prompt)
+            except OSError:
+                pass
     if qproc.returncode != 0:
         _forward_child_failure(qproc, "interact_queue", passthrough_codes=(6,))
     qjob = json.loads(qproc.stdout)
@@ -5860,6 +5883,8 @@ def main():
     sp.add_argument("--task", required=True)
     sp.add_argument("--model", help="optional explicit model; otherwise dispatcher chooses")
     sp.add_argument("--prompt")
+    sp.add_argument("--prompt-stdin", action="store_true",
+                    help="read the prompt from stdin instead of argv")
     sp.add_argument("--prompt-file")
     sp.add_argument("--body-file")
     sp.add_argument("--max-output-tokens", type=int)

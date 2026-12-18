@@ -5,6 +5,7 @@ Run: python3 -m unittest discover -s tests -v
 
 import http.server
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -3194,6 +3195,96 @@ class PriorityOverrideTest(_Harness):
         reason = r["rejected"].get("models/gemini-flash-latest") or ""
         self.assertIn("primary", reason.lower(),
                       "priority must not bypass primary exclusion")
+
+
+# --- C1 Task 4: stdin/file transport for large interact payloads (no argv) ---
+
+class InteractLargePayloadTest(_Harness):
+    def _load_router(self, tmp):
+        old = os.environ.get("MODEL_ROUTER_HOME")
+        os.environ["MODEL_ROUTER_HOME"] = tmp
+        try:
+            spec = importlib.util.spec_from_file_location(
+                "_rt_ip_" + os.urandom(4).hex(), os.path.join(ROOT, "router.py"))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+        finally:
+            if old is None:
+                os.environ.pop("MODEL_ROUTER_HOME", None)
+            else:
+                os.environ["MODEL_ROUTER_HOME"] = old
+        return mod
+
+    def _ns(self, **kw):
+        base = dict(model="models/gemini-flash-latest", prompt=None,
+                    prompt_file=None, body_file=None, task="t", schedule=None,
+                    privacy=None, private_only=False, policy="balanced",
+                    complexity="medium", risk="normal", needs=None, workspace=None,
+                    priority="normal", max_output_tokens=None, max_attempts=3,
+                    timeout=600, retry_backoff=10.0, idempotency_key=None,
+                    controller=None, delivery=None, no_start=True, workers=1,
+                    json=True, mobile=False, prompt_stdin=False)
+        base.update(kw)
+        return types.SimpleNamespace(**base)
+
+    def _capture(self, mod):
+        captured = {}
+        orig = mod.subprocess.run
+        def fake(qargs, **kw):
+            captured["qargs"] = qargs
+            if "--prompt-file" in qargs:
+                pf = qargs[qargs.index("--prompt-file") + 1]
+                try:
+                    with open(pf, "r", encoding="utf-8") as f:
+                        captured["prompt"] = f.read()
+                except OSError:
+                    captured["prompt"] = None
+            return types.SimpleNamespace(
+                returncode=0, stderr="",
+                stdout=json.dumps({"id": "qfak", "status": "queued",
+                                   "handoff": None}))
+        mod.subprocess.run = fake
+        old = os.environ.get("COWCAT_AI_WAKE_LOCAL_MODELS")
+        os.environ["COWCAT_AI_WAKE_LOCAL_MODELS"] = "0"
+        self.addCleanup(setattr, mod.subprocess, "run", orig)
+        if old is None:
+            self.addCleanup(os.environ.pop, "COWCAT_AI_WAKE_LOCAL_MODELS", None)
+        else:
+            self.addCleanup(os.environ.__setitem__,
+                            "COWCAT_AI_WAKE_LOCAL_MODELS", old)
+        return captured
+
+    def test_large_prompt_goes_via_prompt_file_not_argv(self):
+        tmp = tempfile.mkdtemp(prefix="router-ip-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        mod = self._load_router(tmp)
+        big = "word " * 60000  # ~300 KB, well past an argv-friendly size
+        captured = self._capture(mod)
+        mod.cmd_interact(self._ns(prompt=big))
+        q = captured["qargs"]
+        self.assertNotIn("--prompt", q,
+                         "a large prompt must not ride in the submit argv")
+        self.assertIn("--prompt-file", q)
+        self.assertEqual(captured.get("prompt"), big,
+                         "the prompt file held the full payload at submit time")
+
+    def test_prompt_stdin_reads_and_files(self):
+        tmp = tempfile.mkdtemp(prefix="router-ip-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        mod = self._load_router(tmp)
+        text = "stdin payload " * 2000
+        captured = self._capture(mod)
+        old_stdin = sys.stdin
+        sys.stdin = io.StringIO(text)
+        try:
+            mod.cmd_interact(self._ns(prompt_stdin=True))
+        finally:
+            sys.stdin = old_stdin
+        q = captured["qargs"]
+        self.assertIn("--prompt-file", q)
+        self.assertNotIn("--prompt", q)
+        self.assertEqual(captured.get("prompt"), text,
+                         "stdin payload was written to the prompt file")
 
 
 if __name__ == "__main__":
