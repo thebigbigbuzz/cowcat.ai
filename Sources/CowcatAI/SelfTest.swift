@@ -1768,7 +1768,9 @@ enum SelfTest {
             box.done = true
         }
 
-        let deadline = Date().addingTimeInterval(30)
+        // Loaded CI runners can take a while to schedule the main-actor Task;
+        // 30 s made this test flaky (empty checks, finished=false).
+        let deadline = Date().addingTimeInterval(90)
         while !box.done, Date() < deadline {
             RunLoop.main.run(until: Date().addingTimeInterval(0.02))
         }
