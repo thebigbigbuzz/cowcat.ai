@@ -4,7 +4,7 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "BionicMetal"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
-## Unreleased
+## v0.62.1 — 2026-12-18
 ### Changed
 - **Data Mining** (formerly Deep Research): the multi-agent research panel is
   renamed to Data Mining; the workflow, budgets, and managed engines are

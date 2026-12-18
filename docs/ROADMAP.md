@@ -1,6 +1,6 @@
 # Status and roadmap
 
-Current release: **0.62.0** (dispatcher **0.8.0**). The app is self-contained:
+Current release: **0.62.1** (dispatcher **0.8.0**). The app is self-contained:
 it bundles its own Python runtime. LM Studio is optional — models can come
 from any OpenAI-compatible server on the network, found through discovery in
 Settings; LM Link peers require the user-installed llmster.
