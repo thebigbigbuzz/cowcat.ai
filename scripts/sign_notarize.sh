@@ -6,11 +6,13 @@
 #      (installs into the login keychain). It appears as:
 #          Developer ID Application: <Your Name> (<TEAMID>)
 #   2. Store a notarytool keychain profile (App-specific password + Apple ID):
-#          xcrun notarytool store-profile cowcat.ai-Notary \
-#            -a YOUR_APPLE_ID@icloud.com \
-#            -p app-specific-password \
-#            --team TEAMID
-#      (or use an App Store Connect API key + issuer instead).
+#          xcrun notarytool store-credentials cowcat.ai-Notary \
+#            --apple-id YOUR_APPLE_ID@icloud.com \
+#            --password app-specific-password \
+#            --team-id TEAMID
+#      (or use an App Store Connect API key instead:
+#         --key path/AuthKey_XXX.p8 --key-id KEYID --issuer ISSUER).
+#      Validate immediately with --validate (default).
 #
 # Usage:
 #   ./scripts/sign_notarize.sh /path/to/cowcat.ai.app [signed.dmg|signed.pkg]
