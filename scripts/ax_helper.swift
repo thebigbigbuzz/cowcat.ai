@@ -31,7 +31,14 @@ func actionNames(_ el: AXUIElement) -> [String] {
 }
 func emit(_ object: [String: Any], code: Int32 = 0) -> Never {
     let data = try! JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
-    print(String(data: data, encoding: .utf8)!)
+    let text = String(data: data, encoding: .utf8)!
+    print(text)
+    // When launched via LaunchServices (as AXHelper.app), stdout is not captured;
+    // write the same JSON to --out so the harness can read the result.
+    let argv = CommandLine.arguments
+    if let i = argv.firstIndex(of: "--out"), i + 1 < argv.count {
+        try? text.write(toFile: argv[i + 1], atomically: true, encoding: .utf8)
+    }
     exit(code)
 }
 func walk(_ el: AXUIElement, depth: Int, out: inout [[String: Any]]) {

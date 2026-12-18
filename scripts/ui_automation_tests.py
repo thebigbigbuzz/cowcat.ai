@@ -6,7 +6,7 @@ tree, presses, text entry, keys, scrolls, and window screenshots. Requires
 macOS Accessibility (and optionally Screen Recording) for the process running
 the test. If denied, the suite records SKIP and opens the Settings panes.
 """
-import hashlib, json, os, subprocess, sys, time
+import hashlib, json, os, subprocess, sys, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SOURCE = os.path.join(ROOT, "scripts", "ax_helper.swift")
@@ -15,7 +15,15 @@ SOURCE = os.path.join(ROOT, "scripts", "ax_helper.swift")
 # is recompiled every run (dist/ is wiped by make_dist) changes identity and
 # the grant does not carry over -- that was the repeated "grant Accessibility"
 # prompt even though it was already on.
-HELPER = os.path.join(os.path.expanduser("~"), ".cache", "cowcat.ai", "ax_helper")
+# Ship the helper as a proper .app bundle signed with a stable Developer ID (or
+# 'cowcat.ai Dev') identity and a fixed bundle id. macOS then anchors both the
+# Accessibility and Screen Recording grants to the certificate (not the
+# per-compile cdhash), and Screen Recording is attributed to AXHelper.app when
+# launched via LaunchServices -- so the grant survives rebuilds and does not
+# depend on the parent app (Bionic/Terminal) holding Screen Recording.
+HELPER_APP = os.path.join(os.path.expanduser("~"), ".cache", "cowcat.ai", "AXHelper.app")
+HELPER = os.path.join(HELPER_APP, "Contents", "MacOS", "ax_helper")
+HELPER_BUNDLE_ID = "ai.cowcat.axhelper"
 FLAG = "--rebuild-helper"
 OUT = os.path.join(ROOT, "dist", "ui_automation.json")
 CORE_IDS = [
@@ -35,21 +43,86 @@ def run(args, timeout=30):
     except subprocess.TimeoutExpired:
         return -1, {"error": "timeout"}, ""
 
+def _dev_id():
+    p = subprocess.run(["security", "find-identity", "-v", "-p", "codesigning"],
+                       capture_output=True, text=True)
+    for line in (p.stdout or "").splitlines():
+        if "Developer ID Application" in line and '"' in line:
+            return line.split('"')[1]
+    return None
+
+def _write_info_plist():
+    plist = f'''<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>{HELPER_BUNDLE_ID}</string>
+  <key>CFBundleName</key><string>AXHelper</string>
+  <key>CFBundleDisplayName</key><string>AXHelper</string>
+  <key>CFBundleExecutable</key><string>ax_helper</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>LSUIElement</key><true/>
+</dict></plist>'''
+    with open(os.path.join(HELPER_APP, "Contents", "Info.plist"), "w") as fh:
+        fh.write(plist)
+
+def _sign_helper():
+    ident = _dev_id()
+    if not ident:
+        p = subprocess.run(["security", "find-identity", "-v", "-p", "codesigning"],
+                           capture_output=True, text=True)
+        if '"cowcat.ai Dev"' in (p.stdout or ""):
+            ident = "cowcat.ai Dev"
+    if not ident:
+        return None
+    r = subprocess.run(["codesign", "--force", "--deep", "--sign", ident, HELPER_APP],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        print("UI automation: helper signing failed: "
+              + (r.stderr or "").strip()[:200], file=sys.stderr)
+        return None
+    return ident
+
 def ensure_helper(force=False):
     os.makedirs(os.path.dirname(HELPER), exist_ok=True)
-    if os.path.exists(HELPER) and not force:
-        if os.path.getmtime(SOURCE) > os.path.getmtime(HELPER):
-            print(("WARN ax_helper source changed; run with %s to rebuild "
-                   "(rebuilding re-requests Accessibility once).") % FLAG, file=sys.stderr)
-            with open(HELPER + ".src-hash", "w") as fh:
-                fh.write(hashlib.sha256(open(SOURCE, "rb").read()).hexdigest())
-        return True
-    p = subprocess.run(["swiftc", "-O", SOURCE, "-o", HELPER],
-                       capture_output=True, text=True, timeout=240)
-    if p.returncode == 0:
+    built = False
+    if force or not os.path.exists(HELPER) or os.path.getmtime(SOURCE) > os.path.getmtime(HELPER):
+        p = subprocess.run(["swiftc", "-O", SOURCE, "-o", HELPER],
+                           capture_output=True, text=True, timeout=240)
+        if p.returncode != 0:
+            print((p.stderr or "").strip()[:300], file=sys.stderr)
+            return False
         with open(HELPER + ".src-hash", "w") as fh:
             fh.write(hashlib.sha256(open(SOURCE, "rb").read()).hexdigest())
-    return p.returncode == 0
+        built = True
+    plist = os.path.join(HELPER_APP, "Contents", "Info.plist")
+    if built or not os.path.exists(plist):
+        _write_info_plist()
+        ident = _sign_helper()
+        tag = ("Developer ID: " + ident) if ident else "ad-hoc (no signing cert found)"
+        print(f"UI automation: AXHelper.app ready ({tag})", file=sys.stderr)
+    return True
+
+def run_as_app(args, timeout=60):
+    """Launch AXHelper.app via LaunchServices so TCC attributes Accessibility and
+    Screen Recording to it (not the parent app), then read its --out JSON."""
+    tmp = tempfile.mktemp(suffix=".json")
+    try:
+        subprocess.run(["open", "-n", "-W", "-a", HELPER_APP, "--args"]
+                       + list(args) + ["--out", tmp], timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return -1, {"error": "timeout"}, ""
+    data = {}
+    try:
+        data = json.load(open(tmp))
+    except Exception:
+        pass
+    finally:
+        try: os.remove(tmp)
+        except OSError: pass
+    return (0 if data else 1), data, ""
 
 def app_pid():
     p = subprocess.run(["pgrep", "-x", "cowcat.ai"], capture_output=True, text=True)
@@ -78,7 +151,7 @@ def key(pid, name, cmd=False):
     return run(args, timeout=30)
 
 def screenshot(pid, path):
-    return run(["--pid", str(pid), "--screenshot", path], timeout=60)
+    return run_as_app(["--pid", str(pid), "--screenshot", path], timeout=60)
 
 def write_report(status, checks, warnings, error=None):
     report = {"schema": 1, "status": status, "checks": checks,
@@ -112,14 +185,14 @@ def main():
     ask_screen = "--ask-screen" in sys.argv
     if ask_screen:
         args.append("--ask-screen")
-    code, trust, _ = run(args)
+    code, trust, _ = run_as_app(args)
     ax = bool(trust.get("ax"))
     screen = bool(trust.get("screen"))
     if not ax:
         write_report("skipped", {}, [
             "Accessibility permission is not granted to the compiled test helper.",
             "Grant it once in System Settings > Privacy & Security > Accessibility, then rerun.",
-            "The grant is tied to %s; it is reused as-is until a --rebuild-helper." % HELPER,
+            "The grant is tied to AXHelper.app (%s); it persists across rebuilds." % HELPER_APP,
             "Screen Recording is optional (screenshots only).",
         ], "accessibility_permission")
         return 0
