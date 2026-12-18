@@ -30,13 +30,26 @@ tools). The user wants **every API-compatible model at full parity**, plus a dis
 ## Topology (resolved with user)
 
 - **No LM Studio product dependency.** The app no longer requires the LM Studio server/`lms` CLI to
-  reach local models.
+  reach local models. (LM Studio **migration/re-integration** is a planned workstream — see below.)
+- **Primary agent (user-resolved 2026-12-18):** the primary agent is an **API-driven orchestrator**,
+  selected as **local (any OpenAI-compatible API), LAN-peer, or API/WAN cloud**. It is reached via its
+  API and **is never an incoming-dispatch target and never an SSH-exec job.** Only *dispatched*
+  LAN-local work runs over SSH-exec + synced workspace. This corrects the earlier "full pivot"
+  assumption: the primary's own chat is API streaming (OpenAI-compatible or cloud), not SSH-exec.
 - **LAN local models** run on LAN machines and are reached via **`ssh <peer> <entrypoint>`** against a
   **synced workspace** (see Workspace sync). GUI orchestrates.
 - **Network-discovered models** (Ollama, llama.cpp, vLLM, other OpenAI-compatible servers) stay in
   scope via **OpenAI-compatible HTTP** (`ModelEndpointDiscovery` already exists).
-- **WAN / open LLM pools** stay in scope via OpenAI-compatible HTTP + key (`open-net` provider exists
-  but is **empty — needs an ingestion path**).
+- **WAN / open LLM pools** stay in scope via OpenAI-compatible HTTP + key. **User-resolved: ship the
+  three most popular open endpoints with auto-discovery and key slots:** **OpenRouter**
+  (`https://openrouter.ai/api/v1`, `OPENROUTER_API_KEY`; 600+ models, free tier), **Groq**
+  (`https://api.groq.com/openai/v1`, `GROQ_API_KEY`; fast, rate-limited free tier), **Together AI**
+  (`https://api.together.ai/v1`, `TOGETHER_API_KEY`; broad open-model catalog, paid-only $15 deposit).
+  **DeepInfra** (`https://api.deepinfra.com/v1/openai`) and **Hugging Face Router**
+  (`https://router.huggingface.co/v1`, `HF_TOKEN`) are config-ready alternates. Auto-discovery probes
+  each endpoint's `/models` with its key and ingests entries into the (currently empty) `open-net`
+  pool; empty key slot = endpoint listed but idle. This builds on the existing
+  `open_networks`/`_open_net_allowed`/`cmd_probe_open_net` machinery.
 - **Cloud APIs** (Gemini and other API-compatible providers) via provider API / OpenAI-compat.
 - **Workspaces sync on demand** between all SSH-accessible clients, **per-workspace opt-in**, and stay
   synced through the tunnel whenever the peer is reachable.
@@ -103,10 +116,14 @@ Everything else assumes a coherent shared workspace, so this lands first.
 
 ### Workstream 2 — Universal dispatcher transports + parity
 
-- **Capability model.** Replace `provider == .lmstudio` literals (ChatModel.swift:1126/1149/1206/1267,
-  Providers.swift) with a per-model capability set: `supportsTools`, `supportsDispatcher`,
-  `supportsStream`, `supportsInterrupt`. Capabilities are part of the model record in the registry /
-  manifest, so selection and gating are data-driven, not provider-driven.
+- **Capability model (user-resolved: trust self-report + quality tracking).** Replace
+  `provider == .lmstudio` literals (ChatModel.swift:1126/1149/1206/1267, Providers.swift) with a
+  per-model capability set: `supportsTools`, `supportsDispatcher`, `supportsStream`, `supportsInterrupt`.
+  **Trust the model's self-reported capabilities** (no expensive probing at discovery), and maintain a
+  **quality registry + agent post-reports** to gauge real effectiveness over time. This maps to the
+  dispatcher's existing `fitness_record` / `quality` / `evals` stores; selection blends self-reported
+  capability with observed quality. The primary agent's capability set always includes full dispatcher
+  access; it is excluded from the dispatch-eligible target pool.
 - **Transport 1 — SSH-exec (LAN local):** `ssh <peer> <pinned-entrypoint> <subcommand>`, job JSON on
   stdin, one `schema:1` JSON result on stdout, logs on stderr. Bounded long-poll (`queue wait
   --timeout`) or batched per-peer reconciliation — no per-second polling. Reuses v2 §D.
@@ -153,6 +170,22 @@ Everything else assumes a coherent shared workspace, so this lands first.
   offline-window tests, delivery-ladder and timeout-notify tests. Keep suites fast (the `_Harness`
   pattern from C1).
 
+### Workstream 4 — LM Studio migration (user-requested plan)
+
+LM Studio is dropped as a **required dependency**, but the user wants a **migration/re-integration
+plan**, not a permanent removal. Plan: keep LM Studio as one optional OpenAI-compatible local endpoint
+among others (Ollama, llama.cpp, vLLM). Provide a migration that (a) imports existing LM Studio model
+lists/server settings into the new endpoint+workspace model, (b) maps the retired `lms`-CLI wake/load
+helpers onto the generic OpenAI-compatible transport, and (c) reuses the LM Studio model files on disk
+so no re-download is needed. Until migrated, an existing LM Studio install keeps working as a generic
+local endpoint. This is deliberately **last** in the build order so it does not block parity.
+
+### Standing item — frozen Drive backup
+
+Preserve a **frozen copy of the entire cowcat.ai (bionic) dataset on Google Drive** as a backup:
+a timestamped snapshot (source, Dispatcher, Mobile, docs, `.engramory-memory`, `.plans`, registry/state
+minus secrets) uploaded to the maintainer Drive account. Keys/tokens are excluded from the snapshot.
+
 ## Build order (proposed)
 
 1. **W1 workspace sync** (foundation).
@@ -162,6 +195,8 @@ Everything else assumes a coherent shared workspace, so this lands first.
 5. **W3a `report` + condensed data-plane.**
 6. **W3b delivery ladder** (inject → push) + timeout-notify.
 7. **W3c interrupt** (urgent preempt with veto/hysteresis).
+8. **W2d open-net ingestion** (OpenRouter/Groq/Together auto-discovery + key slots) — can parallel W3.
+9. **W4 LM Studio migration** (last; non-blocking).
 
 ## Decisions log
 
@@ -171,7 +206,13 @@ Everything else assumes a coherent shared workspace, so this lands first.
 - Workspace sync = per-workspace opt-in, rsync-over-SSH, last-writer-wins + `.cowcat.ai-conflicts/`.
 - Manifest token-capped but clarity-first (user step 1).
 - Timeout notifies through the delivery ladder (user step 8).
-- **My calls (not yet user-confirmed):** (a) reading "no LM Studio" as the primary local chat also
-  running via SSH-exec on a synced workspace (full pivot), not only dispatched jobs; (b) rsync as the
-  sync engine with a hashed-diff fallback; (c) last-writer-wins conflict policy with a conflicts
-  sidecar; (d) one umbrella design doc for the three interlocking workstreams.
+- **User-resolved 2026-12-18:** (1) primary agent = local/LAN-peer/API-WAN orchestrator, **never an
+  incoming-dispatch target, never SSH-exec** (corrects the earlier full-pivot assumption); (2) open-net
+  = OpenRouter/Groq/Together auto-discovery + key slots (DeepInfra/HF alternates); (3) primary runs
+  local, LAN-peer, or API/WAN; (4) trust self-reported capabilities + quality registry/agent
+  post-reports; (5) frozen Drive backup of the dataset (executed as a standing item); (6) LM Studio
+  migration added as a planned workstream.
+- **My calls (defaults, can override):** rsync sync engine with hashed-diff fallback; last-writer-wins
+  conflict policy + `.cowcat.ai-conflicts/` sidecar; manifest token budget ~120; "API-compatible" =
+  OpenAI-compatible; one umbrella design doc for the interlocking workstreams; the three open-endpoint
+  picks (OpenRouter/Groq/Together) and their key env var names.
