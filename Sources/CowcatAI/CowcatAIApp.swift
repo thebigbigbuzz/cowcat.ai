@@ -4,9 +4,9 @@ import AppKit
 @main
 struct CowcatAIApp: App {
     init() {
-        DefaultsMigration.migrateSupportDirectory()
         DefaultsMigration.run()
         DefaultsMigration.migrateAllKeys()
+        DefaultsMigration.migrateSkillsOnce()
         CrashLogger.install()
         NSWindow.allowsAutomaticWindowTabbing = true
         Task.detached(priority: .utility) { TokenEstimator.prewarm() }
