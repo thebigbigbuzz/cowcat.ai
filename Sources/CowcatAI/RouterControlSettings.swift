@@ -10,6 +10,7 @@ final class RouterControlSettings: ObservableObject {
     private static let policyKey = "BionicMetalDispatcherPolicy"
     nonisolated static let wakeLocalKey = "BionicMetalWakeLocalModels"
     nonisolated static let mobileDispatcherKey = "BionicMetalMobileDispatcher"
+    nonisolated static let openNetModelsKey = "BionicMetalOpenNetModelsEnabled"
 
     static let policies = ["balanced", "fastest", "cheapest",
                            "best_quality", "private", "high_stakes"]
@@ -38,6 +39,25 @@ final class RouterControlSettings: ObservableObject {
         }
     }
 
+    /// Post when the open-network toggle changes so the connector strip and any
+    /// other surfaced lists can refresh without waiting for the 20 s poll.
+    nonisolated static let openNetModelsDidChange =
+        Notification.Name("BionicMetalOpenNetModelsDidChange")
+
+    /// Open LLM models (HuggingFace, OpenRouter, NVIDIA, Groq, …) are hidden
+    /// behind an explicit toggle: they stay unavailable — key or not — until the
+    /// user enables them here. The dispatcher subprocess gets
+    /// `COWCAT_AI_ENABLE_OPEN_NET=0` unless this is on, so it cannot route to them
+    /// either.
+    @Published var openNetModelsEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(openNetModelsEnabled,
+                                      forKey: Self.openNetModelsKey)
+            NotificationCenter.default.post(name: Self.openNetModelsDidChange,
+                                            object: nil)
+        }
+    }
+
     /// Non-isolated read for the dispatcher bridge (child process environment).
     nonisolated static func wakeLocalModelsEnabled(
         defaults: UserDefaults = .standard
@@ -53,11 +73,20 @@ final class RouterControlSettings: ObservableObject {
         return defaults.bool(forKey: mobileDispatcherKey)
     }
 
+    /// Open-network models are off until the user opts in.
+    nonisolated static func openNetModelsEnabled(
+        defaults: UserDefaults = .standard
+    ) -> Bool {
+        guard defaults.object(forKey: openNetModelsKey) != nil else { return false }
+        return defaults.bool(forKey: openNetModelsKey)
+    }
+
     private init(defaults: UserDefaults = .standard) {
         enabled = defaults.bool(forKey: Self.key)
         let stored = defaults.string(forKey: Self.policyKey) ?? "balanced"
         policy = Self.policies.contains(stored) ? stored : "balanced"
         wakeLocalModels = Self.wakeLocalModelsEnabled(defaults: defaults)
         mobileDispatcher = Self.mobileDispatcherEnabled(defaults: defaults)
+        openNetModelsEnabled = Self.openNetModelsEnabled(defaults: defaults)
     }
 }

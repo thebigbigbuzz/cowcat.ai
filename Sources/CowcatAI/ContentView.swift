@@ -1480,6 +1480,14 @@ private struct SettingsView: View {
                                      + "terse replies. The mobile chat sets this for "
                                      + "itself; this switch does it for every dispatcher "
                                      + "call from this Mac.")
+                        Toggle("Open-network models",
+                               isOn: $routerControl.openNetModelsEnabled)
+                            .toggleStyle(.switch)
+                            .padding(.top, 4)
+                        SettingsNote("Show HuggingFace, OpenRouter, NVIDIA, Groq and other "
+                                     + "open providers. Off by default — they stay hidden "
+                                     + "even when no API key is required until you explicitly "
+                                     + "enable them here.")
                     }
                     Divider()
                     VStack(alignment: .leading, spacing: 8) {

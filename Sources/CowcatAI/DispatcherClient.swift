@@ -240,7 +240,8 @@ public struct RouterClient: Sendable {
                 primaryModel: RouterPrimaryModel.identifier,
                 wakeLocalValue: Self.wakeLocalEnvironmentValue(
                     RouterControlSettings.wakeLocalModelsEnabled()),
-                mobileMode: RouterControlSettings.mobileDispatcherEnabled())
+                mobileMode: RouterControlSettings.mobileDispatcherEnabled(),
+                openNetEnabled: RouterControlSettings.openNetModelsEnabled())
             process.environment = env
 
             let outPipe = Pipe()
@@ -562,13 +563,17 @@ public struct RouterClient: Sendable {
     /// queue submit included — or a handoff could select the conversation's
     /// own model. Pure for testability; callers pass live settings.
     static func subprocessEnvironment(primaryModel: String?, wakeLocalValue: String,
-                                      mobileMode: Bool) -> [String: String] {
+                                      mobileMode: Bool,
+                                      openNetEnabled: Bool = true) -> [String: String] {
         var env = ProcessInfo.processInfo.environment
         env["MODEL_ROUTER_WORKSPACE"] = workspaceID
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         if let primaryModel { env["MODEL_ROUTER_PRIMARY_MODEL"] = primaryModel }
         env["COWCAT_AI_WAKE_LOCAL_MODELS"] = wakeLocalValue
         env["COWCAT_AI_MOBILE_MODE"] = mobileMode ? "1" : "0"
+        // Open LLM models are hidden behind the Settings toggle; the router
+        // hides the open-net family unless this is 1.
+        env["COWCAT_AI_ENABLE_OPEN_NET"] = openNetEnabled ? "1" : "0"
         return env
     }
 
@@ -580,7 +585,8 @@ public struct RouterClient: Sendable {
             primaryModel: RouterPrimaryModel.identifier,
             wakeLocalValue: Self.wakeLocalEnvironmentValue(
                 RouterControlSettings.wakeLocalModelsEnabled()),
-            mobileMode: RouterControlSettings.mobileDispatcherEnabled())
+            mobileMode: RouterControlSettings.mobileDispatcherEnabled(),
+            openNetEnabled: RouterControlSettings.openNetModelsEnabled())
         process.environment = env
 
         let outPipe = Pipe()

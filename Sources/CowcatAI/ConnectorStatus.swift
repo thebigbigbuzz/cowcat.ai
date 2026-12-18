@@ -93,6 +93,9 @@ final class ConnectorStatusStore: ObservableObject {
         let openReport = "\(openOK.count) reachable: \(openOK.joined(separator: ", "))"
             + " · \(openAuth.count) need keys: \(openAuth.joined(separator: ", "))"
             + (openOther.isEmpty ? "" : " · other: " + openOther.map { "\($0.key)=\($0.value)" }.joined(separator: ", "))
+        // Open LLM models are hidden behind the Settings toggle — off by
+        // default — so the chip reflects the switch, not just reachability.
+        let openNetOn = RouterControlSettings.shared.openNetModelsEnabled
 
         statuses = [
             ConnectorStatus(id: .gemini, label: "Gemini API", short: ConnectorID.gemini.shortLabel,
@@ -124,10 +127,14 @@ final class ConnectorStatusStore: ObservableObject {
                             error: connectedPeers.isEmpty ? "No LM Link peers are connected." : nil,
                             checkedAt: checked),
             ConnectorStatus(id: .openNet, label: "Open networks", short: ConnectorID.openNet.shortLabel,
-                            available: !openOK.isEmpty, active: false,
-                            detail: "\(openOK.count) ok · \(openAuth.count) auth",
-                            report: openReport,
-                            error: openOK.isEmpty ? "No open-network endpoint is reachable." : nil,
+                            available: openNetOn && !openOK.isEmpty, active: false,
+                            detail: openNetOn ? "\(openOK.count) ok · \(openAuth.count) auth" : "hidden",
+                            report: openNetOn
+                                ? openReport
+                                : "Disabled in Settings · open LLM models are off until you enable them.",
+                            error: openNetOn
+                                ? (openOK.isEmpty ? "No open-network endpoint is reachable." : nil)
+                                : "Open-network models are hidden; enable them in Settings > Dispatcher behaviour.",
                             checkedAt: checked),
             ConnectorStatus(id: .remote, label: "Remote HTTP workspace", short: ConnectorID.remote.shortLabel,
                             available: remoteCount > 0, active: active == .remote,
@@ -229,6 +236,10 @@ struct StatusStripView: View {
             Task { await refresh() }
         }
         .onChange(of: chat.activeWorkspaceID) { _, _ in
+            Task { await refresh() }
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: RouterControlSettings.openNetModelsDidChange)) { _ in
             Task { await refresh() }
         }
     }

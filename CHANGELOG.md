@@ -4,6 +4,20 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "BionicMetal"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.62.10 — 2026-12-18
+### Added
+- **Open LLM models are hidden behind an explicit toggle.** New Settings →
+  Dispatcher behaviour → "Open-network models" (off by default). No matter whether
+  a provider needs an API key, HuggingFace / OpenRouter / NVIDIA / Groq / … only
+  become available once this is switched on:
+  - The dispatcher gets `COWCAT_AI_ENABLE_OPEN_NET=1` only then, and `router.py`
+    now excludes the `open-net` family from `list`, the dispatch pool, model
+    resolution, and refuses `open-net` calls when it is `0` (absent still means
+    enabled for standalone CLI use).
+  - The bottom-bar "Open networks" chip shows the switch state: hidden/disabled
+    with an explainer until enabled, and updates immediately on toggle.
+  - Covered by a new `RouterTest`/`OpenNetTest` unit test on the opt-in semantics.
+
 ## v0.62.9 — 2026-12-18
 ### Changed
 - **The pane bar now reads left → right as one scope chain:** workspace chooser,
