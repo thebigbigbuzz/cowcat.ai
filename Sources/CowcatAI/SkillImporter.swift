@@ -23,6 +23,7 @@ enum SkillImporterError: Error, LocalizedError {
     case sourceIsTarget(URL)
     case unreadable(URL)
     case targetNotWritable(URL)
+    case unsafeSymlink(URL)
 
     var errorDescription: String? {
         switch self {
@@ -32,6 +33,8 @@ enum SkillImporterError: Error, LocalizedError {
             return "Could not read skill at \(url.path)"
         case .targetNotWritable(let url):
             return "Target skill folder is not writable: \(url.path)"
+        case .unsafeSymlink(let url):
+            return "Refusing to import a symlinked skill folder: \(url.path)"
         }
     }
 }
@@ -97,12 +100,24 @@ enum SkillImporter {
             return report
         }
         for source in scan(sourceRoot) {
+            // Path-traversal guard: the skill name becomes a single path
+            // component. Reject anything that could escape the target root
+            // (name may come from untrusted front-matter).
+            guard isSafeComponent(source.name) else {
+                continue
+            }
             guard let action = importOne(source: source, targetRoot: targetRoot, fm: fm) else {
                 continue
             }
             report.entries.append((name: source.name, action: action))
         }
         return report
+    }
+
+    /// True when `name` is safe to append as one path component.
+    private static func isSafeComponent(_ name: String) -> Bool {
+        guard !name.isEmpty, name != ".", name != ".." else { return false }
+        return !name.contains("/") && !name.contains("\\") && !name.contains("\0")
     }
 
     /// Imports one skill; returns nil when the destination copy is already
@@ -145,6 +160,11 @@ enum SkillImporter {
 
     private static func copyFolder(source: URL, to target: URL,
                                    fm: FileManager, replace: Bool = false) throws {
+        // Never follow a symlinked skill folder onto an arbitrary target.
+        let values = try source.resourceValues(forKeys: [.isSymbolicLinkKey])
+        guard !(values.isSymbolicLink ?? false) else {
+            throw SkillImporterError.unsafeSymlink(source)
+        }
         let sourceFiles = try fm.contentsOfDirectory(
             at: source, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
         try fm.createDirectory(at: target, withIntermediateDirectories: true)
