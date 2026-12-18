@@ -124,18 +124,31 @@ plus release gate enforce that each Swift constant matches its version file.
 | `COWCAT_AI_WAKE_LOCAL_MODELS` | Start the LM Studio server and query local/LM Link models before dispatch (default on; `0` disables) |
 | `MODEL_ROUTER_SCRIPT` / `_PYTHON` / `_HOME` / `_WORKSPACE` | Dispatcher resolution and state |
 
-The pre-rename `BIONIC_METAL_*` / `METAL_BIONIC_*` names remain accepted as
-fallbacks. Persisted contracts (UserDefaults keys, the Keychain service name,
-`.cowcat.ai` session folders) intentionally keep their historical names so
-in-place upgrades cannot strand state.
+The legacy `BIONIC_METAL_*` / `METAL_BIONIC_*` and `BIONICMETAL_*` env names
+have been removed; `COWCAT_AI_*` is authoritative. Persisted contracts that still
+carry historical names are migrated once via `DefaultsMigration`.
 
-## Runtime state
+## On-disk layout
 
-- App support: `~/Library/Application Support/cowcat.ai` (0700). The dispatcher
-  home is `.../dispatcher/` with `config.json` (0600, holds the Gemini key) and
-  `state/` (queue, ledger). `MODEL_ROUTER_HOME` overrides.
-- Logs: `~/Library/Logs/cowcat.ai`. Metal archives live under the support folder.
+- **Non-secure data** (default + added workspaces, sessions, markdown memory,
+  research, the skill import target) lives under `~/Documents/cowcat.ai` (see
+  `CowcatAIPaths.dataRoot`). The default workspace is
+  `~/Documents/cowcat.ai/Workspace`.
+- **Secure items** (credentials and state) live under the user's home in
+  `~/.cowcat.ai` (`CowcatAIPaths.secureRoot`): the dispatcher home is
+  `~/.cowcat.ai/dispatcher/` with `config.json` (0600, holds the Gemini key) and
+  `state/` (queue, ledger); the device policy is `~/.cowcat.ai/device-policy.json`.
+  `MODEL_ROUTER_HOME` overrides the dispatcher home.
+- Logs: `~/Library/Logs/cowcat.ai`.
 - Never commit `Dispatcher/config.json`, `Dispatcher/state/`, or `*.pyc`.
+
+## Skill import on first launch
+
+`DefaultsMigration.migrateSkillsOnce()` runs at startup and, on the first
+launch after install, copies global skills from `~/.lmstudio/skills` into the
+active workspace's `skills/` folder (newer-or-absent, never overwriting a newer
+copy). It is marker-gated (`CowcatAISkillImportMigrated`) and idempotent. The
+same operation is available on demand as `cowcat.ai --import-skills`.
 
 ## Security notes for contributors
 
