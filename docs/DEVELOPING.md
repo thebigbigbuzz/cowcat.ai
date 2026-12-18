@@ -56,7 +56,7 @@ Packaging helpers: `make_dmg.sh` (drag-to-Applications DMG), `make_dist.sh`
 (pkg + sha256 + manifest for distribution), `bump_version.sh`,
 `fetch_python.sh` (bundled runtime), `build_metallib.sh`.
 `scripts/sync_dispatcher_skill.sh` installs the canonical `Dispatcher/` snapshot
-(router, registry, SKILL, docs, VERSION) as the global Bionic skill
+(router, registry, SKILL, docs, VERSION) as the global LmStudio skill
 `~/.lmstudio/skills/dispatcher` and writes a `bundle.json` of content hashes.
 `make_dist.sh` refreshes it on release and `release_check.sh` runs
 `sync_dispatcher_skill.sh --check` to fail a release whose installed skill is out
@@ -82,7 +82,7 @@ runs the full registered set:
 .build/debug/CowcatAI --research-test       --shelltimeout
 .build/debug/CowcatAI --ws-switch-test      --model-selection-test
 .build/debug/CowcatAI --dispatch-catalog-test
-.build/debug/CowcatAI --device-policy-test  --import-bionic-test
+.build/debug/CowcatAI --device-policy-test  --import-lmstudio-test
 .build/debug/CowcatAI --always-allow-test   --dispatcher-log-test
 .build/debug/CowcatAI --discovery-test      --stream-tail-test
 ```
@@ -126,7 +126,7 @@ plus release gate enforce that each Swift constant matches its version file.
 
 The pre-rename `BIONIC_METAL_*` / `METAL_BIONIC_*` names remain accepted as
 fallbacks. Persisted contracts (UserDefaults keys, the Keychain service name,
-`.bionic-metal` session folders) intentionally keep their historical names so
+`.cowcat.ai` session folders) intentionally keep their historical names so
 in-place upgrades cannot strand state.
 
 ## Runtime state

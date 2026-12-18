@@ -159,5 +159,5 @@ obligation. Bundled components and their license texts are listed in
 `Contents/Resources/legal/`.
 
 cowcat.ai is an independent project: it is **not affiliated with, endorsed by,
-or connected to LM Studio Ltd.** "LM Studio", "Bionic", and "LM Link" are
+or connected to LM Studio Ltd.** "LM Studio", "LmStudio", and "LM Link" are
 their owner's trademarks, used only to describe interoperability.

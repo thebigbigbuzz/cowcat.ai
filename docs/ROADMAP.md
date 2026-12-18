@@ -32,7 +32,7 @@ macOS redesign is tracked as U0–U5 below.
 
 ## Requested by users in public discussion
 
-Gathered from the LM Studio Bionic launch threads (Hacker News, r/LocalLLM) and
+Gathered from the LM Studio LmStudio launch threads (Hacker News, r/LocalLLM) and
 similar projects. These are the capabilities people asked for that cowcat.ai
 does not have yet.
 
@@ -59,14 +59,14 @@ cowcat.ai. Milestones run in order; each has its own exit criteria.
 | --- | --- | --- | --- |
 | M0 | Verification pass | CLI part done; GUI waits for U2 | Every requirement below has recorded evidence; gaps confirmed or corrected |
 | M1 | Memory & skills continuity | **Shipped in 0.50.0** (`--agent-context-test`, 12 checks) | The agent applies the standing rules without being told where memory lives |
-| M2 | Import fidelity | **In progress (bionic/m2-import-fidelity)** | An imported session round-trips visibly identical, tool calls included; this is the gate for moving the workflow in, so it supersedes U/UI work. **Hard constraint (2026-12-18): LM Studio endpoints are allowed, but NO LM Studio or LM Link code or resources may ever be used — not on the import path, not anywhere.** Import now preserves reasoning/hidden/order/tool-execution state + skill import (newer-or-absent); spec `docs/superpowers/specs/2026-12-18-m2-import-fidelity-design.md`, plan `docs/superpowers/plans/2026-12-18-m2-import-fidelity.md`. |
+| M2 | Import fidelity | **In progress (lmstudio/m2-import-fidelity)** | An imported session round-trips visibly identical, tool calls included; this is the gate for moving the workflow in, so it supersedes U/UI work. **Hard constraint (2026-12-18): LM Studio endpoints are allowed, but NO LM Studio or LM Link code or resources may ever be used — not on the import path, not anywhere.** Import now preserves reasoning/hidden/order/tool-execution state + skill import (newer-or-absent); spec `docs/superpowers/specs/2026-12-18-m2-import-fidelity-design.md`, plan `docs/superpowers/plans/2026-12-18-m2-import-fidelity.md`. |
 | M3 | Release-workflow parity | Proposed | Build → dist → publish stays inside cowcat.ai on the U2 command/settings surface; publishing still gated on order |
 | M4 | Cutover & rollback | Not started | Two consecutive real tasks completed in cowcat.ai end to end; includes a rollback path so the move is not one-way |
 
 Verification steps V1–V6 and the gap register live with the milestone plan.
 The first three are already true today: any folder opens as a workspace, file
-and shell tools run inside it behind a sandbox, and Bionic sessions import
-(`--import-bionic`).
+and shell tools run inside it behind a sandbox, and LmStudio sessions import
+(`--import-lmstudio`).
 
 M1 landed on 2026-12-16: `AgentContext` injects the workspace's standing rules
 (`.engramory-memory/MEMORY.md`, capped at 4 KiB) plus a bounded skill index as a
@@ -106,7 +106,7 @@ the full §9 verification matrix.
 | U0 | Foundation | Ready to start | 1–2, 15 | UI lint ratchet in CI (baseline may only shrink); `--ui-compliance-test` green; transcript-engine memo with a migration/optimization decision |
 | U1 | Native shell | Proposed | 3–6 | No custom app bar or bottom status strip; system toolbar, sidebar, inspector, composer, and 1 pt split divider; usable at 980×640 |
 | U2 | Commands & Settings | Proposed | 7–8 | Every toolbar action is in the menu bar with a unique standard shortcut; Settings is a `Settings` scene at ⌘, with six panes, last-pane restore, and a single Settings item |
-| U3 | Tool windows | Proposed | 9–13 | Model Server, Data Mining, Dispatcher, Skills, Markdown, Mobile, and Remote Files are single-instance windows; only Bionic import remains a sheet (approval becomes one in U4); each names its workspace |
+| U3 | Tool windows | Proposed | 9–13 | Model Server, Data Mining, Dispatcher, Skills, Markdown, Mobile, and Remote Files are single-instance windows; only LmStudio import remains a sheet (approval becomes one in U4); each names its workspace |
 | U4 | Modality & content | Proposed | 14, 16–17 | Approval is a sheet with no Return-key approve; transcript has selection, copy, find, VoiceOver, and theme support; chrome uses system type/controls; lint leaves only the two allowed sheets |
 | U5 | Identity & verification | Proposed | 18–19 | Layered icon + About/Help/plist; Accessibility Inspector, VoiceOver, Full Keyboard Access, and Light/Dark/Increase Contrast matrix pass; evidence and GUIDE/README/CHANGELOG updated |
 
@@ -156,7 +156,7 @@ strict host-key checking; no LAN bind; `tailscale serve` not required.
 | Native macOS UI | Spec + plan written; U0 ready | U0–U5 replace the custom shell with a native toolbar/sidebar/inspector, Settings window, tool windows, and accessible content; plan `docs/superpowers/plans/2026-12-18-macos-native-gui.md` |
 | Tailscale + SSH model fabric | Design written | Replaces LM Link with tailnet topology + SSH-forwarded loopback `/v1` endpoints; spec `docs/superpowers/specs/2026-12-18-tailnet-ssh-design.md` |
 | CI coverage for new selftests | **Enforced** | Release gate `scripts/release_check.sh` (a CI step) fails any release whose registered selftests are not run by CI |
-| Bionic parity milestones | Partially superseded | Migration and capability parity now tracked as M0–M4 above; the remaining workflow-parity list stays open |
+| LmStudio parity milestones | Partially superseded | Migration and capability parity now tracked as M0–M4 above; the remaining workflow-parity list stays open |
 | Open-network providers | Inactive | Endpoints for 8 providers are defined but disabled with zero models; enable with your own keys |
 | Intel Mac builds | Considered for future expansion | Apple silicon only today; Intel (x86_64) support is a candidate if demand warrants — requires an x86_64 build target, re-verified Metal/CPU paths and bundled runtime for both architectures (universal binary or separate artifact) |
 | Fully portable single binary | Considered for future expansion | A single self-contained binary with the workspace fully self-contained (bundled Python runtime, dispatcher, models/runtime state, and workspace carried together) so the app runs from anywhere with no install or external runtime |
