@@ -4,6 +4,18 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "BionicMetal"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.62.2 — 2026-12-18
+### Changed
+- **Pre-alpha release.** Dispatcher **0.8.1**: LM Link clients are elucidated,
+  refreshed on a TTL, and cleared at close; `sync-local` skips models on
+  disconnected peers; new `router.py link` command reports LM Link clients and
+  the remote cloud LM hosts.
+- Roadmap: LM Link's replacement is specified as the **Tailscale + SSH model
+  fabric**, sequenced **LAN-first** (T1–T4). LM Link is marked legacy and is
+  removed at T4.
+### Added
+- Design spec `docs/superpowers/specs/2026-12-18-tailnet-ssh-design.md`.
+
 ## v0.62.1 — 2026-12-18
 ### Changed
 - **Data Mining** (formerly Deep Research): the multi-agent research panel is

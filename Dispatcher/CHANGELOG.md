@@ -3,7 +3,17 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
-## Unreleased
+## v0.8.1 — 2026-12-18
+### Added
+- **LM Link client lifecycle.** LM Link clients are elucidated at process start
+  (`lms link status`), refreshed on a 60 s TTL (and on every idle tick of the
+  queue runner), snapshotted to `state/link_clients.json`, and cleared at close
+  via `atexit`. `sync-local` now skips models whose peer is not connected, so a
+  disconnected device no longer contributes live overlay entries.
+- **`link` command.** `router.py link [--json]` examines the LM Link clients
+  (per-peer status, loaded models, active count) and the remote cloud LM hosts
+  (`lmstudio-cloud` models, retired count, last probe verdicts).
+
 ### Fixed
 - **`refresh --probe` no longer looks hung.** The probe phase was unbounded and used a
   45 s per-attempt timeout, so a long model list meant minutes of silence with no output

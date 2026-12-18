@@ -19,6 +19,7 @@ Exit codes:
   5 gated but no approving poll | 6 policy/registry unreadable
 """
 import argparse
+import atexit
 import concurrent.futures
 import tempfile
 import fcntl
@@ -349,7 +350,79 @@ def model_excluded(m, rules):
 # never be rewritten.
 LOCAL_INVENTORY_PATH = os.path.join(STATE_DIR, "local_inventory.json")
 DISCOVERY_OVERLAY_PATH = os.path.join(STATE_DIR, "discovery_overlay.json")
+LINK_CLIENTS_PATH = os.path.join(STATE_DIR, "link_clients.json")
+LINK_REFRESH_SECONDS = 60
 _LOCAL_SYNC_AT = {"at": 0.0}
+_LINK_CLIENTS = {"at": 0.0, "snapshot": None}
+
+
+def link_clients(force=False, environment=None):
+    """Elucidate the LM Link clients and refresh them on a TTL.
+
+    Called once at process start (see main) so peers are known before any
+    model choice, refreshed periodically by long-lived runners (the queue
+    loop), and cleared at close (atexit) so a peer that has gone away can
+    never linger as an "active" client into the next run."""
+    now = time.time()
+    cached = _LINK_CLIENTS.get("snapshot")
+    if (not force and cached is not None
+            and now - _LINK_CLIENTS["at"] < LINK_REFRESH_SECONDS):
+        return cached
+    link = _run_lms_json(["link", "status", "--json"], environment) or {}
+    peers = {}
+    for peer in link.get("peers") or []:
+        if not isinstance(peer, dict):
+            continue
+        ident = peer.get("deviceIdentifier")
+        if not ident:
+            continue
+        status = str(peer.get("status") or "").lower()
+        peers[ident] = {
+            "deviceName": peer.get("deviceName") or "linked device",
+            "status": status or "unknown",
+            "connected": status == "connected",
+            "loadedModels": [m for m in (peer.get("loadedModels") or []) if m],
+        }
+    snapshot = {
+        "generated": now_iso(),
+        "deviceIdentifier": link.get("deviceIdentifier"),
+        "deviceName": link.get("deviceName"),
+        "preferredDeviceIdentifier": link.get("preferredDeviceIdentifier"),
+        "issues": [i for i in (link.get("issues") or []) if i],
+        "peers": peers,
+        "active": sorted(k for k, v in peers.items() if v["connected"]),
+    }
+    _LINK_CLIENTS.update(at=now, snapshot=snapshot)
+    try:
+        save_json(LINK_CLIENTS_PATH, snapshot)
+    except Exception:  # noqa: BLE001 - the snapshot is best-effort
+        pass
+    return snapshot
+
+
+def _link_snapshot():
+    return _LINK_CLIENTS.get("snapshot")
+
+
+def active_device_ids():
+    """Connected LM Link device ids, or None when never elucidated this run.
+
+    None means "do not prune": a process that has not synced LM Link (and may
+    not have the lms binary) keeps the historical registry view."""
+    snapshot = _link_snapshot()
+    if snapshot is None:
+        return None
+    return set(snapshot.get("active") or [])
+
+
+def clear_link_clients():
+    """Clear the active LM Link clients at close (memory + snapshot file)."""
+    _LINK_CLIENTS.update(at=0.0, snapshot=None)
+    try:
+        if os.path.exists(LINK_CLIENTS_PATH):
+            os.remove(LINK_CLIENTS_PATH)
+    except OSError:
+        pass
 
 
 def _run_lms_json(args, environment=None, timeout=15):
@@ -382,8 +455,11 @@ def _params_billions(text):
     return float(match.group(1)) if match else None
 
 
-def local_inventory_entries(rows, device_names, rules):
-    """Registry-shaped entries for every runnable model `lms ls` reports."""
+def local_inventory_entries(rows, device_names, rules, active_devices=None):
+    """Registry-shaped entries for every runnable model `lms ls` reports.
+
+    When ``active_devices`` is given, rows whose LM Link peer is not currently
+    connected are skipped: a disconnected peer cannot serve a model."""
     entries = []
     for row in rows or []:
         if not isinstance(row, dict) or row.get("type", "llm") != "llm":
@@ -392,6 +468,8 @@ def local_inventory_entries(rows, device_names, rules):
         if not key:
             continue
         device = row.get("deviceIdentifier")
+        if device and active_devices is not None and device not in active_devices:
+            continue
         ident = ("local:%s:%s" % (device, key)) if device else ("local:%s" % key)
         entry = {
             "id": ident,
@@ -443,9 +521,13 @@ def sync_local_inventory(force=False, environment=None):
     rows = _run_lms_json(["ls", "--json"], env)
     if rows is None:
         return {"changed": False, "available": False}
-    link = _run_lms_json(["link", "status", "--json"], env) or {}
+    snapshot = link_clients(force=True, environment=env)
+    device_names = {ident: peer.get("deviceName") or "linked device"
+                    for ident, peer in (snapshot.get("peers") or {}).items()}
+    active = set(snapshot.get("active") or [])
     rules = load_device_policy().get("excluded_devices") or []
-    entries = local_inventory_entries(rows, _device_names(link), rules)
+    entries = local_inventory_entries(rows, device_names, rules,
+                                      active_devices=active)
     previous = load_json(LOCAL_INVENTORY_PATH, {})
     old_ids = {e.get("id") for e in previous.get("entries") or []}
     new_ids = {e["id"] for e in entries}
@@ -4130,6 +4212,52 @@ def cmd_sync_local(args):
     return 0
 
 
+def cmd_link(args):
+    """Examine the LM Link clients and the remote cloud LM hosts."""
+    snapshot = link_clients(force=True)
+    reg = load_registry_strict()
+    cloud = reg.get("lmstudio-cloud") or {}
+    cloud_models = [m for m in (cloud.get("models") or []) if isinstance(m, dict)]
+    cloud_retired = cloud.get("retired") or []
+    probe = load_json(os.path.join(STATE_DIR, "cloud_probe.json"), {})
+    probe_results = probe.get("results") or {}
+    cloud_ids = [m.get("id") for m in cloud_models]
+    out = {
+        "schema": 1,
+        "lm_link": snapshot,
+        "remote_cloud_lm": {
+            "provider": "lmstudio-cloud",
+            "models": cloud_ids,
+            "retired": len(cloud_retired),
+            "last_probe": probe.get("fetched"),
+            "probe_kinds": {k: (v or {}).get("kind")
+                            for k, v in probe_results.items()},
+            "note": cloud.get("note"),
+        },
+    }
+    if getattr(args, "json", False):
+        print(json.dumps(out, indent=2))
+        return 0
+    print("LM Link - this device: %s (%s)"
+          % (snapshot.get("deviceName") or "?",
+             snapshot.get("deviceIdentifier") or "?"))
+    for _ident, peer in sorted((snapshot.get("peers") or {}).items()):
+        print("  %-22s %-12s connected=%-5s loaded=%d"
+              % (peer.get("deviceName") or "?",
+                 peer.get("status") or "?",
+                 "yes" if peer.get("connected") else "no",
+                 len(peer.get("loadedModels") or [])))
+    if snapshot.get("issues"):
+        print("  issues: %s" % snapshot["issues"])
+    print("Active clients: %d" % len(active_device_ids() or set()))
+    print("Remote cloud LM (lmstudio-cloud): %d model(s), %d retired"
+          % (len(cloud_ids), len(cloud_retired)))
+    for mid in cloud_ids:
+        print("  %-40s %s"
+              % (mid, out["remote_cloud_lm"]["probe_kinds"].get(mid, "(unprobed)")))
+    return 0
+
+
 def cmd_refresh(args):
     key = load_api_key()
     if not key:
@@ -5416,6 +5544,8 @@ def cmd_queue_run(args):
                             idle_until = time.time() + args.idle_timeout
                             continue
                         break
+                    # Periodically refresh the LM Link client set while idle.
+                    link_clients()
                     # Idle: sleep until a job file appears (kqueue) or 0.5 s.
                     watcher.wait(0.5)
         finally:
@@ -5677,6 +5807,7 @@ def cmd_interact(args):
 
 
 def main():
+    atexit.register(clear_link_clients)
     # Children (queue runner, interact) inherit this. Bytecode written into a
     # signed app bundle invalidates its code signature.
     os.environ.setdefault("PYTHONDONTWRITEBYTECODE", "1")
@@ -5696,6 +5827,10 @@ def main():
     sp.add_argument("--workspace", help="label shown as 'this workspace'")
     sp.add_argument("--json", action="store_true")
     sp.set_defaults(func=cmd_status)
+
+    sp = sub.add_parser("link", help="show LM Link clients and remote cloud LM hosts")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_link)
 
     sp = sub.add_parser("blacklist", help="manage workspace-self model blacklist")
     sp.add_argument("--add", action="store_true")
@@ -6069,6 +6204,13 @@ def main():
     qp.set_defaults(func=cmd_queue_run)
 
     args = p.parse_args()
+    _LINK_COMMANDS = {"list", "status", "link", "dispatch", "interact",
+                      "openai-call", "queue", "sync-local", "capabilities"}
+    if args.cmd in _LINK_COMMANDS:
+        try:
+            link_clients()
+        except Exception:  # noqa: BLE001 - startup elucidation is best-effort
+            pass
     code = args.func(args)
     for warning in WARNINGS:
         print(warning, file=sys.stderr)

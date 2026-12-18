@@ -22,7 +22,11 @@ app share one key, quota ledger and queue. `MODEL_ROUTER_HOME` overrides.
 LM Link models appear in `list`/`dispatch`/`openai-call` without editing the
 (signed, bundle-resident) registry. `sync-local` refreshes it on demand;
 `list` and `dispatch` refresh it automatically (30 s throttle). Removed models
-are recorded under `retired`. Device-policy exclusions apply.
+are recorded under `retired`. Device-policy exclusions apply. LM Link peers are
+elucidated at start, refreshed on a 60 s TTL (and by the queue runner while
+idle), and the active-client set is cleared at close; models on a peer that is
+not connected are skipped. `router.py link [--json]` shows the client set and
+the remote `lmstudio-cloud` hosts.
 
 **Local models before dispatch.** Before any dispatch decision (`dispatch`,
 `interact`, `queue run`, and `openai-call` for `local:`/`cloud:` models) the
@@ -112,6 +116,7 @@ router.py quality [--json]              # aggregate per-model score/success
 router.py compact [--dry-run] [--task-days 30] [--keep-days 7]
 router.py refresh [--probe] [--probe-cloud] [--update-registry] [--assist-model auto]
 router.py sync-local [--force] [--json]  # push lms local + LM Link inventory into the overlay
+router.py link [--json]  # LM Link clients (status/loaded) + remote cloud LM hosts
 router.py capabilities [--json|--prompt] [--model M]
                                         # dispatcher protocol manifest
 router.py key status|set|clear [--json]

@@ -1806,6 +1806,57 @@ class LocalInventoryTest(unittest.TestCase):
         self.assertIn("local:devicec:qwen3.5-4b-mlx",
                       result.get("retired", []))
 
+    def _env(self):
+        return {"LMS_BIN": self.fake, "HOME": self.home}
+
+    def test_link_clients_track_only_connected_peers(self):
+        self.LINK_JSON = {"deviceIdentifier": "self-id", "deviceName": "TestDeviceD.lan",
+                          "peers": [
+            {"deviceIdentifier": "devicec",
+             "deviceName": "TestDeviceC.lan", "status": "connected"},
+            {"deviceIdentifier": "deviceb",
+             "deviceName": "TestDeviceB", "status": "disconnected"}]}
+        self.write_fake(self.LS_JSON)
+        snap = self.mod.link_clients(force=True, environment=self._env())
+        self.assertEqual(snap["active"], ["devicec"])
+        self.assertTrue(snap["peers"]["devicec"]["connected"])
+        self.assertFalse(snap["peers"]["deviceb"]["connected"])
+
+    def test_sync_skips_disconnected_peer(self):
+        self.LINK_JSON = {"deviceIdentifier": "self-id", "deviceName": "TestDeviceD.lan",
+                          "peers": [{"deviceIdentifier": "devicec",
+                                     "deviceName": "TestDeviceC.lan",
+                                     "status": "disconnected"}]}
+        self.write_fake(self.LS_JSON)
+        self.sync()
+        ids = [e["id"] for e in self.mod.local_inventory_overlay()]
+        self.assertIn("local:qwen3-14b-mlx", ids)
+        self.assertNotIn("local:devicec:qwen3.5-4b-mlx", ids)
+
+    def test_link_clients_caches_within_ttl_and_force_refreshes(self):
+        self.write_fake(self.LS_JSON)
+        first = self.mod.link_clients(force=True, environment=self._env())
+        self.assertEqual(first["active"], ["devicec"])
+        # Flip the peer to disconnected; a non-forced call inside the TTL must
+        # return the elucidated snapshot instead of re-querying lms.
+        self.LINK_JSON = {"deviceIdentifier": "self-id", "deviceName": "TestDeviceD.lan",
+                          "peers": [{"deviceIdentifier": "devicec",
+                                     "deviceName": "TestDeviceC.lan",
+                                     "status": "disconnected"}]}
+        self.write_fake(self.LS_JSON)
+        cached = self.mod.link_clients(environment=self._env())
+        self.assertEqual(cached["active"], first["active"])
+        refreshed = self.mod.link_clients(force=True, environment=self._env())
+        self.assertEqual(refreshed["active"], [])
+
+    def test_clear_link_clients_resets_and_removes_snapshot(self):
+        self.write_fake(self.LS_JSON)
+        self.mod.link_clients(force=True, environment=self._env())
+        self.assertTrue(os.path.exists(self.mod.LINK_CLIENTS_PATH))
+        self.mod.clear_link_clients()
+        self.assertFalse(os.path.exists(self.mod.LINK_CLIENTS_PATH))
+        self.assertIsNone(self.mod.active_device_ids())
+
 
 class _ModelsStub:
     """Answers GET /v1/models with one model id (JIT-style listing)."""
