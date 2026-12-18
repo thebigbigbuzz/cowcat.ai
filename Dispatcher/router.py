@@ -3599,17 +3599,27 @@ _PRIVACY_DOMAINS = ("this-device", "trusted-LAN", "wan-allowed")
 
 
 def _privacy_allows(provider, domain, model=None):
-    """Provider/model are allowed under a privacy domain. wan-allowed permits WAN
-    egress; this-device/trusted-LAN require an actually-on-device model
-    (lmstudio-local AND a 'local' privacy field). A remote/LM-Link member of
-    lmstudio-local is not on-device; trusted-LAN adds LAN-peer routes in A1,
-    until then it is on-device-only for both domains."""
+    """Provider/model are allowed under a privacy domain.
+
+    - wan-allowed: any egress.
+    - this-device: an actually-on-device model (lmstudio-local AND privacy
+      'local').
+    - trusted-LAN: on-device models AND LM Link peers. An LM Link peer is a
+      secure, encrypted LAN connection to a device you own, so it is trusted-LAN
+      (privacy field 'remote' on an lmstudio-local peer) — not on-device, but not
+      WAN egress either."""
     domain = (domain or "wan-allowed")
     if domain == "wan-allowed":
         return True
     if provider != "lmstudio-local":
         return False
-    return (model.get("privacy") if isinstance(model, dict) else "") == "local"
+    priv = (model.get("privacy") if isinstance(model, dict) else "") or ""
+    if domain == "this-device":
+        return priv == "local"
+    if domain == "trusted-LAN":
+        # on-device OR an LM Link peer (secure LAN connection to your own device)
+        return priv in ("local", "remote")
+    return False
 
 
 def cmd_dispatch(args):
@@ -3832,9 +3842,15 @@ def cmd_dispatch(args):
                 rationale.append("%s fit" % task_class)
             elif task_class != "chat":
                 score += 2.0
-            if privacy == "local":
+            # An LM Link peer under trusted-LAN is a secure connection to your
+            # own device: treat its privacy like on-device (no WAN penalty).
+            trusted_peer = (privacy == "remote"
+                            and privacy_domain == "trusted-LAN"
+                            and provider == "lmstudio-local")
+            if privacy == "local" or trusted_peer:
                 score -= 3.0 * float(weights.get("privacy", 0.4))
-                rationale.append("local privacy")
+                rationale.append("local privacy" if privacy == "local"
+                                 else "trusted-LAN peer")
             elif private_only:
                 continue
             else:
