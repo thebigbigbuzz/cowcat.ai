@@ -6,6 +6,13 @@ import MetalKit
 /// shows an overlay scrollbar on hover or while scrolling.
 final class ScrollableMTKView: MTKView {
     weak var renderer: MetalRenderer?
+    /// Mirrored pane text for the accessibility tree (kept in sync by
+    /// `MetalView.updateNSView`). The Metal rasteriser draws into a plain
+    /// MTKView, which exposes nothing on its own; these overrides make each
+    /// pane's rendered content readable by VoiceOver and AX.
+    var accessibleText: String = ""
+    /// Accessible name for this pane ("Conversation", "Dispatcher", …).
+    var accessiblePaneLabel: String = "Text"
     private let scroller = NSScroller()
     private var hovering = false
     private var hideWork: DispatchWorkItem?
@@ -148,6 +155,15 @@ final class ScrollableMTKView: MTKView {
         needsDisplay = true
         revealScroller()
     }
+
+    // MARK: - Accessibility (transcript mirror)
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
+    override func accessibilityLabel() -> String? { accessiblePaneLabel }
+    override func accessibilityValue() -> Any? {
+        accessibleText.isEmpty ? nil : accessibleText as NSString
+    }
 }
 
 struct MetalView: NSViewRepresentable {
@@ -156,6 +172,12 @@ struct MetalView: NSViewRepresentable {
     var scrollFraction: Double = 1
     var followsOutput: Bool = true
     var onUserScroll: ((Double) -> Void)? = nil
+    /// Accessible name for this pane ("Conversation", "Dispatcher", …). The
+    /// Metal rasteriser draws into a plain MTKView, which by default reveals
+    /// nothing to VoiceOver/AX; we mirror the transcript text onto the view's
+    /// accessibility value so screen readers and AX can read the rendered
+    /// content.
+    var label: String = "Text"
 
     final class Coordinator {
         let renderer: MetalRenderer?
@@ -184,6 +206,10 @@ struct MetalView: NSViewRepresentable {
         view.needsDisplay = true
         view.delegate = context.coordinator.renderer
         view.renderer = context.coordinator.renderer
+        // Expose this pane's transcript to the accessibility tree (see the
+        // accessor overrides on ScrollableMTKView). Refreshed in `updateNSView`.
+        view.accessiblePaneLabel = label
+        view.accessibleText = transcript.string
         return view
     }
 
@@ -191,7 +217,9 @@ struct MetalView: NSViewRepresentable {
         if context.coordinator.lastTranscript !== transcript {
             context.coordinator.lastTranscript = transcript
             context.coordinator.renderer?.setTranscript(transcript)
+            nsView.accessibleText = transcript.string
         }
+        nsView.accessiblePaneLabel = label
         // Always on demand: the renderer requests a redraw when a newly
         // rasterised texture is published, on scroll, and on resize.
         let coordinator = context.coordinator
@@ -364,6 +392,12 @@ private struct PaneBanner<Trailing: View>: View {
         .overlay(alignment: .bottom) {
             Rectangle().fill(AppTheme.separator).frame(height: 1)
         }
+        // Make the banner a real accessibility container: its label and its
+        // child controls are each exposed exactly once. Without this, SwiftUI
+        // surfaced both the container's `.accessibilityLabel` and the separate
+        // title/detail `Text` children, so "Status, Connected" (and every
+        // banner) appeared twice in the accessibility tree.
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(detail.isEmpty ? title : "\(title), \(detail)")
         .accessibilityIdentifier(identifier ?? title)
     }
@@ -813,7 +847,8 @@ struct ChatPaneView: View {
                               isStreaming: chat.isStreaming,
                               scrollFraction: chat.scrollFraction,
                               followsOutput: chat.followsOutput,
-                              onUserScroll: { chat.noteUserScroll($0) })
+                              onUserScroll: { chat.noteUserScroll($0) },
+                              label: "Conversation")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -838,7 +873,8 @@ struct ChatPaneView: View {
                               isStreaming: chat.isStreaming,
                               scrollFraction: chat.scrollFraction,
                               followsOutput: chat.followsOutput,
-                              onUserScroll: { chat.noteUserScroll($0) })
+                              onUserScroll: { chat.noteUserScroll($0) },
+                              label: "Dispatcher")
                         .frame(maxHeight: .infinity)
                     Rectangle()
                         .fill(AppTheme.separator)
@@ -857,7 +893,8 @@ struct ChatPaneView: View {
                               isStreaming: chat.isStreaming,
                               scrollFraction: chat.scrollFraction,
                               followsOutput: chat.followsOutput,
-                              onUserScroll: { chat.noteUserScroll($0) })
+                              onUserScroll: { chat.noteUserScroll($0) },
+                              label: "Thinking & tools")
                         .frame(maxHeight: .infinity)
                 }
                 .frame(width: activityWidth)

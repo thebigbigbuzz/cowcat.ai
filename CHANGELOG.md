@@ -24,12 +24,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 - **Stable code signature so TCC/accessibility grants stop re-prompting.** The
   build previously ad-hoc signed (`codesign -`), whose required identity is the
   cdhash — every rebuild changed it, so macOS treated each install as a new app
-  and re-asked for approval even though System Settings showed the app approved.
+  and re-asked for approval even though the app showed as approved.
   `scripts/sign_app.sh` now creates a persistent, self-signed "cowcat.ai Dev"
   code-signing identity in the login keychain and signs with it; the designated
   requirement is anchored to the stable certificate (`identifier … and
   certificate root = …`) instead of the cdhash, so a grant made once survives
   reinstalls and rebuilds. Falls back to ad-hoc only if signing setup fails.
+- **Conversation text is now readable via accessibility.** The three panes draw
+  their transcripts through a Metal rasteriser (a plain `MTKView`), which
+  exposed nothing to VoiceOver/AX. Each pane now mirrors its rendered text as
+  an accessible static-text value (`Conversation`, `Dispatcher`, `Thinking &
+  tools`), and the one-row banners are proper accessibility containers so
+  labels like "Status, Connected" appear once instead of twice.
 
 ## v0.62.12 — 2026-12-18
 ### Changed
