@@ -100,6 +100,12 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-codesign --force --deep --sign - "$APP" 2>/dev/null || echo "note: ad-hoc codesign skipped (harmless for local use)"
+
+# Stable code identity so TCC/accessibility grants survive reinstalls. Falls
+# back to ad-hoc only if signing setup fails (which re-prompts each rebuild).
+if ! ./scripts/sign_app.sh "$APP"; then
+    echo "warning: stable signing unavailable; falling back to ad-hoc (TCC grants will not survive rebuilds)" >&2
+    codesign --force --deep --sign - "$APP" 2>/dev/null || true
+fi
 ./scripts/scan_release_privacy.py "$APP"
 echo "Built $APP v${VERSION}"

@@ -21,6 +21,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
   that read as sloppy text. Headings keep their breathing room as optical
   paragraph spacing; body/code stay uniformly spaced and comfortable to scan
   while streaming.
+- **Stable code signature so TCC/accessibility grants stop re-prompting.** The
+  build previously ad-hoc signed (`codesign -`), whose required identity is the
+  cdhash — every rebuild changed it, so macOS treated each install as a new app
+  and re-asked for approval even though System Settings showed the app approved.
+  `scripts/sign_app.sh` now creates a persistent, self-signed "cowcat.ai Dev"
+  code-signing identity in the login keychain and signs with it; the designated
+  requirement is anchored to the stable certificate (`identifier … and
+  certificate root = …`) instead of the cdhash, so a grant made once survives
+  reinstalls and rebuilds. Falls back to ad-hoc only if signing setup fails.
 
 ## v0.62.12 — 2026-12-18
 ### Changed
