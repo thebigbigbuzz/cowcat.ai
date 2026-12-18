@@ -240,8 +240,22 @@ controls and capture before/after frames when Screen Recording is also granted.
 - **Connector chips:** Gemini, Local, Cloud, Link, Open, Remote, SSH.
   - Green dot = available, red = unavailable.
   - The connector used by the active model/workspace is highlighted (accent
-    capsule); tooltips show detail (models, connected peers, ok/auth endpoints).
-  - Refreshes every 20 s and on model/workspace change.
+    capsule).
+  - **Hover tooltip (multi-line):** connector name, `Available`/`Unavailable`,
+    `Active in this pane`/`Inactive`, `Error: …` when the last probe failed
+    (missing key, empty catalog, unreachable host), a per-connector report
+    (models and billing for Gemini; model/loaded counts for Local and Cloud;
+    per-peer status for Link; reachable and key-missing hosts for Open; count
+    of remote/SSH workspaces), and `Checked HH:MM:SS.ss`. The tooltip text is
+    also the chip's accessibility label.
+  - Refreshes every 20 s, on model/workspace change, and on launch.
+  - Covered by `--ui-test` checks `connector_tooltip_present`,
+    `connector_tooltip_names_label`, `connector_tooltip_availability`,
+    `connector_tooltip_active_state`, `connector_tooltip_reports_error`,
+    `connector_tooltip_reports_check_time`, `connector_tooltip_includes_report`
+    and `connector_all_cases` (all seven connector ids exercised).
+- **Chat titles:** capped at 20 characters including the ellipsis
+  (`ChatTitle.short`, unit-checked by `chat_title_*` in `--ui-test`).
 - **Dispatcher API:** `router.py connector-status --json` returns Gemini key +
   catalog, LM Studio cloud model count, and the last open-network probe
   (ok/auth/unreachable). Covered by `test_connector_status_contract`.
