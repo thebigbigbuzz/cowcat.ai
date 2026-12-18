@@ -253,10 +253,13 @@ public struct RouterClient: Sendable {
             func emit(_ data: Data, isFinal: Bool) {
                 state.lock.lock()
                 defer { state.lock.unlock() }
+                // A prior finish (error or exit) wins; nothing more is yielded.
+                guard !state.finished else { return }
                 if !data.isEmpty { state.buffer.append(data) }
                 func handle(_ line: String) {
                     guard let event = Self.parseStreamLine(line) else { return }
                     if let error = event.error {
+                        state.finished = true
                         continuation.finish(throwing: Failure(code: 1, kind: "stream", detail: error))
                         return
                     }
@@ -284,11 +287,19 @@ public struct RouterClient: Sendable {
                 emit(data, isFinal: false)
             }
 
+            // The termination handler finishes the stream exactly once: it
+            // flushes the final line, then marks `finished` so a racing error
+            // path cannot yield or finish again.
             process.terminationHandler = { finished in
                 outPipe.fileHandleForReading.readabilityHandler = nil
                 // Deliver anything still queued in the pipe before finishing.
                 emit(outPipe.fileHandleForReading.readDataToEndOfFile(), isFinal: true)
                 try? FileManager.default.removeItem(at: bodyFile)
+                state.lock.lock()
+                let ended = state.finished
+                state.finished = true
+                state.lock.unlock()
+                guard !ended else { return }
                 if finished.terminationStatus != 0 {
                     let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
                     continuation.finish(throwing: Self.failure(from: errData,
@@ -663,8 +674,15 @@ public struct RouterClient: Sendable {
     }
 
     /// Shared mutable buffer for the readability handler.
+    /// Shared state between the stdout `readabilityHandler` and the process
+    /// `terminationHandler`, both of which may run on background threads. The
+    /// `finished` flag serialises the stream lifecycle: the two callbacks can
+    /// race (an error inside `emit` finishing while `terminationHandler` also
+    /// finishes), and `AsyncThrowingStream` must never be yielded after it has
+    /// finished.
     private final class StreamState: @unchecked Sendable {
         var buffer = Data()
+        var finished = false
         let lock = NSLock()
     }
 

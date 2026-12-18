@@ -75,15 +75,21 @@ struct DiscoverySection: View {
             }
             if discovery.scanning {
                 Text("Looking for OpenAI-compatible servers on this Mac and the LAN...")
-                    .font(.caption).opacity(0.6)
+                    
+                    .font(AppTheme.Text.micro)
+                    .foregroundStyle(AppTheme.textTertiary)
             } else if discovery.lastScan == nil {
                 Text("Scans this Mac and your LAN on the standard ports of LM Studio, "
                      + "Ollama, llama.cpp, vLLM, text-generation-webui, KoboldCpp, and Jan.")
-                    .font(.caption).opacity(0.6)
+                    
+                    .font(AppTheme.Text.micro)
+                    .foregroundStyle(AppTheme.textTertiary)
             } else if rows.isEmpty {
                 Text("Nothing found. Start a model server on this network, "
                      + "or add its URL under Add remote.")
-                    .font(.caption).opacity(0.6)
+                    
+                    .font(AppTheme.Text.micro)
+                    .foregroundStyle(AppTheme.textTertiary)
             } else {
                 ForEach(rows) { endpoint in
                     HStack(spacing: 8) {
@@ -100,7 +106,9 @@ struct DiscoverySection: View {
                 }
             }
             if let hint = DiscoveryPresentation.lmLinkHint(lmsAvailable: LMSExecutable.locate() != nil) {
-                Text(hint).font(.caption).opacity(0.6)
+                Text(hint)
+                    .font(AppTheme.Text.micro)
+                    .foregroundStyle(AppTheme.textTertiary)
             }
         }
     }

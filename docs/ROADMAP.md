@@ -1,6 +1,6 @@
 # Status and roadmap
 
-Current version: **0.62.2** (dispatcher **0.8.1**); latest published **v0.60.0**
+Current version: **0.62.8** (dispatcher **0.8.1**); latest published **v0.62.2-prealpha.1**
 (the **v0.62.2-prealpha.1** prerelease is the tree under release). The app is
 self-contained — it bundles its own Python runtime. LM Studio is optional — models can come
 from any OpenAI-compatible server on the network, found through discovery in

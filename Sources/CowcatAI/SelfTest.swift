@@ -36,12 +36,12 @@ enum SelfTest {
             "data: {\"choices\":[{\"delta\":{\"content\":\"world\"}}]}",
             "data: [DONE]",
         ]
-        let sseText = sseLines.compactMap { SSEParser.textDelta(from: $0) }.joined()
+        let sseText = sseLines.compactMap { SSEParser.event(from: $0)?.text }.joined()
         let sseOK = sseText == "Hello world" && SSEParser.isDone(sseLines[2])
 
         // Cloud provider chunk parsing (Gemini SSE shape).
         let gemLine = "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Hi\"}]}}]}"
-        let geminiOK = SSEParser.geminiTextDelta(from: gemLine) == "Hi"
+        let geminiOK = SSEParser.event(from: gemLine)?.text == "Hi"
             && AppModel.parse("gemini:gemini-flash-lite-latest").0 == .gemini
             && AppModel.parse("qwen3-14b-mlx").0 == .lmstudio
 
@@ -175,7 +175,7 @@ enum SelfTest {
             "index": 0, "function": ["arguments": "\".\"}"]]]]]]])
         var acc: [Int: (String, String)] = [:]
         for line in [l1, l2] {
-            for frag in SSEParser.toolFragments(from: line) {
+            for frag in (SSEParser.event(from: line)?.tools ?? []) {
                 var cur = acc[frag.index] ?? ("", "")
                 if let n = frag.name { cur.0 = n }
                 if let a = frag.arguments { cur.1 += a }
@@ -3543,8 +3543,8 @@ else:
             environment: ["COWCAT_AI_DISABLE_LAN_SCAN": "1"])
         checks["scan_disabled_legacy"] = !ModelEndpointDiscovery.isScanEnabled(
             environment: ["BIONIC_METAL_DISABLE_LAN_SCAN": "1"])
-        checks["setup_ok_without_lms"] = SetupCheck.issues(lmsAvailable: false, routerAvailable: true).isEmpty
-        checks["setup_blocks_missing_router"] = SetupCheck.issues(lmsAvailable: true, routerAvailable: false).count == 1
+        checks["setup_ok_without_lms"] = SetupCheck.issues(routerAvailable: true).isEmpty
+        checks["setup_blocks_missing_router"] = SetupCheck.issues(routerAvailable: false).count == 1
         checks["offline_remote_wording"] = ChatModel.offlineStatus(workspaceKind: .remoteHTTP, routerAvailable: false)
             == "endpoint unreachable - check the address in Settings"
         checks["offline_local_wording"] = ChatModel.offlineStatus(workspaceKind: .local, routerAvailable: false)

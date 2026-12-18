@@ -94,20 +94,8 @@ enum SSEParser {
         return event
     }
 
-    static func textDelta(from line: String) -> String? {
-        event(from: line)?.text
-    }
-
-    static func toolFragments(from line: String) -> [ToolFragment] {
-        event(from: line)?.tools ?? []
-    }
-
-    /// Gemini SSE chunks: data: {"candidates":[{"content":{"parts":[{"text":"..."}]}}]}
-    static func geminiTextDelta(from line: String) -> String? {
-        event(from: line)?.text
-    }
-
 }
+
 
 enum StreamEvent {
     case text(String)
