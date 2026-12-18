@@ -1604,14 +1604,13 @@ class HomePathTest(unittest.TestCase):
 
     def test_canonical_paths_are_cowcat_ai(self):
         mod = self.load_router()
-        self.assertTrue(mod.APP_HOME.endswith(
-            "Library/Application Support/cowcat.ai/dispatcher"), mod.APP_HOME)
+        # Credentials/state live in the secure home (~/.cowcat.ai), never Documents.
+        self.assertTrue(mod.APP_HOME.endswith(".cowcat.ai/dispatcher"), mod.APP_HOME)
         self.assertTrue(mod.PRE_RENAME_HOME.endswith(
             "Library/Application Support/BionicMetal/dispatcher"),
             mod.PRE_RENAME_HOME)
         self.assertTrue(mod.DEVICE_POLICY_PATH.endswith(
-            "Library/Application Support/cowcat.ai/device-policy.json"),
-            mod.DEVICE_POLICY_PATH)
+            ".cowcat.ai/device-policy.json"), mod.DEVICE_POLICY_PATH)
 
     def write(self, path, data):
         os.makedirs(os.path.dirname(path), exist_ok=True)

@@ -327,7 +327,7 @@ def _router_script(root):
 
 def _dispatcher_home():
     return (os.environ.get("MODEL_ROUTER_HOME")
-            or os.path.expanduser("~/Library/Application Support/cowcat.ai/dispatcher"))
+            or os.path.expanduser("~/.cowcat.ai/dispatcher"))
 
 
 def _dispatcher_env():

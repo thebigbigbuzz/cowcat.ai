@@ -3,30 +3,25 @@ import Foundation
 /// Resolves the agent/session workspace folder.
 ///
 /// Priority:
-///   1. `COWCAT_AI_WORKSPACE` env (explicit override; legacy BIONIC_METAL_WORKSPACE and METAL_BIONIC_WORKSPACE still accepted)
+///   1. `COWCAT_AI_WORKSPACE` env (explicit override)
 ///   2. persisted folder chosen in Settings
-///   3. the app-owned default document folder (created empty)
+///   3. the app-owned default document folder under `~/Documents/cowcat.ai`
 ///
-/// The default is `/Users/<you>/Library/Application Support/cowcat.ai/Workspace`.
-/// It used to be `~/Documents/cowcat.ai`, but on this machine that path is the
-/// source repository, so a fresh install adopted the whole tree — every source
-/// and build file surfaced into the chat, which a brand-new app must not do.
+/// The default is `~/Documents/cowcat.ai/Workspace` (see `CowcatAIPaths`). The
+/// source repo lives at `~/cowcat.ai`, so the app's own
+/// Documents root no longer collides with a checked-out tree.
 enum WorkspaceLocation {
-    static let pathKey = "BionicMetalWorkspacePath"
+    static let pathKey = "CowcatAIWorkspacePath"
 
     /// The app's own documents folder: created empty, never the source tree,
     /// so a first run sees nothing but the default workspace.
     static func defaultWorkspaceURL() -> URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/cowcat.ai/Workspace",
-                                    isDirectory: true)
+        CowcatAIPaths.defaultWorkspaceURL
     }
 
     static func resolve() -> URL {
         let fm = FileManager.default
-        if let env = ProcessInfo.processInfo.environment["COWCAT_AI_WORKSPACE"]
-            ?? ProcessInfo.processInfo.environment["BIONIC_METAL_WORKSPACE"]
-            ?? ProcessInfo.processInfo.environment["METAL_BIONIC_WORKSPACE"],
+        if let env = ProcessInfo.processInfo.environment["COWCAT_AI_WORKSPACE"],
            !env.isEmpty {
             return URL(fileURLWithPath: env).standardizedFileURL
         }

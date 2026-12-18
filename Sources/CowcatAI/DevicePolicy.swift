@@ -57,21 +57,22 @@ enum DevicePolicyStore {
     /// Shared policy file location. All cowcat.ai instances on the machine
     /// read and write this same path.
     static var defaultPath: URL {
-        let support = FileManager.default
-            .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let current = support.appendingPathComponent("cowcat.ai", isDirectory: true)
-        let legacy = support.appendingPathComponent("BionicMetal", isDirectory: true)
-        let legacyFile = legacy.appendingPathComponent("device-policy.json")
-        let currentFile = current.appendingPathComponent("device-policy.json")
-        // One-time move from the pre-rename directory so exclusions and paired
-        // peers survive the rename.
-        if !FileManager.default.fileExists(atPath: currentFile.path),
-           FileManager.default.fileExists(atPath: legacyFile.path) {
-            try? FileManager.default.createDirectory(at: current,
-                                                    withIntermediateDirectories: true)
-            try? FileManager.default.moveItem(at: legacyFile, to: currentFile)
+        let target = CowcatAIPaths.devicePolicyURL
+        if !FileManager.default.fileExists(atPath: target.path) {
+            // One-time move from any pre-relocate Application Support location so
+            // exclusions and paired peers survive the move into ~/.cowcat.ai.
+            let support = FileManager.default
+                .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            for old in ["BionicMetal", "cowcat.ai"].map({ support.appendingPathComponent($0) }) {
+                let oldFile = old.appendingPathComponent("device-policy.json")
+                guard FileManager.default.fileExists(atPath: oldFile.path) else { continue }
+                try? FileManager.default.createDirectory(
+                    at: CowcatAIPaths.secureRoot, withIntermediateDirectories: true)
+                try? FileManager.default.moveItem(at: oldFile, to: target)
+                break
+            }
         }
-        return currentFile
+        return target
     }
 
     // MARK: - JSON plumbing (snake_case keys, ISO8601 dates with fractions)

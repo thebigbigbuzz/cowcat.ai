@@ -1,0 +1,42 @@
+import Foundation
+
+/// Single authority for cowcat.ai' on-disk roots.
+///
+/// Split deliberately by sensitivity:
+///   - `dataRoot`    (non-secure) -> `~/Documents/cowcat.ai` — default workspaces,
+///     sessions, markdown memory, research, the skill import target. Everything
+///     a user would expect to find in their Documents, which may be iCloud-synced.
+///   - `secureRoot`  (credentials/state) -> `~/.cowcat.ai` — the dispatcher config
+///     (API keys), device policy, delivery log. Never under Documents/iCloud.
+///
+/// The source repo has moved to `~/cowcat.ai`, so `dataRoot`
+/// no longer collides with a checked-out tree.
+enum CowcatAIPaths {
+    static var dataRoot: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Documents/cowcat.ai", isDirectory: true)
+    }
+
+    static var secureRoot: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".cowcat.ai", isDirectory: true)
+    }
+
+    /// The app-owned default workspace, inside the non-secure data root.
+    static var defaultWorkspaceURL: URL {
+        dataRoot.appendingPathComponent("Workspace", isDirectory: true)
+    }
+
+    /// The dispatcher's canonical home: config (API keys) and state live here.
+    static var dispatcherHome: URL {
+        secureRoot.appendingPathComponent("dispatcher", isDirectory: true)
+    }
+
+    static var devicePolicyURL: URL {
+        secureRoot.appendingPathComponent("device-policy.json")
+    }
+
+    static var deliveryLogDirectory: URL {
+        secureRoot.appendingPathComponent("dispatcher-delivery", isDirectory: true)
+    }
+}
