@@ -9,8 +9,14 @@ Versioning: SemVer, maintained independently from the cowcat.ai app.
   45 s per-attempt timeout, so a long model list meant minutes of silence with no output
   and no way to distinguish progress from a wedged socket. It now accepts
   `--probe-budget SECONDS` (default 120, `0` = unbounded) and `--probe-timeout SECONDS`
-  (default 12), prints `probe <model> -> <kind>` to stderr as it goes, and records
-  unprobed models as `skipped_budget` plus a `probe_skipped` count in the result.
+  (default 20), prints `probe <model> -> <kind>` to stderr as it
+  goes, and records unprobed models as `skipped_budget` plus a `probe_skipped` count in the
+  result.
+- **Probe classification no longer calls a slow model a broken one.** Socket timeouts were
+  reported as the catch-all `error`, and only 503 counted as `busy`, so a busy or slow
+  afternoon produced a catalog that looked mostly unusable. Timeouts now report `timeout`,
+  every 5xx (`500/502/503/504`) reports `busy`, and only 4xx verdicts still read as access
+  outcomes (`quota`, `not_found`, `modality`).
 
 ## v0.8.0 — 2026-12-17
 ### Added

@@ -3618,7 +3618,7 @@ def _generate_content_url(name):
     return "%s/%s:generateContent" % (API_BASE, urllib.parse.quote(bare))
 
 
-def _probe_gemini_model(name, key, timeout=12):
+def _probe_gemini_model(name, key, timeout=20):
     """One minimal live call; classifies access without spending real tokens.
 
     Some models reject a zero thinking budget or a tiny output cap with a
@@ -3629,6 +3629,7 @@ def _probe_gemini_model(name, key, timeout=12):
                {"maxOutputTokens": 8},
                {"maxOutputTokens": 32})
     last = None
+    transient = False
     for cfg in configs:
         try:
             _probe_http(url, key, cfg, timeout)
@@ -3645,11 +3646,24 @@ def _probe_gemini_model(name, key, timeout=12):
             if e.code != 400:
                 break
         except Exception as e:  # noqa: BLE001 - socket timeouts, TLS, etc.
-            last = (-1, str(e)[:120])
+            msg = str(e)[:120]
+            low = msg.lower()
+            transient = (isinstance(e, TimeoutError)
+                         or isinstance(e, urllib.error.URLError)
+                         or "timed out" in low or "timeout" in low
+                         or "temporarily unavailable" in low)
+            last = (-1, msg)
             break
     code, detail = last or (-1, "no attempt")
-    kind = {429: "quota", 404: "not_found", 503: "busy"}.get(
+    # 5xx means "try again later", never "you cannot use this model"; a socket
+    # timeout likewise says nothing about access. Both used to land in the
+    # catch-all "error" bucket, which made a slow or busy afternoon look like
+    # a catalog of broken models.
+    kind = {429: "quota", 404: "not_found", 500: "busy", 502: "busy",
+            503: "busy", 504: "busy"}.get(
         code, "modality" if code == 400 else "error")
+    if code == -1 and transient:
+        kind = "timeout"
     return {"status": code, "kind": kind, "detail": detail}
 
 
@@ -4135,7 +4149,7 @@ def cmd_refresh(args):
         # made `refresh --probe` look hung: minutes of silence, no output, and
         # no way to tell progress from a wedged socket.
         budget = float(getattr(args, "probe_budget", 120.0) or 0.0)
-        per_timeout = float(getattr(args, "probe_timeout", 12.0) or 12.0)
+        per_timeout = float(getattr(args, "probe_timeout", 20.0) or 20.0)
         deadline = time.monotonic() + budget if budget > 0 else None
         eligible = [m["name"] for m in models
                     if "generateContent" in (m.get("supportedGenerationMethods") or [])
@@ -5877,8 +5891,8 @@ def main():
                     help="probe each lmstudio-cloud model with a 1-token call (needs the local server)")
     sp.add_argument("--probe-budget", type=float, default=120.0, metavar="SECONDS",
                     help="wall-clock cap for the whole --probe phase (default 120; 0 = unbounded)")
-    sp.add_argument("--probe-timeout", type=float, default=12.0, metavar="SECONDS",
-                    help="per-attempt HTTP timeout while probing (default 12)")
+    sp.add_argument("--probe-timeout", type=float, default=20.0, metavar="SECONDS",
+                    help="per-attempt HTTP timeout while probing (default 20)")
     sp.add_argument("--update-registry", action="store_true",
                     help="merge the live catalog into registry.json")
     sp.add_argument("--assist-model", default=None, metavar="MODEL",
