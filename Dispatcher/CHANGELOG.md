@@ -3,6 +3,32 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.9.0 — 2026-12-18
+### Added
+- **`llamaswap` provider family.** The dispatcher can host work on one or more
+  llama-swap servers (OpenAI-compatible llama.cpp front-ends, e.g. gpu-a) as
+  a first-class routing family. The family **appears only when a server is
+  configured with a resolvable API key** (config.json `llamaswap.servers` +
+  `llamaswap_keys` or a per-server `key_env`).
+- **Catalog + routing metadata.** `llamaswap sync` reads each server's
+  `GET /v1/models` into a state overlay and registers the models
+  (`llamaswap:<server>:<model>`) with context, vision/tool capabilities, and
+  curated routing metadata (capability class / speed / strengths), so the router
+  can pick the right model for a task. The family merges via
+  `registry_with_llamaswap` and participates in `list`, `capabilities`, dispatch
+  and queue fallback.
+- **Hot/cold swap control.** `llamaswap status` reports each model's live load
+  status; `llamaswap load <model>` force-loads a model (manual override); when
+  `llamaswap.auto_swap` is true, the call path prewarms the target model right
+  before dispatching to it so the job never waits on a cold load.
+- **Reach resolution.** Each server may define `base_url` (LAN) and an optional
+  `tunnel_base_url`; the tunnel is preferred when reachable, else LAN.
+- **Swift bridge:** `DispatcherClient.llamaswapStatus()`, `syncLlamaswap()`,
+  `llamaswapLoad(model:)`.
+### Notes
+- llama-swap unloads models only via its idle TTL (no REST unload endpoint); the
+  dispatcher controls load and reflects live status but cannot force-evict.
+
 ## v0.8.2 — 2026-12-18
 ### Fixed
 - **Open-network models were silently unroutable.** The `open_net_selectable`

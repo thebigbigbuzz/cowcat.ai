@@ -1,0 +1,278 @@
+"""Tests for the llama-swap dispatcher provider family.
+
+Run: python3 -m unittest discover -s tests -v
+"""
+import http.server
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+class Stub:
+    """Tiny llama-swap stub: /health, /v1/models, POST /chat/completions."""
+
+    def __init__(self):
+        self.port = None
+        self.post_paths = []
+        self.get_paths = []
+        self.last_body = b""
+        outer = self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _send(self, body, code=200):
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                outer.get_paths.append(self.path)
+                if self.path == "/health":
+                    self._send(b"OK")
+                elif self.path == "/v1/models":
+                    body = json.dumps({"data": [
+                        {"id": "qwen4-35b", "context_length": 32768,
+                         "status": {"value": "loaded"},
+                         "input_modalities": ["text"],
+                         "capabilities": {"function_calling": True}},
+                        {"id": "flint-1.1", "context_length": 65536,
+                         "status": {"value": "unloaded"},
+                         "input_modalities": ["text"],
+                         "capabilities": {"function_calling": True}},
+                        {"id": "gemma-4-12b", "context_length": 65536,
+                         "status": {"value": "unloaded"},
+                         "input_modalities": ["text", "image"],
+                         "capabilities": {"function_calling": True}},
+                        {"id": "qwen3.5-9b", "context_length": 131072,
+                         "status": {"value": "unloaded"},
+                         "input_modalities": ["text"],
+                         "capabilities": {"function_calling": True}},
+                    ]}).encode()
+                    self._send(body)
+                else:
+                    self._send(b"{}", 404)
+
+            def do_POST(self):
+                outer.post_paths.append(self.path)
+                n = int(self.headers.get("Content-Length", 0))
+                outer.last_body = self.rfile.read(n)
+                if self.path == "/v1/chat/completions":
+                    body = json.dumps({
+                        "model": json.loads(outer.last_body or b"{}").get("model"),
+                        "choices": [{"message": {"role": "assistant",
+                                                 "content": "ok"},
+                                     "finish_reason": "stop"}],
+                        "usage": {"prompt_tokens": 5, "completion_tokens": 1}}).encode()
+                    self._send(body)
+                else:
+                    self._send(b"{}", 404)
+
+        self._srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.port = self._srv.server_address[1]
+        threading.Thread(target=self._srv.serve_forever, daemon=True).start()
+
+    def base(self):
+        return "http://127.0.0.1:%d" % self.port
+
+    def close(self):
+        self._srv.shutdown()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        self.close()
+
+
+def make_home(server_cfg=None):
+    tmp = tempfile.mkdtemp(prefix="llama-test-")
+    shutil.copy(os.path.join(ROOT, "router.py"), os.path.join(tmp, "router.py"))
+    shutil.copy(os.path.join(ROOT, "registry.json"), os.path.join(tmp, "registry.json"))
+    cfg = {"api_key": "dummy"}
+    if server_cfg is not None:
+        cfg["llamaswap"] = server_cfg
+    with open(os.path.join(tmp, "config.json"), "w") as f:
+        json.dump(cfg, f)
+    return tmp
+
+
+def load_router(tmp):
+    os.environ["MODEL_ROUTER_HOME"] = tmp
+    spec = importlib.util.spec_from_file_location(
+        "router_ls_%d" % abs(hash(tmp)), os.path.join(tmp, "router.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def fresh_router(server_cfg=None):
+    tmp = make_home(server_cfg)
+    return load_router(tmp), tmp
+
+
+def run_cli(tmp, *args, env=None):
+    e = os.environ.copy()
+    e["MODEL_ROUTER_HOME"] = tmp
+    if env:
+        e.update(env)
+    return subprocess.run(
+        [sys.executable, os.path.join(tmp, "router.py")] + list(args),
+        cwd=tmp, capture_output=True, text=True, timeout=45, env=e)
+
+
+class GatingTest(unittest.TestCase):
+    def tearDown(self):
+        os.environ.pop("MODEL_ROUTER_HOME", None)
+
+    def test_family_hidden_and_sync_noop_without_server(self):
+        mod, tmp = fresh_router()  # no llamaswap config
+        self.assertFalse(mod.llamaswap_enabled())
+        self.assertEqual(mod.sync_llamaswap_inventory(force=True),
+                         {"changed": False, "count": 0})
+        reg = {"x": 1}
+        self.assertEqual(mod.registry_with_llamaswap(reg), reg)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_key_resolution_env_then_stored(self):
+        mod, tmp = fresh_router({"servers": [{"id": "gpu-a", "key_env": "GPU_A_API_KEY"}]})
+        srv = mod._llamaswap_server_by_id("gpu-a")
+        self.assertIsNone(mod._llamaswap_key(srv))
+        os.environ["GPU_A_API_KEY"] = "fromenv"
+        try:
+            self.assertEqual(mod._llamaswap_key(srv), "fromenv")
+        finally:
+            os.environ.pop("GPU_A_API_KEY", None)
+        # stored key fallback
+        mod2, tmp2 = fresh_router({"servers": [{"id": "gpu-a"}],
+                                   "llamaswap_keys": {"gpu-a": "stored"}})
+        self.assertEqual(mod2._llamaswap_key(mod2._llamaswap_server_by_id("gpu-a")),
+                         "stored")
+        shutil.rmtree(tmp, ignore_errors=True)
+        shutil.rmtree(tmp2, ignore_errors=True)
+
+
+class InventoryTest(unittest.TestCase):
+    def test_sync_populates_registry_with_mapped_metadata(self):
+        with Stub() as s:
+            mod, tmp = fresh_router({
+                "servers": [{"id": "gpu-a", "base_url": s.base()}],
+                "llamaswap_keys": {"gpu-a": "sekret"}})
+            self.assertTrue(mod.llamaswap_enabled())
+            res = mod.sync_llamaswap_inventory(force=True)
+            self.assertEqual(res["count"], 4)
+            reg = json.loads(open(os.path.join(tmp, "registry.json")).read())
+            mod.registry_with_llamaswap(reg)
+            models = reg["llamaswap"]["models"]
+            ids = {m["id"] for m in models}
+            self.assertIn("llamaswap:gpu-a:qwen4-35b", ids)
+            q = [x for x in models if x["id"] == "llamaswap:gpu-a:qwen4-35b"][0]
+            self.assertEqual(q["capability_class"], "strong")
+            self.assertEqual(q["context"], 32768)
+            self.assertTrue(q["capabilities"]["tools"])
+            v = [x for x in models if x["id"] == "llamaswap:gpu-a:gemma-4-12b"][0]
+            self.assertTrue(v["capabilities"]["vision"])
+            self.assertEqual(v["strengths"], ["vision", "chat"])
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class ReachTest(unittest.TestCase):
+    def test_pick_url_prefers_tunnel_when_reachable(self):
+        with Stub() as tunnel, Stub() as lan:
+            mod, tmp = fresh_router({
+                "servers": [{"id": "gpu-a", "base_url": lan.base(),
+                             "tunnel_base_url": tunnel.base()}],
+                "llamaswap_keys": {"gpu-a": "sekret"}})
+            picked = mod._llamaswap_pick_url(mod._llamaswap_server_by_id("gpu-a"))
+            self.assertEqual(picked, tunnel.base().rstrip("/"))
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_pick_url_falls_back_to_base_when_tunnel_down(self):
+        with Stub() as lan:
+            dead = "http://127.0.0.1:1"
+            mod, tmp = fresh_router({
+                "servers": [{"id": "gpu-a", "base_url": lan.base(),
+                             "tunnel_base_url": dead}],
+                "llamaswap_keys": {"gpu-a": "sekret"}})
+            picked = mod._llamaswap_pick_url(mod._llamaswap_server_by_id("gpu-a"))
+            self.assertEqual(picked, lan.base().rstrip("/"))
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class CliTest(unittest.TestCase):
+    def test_family_hidden_in_list_when_absent(self):
+        tmp = make_home()
+        p = run_cli(tmp, "list", "--provider", "llamaswap", "--json")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(p.stdout.strip(), "[]")
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_sync_status_and_list(self):
+        with Stub() as s:
+            tmp = make_home({"servers": [{"id": "gpu-a", "base_url": s.base()}],
+                             "llamaswap_keys": {"gpu-a": "sekret"}})
+            p = run_cli(tmp, "llamaswap", "sync", "--json")
+            self.assertEqual(p.returncode, 0, p.stderr)
+            p = run_cli(tmp, "llamaswap", "status", "--json")
+            self.assertEqual(p.returncode, 0, p.stderr)
+            rows = json.loads(p.stdout)
+            self.assertEqual(len(rows), 4)
+            self.assertTrue(all(r["status"] in ("loaded", "unloaded")
+                                for r in rows), rows)
+            p = run_cli(tmp, "list", "--provider", "llamaswap", "--json")
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(len(json.loads(p.stdout)), 4)
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_load_command_manual_override(self):
+        with Stub() as s:
+            tmp = make_home({"servers": [{"id": "gpu-a", "base_url": s.base()}],
+                             "llamaswap_keys": {"gpu-a": "sekret"}})
+            p = run_cli(tmp, "llamaswap", "load", "qwen4-35b")
+            self.assertEqual(p.returncode, 0, p.stderr)
+            out = json.loads(p.stdout)
+            self.assertEqual(out["server"], "gpu-a")
+            self.assertIn(out["status"], ("loaded", "unloaded"), p.stdout)
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_openai_call_reaches_llamaswap(self):
+        with Stub() as s:
+            tmp = make_home({"servers": [{"id": "gpu-a", "base_url": s.base()}],
+                             "llamaswap_keys": {"gpu-a": "sekret"}})
+            run_cli(tmp, "llamaswap", "sync")
+            p = run_cli(tmp, "openai-call", "--model",
+                        "llamaswap:gpu-a:qwen4-35b", "--prompt", "hi", "--json")
+            self.assertEqual(p.returncode, 0, p.stderr)
+            out = json.loads(p.stdout)
+            self.assertEqual(out["reply"], "ok")
+            self.assertEqual(s.post_paths[-1], "/v1/chat/completions")
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_auto_swap_prewarms_before_real_call(self):
+        with Stub() as s:
+            tmp = make_home({"servers": [{"id": "gpu-a", "base_url": s.base()}],
+                             "auto_swap": True,
+                             "llamaswap_keys": {"gpu-a": "sekret"}})
+            run_cli(tmp, "llamaswap", "sync")
+            before = len(s.post_paths)
+            p = run_cli(tmp, "openai-call", "--model",
+                        "llamaswap:gpu-a:qwen4-35b", "--prompt", "hi", "--json")
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertGreaterEqual(len(s.post_paths), before + 2,
+                                    "expected a prewarm POST before the real call")
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

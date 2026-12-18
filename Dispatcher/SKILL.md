@@ -117,6 +117,14 @@ router.py compact [--dry-run] [--task-days 30] [--keep-days 7]
 router.py refresh [--probe] [--probe-cloud] [--update-registry] [--assist-model auto]
 router.py sync-local [--force] [--json]  # push lms local + LM Link inventory into the overlay
 router.py link [--json]  # LM Link clients (status/loaded) + remote cloud LM hosts
+router.py llamaswap sync [--force] [--json]   # refresh llama-swap inventory overlay
+router.py llamaswap status [--json]           # live load status of llama-swap models
+router.py llamaswap load MODEL [--server ID]  # force-load a llama-swap model (manual override)
+router.py llamaswap list [--json]             # list configurable llama-swap models
+                 # llama-swap family appears only when config.json `llamaswap.servers`
+                 # has a server with a resolvable key; `llamaswap sync` populates it.
+                 # Reach: tunnel_base_url preferred over base_url. auto_swap prewarms
+                 # the chosen model before dispatch; unload is llama-swap TTL only.
 router.py capabilities [--json|--prompt] [--model M]
                                         # dispatcher protocol manifest
 router.py key status|set|clear [--json]

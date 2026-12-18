@@ -70,7 +70,11 @@ router.py list status blacklist note-running call stream http log cost
 |---|---|
 | `call --model M [...]` | Non-streaming Gemini call with quota reservation |
 | `stream --model M [...]` | Gemini SSE passthrough |
-| `openai-call --model M [...]` | OpenAI-compatible LM Studio cloud/local call |
+| `openai-call --model M [...]` | OpenAI-compatible LM Studio cloud/local call (also routes `llamaswap` models) |
+| `llamaswap sync [--force] [--json]` | Refresh the llama-swap inventory overlay from configured servers |
+| `llamaswap status [--json]` | Live load status (`loaded`/`unloaded`) per llama-swap model |
+| `llamaswap load MODEL [--server ID]` | Force-load a llama-swap model (manual override) |
+| `llamaswap list [--json]` | List configured llama-swap models |
 | `http --method GET\|POST --path v1beta/...` | Narrow Gemini API proxy |
 | `log --model M --tokens-in N --tokens-out N [...]` | Record session-managed LM Studio usage |
 

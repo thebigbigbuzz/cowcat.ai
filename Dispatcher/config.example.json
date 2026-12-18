@@ -1,3 +1,15 @@
 {
-  "api_key": ""
+  "api_key": "",
+  "llamaswap": {
+    "auto_swap": false,
+    "servers": [
+      {
+        "id": "gpu-a",
+        "base_url": "http://192.0.2.190:8080",
+        "tunnel_base_url": "http://127.0.0.1:18080",
+        "key_env": "GPU_A_API_KEY"
+      }
+    ]
+  },
+  "llamaswap_keys": {}
 }

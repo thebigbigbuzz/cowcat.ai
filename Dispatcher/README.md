@@ -20,6 +20,9 @@ Shared model-dispatch layer used by the cowcat.ai app.
   work, returning immediately; `queue updates/watch/inbox` provide progress and
   completion notifications.
 - OpenAI-compatible LM Studio cloud/local adapter (`openai-call`).
+- `llamaswap` provider family: one or more llama-swap servers as routing models
+  with catalog metadata and hot/cold load control (`llamaswap sync/status/load`;
+  family visible only when a server is configured with a key).
 - Durable request queue under `state/queue/` with multi-worker execution,
   retries/backoff, model fallback rotation, attempts, heartbeats, cancellation,
   status/results, retry and purge.

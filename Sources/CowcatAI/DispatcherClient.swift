@@ -203,6 +203,57 @@ public struct RouterClient: Sendable {
         }
     }
 
+    public struct LlamaswapModel: Sendable, Codable {
+        public let id: String          // llamaswap:<server>:<api_model>
+        public let server: String
+        public let apiModel: String?
+        public let context: Int?
+        public let status: String      // loaded | unloaded | unknown
+
+        enum CodingKeys: String, CodingKey {
+            case id, server, context, status
+            case apiModel = "api_model"
+        }
+    }
+
+    /// llama-swap servers (e.g. gpu-a) and the load status of the models
+    /// they host. Empty when no llama-swap server is configured with a key, so
+    /// the family only appears once a server exists.
+    public func llamaswapStatus() async throws -> [LlamaswapModel] {
+        let data = try await run(["llamaswap", "status", "--json"])
+        guard let rows = try JSONSerialization.jsonObject(with: data)
+                as? [[String: Any]] else {
+            throw Failure(code: 1, kind: "decode",
+                          detail: "llamaswap status output is not a JSON array")
+        }
+        return rows.compactMap { row in
+            guard let id = row["id"] as? String,
+                  let server = row["server"] as? String,
+                  let status = row["status"] as? String else { return nil }
+            return LlamaswapModel(id: id, server: server,
+                                  apiModel: row["api_model"] as? String,
+                                  context: row["context"] as? Int,
+                                  status: status)
+        }
+    }
+
+    /// Reconcile the llamaswap inventory overlay with the configured servers.
+    public func syncLlamaswap() async throws {
+        _ = try await run(["llamaswap", "sync", "--json"])
+    }
+
+    /// Force-load a llama-swap model (manual override). Accepts a bare api_model
+    /// or `llamaswap:<server>:<model>`; returns the resulting load status.
+    public func llamaswapLoad(model: String) async throws -> String {
+        let data = try await run(["llamaswap", "load", model])
+        guard let obj = try JSONSerialization.jsonObject(with: data)
+                as? [String: Any], let status = obj["status"] as? String else {
+            throw Failure(code: 1, kind: "decode",
+                          detail: "llamaswap load output is malformed")
+        }
+        return status
+    }
+
         public func dispatch(task: String, complexity: String = "medium",
                   priority: String = "normal",
                   latencySensitive: Bool = false,
