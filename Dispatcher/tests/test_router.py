@@ -2893,5 +2893,54 @@ class RegistryMutabilityTest(unittest.TestCase):
                          "strict loader reflects the overlay")
 
 
+# --- C0 Task 3: locked + fenced runner recovery ---
+
+class RunnerRecoveryFencingTest(unittest.TestCase):
+    def _load_router(self, tmp):
+        old = os.environ.get("MODEL_ROUTER_HOME")
+        os.environ["MODEL_ROUTER_HOME"] = tmp
+        try:
+            spec = importlib.util.spec_from_file_location(
+                "_rt_rec_" + os.urandom(4).hex(), os.path.join(ROOT, "router.py"))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+        finally:
+            if old is None:
+                os.environ.pop("MODEL_ROUTER_HOME", None)
+            else:
+                os.environ["MODEL_ROUTER_HOME"] = old
+        return mod
+
+    def _seed_running(self, mod, **fields):
+        jid = "q" + os.urandom(4).hex()
+        job = {"id": jid, "status": "running", "attempts": 0,
+               "max_attempts": 3, "pid": None, "heartbeat": None,
+               "updated": mod.now_iso()}
+        job.update(fields)
+        mod.queue_save(job)
+        return jid
+
+    def test_recovery_does_not_requeue_when_worker_survives(self):
+        tmp = tempfile.mkdtemp(prefix="router-rec-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        mod = self._load_router(tmp)
+        # pid=1 is not a router worker: _terminate_worker returns False (survives).
+        jid = self._seed_running(mod, pid=1)
+        mod._reconcile_running_on_start()
+        job = mod.queue_load(jid) or {}
+        self.assertEqual(job["status"], "failed",
+                         "un-stoppable worker: terminal, never requeued")
+
+    def test_recovery_does_not_overwrite_concurrent_cancel(self):
+        tmp = tempfile.mkdtemp(prefix="router-rec-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        mod = self._load_router(tmp)
+        jid = self._seed_running(mod, pid=1, cancel_requested=True)
+        mod._reconcile_running_on_start()
+        job = mod.queue_load(jid) or {}
+        self.assertEqual(job["status"], "cancelled",
+                         "recovery honors an in-flight cancel, not a requeue")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

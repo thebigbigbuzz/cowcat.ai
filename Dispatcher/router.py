@@ -4650,6 +4650,9 @@ def _queue_run_job(job):
         _queue_update(job_id, heartbeat=now_iso())
     out, err = proc.communicate()
     current = queue_load(job_id) or {}
+    if current.get("pid") != proc.pid:
+        # The job was requeued/superseded while we ran; our completion is stale.
+        return
     if current.get("cancel_requested"):
         _queue_update(job_id, status="cancelled", finished=now_iso(), pid=None)
         return
@@ -5162,6 +5165,72 @@ def cmd_queue_wait(args):
          (args.id, args.timeout))
 
 
+def _apply_terminal_locked(job, status, error=None):
+    """Terminal transition for recovery under a held state lock. Mirrors the
+    durable `ready` delivery floor of queue_terminal so a recovered handoff is
+    never terminal without delivery state."""
+    job["status"] = status
+    job["finished"] = now_iso()
+    job["error"] = error
+    job["pid"] = None
+    job["heartbeat"] = None
+    job["updated"] = now_iso()
+    job.setdefault("events", []).append(
+        {"ts": job["updated"], "state": status,
+         "message": "runner restart recovery", "error": error})
+    handoff = job.get("handoff")
+    if isinstance(handoff, dict):
+        if handoff.get("delivery_state") in (None, "waiting", "claimed"):
+            handoff["delivery_state"] = "ready"
+            handoff.setdefault("events", []).append(
+                {"ts": now_iso(), "kind": "recover_ready"})
+    queue_save(job)
+    # Derived inbox hint, mirroring the terminal path, so a recovered terminal
+    # handoff stays discoverable exactly once.
+    inbox = load_json(QUEUE_INBOX_PATH, [])
+    inbox.append({"ts": job["updated"], "job_id": job["id"],
+                  "workspace": job.get("workspace", ""),
+                  "state": status, "model": job.get("model", ""),
+                  "error": job.get("error"), "read": False})
+    save_json(QUEUE_INBOX_PATH, inbox[-1000:])
+
+
+def _reconcile_running_on_start():
+    """Reconcile jobs a previous runner left 'running' after a crash/restart.
+
+    Each job is reconciled in ONE lock scope (read + decide + write) so a
+    concurrent mutation (a user cancel) is never overwritten by a stale
+    requeue. A job whose live worker could not be stopped is terminal-failed,
+    never requeued: a surviving worker must not re-run alongside a successor
+    or commit stale results to a requeued job."""
+    for job_id in [j["id"] for j in queue_all()
+                   if j.get("status") == "running"]:
+        with state_lock():
+            job = queue_load(job_id) or {}
+            if not job or job.get("status") != "running":
+                continue
+            if job.get("cancel_requested"):
+                _apply_terminal_locked(job, "cancelled", job.get("error"))
+            elif job.get("pid") and not _terminate_worker(job.get("pid")):
+                _apply_terminal_locked(
+                    job, "failed",
+                    "runner restart could not stop worker %r" % job.get("pid"))
+            elif int(job.get("attempts", 0)) >= int(job.get("max_attempts", 3)):
+                _apply_terminal_locked(
+                    job, "failed", "runner restarted after maximum attempts")
+            else:
+                job["status"] = "queued"
+                job["run_after"] = now_iso()
+                job["note"] = "requeued after runner restart"
+                job["pid"] = None
+                job["heartbeat"] = None
+                job["updated"] = now_iso()
+                job.setdefault("events", []).append(
+                    {"ts": job["updated"], "state": "queued",
+                     "message": "requeued after runner restart", "error": None})
+                queue_save(job)
+
+
 def cmd_queue_run(args):
     os.makedirs(QUEUE_DIR, exist_ok=True)
     lock_fd = os.open(QUEUE_LOCK_PATH, os.O_CREAT | os.O_RDWR, 0o600)
@@ -5173,26 +5242,10 @@ def cmd_queue_run(args):
             return 0
         _queue_delivery_recovery()  # takes state_lock itself
         wake_local()  # jobs may target local/LM Link models; JIT loads them
-        # Single runner owns the queue. Any running job from a previous runner
-        # is requeued so it survives crashes/restarts; its orphaned worker (if
-        # the old runner died without cleaning up) is stopped first.
-        for job in queue_all():
-            if job.get("status") == "running":
-                _terminate_worker(job.get("pid"))
-                if int(job.get("attempts", 0)) >= int(job.get("max_attempts", 3)):
-                    # Terminal via the single helper: durable ready + inbox
-                    # hint in one save (this path used to bypass both).
-                    queue_terminal(job["id"], "failed",
-                                   error="runner restarted after maximum attempts",
-                                   pid=None, heartbeat=None)
-                    continue
-                job["status"] = "queued"
-                job["run_after"] = now_iso()
-                job["note"] = "requeued after runner restart"
-                job["pid"] = None
-                job["heartbeat"] = None
-                job["updated"] = now_iso()
-                queue_save(job)
+        # Reconcile leftovers from a previous runner: requeue or terminal-fail
+        # running jobs under the shared lock, honoring in-flight cancels and
+        # never re-running a job whose orphaned worker could not be stopped.
+        _reconcile_running_on_start()
         idle_until = time.time() + args.idle_timeout
         active = set()
         _STOP_REQUESTED.clear()
