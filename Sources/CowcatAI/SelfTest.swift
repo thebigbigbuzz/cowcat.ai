@@ -1648,6 +1648,17 @@ enum SelfTest {
         checks["scroll_clamps"] = win.clampedOffset(-5) == 0
             && win.clampedOffset(9999) == 800
 
+        // A pane whose content fits its viewport has no scroll range and must
+        // stay pinned: a shared fraction cannot move it, and it never reports a
+        // scrollable position. This is the rule that keeps short side panes from
+        // shimmering while the main pane is dragged.
+        let short = ScrollWindow(contentHeight: 100, viewportHeight: 200)
+        checks["scroll_short_has_no_range"] = short.maxOffset == 0
+        checks["scroll_short_fraction_is_stuck"] = short.offset(fraction: 0.4) == 0
+            && short.fraction(offset: 0) == 0
+        checks["scroll_short_clamps_to_top"] = short.clampedOffset(0) == 0
+            && short.clampedOffset(50) == 0
+
         let huge = [ChatMessage(role: "user",
                                 content: String(repeating: "word ", count: 50_000))]
         let trimmed = PromptWindow.trim(huge, budget: 1_000)
