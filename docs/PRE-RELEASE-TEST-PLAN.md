@@ -200,9 +200,10 @@ them from its JSON result; it now returns `tool_calls` (raw OpenAI shape).
 
 ## Screen automation framework (2026-12-18)
 
-- **Helper:** `scripts/ax_helper.swift` compiles to `dist/ax_helper` and exposes
-  the AX tree, element press/set-value, key events, scroll events, and window
-  screenshots (`screencapture -l`).
+- **Helper:** `scripts/ax_helper.swift` compiles **once** to a stable path
+  (`~/.cache/cowcat.ai/ax_helper`, never `dist/` — `make_dist` wipes `dist/`) and
+  exposes the AX tree, element press/set-value, key events, scroll events, and
+  window screenshots.
 - **Driver:** `scripts/ui_automation_tests.py` verifies stable accessibility
   identifiers, split-pane toggling, Settings/Dispatcher/Model Server/Data Mining
   sheets, composer text entry, the dispatcher font-size menu, scroll delivery,
@@ -210,14 +211,27 @@ them from its JSON result; it now returns `tool_calls` (raw OpenAI shape).
 - **Identifiers added:** `appbar.research|dispatcher|split|models|settings`,
   `composer`, `send`, `banner.conversation|dispatcher|activity`,
   `fontsize.conversation|dispatcher|activity`.
-- **Permissions:** macOS **Accessibility** is required for the process running
-  the suite (Bionic/Terminal); **Screen Recording** is optional. The preflight
-  prompts, opens both Settings panes, and records **SKIP** with instructions if
-  denied — it never reports a false pass.
+- **Permissions:** macOS **Accessibility** is required for the compiled helper;
+  **Screen Recording** is optional. The preflight requests **Accessibility only**
+  and records **SKIP** with the helper path if denied — it never prompts for
+  Screen Recording or opens System Settings automatically, and it never reports
+  a false pass.
 - **Run:** `python3 scripts/ui_automation_tests.py` (also a gate step).
+  `--rebuild-helper` recompiles the helper (this resets the Accessibility grant
+  once); `--ask-screen` requests Screen Recording for the screenshot section.
 
-Grant Accessibility to the host app, then rerun; the suite will exercise the
-controls and capture before/after frames when Screen Recording is also granted.
+### Why the Accessibility grant finally sticks
+
+The original helper lived in `dist/`, which `make_dist` deletes on every release
+build; the gate then recompiled it into a new binary. macOS keys the
+Accessibility grant to the compiled binary's code signature, so each recompile
+changed the binary, and the grant you had already given ceased to apply — the
+prompt returned on every run even though one was already on. Building the helper
+once into `~/.cache/cowcat.ai/ax_helper` (outside every build output) and never
+recompiling it automatically keeps the binary identical across runs, so a single
+grant covers all future sessions. The suite also stopped asking for Accessi
+bility *and* Screen Recording at once and stopped auto-launching the Settings
+panes, both of which added to the feeling of an endless nag.
 
 ## Scroll direction, output-end indicator, and three-pane sync (2026-12-18)
 
