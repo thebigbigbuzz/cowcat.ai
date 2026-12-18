@@ -379,6 +379,31 @@ extension SelfTest {
             checks["idempotent"] = second.importedCount == 0 && second.skippedExisting == 1
             checks["bionic_untouched"] = sha256(dbURL) == beforeHash
 
+            // M2 Task 4: deterministic encoding + byte-exact tool payloads.
+            let wsA = root.appendingPathComponent("wsA", isDirectory: true)
+            let wsB = root.appendingPathComponent("wsB", isDirectory: true)
+            try fm.createDirectory(at: wsA, withIntermediateDirectories: true)
+            try fm.createDirectory(at: wsB, withIntermediateDirectories: true)
+            _ = try BionicImporter.importSessions(candidates, workspaceURL: wsA, dryRun: false)
+            _ = try BionicImporter.importSessions(candidates, workspaceURL: wsB, dryRun: false)
+            let importedID = candidate?.id ?? ""
+            let sA = wsA.appendingPathComponent(
+                ".bionic-metal/workspaces/local/sessions/\(importedID).json")
+            let sB = wsB.appendingPathComponent(
+                ".bionic-metal/workspaces/local/sessions/\(importedID).json")
+            checks["task4_deterministic_bytes"] = sha256(sA) == sha256(sB)
+            if let decoded = try? JSONDecoder().decode(StoredSession.self,
+                    from: Data(contentsOf: sA)) {
+                // Tool payload strings must survive byte-exact (no CRLF/whitespace).
+                let out = decoded.messages[3].toolStdOut
+                checks["task4_byte_exact_stdout"] = out == "dir listing"
+                    && decoded.messages[3].toolStdErr == "2 lines"
+                    && decoded.messages[1].toolCalls?[0].arguments
+                        == "{\"path\":\"note.txt\"}"
+            } else {
+                checks["task4_byte_exact_stdout"] = false
+            }
+
             // M2 Task 1: optional fidelity fields decode with defaults and round-trip.
             let legacyJSON = """
             {"role":"assistant","text":"hi"}
