@@ -4,6 +4,17 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "BionicMetal"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## Unreleased
+### Changed
+- **Tightened model picker labels.** Gemini rows no longer carry a redundant
+  `[cloud]` prefix (the section header already reads "Cloud — Gemini"): the
+  per-row label is the model's clean display name with the shared `gemini-`
+  family prefix trimmed (e.g. `gemini-2.5-flash` → `2.5-flash`); non-`gemini-`
+  names are kept intact. LM Studio rows drop their per-row marker character
+  (`(o)`/`link`/`>`/`<>`), keeping just the explicit origin label ("This Mac",
+  "LM Link - <device>", …). Research-model discovery labels are cleaned the
+  same way.
+
 ## v0.62.12 — 2026-12-18
 ### Changed
 - **Clean, app-owned default workspace on first run.** A fresh install no longer

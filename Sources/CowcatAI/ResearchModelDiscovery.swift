@@ -52,7 +52,7 @@ final class ResearchModelDiscovery: ObservableObject {
             if paid && proDisabled { continue }
             found.append(ResearchModelCandidate(
                 id: "gemini:\(model.name)",
-                label: "[cloud] \(model.name) - Gemini \(paid ? "paid" : "free")",
+                label: "\(AppModel.geminiDisplayName(model.name)) - Gemini \(paid ? "paid" : "free")",
                 provider: .gemini, modelName: model.name, baseURL: localBase,
                 source: paid ? .geminiPaid : .geminiFree, isPaid: paid,
                 contextLength: 1_048_576, toolUse: false, vision: true))
