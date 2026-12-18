@@ -4502,8 +4502,13 @@ def _open_net_key(endpoint):
 
 
 def _open_net_headers(endpoint):
+    # A real User-Agent is required: Cloudflare-fronted providers (e.g. Groq)
+    # 403 the default 'Python-urllib' agent even with a valid key.
+    headers = {"User-Agent": "cowcat.ai-Dispatcher/0.9.0"}
     key = _open_net_key(endpoint)
-    return {"Authorization": "Bearer " + key} if key else {}
+    if key:
+        headers["Authorization"] = "Bearer " + key
+    return headers
 
 
 def probe_open_network(endpoint, timeout=4):
