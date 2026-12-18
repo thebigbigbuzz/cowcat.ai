@@ -404,6 +404,28 @@ extension SelfTest {
                 checks["task4_byte_exact_stdout"] = false
             }
 
+            // M2 Task 5: resumability + hidden-exclusion from the live model.
+            if let id = candidate?.id,
+               let data = try? Data(contentsOf: sessionsDir
+                   .appendingPathComponent(id + ".json")),
+               let stored = try? JSONDecoder().decode(StoredSession.self, from: data) {
+                let live = ChatModel.messages(from: stored)
+                // Hidden message ("Secret note.") must not leak into chat/payload.
+                checks["task5_hidden_excluded"] = !live.contains { $0.text == "Secret note." }
+                    && live.count == stored.messages.count - stored.messages.filter(\.hidden).count
+                // Live order follows source order, text + tool args verbatim.
+                let userFirst = live.first
+                checks["task5_order_and_payload"] = userFirst?.role == .user
+                    && userFirst?.text == "Hello fixture"
+                    && live[1].toolCalls.first?.name == "read_file"
+                    && live[1].toolCalls.first?.arguments == "{\"path\":\"note.txt\"}"
+                    // order/metadata fields are not part of the live model surface.
+                    && stored.messages.count == 7
+            } else {
+                checks["task5_hidden_excluded"] = false
+                checks["task5_order_and_payload"] = false
+            }
+
             // M2 Task 1: optional fidelity fields decode with defaults and round-trip.
             let legacyJSON = """
             {"role":"assistant","text":"hi"}
