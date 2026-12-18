@@ -3842,6 +3842,19 @@ def cmd_dispatch(args):
                 rationale.append("%s fit" % task_class)
             elif task_class != "chat":
                 score += 2.0
+            # Capability class fits the task's complexity: prefer strong models
+            # for hard work and lite models for easy work. This is metadata
+            # routing, not just a floor -- a strong model must outrank a fast one
+            # when the task is high complexity.
+            cc_rank = class_rank.get(m.get("capability_class", "standard"), 1)
+            if args.complexity == "high":
+                score -= 3.0 * (cc_rank - 1) * float(weights.get("quality", 1.0))
+                if cc_rank >= 2:
+                    rationale.append("strong for high complexity")
+            elif args.complexity == "low":
+                score += 1.5 * (cc_rank - 1) * float(weights.get("latency", 0.6))
+                if cc_rank <= 0:
+                    rationale.append("lite for low complexity")
             # An LM Link peer under trusted-LAN is a secure connection to your
             # own device: treat its privacy like on-device (no WAN penalty).
             trusted_peer = (privacy == "remote"
