@@ -15,6 +15,9 @@ struct CowcatAIApp: App {
             let path = args[i + 1]
             exit(IconExport.export(to: path) ? 0 : 1)
         }
+        if let i = args.firstIndex(of: "--render-ui"), i + 1 < args.count {
+            SelfTest.renderUI(to: args[i + 1])
+        }
         if args.contains("--skills") {
             SelfTest.skillsReport()
         }

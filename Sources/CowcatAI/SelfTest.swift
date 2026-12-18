@@ -2,6 +2,7 @@ import Combine
 import Foundation
 import AppKit
 import Metal
+import SwiftUI
 
 /// Carries an async result across the self-test's synchronous boundary.
 final class SelfTestBox<T>: @unchecked Sendable {
@@ -670,6 +671,11 @@ enum SelfTest {
                  error: index == 0 ? "No key configured." : nil)
         }
         checks["connector_all_cases"] = ConnectorID.allCases.count == 7
+        let shortLabels = ConnectorID.allCases.map(\.shortLabel)
+        checks["connector_short_labels_unique"] = Set(shortLabels).count == shortLabels.count
+        checks["connector_short_labels_nonempty"] = shortLabels.allSatisfy { !$0.isEmpty }
+        // Acronyms stay acronyms: "SSH", not "Ssh".
+        checks["connector_short_label_acronyms"] = shortLabels.contains("SSH")
         checks["connector_tooltip_present"] = chips.allSatisfy {
             $0.tooltip.split(separator: "\n").count >= 4
         }
@@ -2643,6 +2649,148 @@ enum SelfTest {
         emit(["status": checks.values.allSatisfy { $0 } ? "ok" : "error",
               "checks": checks])
         exit(checks.values.allSatisfy { $0 } ? 0 : 1)
+    }
+
+    // MARK: - Chrome snapshots
+
+    /// `--render-ui <dir>`: draws the pieces that cannot be checked numerically
+    /// — the cat mark, a status pill, a settings section — to PNG at a few
+    /// sizes. Screen Recording is often denied to the test host, so this is the
+    /// only way an agent can actually look at the chrome it changed.
+    /// Share of pixels that differ from the canvas colour, ignoring the tile's
+    /// own background. Used by `--render-ui` to prove a view drew something.
+    private static func inkFraction(_ rep: NSBitmapImageRep) -> Double? {
+        guard let data = rep.bitmapData, rep.samplesPerPixel >= 3 else { return nil }
+        let width = rep.pixelsWide, height = rep.pixelsHigh
+        guard width > 0, height > 0 else { return nil }
+        let rowBytes = rep.bytesPerRow
+        var ink = 0, total = 0
+        // Sample on a grid: enough to catch a blank tile, cheap on 1024² images.
+        let step = max(1, min(width, height) / 96)
+        for y in stride(from: 0, to: height, by: step) {
+            for x in stride(from: 0, to: width, by: step) {
+                let offset = y * rowBytes + x * rep.samplesPerPixel
+                let r = Int(data[offset]), g = Int(data[offset + 1]), b = Int(data[offset + 2])
+                total += 1
+                if r + g + b > 40 { ink += 1 }
+            }
+        }
+        return total > 0 ? Double(ink) / Double(total) : nil
+    }
+
+    static func renderUI(to directory: String) -> Never {
+        let dir = URL(fileURLWithPath: directory, isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var written: [String] = []
+        var coverage: [String: Double] = [:]
+
+        MainActor.assumeIsolated {
+            /// Renders one view and reports how much of the tile is ink. A blank
+            /// or fully-clipped composition is the failure this catches: a view
+            /// that draws nothing still produces a valid PNG.
+            @MainActor func save(_ view: some View, size: CGSize, name: String,
+                                 scale: CGFloat = 4) {
+                let renderer = ImageRenderer(content:
+                    view.frame(width: size.width, height: size.height)
+                        .background(AppTheme.canvas))
+                renderer.scale = scale
+                guard let image = renderer.nsImage,
+                      let tiff = image.tiffRepresentation,
+                      let rep = NSBitmapImageRep(data: tiff),
+                      let png = rep.representation(using: .png, properties: [:]) else {
+                    return
+                }
+                let url = dir.appendingPathComponent(name)
+                guard (try? png.write(to: url)) != nil else { return }
+                written.append(name)
+                if let ink = Self.inkFraction(rep) { coverage[name] = ink }
+            }
+
+            // The mark alone, at every size it is actually used at.
+            save(CowcatAIMark(size: 16).padding(6), size: CGSize(width: 28, height: 28),
+                 name: "mark-16.png")
+            save(CowcatAIMark(size: 32).padding(8), size: CGSize(width: 48, height: 48),
+                 name: "mark-32.png")
+            save(CowcatAIMark(size: 96).padding(16), size: CGSize(width: 128, height: 128),
+                 name: "mark-96.png")
+
+            // Mark + wordmark + capsule, as the app bar composes them.
+            save(HStack(spacing: 10) {
+                CowcatAIMark(size: 16)
+                Text("cowcat.ai").font(AppTheme.Text.heading)
+                HStack(spacing: 4) {
+                    Image(systemName: "desktopcomputer")
+                    Text("cowcat.ai").lineLimit(1)
+                }
+                .font(AppTheme.Text.label)
+                .foregroundStyle(.white.opacity(0.88))
+                .padding(.horizontal, 7).padding(.vertical, 3)
+                .background(.white.opacity(0.08), in: Capsule())
+                Spacer()
+                Image(systemName: "binoculars.fill")
+                Image(systemName: "rectangle.split.2x1")
+                Image(systemName: "server.rack")
+                Image(systemName: "gearshape")
+            }
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .foregroundStyle(.white), size: CGSize(width: 320, height: 32),
+                 name: "appbar.png")
+
+            // Settings chrome: header, aligned row, note.
+            save(VStack(alignment: .leading, spacing: 8) {
+                SettingsSectionHeader(title: "Appearance")
+                SettingsRow(label: "Conversation pane") {
+                    Text("18 pt").font(AppTheme.Text.label)
+                        .foregroundStyle(AppTheme.textPrimary)
+                    Spacer(minLength: 0)
+                }
+                SettingsRow(label: "Dispatcher pane") {
+                    Text("14 pt").font(AppTheme.Text.label)
+                        .foregroundStyle(AppTheme.textPrimary)
+                    Spacer(minLength: 0)
+                }
+                SettingsNote("Sizes apply immediately. Each pane also has a size "
+                             + "menu in its header.")
+            }
+            .padding(10), size: CGSize(width: 360, height: 110), name: "settings.png")
+
+            // Bottom strip: pill, context meter, chips.
+            save(HStack(spacing: 8) {
+                VersionStatusBadge()
+                Text("1.2k/32.0k").font(AppTheme.Text.micro)
+                    .foregroundStyle(.white.opacity(0.7))
+                Spacer()
+                ForEach(ConnectorID.allCases) { id in
+                    HStack(spacing: 3) {
+                        Circle().fill(Color.green).frame(width: 5, height: 5)
+                        Text(id.shortLabel)
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.72))
+                    }
+                    .padding(.horizontal, 5).padding(.vertical, 2)
+                    .background(.white.opacity(0.04), in: Capsule())
+                }
+                StatusPill { Text("RAM 88 MB") }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 4),
+                 size: CGSize(width: 720, height: 26), name: "status.png")
+        }
+
+        // Every tile must contain ink, and the mark must fill a believable share
+        // of its tile (a mark that silently stopped drawing would read 0).
+        let markInk = coverage["mark-96.png"] ?? 0
+        let empty = coverage.filter { $0.value < 0.01 }.keys.sorted()
+        let ok = written.count == 6
+            && empty.isEmpty
+            && markInk > 0.05 && markInk < 0.75
+        emit(["status": ok ? "ok" : "error",
+              "directory": dir.path,
+              "written": written.sorted(),
+              "ink": coverage.reduce(into: [String: String]()) { out, pair in
+                  out[pair.key] = String(format: "%.3f", pair.value)
+              },
+              "empty": empty])
+        exit(ok ? 0 : 1)
     }
 
     private static func emitDispatcherReport(_ payload: [String: Any]) -> Never {

@@ -4,6 +4,38 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "BionicMetal"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.62.4 — 2026-12-18
+### Changed
+- **The app mark is the product.** The app bar's `bolt.fill` is replaced by
+  `CowcatAIMark`, a drawn cat (pointed ears, bright eyes, and a nose)
+  that matches the app icon and the amber palette. Icons
+  that described the machine (`Workspace.systemImage`) now come from one place
+  instead of two duplicated switches.
+- **One workspace capsule.** The app bar carried two capsules for the same
+  thing — the machine picker and a folder picker — both showing the workspace
+  name. They are merged into one menu whose folder section holds the Bionic
+  projects.
+- **Settings is a scrollable sheet with one type scale.** `SettingsSectionHeader`,
+  `SettingsRow` (single 150 pt label column, so pickers line up) and
+  `SettingsNote` replace a mix of `.caption`, `.subheadline` and one-off widths;
+  the footer stays pinned so Cancel/Save are reachable on any screen.
+- **The dispatcher pane finally has a text-size control**: Settings offered
+  conversation and activity sizes only, while all three headers offered all
+  three.
+- **Status strip:** the version badge is compact (`v0.62.4 · d0.8.2`) so it stops
+  crowding the connector chips at the 760 pt minimum width, both pills share
+  `StatusPill` and never squash, chips use the theme's 10 pt scale, and the
+  connector labels lost their `capitalized` casing (`Open`, `SSH`).
+- **Fewer duplicate readouts:** the input bar no longer repeats context usage in
+  a second format, and Regenerate/Stop use the app bar's 28 pt icon buttons.
+### Added
+- `--render-ui <dir>`: renders the mark, an app-bar composition, a settings
+  section and the status strip to PNG at 4× and fails when a tile is blank or
+  the mark's ink coverage leaves its sane band. This is how the chrome gets
+  reviewed when Screen Recording is denied to the test host.
+- `--ui-test` grew to 44 checks: the seven connector short labels must be
+  present, unique and keep acronyms upper-case (`SSH`).
+
 ## v0.62.3 — 2026-12-18
 ### Added
 - **Connector status tooltips.** Each chip in the bottom bar now exposes a

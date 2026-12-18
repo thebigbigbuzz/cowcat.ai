@@ -32,15 +32,12 @@ enum MemoryFootprint {
 struct MemoryStatusBadge: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 3)) { _ in
-            Text("RAM  " + MemoryFootprint.formatted())
-                .font(.system(size: 10, weight: .medium, design: .monospaced))
-                .foregroundStyle(.white.opacity(0.78))
-                .padding(.horizontal, 9)
-                .padding(.vertical, 3)
-                .background(Color.black.opacity(0.9), in: Capsule())
-                .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 1))
+            StatusPill {
+                Text("RAM " + MemoryFootprint.formatted())
+            }
         }
         .allowsHitTesting(false)
         .help("Physical memory footprint of cowcat.ai")
+        .accessibilityIdentifier("status.memory")
     }
 }

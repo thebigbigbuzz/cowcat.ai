@@ -3,6 +3,20 @@ import SwiftUI
 enum ConnectorID: String, CaseIterable, Identifiable {
     case gemini, local, cloud, link, openNet, remote, ssh
     var id: String { rawValue }
+
+    /// Label shown in the bottom strip. It lives on the id so the chip, the
+    /// preview renderer and any future test read the same string.
+    var shortLabel: String {
+        switch self {
+        case .gemini: return "Gemini"
+        case .local: return "Local"
+        case .cloud: return "Cloud"
+        case .link: return "Link"
+        case .openNet: return "Open"
+        case .remote: return "Remote"
+        case .ssh: return "SSH"
+        }
+    }
 }
 
 struct ConnectorStatus: Identifiable {
@@ -81,7 +95,7 @@ final class ConnectorStatusStore: ObservableObject {
             + (openOther.isEmpty ? "" : " · other: " + openOther.map { "\($0.key)=\($0.value)" }.joined(separator: ", "))
 
         statuses = [
-            ConnectorStatus(id: .gemini, label: "Gemini API", short: "Gemini",
+            ConnectorStatus(id: .gemini, label: "Gemini API", short: ConnectorID.gemini.shortLabel,
                             available: gemKey && gemModels > 0, active: active == .gemini,
                             detail: gemKey ? "\(gemModels) models" : "no key",
                             report: "Key \(gemKey ? "configured" : "missing") · "
@@ -89,7 +103,7 @@ final class ConnectorStatusStore: ObservableObject {
                             error: !gemKey ? "No Gemini API key configured."
                                  : (gemModels == 0 ? "No Gemini models in the catalog." : nil),
                             checkedAt: checked),
-            ConnectorStatus(id: .local, label: "LM Studio local", short: "Local",
+            ConnectorStatus(id: .local, label: "LM Studio local", short: ConnectorID.local.shortLabel,
                             available: modelServer.isRunning, active: active == .local,
                             detail: modelServer.isRunning ? "\(localModels) models" : "server off",
                             report: "Server \(modelServer.isRunning ? "running" : "off") · "
@@ -97,32 +111,32 @@ final class ConnectorStatusStore: ObservableObject {
                             error: modelServer.errorText
                                 ?? (modelServer.isRunning ? nil : "LM Studio server is not running."),
                             checkedAt: checked),
-            ConnectorStatus(id: .cloud, label: "LM Studio cloud", short: "Cloud",
+            ConnectorStatus(id: .cloud, label: "LM Studio cloud", short: ConnectorID.cloud.shortLabel,
                             available: cloudModels > 0, active: active == .cloud,
                             detail: "\(cloudModels) models",
                             report: "\(cloudModels) cloud models in the registry",
                             error: cloudModels == 0 ? "No LM Studio cloud models in the registry." : nil,
                             checkedAt: checked),
-            ConnectorStatus(id: .link, label: "LM Link", short: "Link",
+            ConnectorStatus(id: .link, label: "LM Link", short: ConnectorID.link.shortLabel,
                             available: !connectedPeers.isEmpty, active: active == .link,
                             detail: "\(connectedPeers.count) connected",
                             report: "\(connectedPeers.count) connected of \(peers.count) peers · \(peerReport)",
                             error: connectedPeers.isEmpty ? "No LM Link peers are connected." : nil,
                             checkedAt: checked),
-            ConnectorStatus(id: .openNet, label: "Open networks", short: "Open",
+            ConnectorStatus(id: .openNet, label: "Open networks", short: ConnectorID.openNet.shortLabel,
                             available: !openOK.isEmpty, active: false,
                             detail: "\(openOK.count) ok · \(openAuth.count) auth",
                             report: openReport,
                             error: openOK.isEmpty ? "No open-network endpoint is reachable." : nil,
                             checkedAt: checked),
-            ConnectorStatus(id: .remote, label: "Remote HTTP workspace", short: "Remote",
+            ConnectorStatus(id: .remote, label: "Remote HTTP workspace", short: ConnectorID.remote.shortLabel,
                             available: remoteCount > 0, active: active == .remote,
                             detail: "\(remoteCount) configured",
                             report: "\(remoteCount) remote HTTP workspaces · active: "
                                 + activeChat.activeWorkspace.name,
                             error: remoteCount == 0 ? "No remote HTTP workspace configured." : nil,
                             checkedAt: checked),
-            ConnectorStatus(id: .ssh, label: "SSH workspace", short: "SSH",
+            ConnectorStatus(id: .ssh, label: "SSH workspace", short: ConnectorID.ssh.shortLabel,
                             available: sshCount > 0, active: active == .ssh,
                             detail: "\(sshCount) configured",
                             report: "\(sshCount) SSH workspaces · active: "
@@ -148,13 +162,14 @@ private struct ConnectorChip: View {
                       : Color.red.opacity(0.7))
                 .frame(width: 5, height: 5)
             Text(status.short)
-                .font(.system(size: 9, weight: status.active ? .semibold : .regular))
+                .font(.system(size: 10, weight: status.active ? .semibold : .regular,
+                              design: .monospaced))
                 .foregroundStyle(status.active
                                  ? AppTheme.accent
-                                 : .white.opacity(status.available ? 0.7 : 0.4))
+                                 : .white.opacity(status.available ? 0.72 : 0.42))
         }
-        .padding(.horizontal, 4).padding(.vertical, 1)
-        .background(status.active ? AppTheme.accent.opacity(0.15) : .clear,
+        .padding(.horizontal, 5).padding(.vertical, 2)
+        .background(status.active ? AppTheme.accent.opacity(0.15) : .white.opacity(0.04),
                     in: Capsule())
         .help(status.tooltip)
         .accessibilityLabel(status.tooltip)

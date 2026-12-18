@@ -24,6 +24,17 @@ struct Workspace: Identifiable, Codable, Hashable {
 
     var isLocal: Bool { kind == .local }
 
+    /// One glyph per machine kind, so the app bar, the workspace menu and
+    /// Settings cannot disagree about what a workspace is.
+    var systemImage: String {
+        switch kind {
+        case .local: return "desktopcomputer"
+        case .linkDevice: return "link"
+        case .remoteHTTP: return "network"
+        case .ssh: return "server.rack"
+        }
+    }
+
     var sshConfig: SSHConfig? {
         guard kind == .ssh,
               let user = sshUser, !user.isEmpty,
