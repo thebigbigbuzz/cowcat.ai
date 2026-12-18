@@ -417,12 +417,15 @@ enum BionicImporter {
     }
 
     /// Maps Bionic's linked entry list onto cowcat.ai's flat session shape.
-    /// Hidden context, state changes, forks, and attachments are counted but not
-    /// imported; the raw session JSON is archived in a sidecar instead.
+    /// Hidden messages, reasoning, state changes, forks, and attachments: hidden
+    /// and reasoning are imported into the fidelity fields; state changes,
+    /// forks, and attachments are counted but not imported (raw JSON is
+    /// archived in a sidecar instead).
     private static func parseEntries(_ entries: [String]) -> ParsedMessages {
         var messages: [StoredMessage] = []
         var skipped: [String: Int] = [:]
         var toolNames: [String: String] = [:]
+        var order = 0
 
         for json in entries {
             guard let data = json.data(using: .utf8),
@@ -435,10 +438,7 @@ enum BionicImporter {
                 skipped[type, default: 0] += 1
                 continue
             }
-            if object["hidden"] as? Bool == true {
-                skipped["hidden", default: 0] += 1
-                continue
-            }
+            let entryHidden = object["hidden"] as? Bool ?? false
             guard let message = object["message"] as? [String: Any],
                   let role = message["role"] as? String else {
                 skipped["malformed_message", default: 0] += 1
@@ -450,6 +450,7 @@ enum BionicImporter {
             }
 
             var textParts: [String] = []
+            var reasoningTexts: [String] = []
             var toolCalls: [ToolCall] = []
             var resultTexts: [String] = []
             var resultCallID: String?
@@ -461,8 +462,9 @@ enum BionicImporter {
                         textParts.append(text)
                     }
                 case "reasoning":
-                    // Archived in the sidecar; cowcat.ai messages have no field for it.
-                    skipped["reasoning", default: 0] += 1
+                    if let text = part["text"] as? String, !text.isEmpty {
+                        reasoningTexts.append(text)
+                    }
                 case "toolCallRequest":
                     let callID = (part["modelToolCallId"] as? String)
                         ?? (part["uniqueToolCallId"] as? String) ?? UUID().uuidString
@@ -491,6 +493,7 @@ enum BionicImporter {
             }
 
             let text = capped(textParts.joined(separator: "\n"))
+            let reasoning = reasoningTexts.isEmpty ? nil : capped(reasoningTexts.joined(separator: "\n"))
             switch role {
             case "assistant":
                 guard !text.isEmpty || !toolCalls.isEmpty else {
@@ -498,8 +501,8 @@ enum BionicImporter {
                     continue
                 }
                 messages.append(StoredMessage(role: role, text: text, toolCallId: nil,
-                                              toolName: nil,
-                                              toolCalls: toolCalls.isEmpty ? nil : toolCalls))
+                                              toolName: nil, toolCalls: toolCalls.isEmpty ? nil : toolCalls,
+                                              order: order, reasoning: reasoning, hidden: entryHidden))
             case "tool":
                 let result = capped(resultTexts.joined(separator: "\n"))
                 guard !result.isEmpty || resultCallID != nil else {
@@ -509,15 +512,17 @@ enum BionicImporter {
                 messages.append(StoredMessage(role: role, text: result,
                                               toolCallId: resultCallID,
                                               toolName: resultCallID.flatMap { toolNames[$0] },
-                                              toolCalls: nil))
+                                              toolCalls: nil, order: order, hidden: entryHidden))
             default:
                 guard !text.isEmpty else {
                     skipped["empty_message", default: 0] += 1
                     continue
                 }
                 messages.append(StoredMessage(role: role, text: text, toolCallId: nil,
-                                              toolName: nil, toolCalls: nil))
+                                              toolName: nil, toolCalls: nil,
+                                              order: order, reasoning: reasoning, hidden: entryHidden))
             }
+            order += 1
         }
         return ParsedMessages(messages: messages, skipped: skipped)
     }
