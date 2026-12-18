@@ -66,7 +66,7 @@ struct ResearchModelCandidate: Codable, Identifiable, Hashable {
 @MainActor
 final class TrustedResearchEndpoints: ObservableObject {
     static let shared = TrustedResearchEndpoints()
-    nonisolated private static let key = "BionicMetalTrustedResearchEndpoints"
+    nonisolated private static let key = "CowcatAITrustedResearchEndpoints"
 
     @Published private(set) var endpoints: Set<String>
     private let defaults: UserDefaults
@@ -152,7 +152,7 @@ extension Array {
 @MainActor
 final class ResearchPaidSettings: ObservableObject {
     static let shared = ResearchPaidSettings()
-    private static let key = "BionicMetalResearchPaidEnabled"
+    private static let key = "CowcatAIResearchPaidEnabled"
 
     @Published var allowPaidModels: Bool {
         didSet { UserDefaults.standard.set(allowPaidModels, forKey: Self.key) }
@@ -213,7 +213,7 @@ enum ResearchEngine: String, Codable, CaseIterable, Identifiable {
         let managedEnabled = (ProcessInfo.processInfo.environment["COWCAT_AI_ENABLE_MANAGED_RESEARCH"]
             ?? ProcessInfo.processInfo.environment["BIONIC_METAL_ENABLE_MANAGED_RESEARCH"]) == "1"
         guard managedEnabled else { return engines }
-        guard UserDefaults.standard.bool(forKey: "BionicMetalResearchPaidEnabled") else {
+        guard UserDefaults.standard.bool(forKey: "CowcatAIResearchPaidEnabled") else {
             return engines
         }
         if RouterClient.isAvailable { engines.append(.geminiManaged) }

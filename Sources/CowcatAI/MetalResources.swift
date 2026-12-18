@@ -32,7 +32,7 @@ final class MetalPipelineCache {
         let base = FileManager.default.urls(for: .applicationSupportDirectory,
                                             in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        return base.appendingPathComponent("MetalBionic/MetalPipelines.metallib")
+        return base.appendingPathComponent("cowcat.ai/MetalPipelines.metallib")
     }
 
     func pipeline(for device: MTLDevice) throws -> MTLRenderPipelineState {

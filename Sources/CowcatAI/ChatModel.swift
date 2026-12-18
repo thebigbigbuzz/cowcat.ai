@@ -199,19 +199,19 @@ final class ChatModel: ObservableObject {
     /// Per-pane text sizes, adjustable from the pane toolbar and persisted.
     /// Both panes use the same face; only size and colour differ.
     @Published var conversationTextSize: CGFloat =
-        ChatModel.storedSize("BionicMetalLeftFontSize") {
-        didSet { ChatModel.storeSize(conversationTextSize, "BionicMetalLeftFontSize")
+        ChatModel.storedSize("CowcatAILeftFontSize") {
+        didSet { ChatModel.storeSize(conversationTextSize, "CowcatAILeftFontSize")
                  invalidateActivityCache()
                  rebuildTranscriptCache(); rebuildActivity() }
     }
     @Published var activityTextSize: CGFloat =
-        ChatModel.storedSize("BionicMetalRightFontSize") {
-        didSet { ChatModel.storeSize(activityTextSize, "BionicMetalRightFontSize")
+        ChatModel.storedSize("CowcatAIRightFontSize") {
+        didSet { ChatModel.storeSize(activityTextSize, "CowcatAIRightFontSize")
                  invalidateActivityCache(); rebuildActivity() }
     }
     @Published var dispatcherTextSize: CGFloat =
-        ChatModel.storedSize("BionicMetalDispatcherFontSize", default: 12) {
-        didSet { ChatModel.storeSize(dispatcherTextSize, "BionicMetalDispatcherFontSize")
+        ChatModel.storedSize("CowcatAIDispatcherFontSize", default: 12) {
+        didSet { ChatModel.storeSize(dispatcherTextSize, "CowcatAIDispatcherFontSize")
                  rebuildDispatcherTranscript() }
     }
     static let defaultTextSize: CGFloat = 20
@@ -699,7 +699,7 @@ final class ChatModel: ObservableObject {
     }
 
     /// File/shell tools run in the active workspace backend: local sandbox for
-    /// local/link workspaces, SSH for remote Bionic machines. HTTP-only remote
+    /// local/link workspaces, SSH for remote LmStudio machines. HTTP-only remote
     /// workspaces are chat-only.
     var toolsEnabled: Bool {
         activeWorkspace.isLocal || activeWorkspace.kind == .ssh
@@ -1553,7 +1553,7 @@ final class ChatModel: ObservableObject {
     // MARK: - Sessions (workspace-local persistence)
 
     private var baseStateDir: URL {
-        workspaceURL.appendingPathComponent(".bionic-metal", isDirectory: true)
+        workspaceURL.appendingPathComponent(".cowcat.ai", isDirectory: true)
     }
 
     private func stateDir(workspaceID: String) -> URL {
@@ -1573,11 +1573,11 @@ final class ChatModel: ObservableObject {
         stateDir(workspaceID: activeWorkspaceID).appendingPathComponent("index.json")
     }
 
-    /// One-time move of the pre-rename state directory (`.metal-bionic` ->
-    /// `.bionic-metal`) so existing sessions survive the rename.
+    /// One-time move of the pre-rename state directory (`.cowcat.ai` ->
+    /// `.cowcat.ai`) so existing sessions survive the rename.
     private func migrateLegacyBaseDirectoryIfNeeded() {
         let fm = FileManager.default
-        let legacy = workspaceURL.appendingPathComponent(".metal-bionic", isDirectory: true)
+        let legacy = workspaceURL.appendingPathComponent(".cowcat.ai", isDirectory: true)
         let current = baseStateDir
         guard fm.fileExists(atPath: legacy.path),
               !fm.fileExists(atPath: current.path) else { return }
@@ -1585,7 +1585,7 @@ final class ChatModel: ObservableObject {
     }
 
     /// One-time move of the pre-workspace session layout
-    /// (`.bionic-metal/{index.json,sessions/}`) into the local workspace folder.
+    /// (`.cowcat.ai/{index.json,sessions/}`) into the local workspace folder.
     private func migrateLegacySessionsIfNeeded() {
         let fm = FileManager.default
         let legacyIndex = baseStateDir.appendingPathComponent("index.json")

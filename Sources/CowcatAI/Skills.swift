@@ -85,7 +85,7 @@ final class SkillStore: ObservableObject {
         reload()
     }
 
-    /// Re-scans the skill folders. Called on open so skills installed in Bionic
+    /// Re-scans the skill folders. Called on open so skills installed in LmStudio
     /// since launch show up without restarting.
     func reload() {
         let found = Self.discover(workspaceURL: workspaceURL)
@@ -95,16 +95,16 @@ final class SkillStore: ObservableObject {
         }
     }
 
-    /// Skill locations Bionic itself uses:
+    /// Skill locations LmStudio itself uses:
     ///   global  - ~/.lmstudio/skills (installed by the user)
-    ///   bundled - skills shipped inside LM Studio Bionic
+    ///   bundled - skills shipped inside LM Studio LmStudio
     ///   project - <workspace folder>/skills and <workspace folder>/.agents/skills
     nonisolated private static func roots(workspaceURL: URL?) -> [(URL, String)] {
         let home = FileManager.default.homeDirectoryForCurrentUser
         var roots: [(URL, String)] = [
             (home.appendingPathComponent(".lmstudio/skills", isDirectory: true), "global"),
             (home.appendingPathComponent(
-                ".lmstudio/apps/bionic/.internal/skills", isDirectory: true), "bundled"),
+                ".lmstudio/apps/lmstudio/.internal/skills", isDirectory: true), "bundled"),
         ]
         let workspace = workspaceURL
             ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
@@ -156,7 +156,7 @@ final class SkillStore: ObservableObject {
                 seen.insert(skillFile.path)
             }
         }
-        // User skills first, then project ones, then the bundled Bionic set.
+        // User skills first, then project ones, then the bundled LmStudio set.
         func rank(_ source: String) -> Int {
             switch source { case "global": return 0; case "project": return 1; default: return 2 }
         }

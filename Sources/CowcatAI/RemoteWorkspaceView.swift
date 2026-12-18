@@ -1,11 +1,11 @@
 import SwiftUI
 import AppKit
 
-/// Browser/editor for a remote Bionic machine workspace over SSH.
+/// Browser/editor for a remote LmStudio machine workspace over SSH.
 final class RemoteBrowser: ObservableObject {
     let config: SSHConfig
     private let client: SSHClient
-    private let queue = DispatchQueue(label: "bionic-metal.remote-browser")
+    private let queue = DispatchQueue(label: "cowcat_ai.remote-browser")
 
     @Published var path = ""              // "" = workspace root
     @Published var entries: [RemoteEntry] = []

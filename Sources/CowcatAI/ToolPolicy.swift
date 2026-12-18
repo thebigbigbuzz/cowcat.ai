@@ -116,9 +116,9 @@ enum ToolVisibility {
 final class ToolPreferences: ObservableObject {
     static let shared = ToolPreferences()
 
-    private static let policyKey = "BionicMetalToolExecutionPolicy"
-    private static let showCallsKey = "BionicMetalShowToolCalls"
-    private static let alwaysAllowKey = "BionicMetalAlwaysAllowedTools"
+    private static let policyKey = "CowcatAIToolExecutionPolicy"
+    private static let showCallsKey = "CowcatAIShowToolCalls"
+    private static let alwaysAllowKey = "CowcatAIAlwaysAllowedTools"
 
     @Published var executionPolicy: ToolExecutionPolicy {
         didSet {

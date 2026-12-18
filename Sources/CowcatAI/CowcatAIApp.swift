@@ -54,11 +54,11 @@ struct CowcatAIApp: App {
         if args.contains("--research-models") {
             SelfTest.researchModelsTest()
         }
-        if args.contains("--bionic-projects") {
-            SelfTest.bionicProjectsReport()
+        if args.contains("--lmstudio-projects") {
+            SelfTest.lmstudioProjectsReport()
         }
-        if args.contains("--import-bionic-test") {
-            SelfTest.bionicImportTest()
+        if args.contains("--import-lmstudio-test") {
+            SelfTest.lmstudioImportTest()
         }
         if args.contains("--import-skills-test") {
             SelfTest.skillImportTest()
@@ -69,14 +69,14 @@ struct CowcatAIApp: App {
         if args.contains("--import-skills-cli-test") {
             SelfTest.skillImportCliTest()
         }
-        if args.contains("--import-bionic") {
+        if args.contains("--import-lmstudio") {
             let project: String? = {
                 if let i = args.firstIndex(of: "--project"), i + 1 < args.count {
                     return args[i + 1]
                 }
                 return nil
             }()
-            SelfTest.bionicImportRun(dryRun: args.contains("--dry-run"),
+            SelfTest.lmstudioImportRun(dryRun: args.contains("--dry-run"),
                                      project: project)
         }
         if args.contains("--ssh-test") {

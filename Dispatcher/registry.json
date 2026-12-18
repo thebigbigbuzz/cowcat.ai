@@ -602,7 +602,7 @@
   },
   "lmstudio-cloud": {
     "models": [],
-    "note": "Available on self and linked LAN devices per scan. Invoke via Bionic sessions (session-control skill), then record with 'router.py log'.",
+    "note": "Available on self and linked LAN devices per scan. Invoke via LmStudio sessions (session-control skill), then record with 'router.py log'.",
     "retired": [
       {
         "id": "cloud:deepseek-ai/DeepSeek-V4.1-Flash",

@@ -9,7 +9,7 @@ extension Notification.Name {
 final class FontPreferences: ObservableObject {
     static let shared = FontPreferences()
     static let systemFamily = "System Monospaced"
-    private static let key = "BionicMetalFontFamily"
+    private static let key = "CowcatAIFontFamily"
 
     @Published var familyName: String {
         didSet {

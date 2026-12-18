@@ -36,7 +36,7 @@ final class MarkdownLibrary: ObservableObject {
 
     static func scanFiles(workspace: URL) -> [MarkdownFile] {
         let fm = FileManager.default
-        let skipDirectories: Set<String> = [".git", ".build", ".bionic-metal",
+        let skipDirectories: Set<String> = [".git", ".build", ".cowcat.ai",
                                             "node_modules", "DerivedData", ".output"]
         guard let enumerator = fm.enumerator(
             at: workspace, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],

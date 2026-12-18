@@ -86,8 +86,8 @@ jobs:
       - name: Verify device policy filtering
         run: .build/debug/CowcatAI --device-policy-test
 
-      - name: Verify Bionic import
-        run: .build/debug/CowcatAI --import-bionic-test
+      - name: Verify LmStudio import
+        run: .build/debug/CowcatAI --import-lmstudio-test
 
       - name: Verify skill import (newer or missing)
         run: .build/debug/CowcatAI --import-skills-test

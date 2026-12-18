@@ -33,7 +33,7 @@ enum SSHError: Error, LocalizedError {
     }
 }
 
-/// Minimal, dependency-free SSH transport for remote Bionic workspaces.
+/// Minimal, dependency-free SSH transport for remote LmStudio workspaces.
 /// Uses the system OpenSSH client in BatchMode with connection multiplexing.
 final class SSHClient {
     let config: SSHConfig
@@ -53,7 +53,7 @@ final class SSHClient {
             "-o", "UserKnownHostsFile=\(NSHomeDirectory())/.ssh/known_hosts",
             "-o", "ConnectTimeout=6",
             "-o", "ControlMaster=auto",
-            "-o", "ControlPath=\(NSHomeDirectory())/.ssh/bionic-metal-%C",
+            "-o", "ControlPath=\(NSHomeDirectory())/.ssh/cowcat.ai-%C",
             "-o", "ControlPersist=60",
             "-p", String(config.port),
         ]

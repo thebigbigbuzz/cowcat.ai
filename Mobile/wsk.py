@@ -151,10 +151,10 @@ def short_system_name():
     return "local"
 
 
-BIONIC_PKG = "/Applications/Bionic.app/Contents/Resources/app/package.json"
+BIONIC_PKG = "/Applications/LmStudio.app/Contents/Resources/app/package.json"
 
 
-def bionic_version():
+def lmstudio_version():
     try:
         with open(BIONIC_PKG, encoding="utf-8") as f:
             return str(json.load(f).get("version") or "unknown")
@@ -452,7 +452,7 @@ def model_abbrev(model, limit=20):
     return abbrev if len(abbrev) <= limit else abbrev[:limit - 3] + "..."
 
 
-BIONIC_PROJECTS = os.path.expanduser("~/.lmstudio/apps/bionic/projects")
+BIONIC_PROJECTS = os.path.expanduser("~/.lmstudio/apps/lmstudio/projects")
 WSK_CONFIG = os.path.join(os.path.expanduser("~/.wsk"), "workspaces.json")
 
 
@@ -487,7 +487,7 @@ def save_workspace_model(root, model):
 
 
 def workspace_label(root):
-    """The Bionic project name when `root` lives in one; else its basename."""
+    """The LmStudio project name when `root` lives in one; else its basename."""
     real = os.path.realpath(root)
     try:
         rel = os.path.relpath(real, BIONIC_PROJECTS)
@@ -1603,7 +1603,7 @@ def main():
     setup_readline(root)
 
     items = [("sys", short_system_name()),
-             ("bion", bionic_version()),
+             ("bion", lmstudio_version()),
              ("mod", model_abbrev(model)),
              ("ws", workspace_label(root))]
     items += resource_pairs(root)

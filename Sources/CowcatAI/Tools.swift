@@ -21,7 +21,7 @@ enum ToolResult {
 /// Workspace-sandboxed tool registry exposed to the model via native
 /// OpenAI tool_calls. Tool execution approval is selected by ToolPreferences.
 /// The backend decides whether operations run locally (sandbox) or on a remote
-/// Bionic machine over SSH.
+/// LmStudio machine over SSH.
 final class ToolRegistry: @unchecked Sendable {
     let backend: WorkspaceBackend
 

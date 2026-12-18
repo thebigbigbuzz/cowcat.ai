@@ -1,6 +1,6 @@
 import Foundation
 
-/// Migrates preferences written before the MetalBionic -> BionicMetal rename.
+/// Migrates preferences written before the cowcat.ai -> cowcat.ai rename.
 /// The bundle identifier changed, so old preferences live in a different
 /// UserDefaults domain; without this, saved workspaces/selection disappear.
 enum DefaultsMigration {
@@ -12,8 +12,8 @@ enum DefaultsMigration {
     static func migrateAllKeys() {
         let current = UserDefaults.standard
         guard !current.bool(forKey: marker) else { return }
-        for domain in ["local.bionicmetal.app", "BionicMetal",
-                       "local.metalbionic.app", "MetalBionic"] {
+        for domain in ["ai.cowcat.app", "cowcat.ai",
+                       "local.metallmstudio.app", "cowcat.ai"] {
             guard let legacy = UserDefaults(suiteName: domain),
                   let all = legacy.persistentDomain(forName: domain) else { continue }
             for (key, value) in all where current.object(forKey: key) == nil {
@@ -24,14 +24,14 @@ enum DefaultsMigration {
     }
 
     private static let keyPairs: [(current: String, legacy: String)] = [
-        ("BionicMetalBaseURL", "MetalBionicBaseURL"),
-        ("BionicMetalCustomWorkspaces", "MetalBionicCustomWorkspaces"),
-        ("BionicMetalActiveWorkspace", "MetalBionicActiveWorkspace"),
-        ("BionicMetalSplit", "MetalBionicSplit"),
+        ("CowcatAIBaseURL", "CowcatAIBaseURL"),
+        ("CowcatAICustomWorkspaces", "CowcatAICustomWorkspaces"),
+        ("CowcatAIActiveWorkspace", "CowcatAIActiveWorkspace"),
+        ("CowcatAISplit", "CowcatAISplit"),
     ]
 
     /// Old domains: the pre-rename app bundle and the bare CLI binary.
-    private static let legacyDomains = ["local.metalbionic.app", "MetalBionic"]
+    private static let legacyDomains = ["local.metallmstudio.app", "cowcat.ai"]
 
     /// Moves the pre-rename support directory so sessions, dispatcher state and
     /// the device policy survive the rename.
@@ -39,7 +39,7 @@ enum DefaultsMigration {
         let fm = FileManager.default
         let base = fm.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support")
-        let old = base.appendingPathComponent("BionicMetal")
+        let old = base.appendingPathComponent("cowcat.ai")
         let new = base.appendingPathComponent("cowcat.ai")
         guard fm.fileExists(atPath: old.path),
               !fm.fileExists(atPath: new.path) else { return }
@@ -70,13 +70,13 @@ enum DefaultsMigration {
 
         // Special case: the rename defaulted the active workspace back to
         // "local" even though the user had selected a remote one.
-        if let active = current.string(forKey: "BionicMetalActiveWorkspace"),
+        if let active = current.string(forKey: "CowcatAIActiveWorkspace"),
            active == "local" {
             for domain in legacyDomains {
                 guard let legacy = UserDefaults(suiteName: domain),
-                      let oldActive = legacy.string(forKey: "MetalBionicActiveWorkspace"),
+                      let oldActive = legacy.string(forKey: "CowcatAIActiveWorkspace"),
                       !oldActive.isEmpty, oldActive != "local" else { continue }
-                current.set(oldActive, forKey: "BionicMetalActiveWorkspace")
+                current.set(oldActive, forKey: "CowcatAIActiveWorkspace")
                 migrated = true
                 break
             }
@@ -85,7 +85,7 @@ enum DefaultsMigration {
         current.set(true, forKey: marker)
         if migrated {
             FileHandle.standardError.write(
-                Data("BionicMetal: migrated preferences from previous install\n".utf8))
+                Data("cowcat.ai: migrated preferences from previous install\n".utf8))
         }
     }
 }

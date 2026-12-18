@@ -14,19 +14,19 @@ final class PaneStore: ObservableObject {
     @Published private(set) var activePane: PaneSide = .primary
     @Published private(set) var splitFraction: Double = 0.5
 
-    private static let splitKey = "BionicMetalSplit"
-    private static let legacySplitKey = "MetalBionicSplit"
-    private static let splitFractionKey = "BionicMetalSplitFraction"
+    private static let splitKey = "CowcatAISplit"
+    private static let legacySplitKey = "CowcatAISplit"
+    private static let splitFractionKey = "CowcatAISplitFraction"
     private var splitDragStart: Double?
 
-    @Published var bionicProjects: [BionicProject] = []
+    @Published var lmstudioProjects: [LmStudioProject] = []
 
-    func refreshBionicProjects() {
-        bionicProjects = BionicProjects.discover()
+    func refreshLmStudioProjects() {
+        lmstudioProjects = LmStudioProjects.discover()
     }
 
     init() {
-        bionicProjects = BionicProjects.discover()
+        lmstudioProjects = LmStudioProjects.discover()
         if UserDefaults.standard.object(forKey: Self.splitFractionKey) != nil {
             splitFraction = SplitGeometry.clamp(
                 UserDefaults.standard.double(forKey: Self.splitFractionKey))

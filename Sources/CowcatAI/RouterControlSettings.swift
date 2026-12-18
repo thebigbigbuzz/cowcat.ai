@@ -6,11 +6,11 @@ import Combine
 @MainActor
 final class RouterControlSettings: ObservableObject {
     static let shared = RouterControlSettings()
-    private static let key = "BionicMetalDispatcherControlsRouting"
-    private static let policyKey = "BionicMetalDispatcherPolicy"
-    nonisolated static let wakeLocalKey = "BionicMetalWakeLocalModels"
-    nonisolated static let mobileDispatcherKey = "BionicMetalMobileDispatcher"
-    nonisolated static let openNetModelsKey = "BionicMetalOpenNetModelsEnabled"
+    private static let key = "CowcatAIDispatcherControlsRouting"
+    private static let policyKey = "CowcatAIDispatcherPolicy"
+    nonisolated static let wakeLocalKey = "CowcatAIWakeLocalModels"
+    nonisolated static let mobileDispatcherKey = "CowcatAIMobileDispatcher"
+    nonisolated static let openNetModelsKey = "CowcatAIOpenNetModelsEnabled"
 
     static let policies = ["balanced", "fastest", "cheapest",
                            "best_quality", "private", "high_stakes"]
@@ -42,7 +42,7 @@ final class RouterControlSettings: ObservableObject {
     /// Post when the open-network toggle changes so the connector strip and any
     /// other surfaced lists can refresh without waiting for the 20 s poll.
     nonisolated static let openNetModelsDidChange =
-        Notification.Name("BionicMetalOpenNetModelsDidChange")
+        Notification.Name("CowcatAIOpenNetModelsDidChange")
 
     /// Open LLM models (HuggingFace, OpenRouter, NVIDIA, Groq, …) are hidden
     /// behind an explicit toggle: they stay unavailable — key or not — until the

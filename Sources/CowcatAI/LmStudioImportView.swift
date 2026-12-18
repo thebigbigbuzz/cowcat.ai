@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// Drives the "Import from Bionic..." sheet. Scanning and importing run off the
+/// Drives the "Import from LmStudio..." sheet. Scanning and importing run off the
 /// main actor; only results are published back to it.
 @MainActor
-final class BionicImportModel: ObservableObject {
-    @Published var candidates: [BionicImportCandidate] = []
+final class LmStudioImportModel: ObservableObject {
+    @Published var candidates: [LmStudioImportCandidate] = []
     @Published var selection: Set<String> = []
     @Published var isBusy = false
     @Published var reportText = ""
@@ -22,7 +22,7 @@ final class BionicImportModel: ObservableObject {
         errorText = nil
         Task.detached(priority: .userInitiated) { [weak self] in
             do {
-                let found = try BionicImporter.scan()
+                let found = try LmStudioImporter.scan()
                 await MainActor.run {
                     guard let self else { return }
                     self.candidates = found
@@ -50,7 +50,7 @@ final class BionicImportModel: ObservableObject {
         errorText = nil
         Task.detached(priority: .userInitiated) { [weak self] in
             do {
-                let report = try BionicImporter.importSessions(
+                let report = try LmStudioImporter.importSessions(
                     selected, workspaceURL: self?.workspaceURL ?? URL(fileURLWithPath: "."),
                     dryRun: dryRun)
                 await MainActor.run {
@@ -69,7 +69,7 @@ final class BionicImportModel: ObservableObject {
         }
     }
 
-    private static func describe(_ report: BionicImportReport) -> String {
+    private static func describe(_ report: LmStudioImportReport) -> String {
         var lines: [String] = []
         if report.dryRun {
             lines.append("Dry run - would import \(report.importedCount) session(s), "
@@ -82,7 +82,7 @@ final class BionicImportModel: ObservableObject {
         if !report.skippedEntries.isEmpty {
             let skipped = report.skippedEntries.sorted { $0.key < $1.key }
                 .map { "\($0.key): \($0.value)" }.joined(separator: ", ")
-            lines.append("Skipped Bionic entries - \(skipped)")
+            lines.append("Skipped LmStudio entries - \(skipped)")
         }
         if !report.errors.isEmpty {
             lines.append("Errors (\(report.errors.count)): "
@@ -92,20 +92,20 @@ final class BionicImportModel: ObservableObject {
     }
 
     /// Candidates grouped by project name, projects sorted alphabetically.
-    var groupedCandidates: [(project: String, candidates: [BionicImportCandidate])] {
+    var groupedCandidates: [(project: String, candidates: [LmStudioImportCandidate])] {
         Dictionary(grouping: candidates, by: \.projectName)
             .sorted { $0.key.localizedCaseInsensitiveCompare($1.key) == .orderedAscending }
             .map { (project: $0.key, candidates: $0.value.sorted { $0.updated > $1.updated }) }
     }
 }
 
-struct BionicImportView: View {
-    @StateObject private var model: BionicImportModel
+struct LmStudioImportView: View {
+    @StateObject private var model: LmStudioImportModel
     let onImported: () -> Void
     @Environment(\.dismiss) private var dismiss
 
     init(workspaceURL: URL, onImported: @escaping () -> Void = {}) {
-        _model = StateObject(wrappedValue: BionicImportModel(workspaceURL: workspaceURL))
+        _model = StateObject(wrappedValue: LmStudioImportModel(workspaceURL: workspaceURL))
         self.onImported = onImported
     }
 
@@ -125,7 +125,7 @@ struct BionicImportView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            SheetTitle(systemImage: "square.and.arrow.down", title: "Import from Bionic")
+            SheetTitle(systemImage: "square.and.arrow.down", title: "Import from LmStudio")
             Text(verbatim: "\(TechnicalFormat.count(model.candidates.count)) session(s) available - \(TechnicalFormat.count(model.selection.count)) selected")
                 .font(AppTheme.Text.body)
                 .opacity(0.7)
@@ -145,9 +145,9 @@ struct BionicImportView: View {
         Group {
             if model.candidates.isEmpty && !model.isBusy {
                 VStack(spacing: 8) {
-                    Text("No importable Bionic sessions found")
+                    Text("No importable LmStudio sessions found")
                         .foregroundStyle(.secondary)
-                    Text("Bionic keeps visible chats in its project databases; "
+                    Text("LmStudio keeps visible chats in its project databases; "
                          + "transient and temporary sessions are skipped.")
                         .font(AppTheme.Text.label)
                         .opacity(0.7)
@@ -188,14 +188,14 @@ struct BionicImportView: View {
             }
         }
         .overlay {
-            if model.isBusy { ProgressView("Reading Bionic...") }
+            if model.isBusy { ProgressView("Reading LmStudio...") }
         }
     }
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Reads Bionic's databases read-only and writes only into "
-                 + "<workspace>/.bionic-metal. Existing imported sessions are skipped; "
+            Text("Reads LmStudio's databases read-only and writes only into "
+                 + "<workspace>/.cowcat.ai. Existing imported sessions are skipped; "
                  + "nothing is deleted.")
                 .font(.system(size: 10))
                 .foregroundStyle(.secondary)
@@ -224,7 +224,7 @@ struct BionicImportView: View {
                 })
     }
 
-    private func groupBinding(for candidates: [BionicImportCandidate]) -> Binding<Bool> {
+    private func groupBinding(for candidates: [LmStudioImportCandidate]) -> Binding<Bool> {
         let ids = Set(candidates.map(\.id))
         return Binding(get: { !ids.isDisjoint(with: model.selection) },
                        set: { selected in

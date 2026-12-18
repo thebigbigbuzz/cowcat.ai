@@ -346,7 +346,7 @@ private final class UIState: ObservableObject {
     @Published var showShortcuts = false
     @Published var showResearch = false
     @Published var showRouter = false
-    @Published var showBionicImport = false
+    @Published var showLmStudioImport = false
 }
 
 // MARK: - App shell
@@ -482,8 +482,8 @@ struct ContentView: View {
         .sheet(isPresented: $ui.showSkills) {
             SkillsView(workspaceURL: panes.primary.workspaceURL)
         }
-        .sheet(isPresented: $ui.showBionicImport) {
-            BionicImportView(workspaceURL: panes.primary.workspaceURL) {
+        .sheet(isPresented: $ui.showLmStudioImport) {
+            LmStudioImportView(workspaceURL: panes.primary.workspaceURL) {
                 panes.primary.loadIndex()
                 if let secondary = panes.secondary { secondary.loadIndex() }
             }
@@ -513,7 +513,7 @@ struct ContentView: View {
             }
         }
         .task {
-            panes.refreshBionicProjects()
+            panes.refreshLmStudioProjects()
             let serverRefresh: Task<Void, Never> = Task { await modelServer.refreshAll() }
             await panes.refreshAll()
             await serverRefresh.value
@@ -705,11 +705,11 @@ struct ContentView: View {
             }
             Divider()
             Menu("Folder: \(panes.primary.workspaceName)") {
-                Section("Bionic projects") {
-                    if panes.bionicProjects.isEmpty {
-                        Text("No Bionic projects found")
+                Section("LmStudio projects") {
+                    if panes.lmstudioProjects.isEmpty {
+                        Text("No LmStudio projects found")
                     }
-                    ForEach(panes.bionicProjects) { project in
+                    ForEach(panes.lmstudioProjects) { project in
                         Button {
                             panes.changeWorkspaceFolder(project.workingDirectory)
                         } label: {
@@ -721,10 +721,10 @@ struct ContentView: View {
                     }
                 }
                 Divider()
-                Button("Refresh project list") { panes.refreshBionicProjects() }
+                Button("Refresh project list") { panes.refreshLmStudioProjects() }
                 // Import / network discovery / folder picking live in Settings;
                 // this submenu is for switching projects.
-                Button("Import from Bionic…") { ui.showBionicImport = true }
+                Button("Import from LmStudio…") { ui.showLmStudioImport = true }
             }
             Divider()
             Button("Refresh devices") { Task { await panes.refreshAll() } }

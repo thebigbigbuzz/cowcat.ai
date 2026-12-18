@@ -523,7 +523,7 @@ class RouterTest(unittest.TestCase):
 
     def test_log_session_usage_estimate(self):
         import sqlite3
-        projects = os.path.join(self.tmp, "bionic-projects")
+        projects = os.path.join(self.tmp, "lmstudio-projects")
         project = os.path.join(projects, "proj-1")
         os.makedirs(os.path.join(project, ".internal"))
         with open(os.path.join(project, "project.json"), "w") as f:
@@ -1591,7 +1591,7 @@ class KeyStoreTest(unittest.TestCase):
 
 
 class HomePathTest(unittest.TestCase):
-    """One canonical support folder. The pre-rename BionicMetal folder is
+    """One canonical support folder. The pre-rename cowcat.ai folder is
     merged once and archived, never deleted, and never allowed to shadow the
     canonical history."""
 
@@ -1607,7 +1607,7 @@ class HomePathTest(unittest.TestCase):
         # Credentials/state live in the secure home (~/.cowcat.ai), never Documents.
         self.assertTrue(mod.APP_HOME.endswith(".cowcat.ai/dispatcher"), mod.APP_HOME)
         self.assertTrue(mod.PRE_RENAME_HOME.endswith(
-            "Library/Application Support/BionicMetal/dispatcher"),
+            "Library/Application Support/cowcat.ai/dispatcher"),
             mod.PRE_RENAME_HOME)
         self.assertTrue(mod.DEVICE_POLICY_PATH.endswith(
             ".cowcat.ai/device-policy.json"), mod.DEVICE_POLICY_PATH)
@@ -1621,7 +1621,7 @@ class HomePathTest(unittest.TestCase):
         mod = self.load_router()
         tmp = tempfile.mkdtemp(prefix="router-merge-")
         self.addCleanup(shutil.rmtree, tmp, True)
-        old = os.path.join(tmp, "BionicMetal", "dispatcher")
+        old = os.path.join(tmp, "cowcat.ai", "dispatcher")
         new = os.path.join(tmp, "cowcat.ai", "dispatcher")
         self.write(os.path.join(old, "state", "usage.json"), {"old": 1})
         self.write(os.path.join(old, "state", "extra.json"), {"kept": True})
@@ -1658,7 +1658,7 @@ class HomePathTest(unittest.TestCase):
         mod = self.load_router()
         tmp = tempfile.mkdtemp(prefix="router-merge-")
         self.addCleanup(shutil.rmtree, tmp, True)
-        old = os.path.join(tmp, "BionicMetal", "dispatcher")
+        old = os.path.join(tmp, "cowcat.ai", "dispatcher")
         new = os.path.join(tmp, "cowcat.ai", "dispatcher")
         self.write(os.path.join(old, "state", "usage.json"), {"old": 1})
         mod._merge_legacy_app_home(old, new)
@@ -1729,7 +1729,7 @@ class LegacyKeyMigrationTest(unittest.TestCase):
         os.makedirs(home)
         mod = self.load_router(home)
         app = os.path.join(tmp, "cowcat.ai", "dispatcher")
-        old = os.path.join(tmp, "BionicMetal", "dispatcher")
+        old = os.path.join(tmp, "cowcat.ai", "dispatcher")
         os.makedirs(old)
         with open(os.path.join(old, "usage.json"), "w") as f:
             json.dump({"old": 1}, f)

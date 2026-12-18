@@ -110,8 +110,8 @@ enum ModelCatalog {
 }
 
 enum AppSettings {
-    static let baseURLKey = "BionicMetalBaseURL"
-    static let legacyBaseURLKey = "MetalBionicBaseURL"
+    static let baseURLKey = "CowcatAIBaseURL"
+    static let legacyBaseURLKey = "CowcatAIBaseURL"
     static let defaultBaseURL = "http://127.0.0.1:1234/v1"
 
     static func serverURLString() -> String {

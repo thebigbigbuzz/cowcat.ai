@@ -176,7 +176,7 @@ final class LocalBackend: WorkspaceBackend, @unchecked Sendable {
     }
 }
 
-// MARK: - SSH backend (remote Bionic workspace)
+// MARK: - SSH backend (remote LmStudio workspace)
 
 final class SSHBackend: WorkspaceBackend, @unchecked Sendable {
     let client: SSHClient

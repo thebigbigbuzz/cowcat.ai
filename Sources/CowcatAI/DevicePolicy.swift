@@ -63,7 +63,7 @@ enum DevicePolicyStore {
             // exclusions and paired peers survive the move into ~/.cowcat.ai.
             let support = FileManager.default
                 .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            for old in ["BionicMetal", "cowcat.ai"].map({ support.appendingPathComponent($0) }) {
+            for old in ["cowcat.ai", "cowcat.ai"].map({ support.appendingPathComponent($0) }) {
                 let oldFile = old.appendingPathComponent("device-policy.json")
                 guard FileManager.default.fileExists(atPath: oldFile.path) else { continue }
                 try? FileManager.default.createDirectory(
