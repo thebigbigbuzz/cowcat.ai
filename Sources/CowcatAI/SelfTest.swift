@@ -829,6 +829,32 @@ enum SelfTest {
         metrics.paidReservedTokens = 30
         checks["budget_use_includes_reserved"] = metrics.paidBudgetUse == 90
 
+        // B-DM: standing context (AgentContext) is threaded into research role
+        // prompts. Assert on the store-level helper so the wiring is pinned, not
+        // just the pure AgentContext function.
+        MainActor.assumeIsolated {
+            let work = URL(fileURLWithPath: NSTemporaryDirectory())
+                .appendingPathComponent("bw-dm-ctx-\(UUID().uuidString)")
+            let store = ResearchStore(workspaceURL: work, backend: nil)
+            // No memory file: the block must NOT fabricate a "Standing rules"
+            // header (global installed skills may still yield a skill index,
+            // so an empty block is not required).
+            let emptyBlock = store.standingContextBlock()
+            checks["ctx_store_no_memory_no_rules_header"] =
+                !emptyBlock.contains("Standing rules for this workspace")
+            // Add a memory file -> the block must carry the standing rules.
+            try? FileManager.default.createDirectory(
+                at: work.appendingPathComponent(".engramory-memory"),
+                withIntermediateDirectories: true)
+            try? "standing rule: cite every claim".write(
+                to: work.appendingPathComponent(".engramory-memory/MEMORY.md"),
+                atomically: true, encoding: .utf8)
+            let withMemory = store.standingContextBlock()
+            checks["ctx_store_with_memory"] =
+                withMemory.contains("Standing rules for this workspace")
+            try? FileManager.default.removeItem(at: work)
+        }
+
         let ok = checks.values.allSatisfy { $0 }
         emit(["status": ok ? "ok" : "error", "checks": checks])
         exit(ok ? 0 : 1)

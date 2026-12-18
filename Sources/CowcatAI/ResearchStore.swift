@@ -58,6 +58,23 @@ final class ResearchStore: ObservableObject {
 
     func isActive(_ id: String) -> Bool { activeTaskIDs.contains(id) }
 
+    /// Standing rules + skill index for this workspace, or "" when the
+    /// workspace has neither. Injected as a system block into role prompts;
+    /// never stored. Internal (not private) so headless self-tests can pin the
+    /// wiring.
+    func standingContextBlock() -> String {
+        AgentContext.build(workspaceURL: workspaceURL)
+    }
+
+    /// Appends the standing-context block to a system prompt when the block is
+    /// non-empty; returns the prompt unchanged when it is empty, so a workspace
+    /// with no memory/skills produces byte-identical prompts to today.
+    /// Nonisolated so the Sendable worker task-group closure can call it.
+    private nonisolated static func appendStandingContext(_ system: String, _ block: String) -> String {
+        guard !block.isEmpty else { return system }
+        return system + "\n\n" + block
+    }
+
     @discardableResult
     func createTask(question: String, scopes: [ResearchScope],
                     depth: ResearchDepth, modelID: String,
@@ -363,9 +380,10 @@ final class ResearchStore: ObservableObject {
         must have specific search or file-search queries. Do not add commentary.
         """
         do {
+            let context = standingContextBlock()
             let response = try await complete(
                 taskID: taskID, role: .lead,
-                system: "You are a precise research planner. Return valid JSON only.",
+                system: Self.appendStandingContext("You are a precise research planner. Return valid JSON only.", context),
                 prompt: prompt, reasoning: task.reasoning ?? "high")
             try checkBudget(taskID)
             var plan = ResearchPlanParser.parse(
@@ -550,7 +568,7 @@ final class ResearchStore: ObservableObject {
             do {
                 verification = try await complete(
                     taskID: taskID, role: .verifier,
-                    system: "You are a strict research verifier.",
+                    system: Self.appendStandingContext("You are a strict research verifier.", standingContextBlock()),
                     prompt: verificationPrompt, reasoning: task.reasoning ?? "high")
             } catch {
                 if Task.isCancelled { throw CancellationError() }
@@ -584,7 +602,7 @@ final class ResearchStore: ObservableObject {
             """
             let report = try await complete(
                 taskID: taskID, role: .lead,
-                system: "You are a senior research analyst. Cite every factual claim.",
+                system: Self.appendStandingContext("You are a senior research analyst. Cite every factual claim.", standingContextBlock()),
                 prompt: synthesisPrompt, reasoning: tasks[j].reasoning ?? "high")
             guard let k = index(taskID) else { return }
             tasks[k].report = report
@@ -635,6 +653,7 @@ final class ResearchStore: ObservableObject {
                             dispatcherContext: String,
                             reservedInput: Int,
                             reservedOutput: Int) async -> [WorkerOutput] {
+        let standingContext = standingContextBlock()
         let results = await withTaskGroup(of: WorkerOutput.self) { group in
             for input in inputs {
                 group.addTask {
@@ -652,10 +671,11 @@ final class ResearchStore: ObservableObject {
                     \(sourceText)
                     """
                     do {
-                        let workerSystem = dispatcherContext.isEmpty
+                        let base: String = dispatcherContext.isEmpty
                             ? "You are a careful research worker."
                             : "You are a careful research worker.\n\n" + dispatcherContext
                                 + "\nCurrently routed to: " + gateway.model.name
+                        let workerSystem = Self.appendStandingContext(base, standingContext)
                         let text = try await gateway.complete(
                             system: workerSystem,
                             prompt: prompt, reasoning: "medium",
