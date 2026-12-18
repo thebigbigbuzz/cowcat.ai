@@ -3618,7 +3618,7 @@ def _generate_content_url(name):
     return "%s/%s:generateContent" % (API_BASE, urllib.parse.quote(bare))
 
 
-def _probe_gemini_model(name, key, timeout=45):
+def _probe_gemini_model(name, key, timeout=12):
     """One minimal live call; classifies access without spending real tokens.
 
     Some models reject a zero thinking budget or a tiny output cap with a
@@ -4131,13 +4131,28 @@ def cmd_refresh(args):
     result = {"refreshed": len(models), "fetched": now_iso()}
     probes = {}
     if getattr(args, "probe", False):
-        for m in models:
-            if "generateContent" not in (m.get("supportedGenerationMethods") or []):
+        # Bounded probe phase. A long model list plus a 45 s per-attempt timeout
+        # made `refresh --probe` look hung: minutes of silence, no output, and
+        # no way to tell progress from a wedged socket.
+        budget = float(getattr(args, "probe_budget", 120.0) or 0.0)
+        per_timeout = float(getattr(args, "probe_timeout", 12.0) or 12.0)
+        deadline = time.monotonic() + budget if budget > 0 else None
+        eligible = [m["name"] for m in models
+                    if "generateContent" in (m.get("supportedGenerationMethods") or [])
+                    and _registry_eligible(m["name"])]
+        skipped = 0
+        for name in eligible:
+            if deadline is not None and time.monotonic() >= deadline:
+                probes[name] = {"status": -1, "kind": "skipped_budget",
+                                "detail": "probe budget %gs exhausted" % budget}
+                skipped += 1
                 continue
-            if not _registry_eligible(m["name"]):
-                continue
-            probes[m["name"]] = _probe_gemini_model(m["name"], key)
+            probe = _probe_gemini_model(name, key, timeout=per_timeout)
+            probes[name] = probe
+            print("probe %s -> %s" % (name, probe.get("kind")), file=sys.stderr)
             time.sleep(1.0)  # stay well under free-tier per-minute limits
+        if skipped:
+            result["probe_skipped"] = skipped
         with state_lock():
             save_json(PROBE_CACHE_PATH, {"fetched": now_iso(), "results": probes})
         result["probed"] = {n: p["kind"] for n, p in probes.items()}
@@ -5860,6 +5875,10 @@ def main():
                     help="probe each eligible model with one minimal live call")
     sp.add_argument("--probe-cloud", action="store_true",
                     help="probe each lmstudio-cloud model with a 1-token call (needs the local server)")
+    sp.add_argument("--probe-budget", type=float, default=120.0, metavar="SECONDS",
+                    help="wall-clock cap for the whole --probe phase (default 120; 0 = unbounded)")
+    sp.add_argument("--probe-timeout", type=float, default=12.0, metavar="SECONDS",
+                    help="per-attempt HTTP timeout while probing (default 12)")
     sp.add_argument("--update-registry", action="store_true",
                     help="merge the live catalog into registry.json")
     sp.add_argument("--assist-model", default=None, metavar="MODEL",

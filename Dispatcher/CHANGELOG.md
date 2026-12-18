@@ -3,6 +3,15 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## Unreleased
+### Fixed
+- **`refresh --probe` no longer looks hung.** The probe phase was unbounded and used a
+  45 s per-attempt timeout, so a long model list meant minutes of silence with no output
+  and no way to distinguish progress from a wedged socket. It now accepts
+  `--probe-budget SECONDS` (default 120, `0` = unbounded) and `--probe-timeout SECONDS`
+  (default 12), prints `probe <model> -> <kind>` to stderr as it goes, and records
+  unprobed models as `skipped_budget` plus a `probe_skipped` count in the result.
+
 ## v0.8.0 — 2026-12-17
 ### Added
 - **Schedule/hold verb.** `queue submit` accepts `--schedule`
