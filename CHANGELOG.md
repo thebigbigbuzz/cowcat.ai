@@ -40,6 +40,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
   pane and the right panes is guarded by a layer-level opacity, so it never
   renders as a stray grey line at rest — only on hover does the thin line and
   grip fade in.
+- **One-character layout gutters.** Every pane divider now carries one
+  character (`AppTheme.charWidth`) of breathing room on each side, and the
+  viewport has one character at top and bottom, with all remaining space
+  handed to the panes. The two-tab split geometry was updated to match the
+  divider's full width.
 
 ## v0.62.12 — 2026-12-18
 ### Changed
