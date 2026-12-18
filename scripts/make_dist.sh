@@ -48,8 +48,7 @@ if [ "$SIGNED" = "1" ]; then
     exit 1
   fi
   echo "make_dist: signing staged app with Developer ID '$DIST_IDENT'"
-  codesign --force --deep --options runtime --timestamp \
-    --sign "$DIST_IDENT" "$STAGE/Applications/cowcat.ai.app"
+  ./scripts/sign_nested.sh "$STAGE/Applications/cowcat.ai.app" "$DIST_IDENT"
 fi
 
 pkgbuild --root "$STAGE" \
