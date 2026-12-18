@@ -374,6 +374,7 @@ _LOCAL_SYNC_AT = {"at": 0.0}
 _LINK_CLIENTS = {"at": 0.0, "snapshot": None}
 LLAMASWAP_INVENTORY_PATH = os.path.join(STATE_DIR, "llamaswap_inventory.json")
 _LLAMASWAP_SYNC_AT = {"at": 0.0}
+_LLAMASWAP_SYNC_LOCK = threading.Lock()
 
 
 def link_clients(force=False, environment=None):
@@ -670,17 +671,25 @@ _LLAMASWAP_META_DEFAULT = {"capability_class": "standard", "speed": "medium", "s
 
 
 def _llamaswap_config():
-    """Merged config.json `llamaswap` block (CONFIG_PATH then SKILL_DIR)."""
+    """Merged config.json `llamaswap` block plus top-level `llamaswap_keys`
+    (CONFIG_PATH then SKILL_DIR). `llamaswap_keys` is a top-level sibling of
+    `llamaswap` in the documented config; this still tolerates the nested form."""
     merged = {}
+    keys = {}
     for path in (CONFIG_PATH, os.path.join(SKILL_DIR, "config.json")):
         cfg = load_json(path, {})
         blk = cfg.get("llamaswap") if isinstance(cfg, dict) else None
         if isinstance(blk, dict):
             merged.update(blk)
+        tk = cfg.get("llamaswap_keys") if isinstance(cfg, dict) else None
+        if isinstance(tk, dict):
+            keys.update(tk)
     servers = merged.get("servers")
     if not isinstance(servers, list):
         servers = []
     merged["servers"] = [s for s in servers if isinstance(s, dict)]
+    if keys:
+        merged["llamaswap_keys"] = keys
     return merged
 
 
@@ -794,7 +803,9 @@ def llamaswap_inventory_entries(servers=None):
             api = m.get("id")
             meta = llswap_meta(api)
             caps = m.get("capabilities") or {}
-            modalities = "".join(m.get("input_modalities") or [])
+            arch = m.get("architecture") if isinstance(m.get("architecture"), dict) else {}
+            modalities = "".join(arch.get("input_modalities")
+                                  or m.get("input_modalities") or [])
             entries.append({
                 "id": "llamaswap:%s:%s" % (sid, api),
                 "name": "llamaswap:%s:%s" % (sid, api),
@@ -833,18 +844,18 @@ def sync_llamaswap_inventory(force=False):
         return {"changed": False, "skipped": True, "count": 0}
     if not llamaswap_enabled():
         return {"changed": False, "count": 0}
-    _LLAMASWAP_SYNC_AT["at"] = now
-    try:
-        entries = llamaswap_inventory_entries()
-        before = llamaswap_inventory_overlay()
-        changed = json.dumps(entries, sort_keys=True) \
-            != json.dumps(before, sort_keys=True)
-        if changed or force:
-            save_json(LLAMASWAP_INVENTORY_PATH,
-                      {"version": 1, "updated": now_iso(), "entries": entries})
-        return {"changed": bool(changed), "count": len(entries)}
-    except Exception:  # noqa: BLE001 - sync must never block routing
-        return {"changed": False, "count": 0}
+    with _LLAMASWAP_SYNC_LOCK:
+        try:
+            entries = llamaswap_inventory_entries()
+            before = llamaswap_inventory_overlay()
+            changed = json.dumps(entries, sort_keys=True) \
+                != json.dumps(before, sort_keys=True)
+            if changed or force:
+                save_json(LLAMASWAP_INVENTORY_PATH,
+                          {"version": 1, "updated": now_iso(), "entries": entries})
+            return {"changed": bool(changed), "count": len(entries)}
+        except Exception:  # noqa: BLE001 - sync must never block routing
+            return {"changed": False, "count": 0}
 
 
 def registry_with_llamaswap(reg):
@@ -860,21 +871,22 @@ def registry_with_llamaswap(reg):
     if not isinstance(models, list):
         return reg
     have_ids = {m.get("id") for m in models if isinstance(m, dict)}
-    have_api = {m.get("api_model") for m in models
-                if isinstance(m, dict) and m.get("api_model")}
+    have_skeys = {(m.get("server"), m.get("api_model")) for m in models
+                  if isinstance(m, dict) and m.get("api_model")}
     for entry in overlay:
         if not isinstance(entry, dict):
             continue
         if not llamaswap_selectable(reg, entry):
             continue
+        skeys = (entry.get("server"), entry.get("api_model"))
         if entry.get("id") in have_ids:
             continue
-        if entry.get("api_model") and entry["api_model"] in have_api:
-            continue
+        if entry.get("api_model") and skeys in have_skeys:
+            continue  # same model on the same server under an older id
         models.append(entry)
         have_ids.add(entry.get("id"))
         if entry.get("api_model"):
-            have_api.add(entry["api_model"])
+            have_skeys.add(skeys)
     return reg
 
 
@@ -917,12 +929,17 @@ def llamaswap_load_model(selector, server_id=None):
             fail(EXIT_POLICY, "bad_model", "malformed llamaswap model id: %s" % selector)
     api = api or selector
     if not sid:
-        matches = [s for s in _llamaswap_servers() if s.get("id")]
-        if len(matches) > 1:
+        hosts = _llamaswap_servers_hosting(api, _llamaswap_servers())
+        if len(hosts) == 1:
+            sid = hosts[0]
+        elif len(hosts) > 1:
             fail(EXIT_POLICY, "ambiguous",
-                 "model '%s' exists on multiple llama-swap servers; pass --server"
+                 "model '%s' is hosted on multiple llama-swap servers (%s); "
+                 "pass --server" % (selector, ", ".join(sorted(hosts))))
+        else:
+            fail(EXIT_POLICY, "unknown_model",
+                 "model '%s' is not hosted by any configured llama-swap server"
                  % selector)
-        sid = matches[0]["id"] if matches else None
     server = _llamaswap_server_by_id(sid)
     if not server:
         fail(EXIT_POLICY, "unknown_server",
@@ -939,7 +956,6 @@ def llamaswap_load_model(selector, server_id=None):
 
 
 def cmd_llamaswap_status(args):
-    reg = load_registry_strict()
     servers = _llamaswap_servers()
     if getattr(args, "server", None):
         servers = [s for s in servers if s.get("id") == args.server]
@@ -953,13 +969,16 @@ def cmd_llamaswap_status(args):
         if not url:
             continue
         status = _llamaswap_status_map(url, key)
-        for m in (reg.get("llamaswap") or {}).get("models", []):
-            if m.get("server") != sid:
-                continue
-            rows.append({"id": m.get("id"), "server": sid,
-                         "api_model": m.get("api_model"),
-                         "context": m.get("context"),
-                         "status": status.get(m.get("api_model"), "unknown")})
+        try:
+            catalog = _llamaswap_catalog(url, key)
+        except Exception:  # noqa: BLE001 - degraded to empty
+            catalog = []
+        for m in catalog:
+            api = m.get("id")
+            rows.append({"id": "llamaswap:%s:%s" % (sid, api),
+                         "server": sid, "api_model": api,
+                         "context": int(m.get("context_length") or 0) or None,
+                         "status": status.get(api, "unknown")})
     if getattr(args, "json", False):
         print(json.dumps(rows, indent=2))
         return 0
@@ -971,9 +990,39 @@ def cmd_llamaswap_status(args):
 
 
 def cmd_llamaswap_load(args):
-    sid, api, status = llamaswap_load_model(args.model, getattr(args, "server", None))
+    try:
+        sid, api, status = llamaswap_load_model(args.model,
+                                                getattr(args, "server", None))
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", errors="replace")[:400]
+        if e.code in (401, 403):
+            fail(EXIT_POLICY, "auth",
+                 "llama-swap auth failed (HTTP %d): %s" % (e.code, detail))
+        if e.code == 404:
+            fail(EXIT_POLICY, "unknown_model",
+                 "llama-swap model '%s' rejected (HTTP 404): %s"
+                 % (args.model, detail))
+        fail(EXIT_FAIL, "http_%d" % e.code, detail)
+    except urllib.error.URLError as e:
+        fail(EXIT_FAIL, "unreachable", "llama-swap unreachable: %s" % e)
     print(json.dumps({"server": sid, "api_model": api, "status": status}))
     return 0
+
+
+def _llamaswap_servers_hosting(api, servers):
+    """Configured servers whose live catalog actually hosts `api`."""
+    hosts = []
+    for server in servers:
+        sid = (server.get("id") or "").strip()
+        key = _llamaswap_key(server)
+        if not sid or not key:
+            continue
+        url = _llamaswap_pick_url(server)
+        if not url:
+            continue
+        if api in _llamaswap_status_map(url, key):
+            hosts.append(sid)
+    return hosts
 
 
 def cmd_llamaswap_sync(args):
@@ -988,6 +1037,7 @@ def cmd_llamaswap_sync(args):
 
 
 def cmd_llamaswap_list(args):
+    sync_llamaswap_inventory()
     reg = load_registry_strict()
     rows = []
     for m in (reg.get("llamaswap") or {}).get("models", []):
@@ -1111,7 +1161,7 @@ def price_for(reg, ident, family):
 
 def compute_cost(reg, provider, ident, family, in_tok, out_tok):
     """Return (actual_or_None, notional_or_None). None = pricing unknown."""
-    if provider == "lmstudio-local":
+    if provider in ("lmstudio-local", "llamaswap"):
         return 0.0, 0.0
     entry = price_for(reg, ident, family)
     if not entry:
@@ -2940,7 +2990,8 @@ def cmd_openai_call(args):
                    "Authorization": "Bearer " + key}
         if llamaswap_auto():
             try:
-                llamaswap_prewarm(server, api_model, key=key, url=pick)
+                if _llamaswap_status_map(pick, key).get(api_model) != "loaded":
+                    llamaswap_prewarm(server, api_model, key=key, url=pick)
             except Exception as e:  # noqa: BLE001 - surface as unreachable
                 fail(EXIT_FAIL, "unreachable",
                      "llama-swap server '%s' load failed: %s"
@@ -3741,7 +3792,7 @@ def cmd_dispatch(args):
                 if provider == "gemini" and not billing_active:
                     rate = 0.0
                 score += min(10.0, rate) * float(weights.get("cost", 1.0))
-            elif provider != "lmstudio-local":
+            elif provider not in ("lmstudio-local", "llamaswap"):
                 score += 8.0 * float(weights.get("cost", 1.0))
                 rationale.append("price unknown")
             stats = quality_stats(evals.get(canonical_model(ident), []), task_class)
@@ -3817,8 +3868,8 @@ def cmd_dispatch(args):
     # locally available through LM Studio (this Mac / linked devices), then LM
     # Studio cloud, open networks, and finally Gemini. Score breaks ties.
     tier_rank = {"free": 0, "paid": 1, "gated": 1}
-    provider_rank = {"lmstudio-local": 0, "lmstudio-cloud": 1,
-                     "open-net": 2, "gemini": 3}
+    provider_rank = {"lmstudio-local": 0, "llamaswap": 1,
+                     "lmstudio-cloud": 1, "open-net": 2, "gemini": 3}
     cands.sort(key=lambda c: (tier_rank.get(c["tier"], 1),
                               provider_rank.get(c["provider"], 9),
                               c["score"], c["model"]))
@@ -5166,8 +5217,21 @@ _WORKER_ENV_KEYS = (
 def worker_env(environment=None, workspace=None):
     env = os.environ if environment is None else environment
     out = {k: env[k] for k in _WORKER_ENV_KEYS if k in env}
+    # llama-swap servers may authenticate via a per-server env var (key_env);
+    # those names must reach queue workers that run openai-call.
+    try:
+        for name in _llamaswap_env_names():
+            if name in env:
+                out[name] = env[name]
+    except Exception:  # noqa: BLE001 - never break the worker env
+        pass
     out["MODEL_ROUTER_WORKSPACE"] = workspace or workspace_label()
     return out
+
+
+def _llamaswap_env_names():
+    return {s.get("key_env") for s in _llamaswap_servers()
+            if isinstance(s, dict) and s.get("key_env")}
 
 
 # Active workers of THIS runner process, for teardown on SIGTERM/SIGINT.

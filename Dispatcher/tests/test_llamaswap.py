@@ -53,7 +53,8 @@ class Stub:
                          "capabilities": {"function_calling": True}},
                         {"id": "gemma-4-12b", "context_length": 65536,
                          "status": {"value": "unloaded"},
-                         "input_modalities": ["text", "image"],
+                         "input_modalities": ["text"],
+                         "architecture": {"input_modalities": ["text", "image"]},
                          "capabilities": {"function_calling": True}},
                         {"id": "qwen3.5-9b", "context_length": 131072,
                          "status": {"value": "unloaded"},
@@ -97,12 +98,19 @@ class Stub:
 
 
 def make_home(server_cfg=None):
+    """Build an isolated home. `server_cfg` is the `llamaswap` block; any
+    `llamaswap_keys` inside it are hoisted to the documented top level so the
+    tests exercise the shipped config layout."""
     tmp = tempfile.mkdtemp(prefix="llama-test-")
     shutil.copy(os.path.join(ROOT, "router.py"), os.path.join(tmp, "router.py"))
     shutil.copy(os.path.join(ROOT, "registry.json"), os.path.join(tmp, "registry.json"))
     cfg = {"api_key": "dummy"}
     if server_cfg is not None:
-        cfg["llamaswap"] = server_cfg
+        block = dict(server_cfg)
+        keys = block.pop("llamaswap_keys", None)
+        cfg["llamaswap"] = block
+        if keys:
+            cfg["llamaswap_keys"] = keys
     with open(os.path.join(tmp, "config.json"), "w") as f:
         json.dump(cfg, f)
     return tmp
@@ -164,6 +172,9 @@ class GatingTest(unittest.TestCase):
 
 
 class InventoryTest(unittest.TestCase):
+    def tearDown(self):
+        os.environ.pop("MODEL_ROUTER_HOME", None)
+
     def test_sync_populates_registry_with_mapped_metadata(self):
         with Stub() as s:
             mod, tmp = fresh_router({
@@ -186,8 +197,27 @@ class InventoryTest(unittest.TestCase):
             self.assertEqual(v["strengths"], ["vision", "chat"])
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_multi_server_merge_keeps_every_server_model(self):
+        with Stub() as a, Stub() as b:
+            mod, tmp = fresh_router({
+                "servers": [{"id": "a", "base_url": a.base()},
+                             {"id": "b", "base_url": b.base()}],
+                "llamaswap_keys": {"a": "sekret", "b": "sekret"}})
+            res = mod.sync_llamaswap_inventory(force=True)
+            self.assertEqual(res["count"], 8)  # 4 per server, not deduped across
+            reg = json.loads(open(os.path.join(tmp, "registry.json")).read())
+            mod.registry_with_llamaswap(reg)
+            ids = {m["id"] for m in reg["llamaswap"]["models"]}
+            servers = {m["server"] for m in reg["llamaswap"]["models"]}
+            self.assertEqual(len(ids), 8)
+            self.assertEqual(servers, {"a", "b"})
+            shutil.rmtree(tmp, ignore_errors=True)
+
 
 class ReachTest(unittest.TestCase):
+    def tearDown(self):
+        os.environ.pop("MODEL_ROUTER_HOME", None)
+
     def test_pick_url_prefers_tunnel_when_reachable(self):
         with Stub() as tunnel, Stub() as lan:
             mod, tmp = fresh_router({
@@ -267,10 +297,26 @@ class CliTest(unittest.TestCase):
             run_cli(tmp, "llamaswap", "sync")
             before = len(s.post_paths)
             p = run_cli(tmp, "openai-call", "--model",
-                        "llamaswap:jaspurr:qwen4-35b", "--prompt", "hi", "--json")
+                        "llamaswap:jaspurr:qwen3.5-9b", "--prompt", "hi", "--json")
             self.assertEqual(p.returncode, 0, p.stderr)
+            # qwen3.5-9b starts unloaded: the prewarm POST precedes the real call.
             self.assertGreaterEqual(len(s.post_paths), before + 2,
                                     "expected a prewarm POST before the real call")
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_auto_swap_skips_prewarm_when_already_loaded(self):
+        with Stub() as s:
+            tmp = make_home({"servers": [{"id": "jaspurr", "base_url": s.base()}],
+                             "auto_swap": True,
+                             "llamaswap_keys": {"jaspurr": "sekret"}})
+            run_cli(tmp, "llamaswap", "sync")
+            before = len(s.post_paths)
+            p = run_cli(tmp, "openai-call", "--model",
+                        "llamaswap:jaspurr:qwen4-35b", "--prompt", "hi", "--json")
+            self.assertEqual(p.returncode, 0, p.stderr)
+            # qwen4-35b is already loaded in the stub: only the real call runs.
+            self.assertEqual(len(s.post_paths), before + 1,
+                            "loaded model should not be prewarmed")
             shutil.rmtree(tmp, ignore_errors=True)
 
 
