@@ -7,6 +7,51 @@ struct StoredMessage: Codable {
     var toolCallId: String?
     var toolName: String?
     var toolCalls: [ToolCall]?
+    // M2 fidelity fields — additive but their Codable is hand-written so an
+    // older stored session without them still decodes (no migration). A
+    // `var x: T = default` still synthesizes a required key, so these must be
+    // decodeIfPresent below. See docs/superpowers/specs/...-m2-import-fidelity-design.md
+    var order: Int = 0
+    var reasoning: String? = nil
+    var hidden: Bool = false
+    var toolStdOut: String? = nil
+    var toolStdErr: String? = nil
+    var exitCode: Int? = nil
+    var cancelled: Bool = false
+    var isError: Bool = false
+
+    enum CodingKeys: String, CodingKey {
+        case role, text, toolCallId, toolName, toolCalls
+        case order, reasoning, hidden, toolStdOut, toolStdErr, exitCode, cancelled, isError
+    }
+
+    init(role: String, text: String, toolCallId: String? = nil, toolName: String? = nil,
+         toolCalls: [ToolCall]? = nil, order: Int = 0, reasoning: String? = nil,
+         hidden: Bool = false, toolStdOut: String? = nil, toolStdErr: String? = nil,
+         exitCode: Int? = nil, cancelled: Bool = false, isError: Bool = false) {
+        self.role = role; self.text = text; self.toolCallId = toolCallId
+        self.toolName = toolName; self.toolCalls = toolCalls
+        self.order = order; self.reasoning = reasoning; self.hidden = hidden
+        self.toolStdOut = toolStdOut; self.toolStdErr = toolStdErr; self.exitCode = exitCode
+        self.cancelled = cancelled; self.isError = isError
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        role = try c.decode(String.self, forKey: .role)
+        text = try c.decode(String.self, forKey: .text)
+        toolCallId = try c.decodeIfPresent(String.self, forKey: .toolCallId)
+        toolName = try c.decodeIfPresent(String.self, forKey: .toolName)
+        toolCalls = try c.decodeIfPresent([ToolCall].self, forKey: .toolCalls)
+        order = try c.decodeIfPresent(Int.self, forKey: .order) ?? 0
+        reasoning = try c.decodeIfPresent(String.self, forKey: .reasoning)
+        hidden = try c.decodeIfPresent(Bool.self, forKey: .hidden) ?? false
+        toolStdOut = try c.decodeIfPresent(String.self, forKey: .toolStdOut)
+        toolStdErr = try c.decodeIfPresent(String.self, forKey: .toolStdErr)
+        exitCode = try c.decodeIfPresent(Int.self, forKey: .exitCode)
+        cancelled = try c.decodeIfPresent(Bool.self, forKey: .cancelled) ?? false
+        isError = try c.decodeIfPresent(Bool.self, forKey: .isError) ?? false
+    }
 }
 
 struct SessionIndexEntry: Codable, Identifiable {
@@ -46,6 +91,20 @@ final class ChatModel: ObservableObject {
         let id = UUID()
         let call: ToolCall
         var reviewReason: String? = nil
+    }
+
+    /// Maps a stored session onto live `Message`s for chat + model payload.
+    /// Hidden entries are preserved in storage but excluded here so they never
+    /// leak into the transcript or the LLM request; `order` is a render/source-
+    /// order concern only and is not carried into the live model.
+    nonisolated static func messages(from stored: StoredSession) -> [Message] {
+        return stored.messages
+            .filter { !$0.hidden }
+            .map {
+                Message(role: Role(rawValue: $0.role) ?? .assistant, text: $0.text,
+                        toolCallId: $0.toolCallId, toolName: $0.toolName,
+                        toolCalls: $0.toolCalls ?? [])
+            }
     }
 
     @Published var messages: [Message] = []
@@ -1688,11 +1747,7 @@ final class ChatModel: ObservableObject {
                     self.newSession()
                     return
                 }
-                self.messages = stored.messages.map {
-                    Message(role: Role(rawValue: $0.role) ?? .assistant, text: $0.text,
-                            toolCallId: $0.toolCallId, toolName: $0.toolName,
-                            toolCalls: $0.toolCalls ?? [])
-                }
+                self.messages = Self.messages(from: stored)
                 if !stored.model.isEmpty {
                     self.selectedModel = stored.model  // provider-qualified; legacy ids too
                 }

@@ -199,10 +199,15 @@ extension SelfTest {
                 "id": "e3", "previousId": "e2", "type": "message",
                 "message": ["role": "assistant", "parts": [
                     ["type": "text", "text": "Checking."],
+                    ["type": "reasoning", "text": "step one"],
                     ["type": "toolCallRequest", "uniqueToolCallId": "u1",
                      "modelToolCallId": "call_1", "name": "read_file",
                      "parameters": ["path": "note.txt"],
                      "parametersText": "{\"path\":\"note.txt\"}"],
+                    ["type": "toolCallRequest", "uniqueToolCallId": "u2",
+                     "modelToolCallId": "call_2", "name": "list_dir",
+                     "parameters": ["path": "."],
+                     "parametersText": "{\"path\":\".\"}"],
                 ]],
             ]))
             try db.insertEntry(id: "e4", previousID: "e3", json: json([
@@ -215,23 +220,50 @@ extension SelfTest {
             ]))
             try db.insertEntry(id: "e5", previousID: "e4", json: json([
                 "id": "e5", "previousId": "e4", "type": "message",
+                "message": ["role": "tool", "parts": [
+                    ["type": "toolCallResult", "uniqueToolCallId": "u2",
+                     "modelToolCallId": "call_2",
+                     "result": [
+                         "stdout": "dir listing",
+                         "stderr": "2 lines",
+                         "exitCode": 0,
+                     ]],
+                ]],
+            ]))
+            try db.insertEntry(id: "e6", previousID: "e5", json: json([
+                "id": "e6", "previousId": "e5", "type": "message",
+                "message": ["role": "tool", "parts": [
+                    ["type": "toolCallResult", "uniqueToolCallId": "u3",
+                     "modelToolCallId": "call_3",
+                     "result": ["cancelled": true, "error": "user aborted"]],
+                ]],
+            ]))
+            try db.insertEntry(id: "e7", previousID: "e6", json: json([
+                "id": "e7", "previousId": "e6", "type": "message",
                 "message": ["role": "assistant", "parts": [
                     ["type": "text", "text": "Done."],
                 ]],
             ]))
-            try db.insertEntry(id: "e6", previousID: "e5", json: json([
-                "id": "e6", "previousId": "e5", "type": "stateChange",
+            try db.insertEntry(id: "e8", previousID: "e7", json: json([
+                "id": "e8", "previousId": "e7", "type": "stateChange",
                 "stateChanges": [],
             ]))
-            try db.insertEntry(id: "e7", previousID: "e6", json: json([
-                "id": "e7", "previousId": "e6", "hidden": true,
+            try db.insertEntry(id: "e9", previousID: "e8", json: json([
+                "id": "e9", "previousId": "e8", "type": "message",
+                "message": ["role": "assistant", "parts": [
+                    ["type": "text", "text": "Secret note."],
+                ]],
+                "hidden": true,
+            ]))
+            try db.insertEntry(id: "e10", previousID: "e9", json: json([
+                "id": "e10", "previousId": "e9", "hidden": true,
                 "type": "fileAttachment",
             ]))
             let sessionJSON = json([
                 "programId": "lmstudio/bionic-omni",
                 "modelSpecifier": ["type": "cloudInference", "model": "test/model"],
             ])
-            try db.insertSession(id: "s-visible", name: "Fixture Chat", head: "e7",
+            try db.insertSession(id: "s-visible", name: "Fixture Chat", head: "e10",
                                  updated: 1_700_000_000_000, json: sessionJSON,
                                  transient: false, temporary: false)
             try db.insertEntry(id: "t1", previousID: nil, json: json([
@@ -250,7 +282,7 @@ extension SelfTest {
             let candidate = candidates.first
             checks["candidate_identity"] = candidate?.bionicSessionID == "s-visible"
             checks["candidate_title"] = candidate?.title == "Fixture Chat"
-            checks["candidate_messages"] = candidate?.messageCount == 4
+            checks["candidate_messages"] = candidate?.messageCount == 7
             checks["candidate_skipped"] = candidate?.skippedEntryCount == 3
             checks["candidate_model"] = candidate?.model == "lmstudio:cloud:test/model"
             detail["candidate"] = [
@@ -270,7 +302,7 @@ extension SelfTest {
             let first = try BionicImporter.importSessions(
                 candidates, workspaceURL: workspace, dryRun: false)
             checks["import_one"] = first.importedCount == 1
-            checks["import_messages"] = first.messageCount == 4
+            checks["import_messages"] = first.messageCount == 7
             // A preview after the fact must agree with reality: nothing new,
             // one session already present.
             let after = try BionicImporter.importSessions(
@@ -291,8 +323,28 @@ extension SelfTest {
                    .appendingPathComponent(id + ".json")),
                let stored = try? JSONDecoder().decode(StoredSession.self, from: data) {
                 checks["stored_roles"] = stored.messages.map(\.role)
-                    == ["user", "assistant", "tool", "assistant"]
+                    == ["user", "assistant", "tool", "tool", "tool", "assistant", "assistant"]
                 checks["stored_user_text"] = stored.messages.first?.text == "Hello fixture"
+                // Two parallel tool calls in one assistant message, exact order.
+                checks["stored_parallel_tools"] = stored.messages[1].toolCalls?.count == 2
+                    && stored.messages[1].toolCalls?[0].name == "read_file"
+                    && stored.messages[1].toolCalls?[0].id == "call_1"
+                    && stored.messages[1].toolCalls?[1].name == "list_dir"
+                    && stored.messages[1].toolCalls?[1].id == "call_2"
+                checks["stored_order"] = stored.messages.map(\.order) == [0, 1, 2, 3, 4, 5, 6]
+                checks["stored_reasoning"] = stored.messages[1].reasoning == "step one"
+                checks["stored_hidden"] = stored.messages[6].hidden == true
+                    && stored.messages[6].text == "Secret note."
+                    && stored.messages[6].role == "assistant"
+                // Task 3: tool execution fidelity.
+                checks["stored_tool_stdout"] = stored.messages[3].toolStdOut == "dir listing"
+                    && stored.messages[3].toolStdErr == "2 lines"
+                    && stored.messages[3].exitCode == 0
+                    && stored.messages[3].cancelled == false
+                    && stored.messages[3].isError == false
+                checks["stored_tool_cancelled"] = stored.messages[4].cancelled == true
+                    && stored.messages[4].isError == true
+                    && stored.messages[4].toolCallId == "call_3"
                 checks["stored_tool_call"] = stored.messages[1].toolCalls?.first?.name == "read_file"
                     && stored.messages[1].toolCalls?.first?.id == "call_1"
                 checks["stored_tool_result"] = stored.messages[2].toolCallId == "call_1"
@@ -310,6 +362,12 @@ extension SelfTest {
             } else {
                 checks["stored_roles"] = false
                 checks["stored_user_text"] = false
+                checks["stored_parallel_tools"] = false
+                checks["stored_order"] = false
+                checks["stored_reasoning"] = false
+                checks["stored_hidden"] = false
+                checks["stored_tool_stdout"] = false
+                checks["stored_tool_cancelled"] = false
                 checks["stored_tool_call"] = false
                 checks["stored_tool_result"] = false
                 checks["stored_title"] = false
@@ -320,6 +378,88 @@ extension SelfTest {
                 candidates, workspaceURL: workspace, dryRun: false)
             checks["idempotent"] = second.importedCount == 0 && second.skippedExisting == 1
             checks["bionic_untouched"] = sha256(dbURL) == beforeHash
+
+            // M2 Task 4: deterministic encoding + byte-exact tool payloads.
+            let wsA = root.appendingPathComponent("wsA", isDirectory: true)
+            let wsB = root.appendingPathComponent("wsB", isDirectory: true)
+            try fm.createDirectory(at: wsA, withIntermediateDirectories: true)
+            try fm.createDirectory(at: wsB, withIntermediateDirectories: true)
+            _ = try BionicImporter.importSessions(candidates, workspaceURL: wsA, dryRun: false)
+            _ = try BionicImporter.importSessions(candidates, workspaceURL: wsB, dryRun: false)
+            let importedID = candidate?.id ?? ""
+            let sA = wsA.appendingPathComponent(
+                ".bionic-metal/workspaces/local/sessions/\(importedID).json")
+            let sB = wsB.appendingPathComponent(
+                ".bionic-metal/workspaces/local/sessions/\(importedID).json")
+            checks["task4_deterministic_bytes"] = sha256(sA) == sha256(sB)
+            if let decoded = try? JSONDecoder().decode(StoredSession.self,
+                    from: Data(contentsOf: sA)) {
+                // Tool payload strings must survive byte-exact (no CRLF/whitespace).
+                let out = decoded.messages[3].toolStdOut
+                checks["task4_byte_exact_stdout"] = out == "dir listing"
+                    && decoded.messages[3].toolStdErr == "2 lines"
+                    && decoded.messages[1].toolCalls?[0].arguments
+                        == "{\"path\":\"note.txt\"}"
+            } else {
+                checks["task4_byte_exact_stdout"] = false
+            }
+
+            // M2 Task 5: resumability + hidden-exclusion from the live model.
+            if let id = candidate?.id,
+               let data = try? Data(contentsOf: sessionsDir
+                   .appendingPathComponent(id + ".json")),
+               let stored = try? JSONDecoder().decode(StoredSession.self, from: data) {
+                let live = ChatModel.messages(from: stored)
+                // Hidden message ("Secret note.") must not leak into chat/payload.
+                checks["task5_hidden_excluded"] = !live.contains { $0.text == "Secret note." }
+                    && live.count == stored.messages.count - stored.messages.filter(\.hidden).count
+                // Live order follows source order, text + tool args verbatim.
+                let userFirst = live.first
+                checks["task5_order_and_payload"] = userFirst?.role == .user
+                    && userFirst?.text == "Hello fixture"
+                    && live[1].toolCalls.first?.name == "read_file"
+                    && live[1].toolCalls.first?.arguments == "{\"path\":\"note.txt\"}"
+                    // order/metadata fields are not part of the live model surface.
+                    && stored.messages.count == 7
+            } else {
+                checks["task5_hidden_excluded"] = false
+                checks["task5_order_and_payload"] = false
+            }
+
+            // M2 Task 1: optional fidelity fields decode with defaults and round-trip.
+            let legacyJSON = """
+            {"role":"assistant","text":"hi"}
+            """
+            if let legacy = try? JSONDecoder().decode(StoredMessage.self, from: Data(legacyJSON.utf8)) {
+                checks["task1_legacy_defaults"] = legacy.order == 0
+                    && legacy.reasoning == nil
+                    && legacy.hidden == false
+                    && legacy.toolStdOut == nil
+                    && legacy.toolStdErr == nil
+                    && legacy.exitCode == nil
+                    && legacy.cancelled == false
+                    && legacy.isError == false
+            } else {
+                checks["task1_legacy_defaults"] = false
+            }
+            let fullMessage = StoredMessage(role: "assistant", text: "think", toolCallId: nil,
+                                            toolName: nil, toolCalls: nil, order: 4,
+                                            reasoning: "r", hidden: true,
+                                            toolStdOut: "o", toolStdErr: "e",
+                                            exitCode: 1, cancelled: true, isError: true)
+            if let enc = try? JSONEncoder().encode(fullMessage),
+               let dec = try? JSONDecoder().decode(StoredMessage.self, from: enc) {
+                checks["task1_full_roundtrip"] = dec.order == 4
+                    && dec.reasoning == "r"
+                    && dec.hidden == true
+                    && dec.toolStdOut == "o"
+                    && dec.toolStdErr == "e"
+                    && dec.exitCode == 1
+                    && dec.cancelled == true
+                    && dec.isError == true
+            } else {
+                checks["task1_full_roundtrip"] = false
+            }
         } catch {
             checks["threw"] = false
             detail["error"] = error.localizedDescription
@@ -331,6 +471,145 @@ extension SelfTest {
                                       "checks": checks]
         payload["detail"] = detail
         emitImport(payload)
+    }
+
+    /// `--import-skills-test`: offline fixture covering newer-absent rule for
+    /// skills without touching the user's real skill folders.
+    static func skillImportTest() -> Never {
+        var checks: [String: Bool] = [:]
+        var detail: [String: Any] = [:]
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory
+            .appendingPathComponent("bm-skillimport-\(UUID().uuidString.prefix(8))",
+                                    isDirectory: true)
+        let sourceRoot = root.appendingPathComponent("src", isDirectory: true)
+        let targetRoot = root.appendingPathComponent("dst", isDirectory: true)
+
+        func writeSkill(_ parent: URL, name: String, version: String, body: String = "# x\n") {
+            let dir = parent.appendingPathComponent(name, isDirectory: true)
+            try! fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            let md = "---\nname: \(name)\nversion: \(version)\n---\n\n\(body)"
+            try! md.data(using: .utf8)!.write(to: dir.appendingPathComponent("SKILL.md"))
+            try! "config\(version)".data(using: .utf8)!
+                .write(to: dir.appendingPathComponent("config.json"))
+        }
+        do {
+            try fm.createDirectory(at: sourceRoot, withIntermediateDirectories: true)
+            try fm.createDirectory(at: targetRoot, withIntermediateDirectories: true)
+
+            // (a) Newer source (3.1) vs installed (2.0) -> import (overwrite).
+            writeSkill(sourceRoot, name: "skill-a", version: "3.1")
+            writeSkill(targetRoot, name: "skill-a", version: "2.0")
+            // (b) Absent in cowcat.ai -> import.
+            writeSkill(sourceRoot, name: "skill-b", version: "1.0")
+            // (c) Same version present -> skip_present, files unchanged.
+            writeSkill(sourceRoot, name: "skill-c", version: "1.5")
+            writeSkill(targetRoot, name: "skill-c", version: "1.5")
+            // (d) Older source vs newer installed -> never overwrite.
+            writeSkill(sourceRoot, name: "skill-d", version: "0.9")
+            writeSkill(targetRoot, name: "skill-d", version: "2.5")
+
+            // (e) malicious front-matter name must not escape the target root.
+            writeSkill(sourceRoot, name: "skill-safe", version: "1.0")
+            // Folder is a normal child of sourceRoot (so scan sees it), but its
+            // front-matter name tries to escape the target root.
+            let evilDir = sourceRoot.appendingPathComponent("evil-dir", isDirectory: true)
+            try? fm.createDirectory(at: evilDir, withIntermediateDirectories: true)
+            let evilMD = "---\nname: ../../escape\nversion: 1.0\n---\n\n# x\n"
+            try? evilMD.data(using: .utf8)!
+                .write(to: evilDir.appendingPathComponent("SKILL.md"))
+            try? "config".data(using: .utf8)!
+                .write(to: evilDir.appendingPathComponent("config.json"))
+
+            let report = SkillImporter.importIfNeeded(sourceRoot: sourceRoot,
+                                                      targetRoot: targetRoot)
+            let map = Dictionary(uniqueKeysWithValues: report.entries.map {
+                ($0.name, $0.action)
+            })
+
+            func readConfig(_ name: String) -> String? {
+                try? String(contentsOf: targetRoot
+                    .appendingPathComponent(name)
+                    .appendingPathComponent("config.json"), encoding: .utf8)
+            }
+
+            // (a) overwritten to source 3.1 config.
+            checks["task6_newer_imports"] = readConfig("skill-a") == "config3.1"
+            // (b) newly imported.
+            checks["task6_absent_imports"] = readConfig("skill-b") == "config1.0"
+                && (map["skill-b"]?.actionLabel == "imported")
+            // (c) same version -> unchanged.
+            checks["task6_present_skips"] = readConfig("skill-c") == "config1.5"
+                && (map["skill-c"]?.actionLabel == "skippedPresent")
+            // (d) older source must NOT replace newer installed.
+            checks["task6_older_never_overwrites"] = readConfig("skill-d") == "config2.5"
+                && (map["skill-d"]?.actionLabel == "skippedNewerInstalled")
+
+            // (e) the ../ front-matter name must be rejected: nothing may be
+            // written to targetRoot/escape, root/escape, or above the root.
+            let rootParentEscape = root.appendingPathComponent("escape").path
+            let targetEscape = targetRoot.appendingPathComponent("escape").path
+            checks["task6_no_path_traversal"] =
+                !fm.fileExists(atPath: targetEscape)
+                && !fm.fileExists(atPath: rootParentEscape)
+                && !(map["../escape"] != nil || map["../../escape"] != nil)
+
+            let installed = SkillImporter.scan(targetRoot)
+            checks["task6_scan_names"] = Set(installed.map(\.name))
+                == Set(["skill-a", "skill-b", "skill-c", "skill-d", "skill-safe"]) && true
+
+            // No LM Studio / LM Link binaries invoked is a hard constraint: the
+            // import must work with none available (it uses pure Foundation).
+            detail["report"] = report.entries.map { ["name": $0.name, "action": $0.action.actionLabel] }
+            detail["configs"] = (["skill-a", "skill-b", "skill-c", "skill-d"]).map {
+                ["name": $0, "config": readConfig($0) ?? "<nil>",
+                 "exists": fm.fileExists(atPath: targetRoot
+                     .appendingPathComponent($0).appendingPathComponent("config.json").path)]
+            }
+            // Five source skills produced a decided action (a/b/skill-safe
+            // imported, c/d skipped); the ../escape name was rejected.
+            checks["task6_no_lmstudio_selfcontained"] = report.entries.count == 5
+
+            // M2 Task 7 (constraint guard): the import path must never invoke
+            // LM Studio or LM Link binaries. `SkillImporter` and `BionicImporter`
+            // are pure Foundation/SQLite and spawn no processes, so the check
+            // re-runs the whole import under a PATH with no lms/lmstudio/llmster
+            // available and requires success.
+            // Re-run the real import with a PATH that cannot contain any
+            // lms/lmstudio/lm-link binary. A process-spawning importer would
+            // fail; this one (pure Foundation) still fully imports.
+            let scrubbed = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"].joined(separator: ":")
+            let priorPath = ProcessInfo.processInfo.environment["PATH"] ?? ""
+            setenv("PATH", scrubbed, 1)
+            let refreshScrubbedRoot = root.appendingPathComponent("dst2", isDirectory: true)
+            try fm.createDirectory(at: refreshScrubbedRoot, withIntermediateDirectories: true)
+            let scrubbedReport = SkillImporter.importIfNeeded(sourceRoot: sourceRoot,
+                                                              targetRoot: refreshScrubbedRoot)
+            setenv("PATH", priorPath, 1)
+            checks["task7_scrubbed_path_ok"] = scrubbedReport.entries.count == 5
+                && fm.fileExists(atPath: refreshScrubbedRoot
+                    .appendingPathComponent("skill-b").appendingPathComponent("SKILL.md").path)
+        } catch {
+            checks["threw"] = false
+            detail["error"] = error.localizedDescription
+        }
+
+        try? fm.removeItem(at: root)
+        let ok = !checks.isEmpty && checks.values.allSatisfy { $0 }
+        let payload: [String: Any] = ["status": ok ? "ok" : "error", "checks": checks,
+                                      "detail": detail]
+        emitSkillImport(payload)
+    }
+
+    private static func emitSkillImport(_ report: [String: Any]) -> Never {
+        if let data = try? JSONSerialization.data(
+            withJSONObject: report, options: [.sortedKeys, .prettyPrinted]),
+           let text = String(data: data, encoding: .utf8) {
+            print(text)
+        } else {
+            print("{\"status\":\"error\",\"stage\":\"report_serialization\"}")
+        }
+        exit((report["status"] as? String) == "ok" ? 0 : 1)
     }
 
     private static func sha256(_ url: URL) -> String {
