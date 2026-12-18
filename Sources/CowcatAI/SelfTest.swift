@@ -2839,6 +2839,110 @@ extension SelfTest {
         checks["classify_missing_outcome_inert"] =
             missing.note.isEmpty && missing.claims.isEmpty && missing.sawInert
 
+        // Final-review fixes (C1, C2, I2, I5, I6a) — regression checks.
+
+        // I2: one environment builder exports the primary to EVERY subprocess.
+        let envWith = RouterClient.subprocessEnvironment(
+            primaryModel: "models/x", wakeLocalValue: "0", mobileMode: false)
+        checks["primary_exported"] =
+            envWith["MODEL_ROUTER_PRIMARY_MODEL"] == "models/x"
+            && envWith["PYTHONDONTWRITEBYTECODE"] == "1"
+        let envWithout = RouterClient.subprocessEnvironment(
+            primaryModel: nil, wakeLocalValue: "0", mobileMode: false)
+        checks["primary_absent_when_nil"] =
+            envWithout["MODEL_ROUTER_PRIMARY_MODEL"] == nil
+
+        // C1: a failed durable record write must exclude the claim from acking.
+        let badDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cowcat.ai-bad-\(UUID().uuidString.prefix(8))")
+        try? "not a directory".write(to: badDir, atomically: true,
+                                     encoding: .utf8)
+        let someClaims = [(jobId: "qA", token: "tA")]
+        checks["ackable_claims_fail_closed_on_bad_write"] =
+            DispatcherTools.ackableClaims(someClaims, identity: "ws/x",
+                                          directory: badDir).isEmpty
+        let goodLogDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cowcat.ai-log-\(UUID().uuidString.prefix(8))")
+        checks["ackable_claims_record_then_pass"] = {
+            let ok = DispatcherTools.ackableClaims(someClaims, identity: "ws/x",
+                                                   directory: goodLogDir)
+            return ok.count == 1
+                && DispatcherDeliveryLog.deliveredIds(identity: "ws/x",
+                                                      directory: goodLogDir) == ["qA"]
+        }()
+
+        // C2: the passed identity — not a global read after awaits — drives claims.
+        let fakeDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cowcat.ai-fake-\(UUID().uuidString.prefix(8))")
+        try? FileManager.default.createDirectory(at: fakeDir,
+                                                 withIntermediateDirectories: true)
+        let fakeScript = fakeDir.appendingPathComponent("router.py")
+        let fakeSource = """
+import sys, json
+a = " ".join(sys.argv[1:])
+if "inbox" in a:
+    print(json.dumps({"schema": 1, "notifications": [{"job_id": "qh1", "state": "succeeded", "model": "m", "read": False}]}))
+elif "claim" in a:
+    ctrl = ""
+    if "--controller" in sys.argv:
+        ctrl = sys.argv[sys.argv.index("--controller") + 1]
+    print(json.dumps({"schema": 1, "id": "qh1", "state": "claimed",
+                      "token": "TOK-" + ctrl, "lease_s": 120}))
+else:
+    print("{}")
+"""
+        try? fakeSource.write(to: fakeScript, atomically: true,
+                              encoding: .utf8)
+        let threadIdentity = "idthread-\(UUID().uuidString.prefix(6))/s1"
+        final class ThreadBox: @unchecked Sendable { var token = "" }
+        let threadBox = ThreadBox()
+        let threadSem = DispatchSemaphore(value: 0)
+        Task {
+            if let fake = RouterClient(scriptURL: fakeScript) {
+                let prevGlobal = RouterController.identity
+                RouterController.identity = "global/other"
+                let pd = await DispatcherTools.pendingNotifications(
+                    client: fake, identity: threadIdentity)
+                RouterController.identity = prevGlobal
+                threadBox.token = pd?.claims.first?.token ?? ""
+            }
+            threadSem.signal()
+        }
+        threadSem.wait()
+        checks["identity_threading"] = threadBox.token == "TOK-" + threadIdentity
+
+        // I5: batch items inherit top-level routing incl. the privacy flag.
+        let opts = DispatcherTools.batchRoutingOptions(
+            ["private_only": true, "policy": "cheapest", "max_attempts": 2])
+        checks["batch_routing_inherits"] =
+            opts.privateOnly && opts.policy == "cheapest" && opts.maxAttempts == 2
+        let dfltOpts = DispatcherTools.batchRoutingOptions([:])
+        checks["batch_routing_defaults"] = !dfltOpts.privateOnly
+            && dfltOpts.policy == "balanced" && dfltOpts.complexity == "medium"
+
+        // I6a: strict delivery validation; over-cap items are explicit errors.
+        checks["batch_strict_delivery"] =
+            DispatcherTools.decodeBatchItem(["prompt": "p", "delivery": "warp"]) == nil
+            && DispatcherTools.decodeBatchItem(["prompt": "p", "delivery": 7]) == nil
+            && DispatcherTools.decodeBatchItem(["prompt": "p"])?.delivery == "notify"
+        let nine: [Any] = (0..<9).map { "task \($0)" }
+        final class NineBox: @unchecked Sendable { var text = "" }
+        let nineBox = NineBox()
+        let nineSem = DispatchSemaphore(value: 0)
+        Task {
+            nineBox.text = await DispatcherTools.runDispatcherBatch(
+                nine, maxOutputTokens: nil) { prompt, _, _ in
+                ["job_id": "q:" + prompt, "status": "queued"]
+            }
+            nineSem.signal()
+        }
+        nineSem.wait()
+        let nineLines = nineBox.text.split(separator: "\n", omittingEmptySubsequences: false)
+        checks["batch_over_limit_explicit"] =
+            nineLines.count == 9
+            && String(nineLines[8]) == "error:8:over_limit"
+            && String(nineLines[0]) == "q:task 0:queued"
+
         // v1 advertises notify only in the single-form schema enum.
         if let spec = DispatcherTools.specs.first(where: {
             ($0["function"] as? [String: Any])?["name"] as? String

@@ -5305,6 +5305,21 @@ def cmd_queue_purge(args):
     return 0
 
 
+def _forward_child_failure(proc, fallback_kind, passthrough_codes=(3, 6)):
+    """Re-emit a child command's structured failure so clients see the real
+    error kind/code (e.g. primary_model) instead of an opaque wrapper."""
+    detail = (proc.stderr or proc.stdout or "%s failed" % fallback_kind).strip()
+    try:
+        obj = json.loads(proc.stderr) if proc.stderr else None
+        if isinstance(obj, dict) and obj.get("error") \
+                and isinstance(obj.get("code"), int):
+            fail(obj["code"], obj["error"], detail[:2000])
+    except (ValueError, TypeError):
+        pass
+    fail(proc.returncode if proc.returncode in passthrough_codes else EXIT_FAIL,
+         fallback_kind, detail[:2000])
+
+
 def cmd_interact(args):
     """Dispatch and enqueue an external-model interaction asynchronously."""
     local_wake = wake_local()
@@ -5333,9 +5348,7 @@ def cmd_interact(args):
             dargs += ["--workspace", args.workspace]
         proc = subprocess.run(dargs, capture_output=True, text=True)
         if proc.returncode != 0:
-            detail = (proc.stderr or proc.stdout or "dispatch failed").strip()
-            fail(proc.returncode if proc.returncode in (3, 6) else EXIT_FAIL,
-                 "interact_dispatch", detail[:2000])
+            _forward_child_failure(proc, "interact_dispatch")
         dispatch = json.loads(proc.stdout)
     primary = dispatch["primary"]["model"]
     fallbacks = [f["model"] for f in dispatch.get("fallbacks", [])][:3]
@@ -5363,15 +5376,13 @@ def cmd_interact(args):
         qargs += ["--workspace", args.workspace]
     if getattr(args, "controller", None) is not None or \
             getattr(args, "delivery", None) is not None:
-        qargs += ["--controller", args.controller or workspace_label(),
+        qargs += ["--controller", _submit_controller(args),
                   "--delivery", args.delivery or "notify"]
     if args.no_start:
         qargs.append("--no-start")
     qproc = subprocess.run(qargs, capture_output=True, text=True)
     if qproc.returncode != 0:
-        detail = (qproc.stderr or qproc.stdout or "queue submit failed").strip()
-        fail(qproc.returncode if qproc.returncode in (6,) else EXIT_FAIL,
-             "interact_queue", detail[:2000])
+        _forward_child_failure(qproc, "interact_queue", passthrough_codes=(6,))
     qjob = json.loads(qproc.stdout)
     job_id = qjob["id"]
     handoff_out = qjob.get("handoff")

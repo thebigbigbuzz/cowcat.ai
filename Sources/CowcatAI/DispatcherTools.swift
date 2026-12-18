@@ -143,13 +143,21 @@ enum DispatcherTools {
                 // strings or {prompt, delivery} objects; every input item gets
                 // exactly one result line (errors explicit, never silent skips).
                 if let tasks = args["tasks"] as? [Any], !tasks.isEmpty {
+                    // Final-review I5: every item inherits the top-level
+                    // routing — a private_only request must never route off-device.
+                    let routing = DispatcherTools.batchRoutingOptions(args)
                     let text = await DispatcherTools.runDispatcherBatch(
                         tasks, maxOutputTokens: int(args["max_output_tokens"])) {
                         prompt, delivery, maxOut in
                         try await router.interact(
                             task: String(prompt.prefix(200)), prompt: prompt,
-                            model: nil, policy: "balanced", complexity: "medium",
-                            needs: nil, maxOutputTokens: maxOut,
+                            model: routing.model, policy: routing.policy,
+                            complexity: routing.complexity,
+                            needs: routing.needs,
+                            privateOnly: routing.privateOnly,
+                            priority: routing.priority,
+                            maxOutputTokens: maxOut,
+                            maxAttempts: routing.maxAttempts,
                             delivery: delivery,
                             controller: RouterController.identity)
                     }
@@ -273,16 +281,35 @@ enum DispatcherTools {
         case legacy(reason: String) // no handoff envelope: best-effort once
     }
 
+    /// Routing options inherited by every batch item from the top-level call
+    /// (final-review I5): privacy and selection controls must reach each real
+    /// submission, not just the single form.
+    static func batchRoutingOptions(_ args: [String: Any]) -> (
+        model: String?, policy: String, complexity: String, priority: String,
+        needs: String?, privateOnly: Bool, maxAttempts: Int?) {
+        (model: nonEmpty(args["model"]),
+         policy: nonEmpty(args["policy"]) ?? "balanced",
+         complexity: nonEmpty(args["complexity"]) ?? "medium",
+         priority: nonEmpty(args["priority"]) ?? "normal",
+         needs: nonEmpty(args["needs"]),
+         privateOnly: bool(args["private_only"]) ?? false,
+         maxAttempts: int(args["max_attempts"]))
+    }
+
     /// Pure partition of inbox rows by pre-resolved claim outcomes. Rows are
-    /// considered in order, capped at `limit`; a missing outcome is inert so an
-    /// unresolved job can never produce a silent duplicate note.
+    /// considered oldest-first; only actionable notices consume the `limit`
+    /// budget, and a missing outcome is inert so an unresolved job can never
+    /// produce a silent duplicate note.
     static func classifyNotifications(rows: [[String: Any]], limit: Int,
                                       outcomes: [String: ClaimOutcome]) -> PendingDelivery {
         var noteLines: [String] = []
         var claims: [(jobId: String, token: String)] = []
         var legacySeen = false
         var sawInert = false
-        for row in rows.suffix(max(0, limit)) {
+        // Oldest-first; only actionable notices consume the limit budget so
+        // inert rows can never starve older ready handoffs (final-review C3b).
+        for row in rows {
+            if noteLines.count >= max(0, limit) { break }
             let id = row["job_id"] as? String ?? "?"
             switch outcomes[id] ?? .deliveredSkip {
             case .claimed(let token):
@@ -354,8 +381,8 @@ enum DispatcherTools {
     /// forever. Claims are acknowledged only after the request that carries the
     /// note completes successfully (finishDelivery); a failed or cancelled
     /// request leaves the claim to expire and the notice re-delivers.
-    static func pendingNotifications(limit: Int = 10,
-                                     client: RouterClient? = nil) async -> PendingDelivery? {
+    static func pendingNotifications(limit: Int = 10, client: RouterClient? = nil,
+                                     identity: String? = nil) async -> PendingDelivery? {
         guard let router = client ?? RouterClient() else { return nil }
         let workspace = RouterClient.workspaceID
         guard let payload = try? await router.queueInbox(workspace: workspace,
@@ -364,14 +391,25 @@ enum DispatcherTools {
         let unread = rows.filter { ($0["read"] as? Bool) != true }
         guard !unread.isEmpty else { return nil }
 
-        let identity = RouterController.identity ?? workspace
-        let deliveredIds = DispatcherDeliveryLog.deliveredIds(identity: identity)
+        // Final-review C2: the caller's captured identity drives every claim —
+        // never a global re-read after an await a session switch may have moved.
+        let who = identity ?? RouterController.identity ?? workspace
+        let deliveredIds = DispatcherDeliveryLog.deliveredIds(identity: who)
+        // Final-review C3b: resolve oldest-first with an early exit once the
+        // note budget is full, bounded by a hard candidate cap. Delivered hints
+        // are cleared at the source (ack), so this window is the safety net.
         var outcomes: [String: ClaimOutcome] = [:]
-        for row in unread.suffix(limit) {
-            if let id = row["job_id"] as? String {
-                outcomes[id] = await resolveClaimOutcome(row, router: router,
-                                                         identity: identity,
-                                                         deliveredIds: deliveredIds)
+        var actionable = 0
+        for row in unread.prefix(50) {
+            if actionable >= max(1, limit) { break }
+            guard let id = row["job_id"] as? String else { continue }
+            let outcome = await resolveClaimOutcome(row, router: router,
+                                                    identity: who,
+                                                    deliveredIds: deliveredIds)
+            outcomes[id] = outcome
+            switch outcome {
+            case .claimed, .legacy: actionable += 1
+            default: break
             }
         }
         var pending = classifyNotifications(rows: unread, limit: limit,
@@ -393,15 +431,29 @@ enum DispatcherTools {
                                sawInert: pending.sawInert)
     }
 
+    /// Claims whose durable dedup record succeeded — only these may be acked.
+    /// A failed write leaves the claim to expire (re-delivery), never marking
+    /// delivered work the conversation cannot prove it received (final-review C1).
+    static func ackableClaims(_ claims: [(jobId: String, token: String)],
+                              identity: String,
+                              directory: URL? = nil) -> [(jobId: String, token: String)] {
+        claims.filter { claim in
+            DispatcherDeliveryLog.record(identity: identity,
+                                         handoffId: claim.jobId,
+                                         directory: directory)
+        }
+    }
+
     /// Record durable insertions and acknowledge claims after the request that
     /// carried a notification completed successfully. Failures leave claims to
     /// expire so the notice re-delivers on a later round instead of vanishing.
-    static func finishDelivery(_ claims: [(jobId: String, token: String)]) async {
+    static func finishDelivery(_ claims: [(jobId: String, token: String)],
+                               identity: String? = nil,
+                               directory: URL? = nil) async {
         guard !claims.isEmpty else { return }
-        let identity = RouterController.identity ?? RouterClient.workspaceID
+        let who = identity ?? RouterController.identity ?? RouterClient.workspaceID
         let router = RouterClient()
-        for claim in claims {
-            DispatcherDeliveryLog.record(identity: identity, handoffId: claim.jobId)
+        for claim in ackableClaims(claims, identity: who, directory: directory) {
             if let router {
                 _ = try? await router.queueAck(id: claim.jobId, token: claim.token,
                                                via: "notify")
@@ -436,7 +488,12 @@ enum DispatcherTools {
         } else if let obj = item as? [String: Any] {
             guard let p = obj["prompt"] as? String else { return nil }
             prompt = p.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let d = obj["delivery"] as? String, batchDeliveries.contains(d) {
+            if let raw = obj["delivery"] {
+                // Strict (final-review I6a): an unknown or non-string mode is a
+                // validation error, never a silent default. Absent = notify.
+                guard let d = raw as? String, batchDeliveries.contains(d) else {
+                    return nil
+                }
                 delivery = d
             }
         } else {
@@ -457,7 +514,13 @@ enum DispatcherTools {
                                      _ maxOutputTokens: Int?) async throws -> [String: Any]
     ) async -> String {
         var lines: [String] = []
-        for (index, item) in items.prefix(8).enumerated() {
+        for (index, item) in items.enumerated() {
+            if index >= 8 {
+                // One line per input item contract (final-review I6a): over-cap
+                // items are explicit errors, never silent drops.
+                lines.append("error:\(index):over_limit")
+                continue
+            }
             guard let decoded = decodeBatchItem(item) else {
                 lines.append("error:\(index):invalid_item")
                 continue

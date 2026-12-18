@@ -1089,6 +1089,10 @@ final class ChatModel: ObservableObject {
         // Claims for notifications carried by this request; acknowledged only
         // after the stream completes successfully (see finishDelivery).
         var deferredClaims: [(jobId: String, token: String)] = []
+        // Captured once per round (final-review C2): claims, notes and acks in
+        // this round all use THIS identity — never a global re-read after an
+        // await that a session switch may have changed.
+        let controllerIdentity = RouterController.identity ?? RouterClient.workspaceID
         do {
             var history = messages.dropLast().map { chatMessage($0) }
             var prefixes: [String] = []
@@ -1127,7 +1131,8 @@ final class ChatModel: ObservableObject {
                 // it is throttled to one poll per few seconds per pane.
                 if Date().timeIntervalSince(lastInboxPoll) >= 10 {
                     lastInboxPoll = Date()
-                    if let pending = await DispatcherTools.pendingNotifications() {
+                    if let pending = await DispatcherTools.pendingNotifications(
+                            identity: controllerIdentity) {
                         prefixes.append(pending.note)
                         deferredClaims = pending.claims
                     }
@@ -1215,7 +1220,8 @@ final class ChatModel: ObservableObject {
             // The request carrying these notices completed: record the durable
             // insertions and acknowledge so they never re-deliver. Failure
             // paths above leave claims to expire instead (re-delivery, not loss).
-            await DispatcherTools.finishDelivery(deferredClaims)
+            await DispatcherTools.finishDelivery(deferredClaims,
+                                                 identity: controllerIdentity)
         }
         if let last = messages.indices.last {
             if calls.isEmpty && messages[last].text.isEmpty {

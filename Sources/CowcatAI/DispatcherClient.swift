@@ -236,16 +236,11 @@ public struct RouterClient: Sendable {
             if let maxOutputTokens { args += ["--max-output-tokens", String(maxOutputTokens)] }
             if let approvalTopic { args += ["--approval-topic", approvalTopic] }
             process.arguments = args
-            var env = ProcessInfo.processInfo.environment
-            env["MODEL_ROUTER_WORKSPACE"] = Self.workspaceID
-            env["PYTHONDONTWRITEBYTECODE"] = "1"
-            if let primary = RouterPrimaryModel.identifier {
-                env["MODEL_ROUTER_PRIMARY_MODEL"] = primary
-            }
-            env["COWCAT_AI_WAKE_LOCAL_MODELS"] = Self.wakeLocalEnvironmentValue(
-                RouterControlSettings.wakeLocalModelsEnabled())
-            env["COWCAT_AI_MOBILE_MODE"] = RouterControlSettings.mobileDispatcherEnabled()
-                ? "1" : "0"
+            let env = Self.subprocessEnvironment(
+                primaryModel: RouterPrimaryModel.identifier,
+                wakeLocalValue: Self.wakeLocalEnvironmentValue(
+                    RouterControlSettings.wakeLocalModelsEnabled()),
+                mobileMode: RouterControlSettings.mobileDispatcherEnabled())
             process.environment = env
 
             let outPipe = Pipe()
@@ -546,17 +541,30 @@ public struct RouterClient: Sendable {
         }.value
     }
 
+    /// One environment builder for every dispatcher subprocess (final-review
+    /// I2): the primary model must be exported to ALL paths — interact and
+    /// queue submit included — or a handoff could select the conversation's
+    /// own model. Pure for testability; callers pass live settings.
+    static func subprocessEnvironment(primaryModel: String?, wakeLocalValue: String,
+                                      mobileMode: Bool) -> [String: String] {
+        var env = ProcessInfo.processInfo.environment
+        env["MODEL_ROUTER_WORKSPACE"] = workspaceID
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        if let primaryModel { env["MODEL_ROUTER_PRIMARY_MODEL"] = primaryModel }
+        env["COWCAT_AI_WAKE_LOCAL_MODELS"] = wakeLocalValue
+        env["COWCAT_AI_MOBILE_MODE"] = mobileMode ? "1" : "0"
+        return env
+    }
+
     private func runBlocking(_ args: [String], stdin: String? = nil) throws -> Data {
         let process = Process()
         process.executableURL = pythonURL
         process.arguments = commandArguments(args)
-        var env = ProcessInfo.processInfo.environment
-        env["MODEL_ROUTER_WORKSPACE"] = Self.workspaceID
-        env["PYTHONDONTWRITEBYTECODE"] = "1"
-        env["COWCAT_AI_WAKE_LOCAL_MODELS"] = Self.wakeLocalEnvironmentValue(
-            RouterControlSettings.wakeLocalModelsEnabled())
-        env["COWCAT_AI_MOBILE_MODE"] = RouterControlSettings.mobileDispatcherEnabled()
-            ? "1" : "0"
+        let env = Self.subprocessEnvironment(
+            primaryModel: RouterPrimaryModel.identifier,
+            wakeLocalValue: Self.wakeLocalEnvironmentValue(
+                RouterControlSettings.wakeLocalModelsEnabled()),
+            mobileMode: RouterControlSettings.mobileDispatcherEnabled())
         process.environment = env
 
         let outPipe = Pipe()

@@ -2728,6 +2728,20 @@ class FinalReviewFixTest(unittest.TestCase):
         self.assertEqual([r for r in rows if r.get("job_id") == job_id], [],
                          "the delivered hint is removed so it cannot starve the window")
 
+    # --- I2: interact preserves the child's structured failure kind ---
+
+    def test_interact_preserves_primary_refusal_kind(self):
+        p = self.run_router("interact", "--task",
+                            "primary refusal passthrough", "--model",
+                            "models/gemini-flash-lite-latest", "--no-start",
+                            "--controller", "ws/sess", "--json",
+                            env={"MODEL_ROUTER_PRIMARY_MODEL":
+                                 "models/gemini-flash-lite-latest"})
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        err = json.loads(p.stderr)
+        self.assertEqual(err["error"], "primary_model",
+                         "clients must see the real refusal kind, not a wrapper")
+
     # --- I6b: interact surfaces the handoff envelope (fallback marker path) ---
 
     def test_interact_payload_carries_handoff_envelope(self):
