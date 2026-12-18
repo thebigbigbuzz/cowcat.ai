@@ -4,6 +4,27 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "BionicMetal"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.62.11 — 2026-12-18
+### Added
+- **Open-network models now appear in the chat picker** — but only when they are
+  genuinely usable: the "Open-network models" toggle is on, the endpoint is
+  reachable, and (for providers that require one) the API key exists. They get
+  their own "Open networks" section in the model menu (`[open · endpoint] model`)
+  so they are never mistaken for local models.
+  - The router's `open_net_selectable()` is the single gate: it hides any open-net
+    model whose endpoint key is missing, even if it was reachable before, and
+    `list`/the dispatch pool/model resolution all honour it.
+  - `RouterClient.listOpenNetModels()` feeds `ChatModel.refreshModels` when the
+    toggle is on.
+  - Chat against an open-network model routes through the dispatcher
+    (`streamOpenNetwork` → one router call), not the local server; tools are not
+    exposed to it (registry `tools: false`).
+  - Dispatch is disabled for an open-network primary (as it is for Gemini);
+    selecting one drops Dispatch.
+  - The chat picker never auto-selects an open model.
+- Tests: `OpenNetTest.test_open_net_selectable_requires_key` (toggle + key rule,
+  hermetic) alongside the existing opt-in test.
+
 ## v0.62.10 — 2026-12-18
 ### Added
 - **Open LLM models are hidden behind an explicit toggle.** New Settings →

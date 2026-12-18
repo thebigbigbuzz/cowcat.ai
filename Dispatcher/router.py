@@ -1272,7 +1272,7 @@ def cmd_list(args):
     excluded = excluded_devices(reg)
     rows = []
     for provider in ("gemini", "lmstudio-cloud", "lmstudio-local", "open-net"):
-        if provider == "open-net" and not open_net_enabled():
+        if provider == "open-net" and not open_net_selectable(reg, m):
             continue
         for m in (reg.get(provider) or {}).get("models", []):
             ident = m.get("name") or m.get("id")
@@ -1523,7 +1523,7 @@ def dispatcher_manifest(reg=None, state=None, rt=None):
     excluded = excluded_devices(reg)
     models = []
     for provider in ("gemini", "lmstudio-cloud", "lmstudio-local", "open-net"):
-        if provider == "open-net" and not open_net_enabled():
+        if provider == "open-net" and not open_net_selectable(reg, m):
             continue
         for m in (reg.get(provider) or {}).get("models", []):
             models.append(_model_manifest_entry(reg, state, rt, provider, m, excluded))
@@ -2316,7 +2316,7 @@ LMSTUDIO_DEFAULT_BASE = "http://127.0.0.1:1234/v1"
 def _registry_model(reg, selector):
     bare = (selector or "").replace("models/", "")
     for provider in ("gemini", "lmstudio-cloud", "lmstudio-local", "open-net"):
-        if provider == "open-net" and not open_net_enabled():
+        if provider == "open-net" and not open_net_selectable(reg, m):
             continue
         for m in (reg.get(provider) or {}).get("models", []):
             ident = (m.get("name") or m.get("id") or "").replace("models/", "")
@@ -2366,6 +2366,18 @@ def open_net_enabled(environment=None):
     direct router runs."""
     env = os.environ if environment is None else environment
     return env.get("COWCAT_AI_ENABLE_OPEN_NET") in (None, "", "1")
+
+
+def open_net_selectable(reg, model):
+    """An open-net registry model is visible/routable only when the caller has
+    explicitly enabled open-network models AND the endpoint's API key is present.
+    A model that needs a key stays hidden until the key exists."""
+    if not open_net_enabled():
+        return False
+    ep_id = (model.get("endpoint") or "").strip()
+    ep = next((e for e in ((reg.get("open_networks") or {}).get("endpoints") or [])
+               if e.get("id") == ep_id), {})
+    return bool(_open_net_key(ep))
 
 
 def wake_local_enabled(environment=None):
@@ -3203,7 +3215,7 @@ def cmd_dispatch(args):
     rejected = {}
     load_map = queue_load_by_model()
     for provider in ("gemini", "lmstudio-cloud", "lmstudio-local", "open-net"):
-        if provider == "open-net" and not open_net_enabled():
+        if provider == "open-net" and not open_net_selectable(reg, m):
             continue
         for m in (reg.get(provider) or {}).get("models", []):
             ident = m.get("name") or m.get("id")

@@ -365,6 +365,37 @@ enum ClientError: Error, LocalizedError {
             continuation.onTermination = { _ in task.cancel() }
         }
     }
+
+    /// Chat against an open-network model (`open:<endpoint>:<model>`). The model
+    /// is not served by the local LM Studio and has no tool support, so the
+    /// dispatcher makes one blocking call and the reply is delivered as a single
+    /// text event. Tools are unavailable, matching the registry's `tools: false`.
+    func streamOpenNetwork(routerModel: String,
+                           messages: [ChatMessage]) -> AsyncThrowingStream<StreamEvent, Error> {
+        AsyncThrowingStream { continuation in
+            guard let router = RouterClient() else {
+                continuation.finish(throwing: RouterClient.Failure(
+                    code: 6, kind: "router_unavailable",
+                    detail: "model-router skill not found; set MODEL_ROUTER_SCRIPT"))
+                return
+            }
+            let body: [String: Any] = [
+                "messages": messages.map { ["role": $0.role, "content": $0.content] },
+                "stream": false,
+                "max_tokens": 4096,
+            ]
+            let task = Task {
+                do {
+                    let reply = try await router.call(model: routerModel, body: body)
+                    if !reply.text.isEmpty { continuation.yield(.text(reply.text)) }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
 }
 
 extension LLMClient {
