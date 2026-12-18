@@ -314,7 +314,8 @@ private struct SplitHandleView: View {
         }
         .opacity(hovering ? 1 : 0)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovering)
-        .frame(width: 18)
+        // A comfortably wide grab area even though the visible grip is small.
+        .frame(width: 26)
         // One character of breathing room on either side of the divider so
         // pane content never butts against it; the rest fills the viewport.
         .padding(.horizontal, AppTheme.charWidth)
@@ -634,10 +635,10 @@ struct ContentView: View {
 
     private func splitPanes(_ secondary: ChatModel) -> some View {
         GeometryReader { geometry in
-            // Total divider footprint: 18pt handle + one character of gutter on
+            // Total divider footprint: 26pt handle + one character of gutter on
             // each side (see SplitHandleView). Must match so the two panes
             // don't overflow the shared width.
-            let dividerWidth = AppTheme.charWidth * 2 + 18
+            let dividerWidth = AppTheme.charWidth * 2 + 26
             let available = max(1, geometry.size.width - dividerWidth)
             let primaryWidth = available * CGFloat(panes.splitFraction)
             HStack(spacing: 0) {
