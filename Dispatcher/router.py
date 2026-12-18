@@ -4848,11 +4848,15 @@ def cmd_queue_submit(args):
                 fail(EXIT_FAIL, "primary_model",
                      "%s is the primary conversation model; the dispatcher never "
                      "gives it dispatch work" % candidate, model=candidate)
-    if getattr(args, "idempotency_key", None):
-        # Idempotency is controller-scoped: the same key under a different
-        # controller is a separate handoff and must not replay someone else's.
-        new_controller = _submit_controller(args)
-        with state_lock():
+    # The idempotency scan and the insert share one lock scope so that, across
+    # any interleaving of concurrent submitters, at most one durable job exists
+    # per (controller, idempotency_key). A dedup hit returns before any file
+    # write; a unique key can never be inserted twice.
+    with state_lock():
+        if getattr(args, "idempotency_key", None):
+            # Idempotency is controller-scoped: the same key under a different
+            # controller is a separate handoff and must not replay someone else's.
+            new_controller = _submit_controller(args)
             for existing in queue_all():
                 if existing.get("idempotency_key") != args.idempotency_key:
                     continue
@@ -4868,45 +4872,44 @@ def cmd_queue_submit(args):
                                   "status": existing["status"],
                                   "deduplicated": True}, indent=2))
                 return 0
-    job_id = "q" + secrets.token_hex(6)
-    prompt_path = body_path = None
-    if args.body_file:
-        body_path = os.path.join(QUEUE_BODIES_DIR, job_id + ".json")
-        with open(args.body_file, "r", encoding="utf-8") as src:
-            _write_private(body_path, src.read())
-    else:
-        prompt = args.prompt
-        if args.prompt_file:
-            try:
-                with open(args.prompt_file, "r", encoding="utf-8") as f:
-                    prompt = f.read()
-            except OSError as e:
-                fail(EXIT_FAIL, "queue", str(e))
-        prompt_path = os.path.join(QUEUE_BODIES_DIR, job_id + ".prompt")
-        _write_private(prompt_path, prompt or "")
-    ts = now_iso()
-    job = {"id": job_id, "status": "queued", "created": ts, "updated": ts,
-           "started": None, "finished": None, "heartbeat": None,
-           "workspace": args.workspace or workspace_label(),
-           "provider": provider, "family": fam,
-           "model": args.model,
-           "model_chain": [args.model] + fallback_models,
-           "model_index": 0,
-           "prompt_file": prompt_path,
-           "body_file": body_path, "max_output_tokens": args.max_output_tokens,
-           "approval_topic": args.approval_topic, "priority": args.priority,
-           "attempts": 0, "max_attempts": max(1, getattr(args, "max_attempts", 3)),
-           "timeout": max(10, getattr(args, "timeout", 600)),
-           "retry_backoff": max(0.1, float(getattr(args, "retry_backoff", 10))),
-           "idempotency_key": getattr(args, "idempotency_key", None),
-           "run_after": ts,
-           "events": [{"ts": ts, "state": "queued", "message": "submitted", "error": None}],
-           "pid": None, "result": None, "error": None}
-    if getattr(args, "controller", None) is not None or \
-            getattr(args, "delivery", None) is not None:
-        job["handoff"] = handoff_envelope(
-            _submit_controller(args), args.delivery or "notify")
-    with state_lock():
+        job_id = "q" + secrets.token_hex(6)
+        prompt_path = body_path = None
+        if args.body_file:
+            body_path = os.path.join(QUEUE_BODIES_DIR, job_id + ".json")
+            with open(args.body_file, "r", encoding="utf-8") as src:
+                _write_private(body_path, src.read())
+        else:
+            prompt = args.prompt
+            if args.prompt_file:
+                try:
+                    with open(args.prompt_file, "r", encoding="utf-8") as f:
+                        prompt = f.read()
+                except OSError as e:
+                    fail(EXIT_FAIL, "queue", str(e))
+            prompt_path = os.path.join(QUEUE_BODIES_DIR, job_id + ".prompt")
+            _write_private(prompt_path, prompt or "")
+        ts = now_iso()
+        job = {"id": job_id, "status": "queued", "created": ts, "updated": ts,
+               "started": None, "finished": None, "heartbeat": None,
+               "workspace": args.workspace or workspace_label(),
+               "provider": provider, "family": fam,
+               "model": args.model,
+               "model_chain": [args.model] + fallback_models,
+               "model_index": 0,
+               "prompt_file": prompt_path,
+               "body_file": body_path, "max_output_tokens": args.max_output_tokens,
+               "approval_topic": args.approval_topic, "priority": args.priority,
+               "attempts": 0, "max_attempts": max(1, getattr(args, "max_attempts", 3)),
+               "timeout": max(10, getattr(args, "timeout", 600)),
+               "retry_backoff": max(0.1, float(getattr(args, "retry_backoff", 10))),
+               "idempotency_key": getattr(args, "idempotency_key", None),
+               "run_after": ts,
+               "events": [{"ts": ts, "state": "queued", "message": "submitted", "error": None}],
+               "pid": None, "result": None, "error": None}
+        if getattr(args, "controller", None) is not None or \
+                getattr(args, "delivery", None) is not None:
+            job["handoff"] = handoff_envelope(
+                _submit_controller(args), args.delivery or "notify")
         queue_save(job)
     started = False
     if not args.no_start:

@@ -14,6 +14,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from datetime import datetime, timedelta, timezone
 
@@ -2756,6 +2757,85 @@ class FinalReviewFixTest(unittest.TestCase):
         kinds = [e.get("kind") for e in handoff.get("events", [])]
         self.assertIn("fallback", kinds,
                       "unavailable push must be recorded so Swift can mark it")
+
+
+# --- C0 Task 1: atomic queue idempotency (check+insert under one lock) ---
+
+class IdempotencyAtomicTest(unittest.TestCase):
+    """Deterministically drives the check+insert interleaving to prove atomicity.
+
+    Pre-fix the dedupe scan and the insert are two separate lock scopes, so two
+    submitters can both pass the scan and create two jobs for one key. The fix
+    keeps check+insert under one lock. We hold submitter-1 mid-gap (patched
+    _write_private) and prove only one durable job survives.
+    """
+    def test_concurrent_same_key_yields_exactly_one_job(self):
+        tmp = tempfile.mkdtemp(prefix="router-atomic-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        mod = self._load_router(tmp)
+
+        key = "k-" + os.urandom(8).hex()
+        def ns(**kw):
+            base = dict(model="models/gemini-flash-latest", prompt="same task",
+                        body_file=None, prompt_file=None, fallback_models="",
+                        max_output_tokens=None, approval_topic=None, priority="normal",
+                        max_attempts=3, timeout=600, retry_backoff=10.0,
+                        delivery=None, workspace=None, no_start=True, workers=1,
+                        json=False)
+            base.update(kw)
+            return types.SimpleNamespace(**base)
+
+        first = {"n": 0}
+        entered = threading.Event()
+        gate = threading.Event()
+        orig = mod._write_private
+        glock = threading.Lock()
+        def gated(path, text):
+            with glock:
+                first["n"] += 1
+                is_first = first["n"] == 1
+            if is_first:
+                entered.set()
+                gate.wait(timeout=20)
+            return orig(path, text)
+        mod._write_private = gated
+
+        t1 = threading.Thread(target=mod.cmd_queue_submit,
+                              args=(ns(idempotency_key=key, controller="ws/test"),))
+        t2 = threading.Thread(target=mod.cmd_queue_submit,
+                              args=(ns(idempotency_key=key, controller="ws/test"),))
+        t1.start()
+        self.assertTrue(entered.wait(timeout=20), "submitter 1 should reach the gap")
+        t2.start()
+        # Hold submitter 1 in the gap so submitter 2 scans before it commits:
+        # pre-fix submitter 2 passes its scan (no job yet) and inserts a 2nd job;
+        # post-fix submitter 2 blocks on the single lock submitter 1 holds.
+        time.sleep(0.5)
+        gate.set()
+        t1.join(timeout=30)
+        t2.join(timeout=30)
+        self.assertFalse(t1.is_alive(), "submitter 1 must finish")
+        self.assertFalse(t2.is_alive(), "submitter 2 must finish")
+
+        jobs = mod.queue_all()
+        matches = [j for j in jobs if j.get("idempotency_key") == key]
+        self.assertEqual(len(matches), 1,
+                         "atomic check+insert yields exactly one durable job")
+
+    def _load_router(self, tmp):
+        old = os.environ.get("MODEL_ROUTER_HOME")
+        os.environ["MODEL_ROUTER_HOME"] = tmp
+        try:
+            spec = importlib.util.spec_from_file_location(
+                "_rt_atomic_" + os.urandom(4).hex(), os.path.join(ROOT, "router.py"))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+        finally:
+            if old is None:
+                os.environ.pop("MODEL_ROUTER_HOME", None)
+            else:
+                os.environ["MODEL_ROUTER_HOME"] = old
+        return mod
 
 
 if __name__ == "__main__":
