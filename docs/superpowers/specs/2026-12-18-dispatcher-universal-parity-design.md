@@ -1,0 +1,177 @@
+# Universal dispatcher parity + workspace sync — design
+
+Date: 2026-12-18 · Status: **draft, awaiting user approval** (brainstorming gate)
+Supersedes/extends: `2026-12-17-dispatcher-v2-mesh-broker-design.md` (v2). C0/C1 already merged
+(`main`=f5b739f). This revision reflects the **LM Studio pivot** and three new requirements:
+universal provider parity, a self-service dispatcher data-plane, and per-workspace SSH sync.
+Priorities (user): **speed, token efficiency, security.**
+
+## Intent and why
+
+The dispatcher's north star is **optimal user interaction time for the primary agent**: the primary
+stays light and responsive while it fans work out to many small and large models, then is notified
+(or interrupted) when results arrive. Until now, only LM Studio-hosted models could fully drive the
+dispatcher (tools + delivery were gated on `provider == .lmstudio`, and Gemini streaming took no
+tools). The user wants **every API-compatible model at full parity**, plus a dispatcher that
+**independently tracks, queries, updates records and reports condensed findings** back to agents.
+
+## Expected workflow (user-specified, authoritative)
+
+1. Agent is notified of the dispatcher + its capabilities at session start (injection OK; minimize
+   tokens but **clarity first**).
+2. User gives the agent a task.
+3. Agent knows available models/capabilities, **or can query the dispatcher**.
+4. Knowing (3), the agent divides up the work.
+5. Agent dispatches pieces through the dispatcher.
+6. Agent releases and can interact with the user until —
+7. a job returns and the dispatcher notifies the agent, **or**
+8. the job times out (timeout must also surface to the agent, not just expire).
+
+## Topology (resolved with user)
+
+- **No LM Studio product dependency.** The app no longer requires the LM Studio server/`lms` CLI to
+  reach local models.
+- **LAN local models** run on LAN machines and are reached via **`ssh <peer> <entrypoint>`** against a
+  **synced workspace** (see Workspace sync). GUI orchestrates.
+- **Network-discovered models** (Ollama, llama.cpp, vLLM, other OpenAI-compatible servers) stay in
+  scope via **OpenAI-compatible HTTP** (`ModelEndpointDiscovery` already exists).
+- **WAN / open LLM pools** stay in scope via OpenAI-compatible HTTP + key (`open-net` provider exists
+  but is **empty — needs an ingestion path**).
+- **Cloud APIs** (Gemini and other API-compatible providers) via provider API / OpenAI-compat.
+- **Workspaces sync on demand** between all SSH-accessible clients, **per-workspace opt-in**, and stay
+  synced through the tunnel whenever the peer is reachable.
+
+So there are **three execution transports**: SSH-exec (LAN local), OpenAI-compatible HTTP
+(network/WAN/open pools), and provider API (Gemini et al.). LM Studio-the-app is dropped, but
+OpenAI-compatible HTTP remains the workhorse for network/WAN/open models.
+
+## Goals
+
+- **G1 — Universal parity.** Any API-compatible model can be a full primary agent: query the catalog,
+  dispatch, receive delivery, be interrupted — regardless of native tool-calling support.
+- **G2 — Self-service data-plane.** The dispatcher independently tracks/queries/updates its records
+  (jobs, ledger, registry, evals, fitness, quota) and returns **condensed findings** to agents.
+- **G3 — Workspace sync.** Per-workspace, on-demand + live sync over the existing SSH tunnel.
+- **G4 — Token efficiency.** Capped session manifest, condensed reports, compact command grammar.
+- **G5 — Speed.** Local-first routing, cached manifest, batched/long-poll reconciliation, no
+  per-second polling.
+- **G6 — Security.** Dispatcher-owned credentials, privacy domains enforced on every transport, strict
+  parsing of any model-emitted command, LAN SSH only (no open ports/mDNS), no argv secret leaks.
+
+## Non-goals / anti-goals
+
+- Not rebuilding the LM Studio local server manager as a dependency; it is retired.
+- Not a public internet listener; LAN SSH only.
+- Not silent data loss on sync conflicts; never drop a user's or agent's edits without a record.
+- Not per-token/per-second network chatter; batch and long-poll.
+- Not a token-bloated system prompt; the manifest is a fixed small budget.
+
+## Approaches (resolved)
+
+- **Universal parity mechanism.** Two considered: (A) capability-gated parity (tool-less models become
+  dispatch-targets-only) vs (B) universal parity with a **compact text/JSON command protocol**. Chose
+  **B**, staged: the command protocol is the primary transport for SSH-exec local jobs and the fallback
+  for tool-less HTTP models; native function-calling is used where the provider supports it. Rationale:
+  user requires *all* models at parity, and the command protocol is the token-cheapest universal
+  interface.
+- **Workspace sync mechanism.** Chose **rsync-over-SSH (or hashed file-diff fallback)** inside the
+  existing tunnel; per-workspace peer list + `shared` flag; last-writer-wins with a
+  `.cowcat.ai-conflicts/` sidecar for diverged files. Alternatives (git-based sync, a shared network FS)
+  rejected: git imposes commit semantics on live agent edits; a network FS adds a mount/server and a
+  new failure domain.
+
+## Design
+
+### Workstream 1 — Workspace sync over SSH (foundational)
+
+Everything else assumes a coherent shared workspace, so this lands first.
+
+- **Share model:** a workspace gains `shared: true` and a peer list (machine ids from the SSH/peer
+  config). Off by default; the user toggles sharing per workspace in the GUI.
+- **Sync triggers:** on-demand (open/switch/manual "Sync now") and a watcher while the peer is
+  reachable; coalesced, not per-keystroke.
+- **Mechanism:** `rsync -az --partial` over the existing SSH tunnel; fallback to a manifest-diff
+  (size/mtime/sha256) copy when rsync is unavailable on a peer. Bidirectional with a per-workspace
+  authoritative-side hint; both sides converge.
+- **Conflicts:** last-writer-wins by mtime; any file diverged on both sides during an offline window is
+  preserved — loser copied to `.cowcat.ai-conflicts/<timestamp>-<name>` and an event logged. Never
+  silently discard.
+- **Excludes:** `.build`, `dist`, `.git` internals, node_modules, large binary/model caches — a fixed
+  ignore list to keep sync fast and cheap.
+- **Security:** reuses authorized peers + key/agent auth; no new listeners; paths confined to the
+  workspace root (symlink-escape guarded).
+
+### Workstream 2 — Universal dispatcher transports + parity
+
+- **Capability model.** Replace `provider == .lmstudio` literals (ChatModel.swift:1126/1149/1206/1267,
+  Providers.swift) with a per-model capability set: `supportsTools`, `supportsDispatcher`,
+  `supportsStream`, `supportsInterrupt`. Capabilities are part of the model record in the registry /
+  manifest, so selection and gating are data-driven, not provider-driven.
+- **Transport 1 — SSH-exec (LAN local):** `ssh <peer> <pinned-entrypoint> <subcommand>`, job JSON on
+  stdin, one `schema:1` JSON result on stdout, logs on stderr. Bounded long-poll (`queue wait
+  --timeout`) or batched per-peer reconciliation — no per-second polling. Reuses v2 §D.
+- **Transport 2 — OpenAI-compatible HTTP (network/WAN/open):** native function-calling where the
+  endpoint supports it; otherwise the model emits the compact command protocol (below) and the app
+  parses it. This is what gives WAN/open-pool models dispatcher parity.
+- **Transport 3 — Gemini/provider API:** add tool transport to `streamGemini` (B1) and ungate delivery.
+- **Compact command protocol (universal fallback + SSH primary):** a single fenced block the model can
+  emit and the app can parse deterministically. Fixed minimal grammar (verb + JSON args), e.g.
+  `query capabilities`, `dispatch {task, needs, privacy, priority, delivery, schedule}`,
+  `report {scope}`, `status {id}`, `cancel {id}`. Strictly parsed and sandboxed; unknown verbs fail
+  closed; no shell interpolation. This is the token-cheap universal interface.
+
+### Workstream 3 — Session lifecycle + condensed reporting
+
+- **Start-of-session manifest (workflow step 1/3).** One short injected block per session when dispatch
+  is enabled: model counts by capability class, the 4–5 verbs, the privacy/priority/schedule/delivery
+  flags, and "call `capabilities`/`report` for detail." Hard token budget (target ≤ ~120 tokens),
+  clarity over brevity where they conflict. Cached; refreshed on catalog change, not per request.
+- **Condensed reporting (`report` verb).** New `dispatcher report` returning a tight digest — open
+  jobs + states, tokens/cost this session, quota headroom by family, and top capability findings —
+  instead of raw ledger dumps. JSON for the app, a 5-line text form for small models.
+- **Delivery ladder (step 6/7).** `notify` → `inject` (next natural round, claim/ack) → `push` (idle
+  watcher) → `interrupt` (urgent; primary-turn controller holds veto with hysteresis + cost guard).
+  Provider/route-independent via the proxy-job model (works whether the executor is local, LAN, or WAN).
+- **Timeout = notify (step 8).** A timed-out job emits a completion-style event through the same ladder
+  so the agent learns of it without polling.
+
+## API-surface change summary
+
+- `Provider` enum is retired as a *gating* mechanism; models carry a capability set instead.
+  (Network/WAN/Gemini providers remain; only the LM Studio *dependency* is removed.)
+- New dispatcher verbs: `report` (condensed), and a stable `capabilities` manifest for session start.
+- `interact`/`queue submit` requirements-first (already C1): `needs/privacy/priority/delivery/schedule`.
+- Workspace model gains `shared` + peer list; new sync commands (`sync now`, share/unshare).
+- Peer protocol is stdin-JSON-only; large local payloads already use stdin/file (C1).
+
+## Versioning, tests, shipping
+
+- App minor bump per workstream; dispatcher `VERSION` + `DispatcherCoreInfo.version` bump with
+  data-plane/transport changes; changelog + GUIDE revision each release.
+- Tests: capability-gating unit tests (parity matrix across providers), command-protocol parser
+  (valid/malformed/injection), condensed-report shape/size cap, sync conflict + symlink-escape +
+  offline-window tests, delivery-ladder and timeout-notify tests. Keep suites fast (the `_Harness`
+  pattern from C1).
+
+## Build order (proposed)
+
+1. **W1 workspace sync** (foundation).
+2. **W2a capability model + manifest** (session-start block; retires provider gating).
+3. **W2b OpenAI-compatible tool transport + compact command protocol** (universal parity).
+4. **W2c Gemini tool transport** (B1 parity).
+5. **W3a `report` + condensed data-plane.**
+6. **W3b delivery ladder** (inject → push) + timeout-notify.
+7. **W3c interrupt** (urgent preempt with veto/hysteresis).
+
+## Decisions log
+
+- Universal parity with a compact command protocol (user: *all* models at parity) — approach B.
+- Three transports; OpenAI-compatible HTTP retained for network/WAN/open pools (user scope correction
+  2026-12-18); only the LM Studio *product dependency* is dropped.
+- Workspace sync = per-workspace opt-in, rsync-over-SSH, last-writer-wins + `.cowcat.ai-conflicts/`.
+- Manifest token-capped but clarity-first (user step 1).
+- Timeout notifies through the delivery ladder (user step 8).
+- **My calls (not yet user-confirmed):** (a) reading "no LM Studio" as the primary local chat also
+  running via SSH-exec on a synced workspace (full pivot), not only dispatched jobs; (b) rsync as the
+  sync engine with a hashed-diff fallback; (c) last-writer-wins conflict policy with a conflicts
+  sidecar; (d) one umbrella design doc for the three interlocking workstreams.
