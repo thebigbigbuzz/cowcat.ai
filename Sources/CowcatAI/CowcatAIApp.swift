@@ -60,6 +60,9 @@ struct CowcatAIApp: App {
         if args.contains("--import-bionic-test") {
             SelfTest.bionicImportTest()
         }
+        if args.contains("--import-skills-test") {
+            SelfTest.skillImportTest()
+        }
         if args.contains("--import-bionic") {
             let project: String? = {
                 if let i = args.firstIndex(of: "--project"), i + 1 < args.count {

@@ -89,6 +89,9 @@ jobs:
       - name: Verify Bionic import
         run: .build/debug/CowcatAI --import-bionic-test
 
+      - name: Verify skill import (newer or missing)
+        run: .build/debug/CowcatAI --import-skills-test
+
       - name: Verify always-allow approval persistence
         run: .build/debug/CowcatAI --always-allow-test
 
