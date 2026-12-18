@@ -5,6 +5,17 @@ v0.40.0 shipped as "BionicMetal"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
 ## Unreleased
+### Added
+- **M2 import fidelity (workflow move-in).** Bionic session imports now
+  preserve reasoning/thought text, hidden/system entries (kept visible-hidden,
+  excluded from the LLM payload), tool stdout/stderr/exit-code/cancel/error
+  state, and exact source ordering incl. parallel tool calls. Tool payload
+  strings round-trip byte-exact; re-import is idempotent. New `--import-skills`
+  path brings existing skills into cowcat.ai when they are newer or not already
+  present and never overwrites a cowcat.ai copy with an older one
+  (`--import-skills-test`). All import code is cowcat.ai self-contained: no LM
+  Studio/LM Link code or resources are used.
+
 ### Changed
 - **Tightened model picker labels.** Gemini rows no longer carry a redundant
   `[cloud]` prefix (the section header already reads "Cloud — Gemini"): the

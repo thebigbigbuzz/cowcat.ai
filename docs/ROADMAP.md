@@ -7,10 +7,13 @@ from any OpenAI-compatible server on the network, found through discovery in
 Settings; LM Link peers require the user-installed llmster. LM Link is being
 replaced by the Tailscale + SSH model fabric below.
 
-Ordered queue: session migration (M2–M4) stays the active priority. The
-native macOS UI (U0–U5) starts U0 now in parallel with M2; U1–U5 follow M2 and
-may overlap M3–M4. The GUI half of M0 is verified after U2, once, on the final
-shell. The Tailscale + SSH model fabric (T1–T4) follows M4, **LAN-first**.
+Ordered queue: **moving the workflow into cowcat.ai is the immediate top priority.**
+That is M2 (import fidelity) first, then M4 (cutover & rollback); M3 (release-
+workflow parity) follows M4. The native macOS UI (U0–U5) and the W1 workspace
+sync plan are deferred behind the move, since they do not gate it. U0 may start
+in parallel only if it does not pull focus from M2; U1–U5 follow the move. The
+GUI half of M0 is verified after U2, once, on the final shell. The Tailscale +
+SSH model fabric (T1–T4) follows M4, **LAN-first**.
 
 ## Working today
 
@@ -56,9 +59,9 @@ cowcat.ai. Milestones run in order; each has its own exit criteria.
 | --- | --- | --- | --- |
 | M0 | Verification pass | CLI part done; GUI waits for U2 | Every requirement below has recorded evidence; gaps confirmed or corrected |
 | M1 | Memory & skills continuity | **Shipped in 0.50.0** (`--agent-context-test`, 12 checks) | The agent applies the standing rules without being told where memory lives |
-| M2 | Import fidelity | Proposed | An imported session round-trips visibly identical, tool calls included |
+| M2 | Import fidelity | **In progress (bionic/m2-import-fidelity)** | An imported session round-trips visibly identical, tool calls included; this is the gate for moving the workflow in, so it supersedes U/UI work. **Hard constraint (2026-12-18): LM Studio endpoints are allowed, but NO LM Studio or LM Link code or resources may ever be used — not on the import path, not anywhere.** Import now preserves reasoning/hidden/order/tool-execution state + skill import (newer-or-absent); spec `docs/superpowers/specs/2026-12-18-m2-import-fidelity-design.md`, plan `docs/superpowers/plans/2026-12-18-m2-import-fidelity.md`. |
 | M3 | Release-workflow parity | Proposed | Build → dist → publish stays inside cowcat.ai on the U2 command/settings surface; publishing still gated on order |
-| M4 | Cutover & rollback | Not started | Two consecutive real tasks completed in cowcat.ai end to end |
+| M4 | Cutover & rollback | Not started | Two consecutive real tasks completed in cowcat.ai end to end; includes a rollback path so the move is not one-way |
 
 Verification steps V1–V6 and the gap register live with the milestone plan.
 The first three are already true today: any folder opens as a workspace, file

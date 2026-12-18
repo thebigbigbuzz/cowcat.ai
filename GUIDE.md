@@ -230,6 +230,12 @@ cowcat.ai lists skills from `~/.lmstudio/skills`, the skills bundled with
 LM Studio, and project skills in `skills/` or `.agents/skills` inside the
 workspace folder. The list re-scans each time the manager opens.
 
+**Importing skills when moving in.** `cowcat.ai --import-skills` copies existing
+skills into an installed skill folder when they are newer or not already
+present, and never overwrites an installed copy with an older source. This is
+part of the workflow move-in; importing is cowcat.ai-native and does not call
+LM Studio or LM Link code.
+
 ## Markdown viewer (⇧⌘M)
 
 Scans the workspace folder for Markdown files and renders the selected one

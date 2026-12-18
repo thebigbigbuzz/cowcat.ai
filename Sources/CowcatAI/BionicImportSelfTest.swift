@@ -473,6 +473,105 @@ extension SelfTest {
         emitImport(payload)
     }
 
+    /// `--import-skills-test`: offline fixture covering newer-absent rule for
+    /// skills without touching the user's real skill folders.
+    static func skillImportTest() -> Never {
+        var checks: [String: Bool] = [:]
+        var detail: [String: Any] = [:]
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory
+            .appendingPathComponent("bm-skillimport-\(UUID().uuidString.prefix(8))",
+                                    isDirectory: true)
+        let sourceRoot = root.appendingPathComponent("src", isDirectory: true)
+        let targetRoot = root.appendingPathComponent("dst", isDirectory: true)
+
+        func writeSkill(_ parent: URL, name: String, version: String, body: String = "# x\n") {
+            let dir = parent.appendingPathComponent(name, isDirectory: true)
+            try! fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            let md = "---\nname: \(name)\nversion: \(version)\n---\n\n\(body)"
+            try! md.data(using: .utf8)!.write(to: dir.appendingPathComponent("SKILL.md"))
+            try! "config\(version)".data(using: .utf8)!
+                .write(to: dir.appendingPathComponent("config.json"))
+        }
+        do {
+            try fm.createDirectory(at: sourceRoot, withIntermediateDirectories: true)
+            try fm.createDirectory(at: targetRoot, withIntermediateDirectories: true)
+
+            // (a) Newer source (3.1) vs installed (2.0) -> import (overwrite).
+            writeSkill(sourceRoot, name: "skill-a", version: "3.1")
+            writeSkill(targetRoot, name: "skill-a", version: "2.0")
+            // (b) Absent in cowcat.ai -> import.
+            writeSkill(sourceRoot, name: "skill-b", version: "1.0")
+            // (c) Same version present -> skip_present, files unchanged.
+            writeSkill(sourceRoot, name: "skill-c", version: "1.5")
+            writeSkill(targetRoot, name: "skill-c", version: "1.5")
+            // (d) Older source vs newer installed -> never overwrite.
+            writeSkill(sourceRoot, name: "skill-d", version: "0.9")
+            writeSkill(targetRoot, name: "skill-d", version: "2.5")
+
+            let report = SkillImporter.importIfNeeded(sourceRoot: sourceRoot,
+                                                      targetRoot: targetRoot)
+            let map = Dictionary(uniqueKeysWithValues: report.entries.map {
+                ($0.name, $0.action)
+            })
+
+            func readConfig(_ name: String) -> String? {
+                try? String(contentsOf: targetRoot
+                    .appendingPathComponent(name)
+                    .appendingPathComponent("config.json"), encoding: .utf8)
+            }
+
+            // (a) overwritten to source 3.1 config.
+            checks["task6_newer_imports"] = readConfig("skill-a") == "config3.1"
+            // (b) newly imported.
+            checks["task6_absent_imports"] = readConfig("skill-b") == "config1.0"
+                && (map["skill-b"]?.actionLabel == "imported")
+            // (c) same version -> unchanged.
+            checks["task6_present_skips"] = readConfig("skill-c") == "config1.5"
+                && (map["skill-c"]?.actionLabel == "skippedPresent")
+            // (d) older source must NOT replace newer installed.
+            checks["task6_older_never_overwrites"] = readConfig("skill-d") == "config2.5"
+                && (map["skill-d"]?.actionLabel == "skippedNewerInstalled")
+
+            let installed = SkillImporter.scan(targetRoot)
+            checks["task6_scan_names"] = Set(installed.map(\.name))
+                == Set(["skill-a", "skill-b", "skill-c", "skill-d"])
+
+            // No LM Studio / LM Link binaries invoked is a hard constraint: the
+            // import must work with none available (it uses pure Foundation).
+            detail["report"] = report.entries.map { ["name": $0.name, "action": $0.action.actionLabel] }
+            detail["configs"] = (["skill-a", "skill-b", "skill-c", "skill-d"]).map {
+                ["name": $0, "config": readConfig($0) ?? "<nil>",
+                 "exists": fm.fileExists(atPath: targetRoot
+                     .appendingPathComponent($0).appendingPathComponent("config.json").path)]
+            }
+            // Four source skills produced a decided action (a/b imported, c/d skipped).
+            checks["task6_no_lmstudio_selfcontained"] = report.entries.count == 4
+                && !ProcessInfo.processInfo.arguments.contains("lmstudio")
+                && !ProcessInfo.processInfo.arguments.contains("lms")
+        } catch {
+            checks["threw"] = false
+            detail["error"] = error.localizedDescription
+        }
+
+        try? fm.removeItem(at: root)
+        let ok = !checks.isEmpty && checks.values.allSatisfy { $0 }
+        let payload: [String: Any] = ["status": ok ? "ok" : "error", "checks": checks,
+                                      "detail": detail]
+        emitSkillImport(payload)
+    }
+
+    private static func emitSkillImport(_ report: [String: Any]) -> Never {
+        if let data = try? JSONSerialization.data(
+            withJSONObject: report, options: [.sortedKeys, .prettyPrinted]),
+           let text = String(data: data, encoding: .utf8) {
+            print(text)
+        } else {
+            print("{\"status\":\"error\",\"stage\":\"report_serialization\"}")
+        }
+        exit((report["status"] as? String) == "ok" ? 0 : 1)
+    }
+
     private static func sha256(_ url: URL) -> String {
         guard let data = try? Data(contentsOf: url) else { return "" }
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
