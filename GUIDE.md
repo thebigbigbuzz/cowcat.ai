@@ -175,6 +175,11 @@ report with citations.
   follow-up questions reuse the same sources.
 - Paid models stay off unless you enable them; per-project paid-token caps are
   hard limits.
+- Workers inherit the workspace's standing rules and skill index (AgentContext),
+  the same per-request context the chat pane uses.
+- A **Priority** picker (normal/high) and an **On-device only** toggle control
+  how the dispatcher routes the run. On-device only is unavailable for
+  web-scoped runs, because web search leaves this Mac.
 
 ## Workspaces
 

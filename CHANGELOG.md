@@ -4,6 +4,20 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "BionicMetal"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## Unreleased
+### Changed
+- **Data Mining** (formerly Deep Research): the multi-agent research panel is
+  renamed to Data Mining; the workflow, budgets, and managed engines are
+  unchanged.
+### Added
+- Data Mining role prompts now inherit the workspace's standing rules and
+  skill index via AgentContext, the same per-request context the chat pane
+  uses (empty when the workspace has neither).
+- A **Priority** picker (normal/high) and an **On-device only** toggle on the
+  Data Mining composer thread the dispatcher's priority and privacy-domain
+  controls through routing. On-device only is unavailable for web-scoped
+  runs, since web search leaves this Mac.
+
 ## v0.62.0 — 2026-12-17
 ### Added
 - **Dispatcher schedule/hold verb.** `queue submit` now accepts
