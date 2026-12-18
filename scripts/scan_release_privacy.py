@@ -30,7 +30,9 @@ PII = {
     "user_home": re.compile(rb"/Users/([A-Za-z0-9._-]+)"),
     "email": re.compile(rb"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}"),
     "device_id": re.compile(rb"\b[0-9a-f]{32}\b"),
-    "device_name": re.compile(rb"(TestDeviceA|TestDeviceB|TestDeviceC|TestDeviceD|example|maintainer|maintainer|\.ts\.net)"),
+    # Generic deployment patterns only: never embed real device/user names
+    # (those are themselves the PII this scanner exists to catch).
+    "device_name": re.compile(rb"(?:\b[A-Za-z0-9][A-Za-z0-9._-]*\.lan\b|\b[A-Za-z0-9][A-Za-z0-9._-]*\.ts\.net\b)"),
 }
 ALLOW_HANDLE_FILE = "Contents/Resources/legal/THIRD-PARTY.md"  # public project URL
 
