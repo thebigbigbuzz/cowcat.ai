@@ -454,6 +454,11 @@ enum BionicImporter {
             var toolCalls: [ToolCall] = []
             var resultTexts: [String] = []
             var resultCallID: String?
+            var resultStdOuts: [String] = []
+            var resultStdErrs: [String] = []
+            var resultExit: Int?
+            var resultCancelled = false
+            var resultIsError = false
             let parts = message["parts"] as? [[String: Any]] ?? []
             for part in parts {
                 switch part["type"] as? String {
@@ -484,7 +489,13 @@ enum BionicImporter {
                 case "toolCallResult":
                     resultCallID = (part["modelToolCallId"] as? String)
                         ?? (part["uniqueToolCallId"] as? String)
-                    resultTexts.append(resultText(part["result"]))
+                    let detail = resultDetail(part["result"])
+                    resultTexts.append(detail.text)
+                    if let out = detail.stdout, !out.isEmpty { resultStdOuts.append(out) }
+                    if let err = detail.stderr, !err.isEmpty { resultStdErrs.append(err) }
+                    if let code = detail.exitCode { resultExit = code }
+                    if detail.cancelled { resultCancelled = true }
+                    if detail.isError { resultIsError = true }
                 case "fileAttachment", "image", "imageUrl":
                     textParts.append("[attachment omitted]")
                 default:
@@ -512,7 +523,12 @@ enum BionicImporter {
                 messages.append(StoredMessage(role: role, text: result,
                                               toolCallId: resultCallID,
                                               toolName: resultCallID.flatMap { toolNames[$0] },
-                                              toolCalls: nil, order: order, hidden: entryHidden))
+                                              toolCalls: nil, order: order, hidden: entryHidden,
+                                              toolStdOut: resultStdOuts.isEmpty ? nil : capped(resultStdOuts.joined(separator: "\n")),
+                                              toolStdErr: resultStdErrs.isEmpty ? nil : capped(resultStdErrs.joined(separator: "\n")),
+                                              exitCode: resultExit,
+                                              cancelled: resultCancelled,
+                                              isError: resultIsError))
             default:
                 guard !text.isEmpty else {
                     skipped["empty_message", default: 0] += 1
@@ -525,6 +541,92 @@ enum BionicImporter {
             order += 1
         }
         return ParsedMessages(messages: messages, skipped: skipped)
+    }
+
+    /// Structured detail parsed from a `toolCallResult` part's `result` value.
+    private struct ToolResultDetail {
+        var text: String = ""
+        var stdout: String?
+        var stderr: String?
+        var exitCode: Int?
+        var cancelled: Bool = false
+        var isError: Bool = false
+    }
+
+    /// Parses a `toolCallResult` payload into text plus fidelity fields
+    /// (stdout/stderr/exitCode/cancelled/isError). Handles a plain string, an
+    /// array of content blocks, or a structured object.
+    private static func resultDetail(_ value: Any?) -> ToolResultDetail {
+        var detail = ToolResultDetail()
+        if let string = value as? String {
+            detail.text = string
+            detail.stdout = string
+            return detail
+        }
+        if let dict = value as? [String: Any] {
+            // Structured shape: { stdout, stderr, exitCode, cancelled, error, text }.
+            if let out = dict["stdout"] {
+                detail.stdout = string(of: out)
+                detail.text = detail.text.isEmpty ? (detail.stdout ?? "") : detail.text
+            }
+            if let err = dict["stderr"] {
+                detail.stderr = string(of: err)
+            }
+            if let code = dict["exitCode"] as? Int {
+                detail.exitCode = code
+            } else if let code = dict["exit_code"] as? Int {
+                detail.exitCode = code
+            }
+            if dict["cancelled"] as? Bool == true || dict["interrupted"] as? Bool == true {
+                detail.cancelled = true
+            }
+            if dict["isError"] as? Bool == true || dict["error"] != nil {
+                detail.isError = true
+            }
+            if let textVal = dict["text"] {
+                detail.text = string(of: textVal)
+            }
+            if detail.text.isEmpty, let err = detail.stderr, !err.isEmpty {
+                detail.text = err
+            }
+            return detail
+        }
+        guard let blocks = value as? [[String: Any]] else { return detail }
+        var textParts: [String] = []
+        var errParts: [String] = []
+        for block in blocks {
+            switch block["type"] as? String {
+            case "text":
+                if let text = block["text"] as? String { textParts.append(text) }
+            case "stderr":
+                if let text = text(of: block) { errParts.append(text) }
+            case "error":
+                detail.isError = true
+                if let text = block["text"] as? String { errParts.append(text) }
+            case "image", "imageUrl":
+                textParts.append("[image omitted]")
+            default:
+                textParts.append("[\(block["type"] as? String ?? "content")]")
+            }
+        }
+        let joined = textParts.joined(separator: "\n")
+        detail.text = capped(joined)
+        if !textParts.isEmpty { detail.stdout = detail.stdout ?? capped(joined) }
+        if !errParts.isEmpty { detail.stderr = detail.stderr ?? capped(errParts.joined(separator: "\n")) }
+        return detail
+    }
+
+    private static func string(of value: Any?) -> String {
+        if let text = value as? String { return text }
+        guard let data = try? JSONSerialization.data(withJSONObject: value ?? ""),
+              let text = String(data: data, encoding: .utf8) else { return "" }
+        return text
+    }
+
+    private static func text(of block: [String: Any]) -> String? {
+        if let t = block["text"] as? String { return t }
+        if let t = block["content"] as? String { return t }
+        return nil
     }
 
     private static func resultText(_ value: Any?) -> String {

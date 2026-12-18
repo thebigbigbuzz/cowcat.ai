@@ -223,35 +223,47 @@ extension SelfTest {
                 "message": ["role": "tool", "parts": [
                     ["type": "toolCallResult", "uniqueToolCallId": "u2",
                      "modelToolCallId": "call_2",
-                     "result": [["type": "text", "text": "dir listing"]]],
+                     "result": [
+                         "stdout": "dir listing",
+                         "stderr": "2 lines",
+                         "exitCode": 0,
+                     ]],
                 ]],
             ]))
             try db.insertEntry(id: "e6", previousID: "e5", json: json([
                 "id": "e6", "previousId": "e5", "type": "message",
+                "message": ["role": "tool", "parts": [
+                    ["type": "toolCallResult", "uniqueToolCallId": "u3",
+                     "modelToolCallId": "call_3",
+                     "result": ["cancelled": true, "error": "user aborted"]],
+                ]],
+            ]))
+            try db.insertEntry(id: "e7", previousID: "e6", json: json([
+                "id": "e7", "previousId": "e6", "type": "message",
                 "message": ["role": "assistant", "parts": [
                     ["type": "text", "text": "Done."],
                 ]],
             ]))
-            try db.insertEntry(id: "e7", previousID: "e6", json: json([
-                "id": "e7", "previousId": "e6", "type": "stateChange",
+            try db.insertEntry(id: "e8", previousID: "e7", json: json([
+                "id": "e8", "previousId": "e7", "type": "stateChange",
                 "stateChanges": [],
             ]))
-            try db.insertEntry(id: "e8", previousID: "e7", json: json([
-                "id": "e8", "previousId": "e7", "type": "message",
+            try db.insertEntry(id: "e9", previousID: "e8", json: json([
+                "id": "e9", "previousId": "e8", "type": "message",
                 "message": ["role": "assistant", "parts": [
                     ["type": "text", "text": "Secret note."],
                 ]],
                 "hidden": true,
             ]))
-            try db.insertEntry(id: "e9", previousID: "e8", json: json([
-                "id": "e9", "previousId": "e8", "hidden": true,
+            try db.insertEntry(id: "e10", previousID: "e9", json: json([
+                "id": "e10", "previousId": "e9", "hidden": true,
                 "type": "fileAttachment",
             ]))
             let sessionJSON = json([
                 "programId": "lmstudio/bionic-omni",
                 "modelSpecifier": ["type": "cloudInference", "model": "test/model"],
             ])
-            try db.insertSession(id: "s-visible", name: "Fixture Chat", head: "e9",
+            try db.insertSession(id: "s-visible", name: "Fixture Chat", head: "e10",
                                  updated: 1_700_000_000_000, json: sessionJSON,
                                  transient: false, temporary: false)
             try db.insertEntry(id: "t1", previousID: nil, json: json([
@@ -270,7 +282,7 @@ extension SelfTest {
             let candidate = candidates.first
             checks["candidate_identity"] = candidate?.bionicSessionID == "s-visible"
             checks["candidate_title"] = candidate?.title == "Fixture Chat"
-            checks["candidate_messages"] = candidate?.messageCount == 6
+            checks["candidate_messages"] = candidate?.messageCount == 7
             checks["candidate_skipped"] = candidate?.skippedEntryCount == 3
             checks["candidate_model"] = candidate?.model == "lmstudio:cloud:test/model"
             detail["candidate"] = [
@@ -290,7 +302,7 @@ extension SelfTest {
             let first = try BionicImporter.importSessions(
                 candidates, workspaceURL: workspace, dryRun: false)
             checks["import_one"] = first.importedCount == 1
-            checks["import_messages"] = first.messageCount == 6
+            checks["import_messages"] = first.messageCount == 7
             // A preview after the fact must agree with reality: nothing new,
             // one session already present.
             let after = try BionicImporter.importSessions(
@@ -311,7 +323,7 @@ extension SelfTest {
                    .appendingPathComponent(id + ".json")),
                let stored = try? JSONDecoder().decode(StoredSession.self, from: data) {
                 checks["stored_roles"] = stored.messages.map(\.role)
-                    == ["user", "assistant", "tool", "tool", "assistant", "assistant"]
+                    == ["user", "assistant", "tool", "tool", "tool", "assistant", "assistant"]
                 checks["stored_user_text"] = stored.messages.first?.text == "Hello fixture"
                 // Two parallel tool calls in one assistant message, exact order.
                 checks["stored_parallel_tools"] = stored.messages[1].toolCalls?.count == 2
@@ -319,11 +331,20 @@ extension SelfTest {
                     && stored.messages[1].toolCalls?[0].id == "call_1"
                     && stored.messages[1].toolCalls?[1].name == "list_dir"
                     && stored.messages[1].toolCalls?[1].id == "call_2"
-                checks["stored_order"] = stored.messages.map(\.order) == [0, 1, 2, 3, 4, 5]
+                checks["stored_order"] = stored.messages.map(\.order) == [0, 1, 2, 3, 4, 5, 6]
                 checks["stored_reasoning"] = stored.messages[1].reasoning == "step one"
-                checks["stored_hidden"] = stored.messages[5].hidden == true
-                    && stored.messages[5].text == "Secret note."
-                    && stored.messages[5].role == "assistant"
+                checks["stored_hidden"] = stored.messages[6].hidden == true
+                    && stored.messages[6].text == "Secret note."
+                    && stored.messages[6].role == "assistant"
+                // Task 3: tool execution fidelity.
+                checks["stored_tool_stdout"] = stored.messages[3].toolStdOut == "dir listing"
+                    && stored.messages[3].toolStdErr == "2 lines"
+                    && stored.messages[3].exitCode == 0
+                    && stored.messages[3].cancelled == false
+                    && stored.messages[3].isError == false
+                checks["stored_tool_cancelled"] = stored.messages[4].cancelled == true
+                    && stored.messages[4].isError == true
+                    && stored.messages[4].toolCallId == "call_3"
                 checks["stored_tool_call"] = stored.messages[1].toolCalls?.first?.name == "read_file"
                     && stored.messages[1].toolCalls?.first?.id == "call_1"
                 checks["stored_tool_result"] = stored.messages[2].toolCallId == "call_1"
@@ -345,6 +366,8 @@ extension SelfTest {
                 checks["stored_order"] = false
                 checks["stored_reasoning"] = false
                 checks["stored_hidden"] = false
+                checks["stored_tool_stdout"] = false
+                checks["stored_tool_cancelled"] = false
                 checks["stored_tool_call"] = false
                 checks["stored_tool_result"] = false
                 checks["stored_title"] = false
