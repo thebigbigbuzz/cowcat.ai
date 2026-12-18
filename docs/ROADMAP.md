@@ -1,6 +1,6 @@
 # Status and roadmap
 
-Current release: **0.49.0** (dispatcher **0.6.10**). The app is self-contained:
+Current release: **0.62.0** (dispatcher **0.8.0**). The app is self-contained:
 it bundles its own Python runtime. LM Studio is optional — models can come
 from any OpenAI-compatible server on the network, found through discovery in
 Settings; LM Link peers require the user-installed llmster.
@@ -29,7 +29,7 @@ does not have yet.
 | Local web search for models | Shipped (0.48.0) | The research stack's DuckDuckGo search is now exposed to the chat agent as a read-only `web_search` tool |
 | Telegram / Discord bridge | Planned | "If they add telegram it will become my main harness" - remote control of a running session |
 | Phone companion (Android / iPhone) | Partially covered | 0.49.0 serves one workspace to a phone over SSH/screen (⇧⌘B); a native app or LAN chat is still open, and must stay LAN-only |
-| Scheduled jobs (cron) | Planned | Run an agent task on a schedule without the window open |
+| Scheduled jobs (cron) | Partial | Dispatcher 0.8.0 has a schedule/hold verb (`--schedule at:<ISO>` / `--run-after`) for held dispatch; a cron-style recurring trigger is still open |
 | Model load progress percentage | Nice to have | Loads report start/finish today; a percentage needs the CLI's TTY stream |
 | Multi-user auth | Not planned | Deliberately single-user and LAN-only; conflicting goals |
 

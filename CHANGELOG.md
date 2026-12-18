@@ -4,6 +4,30 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "BionicMetal"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.62.0 — 2026-12-17
+### Added
+- **Dispatcher schedule/hold verb.** `queue submit` now accepts
+  `--schedule run_now|run_later|at:<ISO>` and `--run-after <ISO>`; a held/scheduled
+  job is first-class (`run_after` on the record) and is not claimed before its
+  time. Naive timestamps are normalized to aware so a future hold never fires
+  early.
+- **Dispatcher privacy domains.** Explicit `this-device | trusted-LAN |
+  wan-allowed` domain (`--privacy`), with `--private-only` as a legacy alias;
+  on-device routing now requires a model that is actually installed locally
+  (provider `lmstudio-local` **and** `privacy: local`). `interact --model` can no
+  longer bypass a privacy domain.
+- **Dispatcher priority override.** A priority cost-ladder override on job
+  submission, gated hard against billing/quota/primary/`run_after` misuse.
+- **Dispatcher large payloads.** `interact` accepts prompts via `--prompt-stdin`
+  or a prompt file instead of argv; oversized `--task` now fails cleanly
+  (`task_too_large`) in the no-model path.
+
+### Changed
+- Bundled dispatcher core bumped to **0.8.0**; the app version constants ship in
+  sync.
+- Dispatcher suite refactored to a non-inflating test harness (235 → 155 tests,
+  ~280s → ~127s).
+
 ## v0.61.0 — 2026-12-16
 ### Fixed
 - **Streaming could freeze the conversation pane.** Each 80 ms flush republished

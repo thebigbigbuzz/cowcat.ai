@@ -2,9 +2,9 @@
 
 | | |
 | --- | --- |
-| App version | 0.61.0 (dispatcher 0.6.11) |
-| Guide revision | 28 |
-| Updated | 2026-12-16 |
+| App version | 0.62.0 (dispatcher 0.8.0) |
+| Guide revision | 29 |
+| Updated | 2026-12-17 |
 
 ## Welcome
 
@@ -336,3 +336,4 @@ Good to know:
 | 26 | 0.50.0 | 2026-12-16 | Workspace memory and skill index reach every request; mobile chat autosizes to the terminal width instead of a fixed 50 columns. |
 | 27 | 0.60.0 | 2026-12-16 | "Buzzwald": dispatcher 0.6.11 mobile mode (fast routing, capped output, terse replies) with an opt-in Mac-wide switch; tool calls hidden by default; mobile client 2.9.2 costs less per turn; import preview fixed. |
 | 28 | 0.61.0 | 2026-12-16 | Streaming freeze fixed; reasoning renders coalesced; machine-grouped workspace menu; titled chats; command-bar cleanup (sizes and tools under Settings); Dispatcher dashboard; model-check prefers a secondary reviewer. |
+| 29 | 0.62.0 | 2026-12-17 | Dispatcher 0.8.0: schedule/hold verb, explicit privacy domains (this-device/trusted-LAN/wan-allowed) with on-device-only enforcement, priority cost-ladder override, and large-payload `interact` via stdin/prompt-file. |

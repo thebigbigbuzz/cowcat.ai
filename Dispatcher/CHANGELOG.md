@@ -3,6 +3,30 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.8.0 — 2026-12-17
+### Added
+- **Schedule/hold verb.** `queue submit` accepts `--schedule`
+  (`run_now | run_later | at:<ISO>`) and `--run-after <ISO>`; a held/scheduled
+  job is first-class (`run_after` on the record) and `_queue_claim` never claims a
+  future hold early. Naive future timestamps are normalized to aware.
+- **Explicit privacy domains.** `this-device | trusted-LAN | wan-allowed` via
+  `--privacy`, with `--private-only` as a legacy alias. On-device routing
+  (`this-device`/`trusted-LAN`) now requires a model that is actually installed
+  locally — provider `lmstudio-local` **and** `privacy: local` on the registry
+  entry — so a remote/LM-Link member of `lmstudio-local` is no longer admitted.
+  `interact --model` cannot bypass a privacy domain; `--policy private` forces
+  `this-device`.
+- **Priority cost-ladder override** on job submission, hard-gated against
+  billing/quota/primary/`run_after` misuse.
+- **Large `interact` payloads** via `--prompt-stdin` or a prompt file (never argv);
+  the mobile path keeps its instruction; an oversized `--task` in the no-model
+  path fails cleanly (`task_too_large`).
+
+### Changed
+- Schedule resolution now happens before any payload file is written (no orphan
+  body files).
+- Test harness is non-inflating (235 → 155 tests, ~280s → ~127s).
+
 ## v0.7.0 — 2026-12-17
 ### Added
 - **Controller v1: handoffs with claim/ack delivery.** `interact` and
