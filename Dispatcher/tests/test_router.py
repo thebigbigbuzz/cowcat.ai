@@ -3004,7 +3004,38 @@ class RunnerRecoveryFencingTest(unittest.TestCase):
 
 # --- C1 Task 1: schedule / hold verb (run_after first-class) ---
 
-class ScheduleVerbTest(RouterTest):
+class _Harness(unittest.TestCase):
+    """Router subprocess harness without RouterTest's own test methods, so a
+    subclass does not re-run RouterTest's inherited tests (getTestCaseNames
+    collects inherited test_* methods, which inflates the full suite and slows
+    every run)."""
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="router-c1-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.router = os.path.join(self.tmp, "router.py")
+        self.registry = os.path.join(self.tmp, "registry.json")
+        shutil.copy(os.path.join(ROOT, "router.py"), self.router)
+        shutil.copy(os.path.join(ROOT, "registry.json"), self.registry)
+        with open(os.path.join(self.tmp, "config.json"), "w") as f:
+            json.dump({"api_key": "dummy", "paid_enabled": True}, f)
+
+    def set_registry(self, **changes):
+        with open(self.registry) as f:
+            data = json.load(f)
+        data.update(changes)
+        with open(self.registry, "w") as f:
+            json.dump(data, f, indent=2)
+
+    def run_router(self, *args, timeout=30, env=None):
+        run_env = os.environ.copy()
+        if env:
+            run_env.update(env)
+        return subprocess.run([sys.executable, self.router] + list(args),
+                              cwd=self.tmp, capture_output=True, text=True,
+                              timeout=timeout, env=run_env)
+
+
+class ScheduleVerbTest(_Harness):
     def _submit(self, *extra):
         return self.run_router("queue", "submit",
                                "--model", "models/gemini-flash-latest",
@@ -3062,7 +3093,7 @@ class ScheduleVerbTest(RouterTest):
 
 # --- C1 Task 2: explicit privacy domain (this-device | trusted-LAN | wan-allowed) ---
 
-class PrivacyDomainTest(RouterTest):
+class PrivacyDomainTest(_Harness):
     def _dispatch(self, *extra):
         p = self.run_router("dispatch", "--task", "summarize a document",
                             "--json", *extra)
@@ -3099,6 +3130,70 @@ class PrivacyDomainTest(RouterTest):
         self.assertNotEqual(p.returncode, 0,
                             "a forced WAN model must not bypass a private domain")
         self.assertIn("privacy", (p.stderr + p.stdout).lower())
+
+
+# --- C1 Task 3: priority cost-ladder override with hard-gate guard ---
+
+class PriorityOverrideTest(_Harness):
+    def _dispatch(self, *extra, env=None):
+        p = self.run_router("dispatch", "--task", "summarize a document",
+                            "--priority", "high", "--json", *extra, env=env)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout)
+
+    def _load_router(self, tmp):
+        old = os.environ.get("MODEL_ROUTER_HOME")
+        os.environ["MODEL_ROUTER_HOME"] = tmp
+        try:
+            spec = importlib.util.spec_from_file_location(
+                "_rt_prio_" + os.urandom(4).hex(), os.path.join(ROOT, "router.py"))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+        finally:
+            if old is None:
+                os.environ.pop("MODEL_ROUTER_HOME", None)
+            else:
+                os.environ["MODEL_ROUTER_HOME"] = old
+        return mod
+
+    def test_priority_respects_run_after(self):
+        tmp = tempfile.mkdtemp(prefix="router-prio-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        mod = self._load_router(tmp)
+        future = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+        past = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+        # high-priority but not yet scheduled; normal-priority ready.
+        mod.queue_save({"id": "qb", "status": "queued", "priority": "high",
+                        "run_after": future, "attempts": 0, "max_attempts": 3,
+                        "created": mod.now_iso(), "updated": mod.now_iso()})
+        mod.queue_save({"id": "qa", "status": "queued", "priority": "normal",
+                        "run_after": past, "attempts": 0, "max_attempts": 3,
+                        "created": mod.now_iso(), "updated": mod.now_iso()})
+        claimed = mod._queue_claim()
+        self.assertEqual(claimed["id"], "qa",
+                         "a future high-priority job does not jump a ready normal one")
+
+    def test_priority_does_not_bypass_billing_gate(self):
+        # billing_active off (default): a paid/gated gemini is NOT admitted at
+        # high priority. The specific hard gate that fires (billing or quota)
+        # is incidental; the guarantee is it is refused, not lifted by priority.
+        r = self._dispatch()
+        self.assertIn("models/gemini-pro-latest", r["rejected"],
+                      "priority must not admit a paid/gated model without billing")
+
+    def test_priority_admits_paid_rung_with_billing(self):
+        self.set_registry(**{"billing_active": True})
+        r = self._dispatch()
+        reason = r["rejected"].get("models/gemini-pro-latest") or ""
+        self.assertNotIn("billing", reason.lower(),
+                         "priority + billing may use a paid/gated rung")
+
+    def test_priority_does_not_bypass_primary(self):
+        r = self._dispatch(env={"MODEL_ROUTER_PRIMARY_MODEL":
+                                "models/gemini-flash-latest"})
+        reason = r["rejected"].get("models/gemini-flash-latest") or ""
+        self.assertIn("primary", reason.lower(),
+                      "priority must not bypass primary exclusion")
 
 
 if __name__ == "__main__":
