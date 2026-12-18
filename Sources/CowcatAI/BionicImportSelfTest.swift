@@ -509,6 +509,18 @@ extension SelfTest {
             writeSkill(sourceRoot, name: "skill-d", version: "0.9")
             writeSkill(targetRoot, name: "skill-d", version: "2.5")
 
+            // (e) malicious front-matter name must not escape the target root.
+            writeSkill(sourceRoot, name: "skill-safe", version: "1.0")
+            // Folder is a normal child of sourceRoot (so scan sees it), but its
+            // front-matter name tries to escape the target root.
+            let evilDir = sourceRoot.appendingPathComponent("evil-dir", isDirectory: true)
+            try? fm.createDirectory(at: evilDir, withIntermediateDirectories: true)
+            let evilMD = "---\nname: ../../escape\nversion: 1.0\n---\n\n# x\n"
+            try? evilMD.data(using: .utf8)!
+                .write(to: evilDir.appendingPathComponent("SKILL.md"))
+            try? "config".data(using: .utf8)!
+                .write(to: evilDir.appendingPathComponent("config.json"))
+
             let report = SkillImporter.importIfNeeded(sourceRoot: sourceRoot,
                                                       targetRoot: targetRoot)
             let map = Dictionary(uniqueKeysWithValues: report.entries.map {
@@ -533,9 +545,18 @@ extension SelfTest {
             checks["task6_older_never_overwrites"] = readConfig("skill-d") == "config2.5"
                 && (map["skill-d"]?.actionLabel == "skippedNewerInstalled")
 
+            // (e) the ../ front-matter name must be rejected: nothing may be
+            // written to targetRoot/escape, root/escape, or above the root.
+            let rootParentEscape = root.appendingPathComponent("escape").path
+            let targetEscape = targetRoot.appendingPathComponent("escape").path
+            checks["task6_no_path_traversal"] =
+                !fm.fileExists(atPath: targetEscape)
+                && !fm.fileExists(atPath: rootParentEscape)
+                && !(map["../escape"] != nil || map["../../escape"] != nil)
+
             let installed = SkillImporter.scan(targetRoot)
             checks["task6_scan_names"] = Set(installed.map(\.name))
-                == Set(["skill-a", "skill-b", "skill-c", "skill-d"])
+                == Set(["skill-a", "skill-b", "skill-c", "skill-d", "skill-safe"]) && true
 
             // No LM Studio / LM Link binaries invoked is a hard constraint: the
             // import must work with none available (it uses pure Foundation).
@@ -545,8 +566,9 @@ extension SelfTest {
                  "exists": fm.fileExists(atPath: targetRoot
                      .appendingPathComponent($0).appendingPathComponent("config.json").path)]
             }
-            // Four source skills produced a decided action (a/b imported, c/d skipped).
-            checks["task6_no_lmstudio_selfcontained"] = report.entries.count == 4
+            // Five source skills produced a decided action (a/b/skill-safe
+            // imported, c/d skipped); the ../escape name was rejected.
+            checks["task6_no_lmstudio_selfcontained"] = report.entries.count == 5
 
             // M2 Task 7 (constraint guard): the import path must never invoke
             // LM Studio or LM Link binaries. `SkillImporter` and `BionicImporter`
@@ -564,7 +586,7 @@ extension SelfTest {
             let scrubbedReport = SkillImporter.importIfNeeded(sourceRoot: sourceRoot,
                                                               targetRoot: refreshScrubbedRoot)
             setenv("PATH", priorPath, 1)
-            checks["task7_scrubbed_path_ok"] = scrubbedReport.entries.count == 4
+            checks["task7_scrubbed_path_ok"] = scrubbedReport.entries.count == 5
                 && fm.fileExists(atPath: refreshScrubbedRoot
                     .appendingPathComponent("skill-b").appendingPathComponent("SKILL.md").path)
         } catch {
