@@ -75,6 +75,7 @@ router.py list status blacklist note-running call stream http log cost
 | `llamaswap status [--json]` | Live load status (`loaded`/`unloaded`) per llama-swap model |
 | `llamaswap load MODEL [--server ID]` | Force-load a llama-swap model (manual override) |
 | `llamaswap list [--json]` | List configured llama-swap models |
+| `embed --input T [--model M] [--json]` | Open-net embeddings (auto-selects an embedding model) |
 | `http --method GET\|POST --path v1beta/...` | Narrow Gemini API proxy |
 | `log --model M --tokens-in N --tokens-out N [...]` | Record session-managed LM Studio usage |
 

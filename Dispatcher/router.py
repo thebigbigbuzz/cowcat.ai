@@ -1956,6 +1956,7 @@ def _model_manifest_entry(reg, state, rt, provider, m, excluded):
     price = price_for(reg, ident, fam) or {}
     return {
         "id": ident, "provider": provider, "family": fam, "tier": tier,
+        "kind": m.get("kind", "chat"),
         "context": m.get("context"),
         "capabilities": caps,
         "speed": m.get("speed", "balanced"),
@@ -2955,6 +2956,10 @@ def cmd_openai_call(args):
         fail(EXIT_POLICY, "unknown_model",
              "openai-call requires a registry cloud, local, open-net, or llamaswap model",
              model=args.model)
+    if (entry.get("kind") or "chat") != "chat":
+        fail(EXIT_POLICY, "wrong_kind",
+             "model '%s' is kind '%s'; use 'embed' for embedding models"
+             % (args.model, entry.get("kind")), model=args.model)
     if provider in ("lmstudio-cloud", "lmstudio-local"):
         wake_local()  # the OpenAI adapter needs the server up; JIT loads
     if entry.get("tier") in ("paid", "gated") and not paid_enabled():
@@ -3110,6 +3115,120 @@ def cmd_openai_call(args):
         print(reply)
         for warning in warnings:
             print("warning: " + warning, file=sys.stderr)
+    return 0
+
+
+def _open_net_endpoint_for(reg, ep_id):
+    return next((e for e in open_net_endpoints(reg) if e.get("id") == ep_id), None)
+
+
+def _select_embedding_model(reg):
+    """Best embedding model by metadata: free/unknown price, then larger context."""
+    cands = []
+    for m in (reg.get("open-net") or {}).get("models", []):
+        if (m.get("kind") or "chat") != "embedding" or not open_net_selectable(reg, m):
+            continue
+        ep = _open_net_endpoint_for(reg, m.get("endpoint"))
+        if not ep:
+            continue
+        pin = (m.get("pricing") or {}).get("in_per_mtok")
+        free = 0.0 if not pin else float(pin)
+        cands.append((free, -(m.get("context") or 0), m.get("id") or "", m, ep))
+    if not cands:
+        fail(EXIT_FAIL, "no_embedding_model",
+             "no selectable embedding model (enable open-network models and run probe-open-net --update-registry)")
+    cands.sort(key=lambda c: (c[0], c[1], c[2]))
+    return cands[0][3], cands[0][4]
+
+
+def cmd_embed(args):
+    reg = load_registry_strict()
+    if getattr(args, "model", None):
+        provider, entry = _registry_model(reg, args.model)
+        if not entry:
+            fail(EXIT_POLICY, "unknown_model", "unknown model %s" % args.model,
+                 model=args.model)
+        if (entry.get("kind") or "chat") != "embedding":
+            fail(EXIT_POLICY, "wrong_kind",
+                 "model %s is kind '%s', not an embedding model"
+                 % (args.model, entry.get("kind") or "chat"), model=args.model)
+        ep = _open_net_endpoint_for(reg, entry.get("endpoint"))
+    else:
+        entry, ep = _select_embedding_model(reg)
+    if not ep:
+        fail(EXIT_POLICY, "unknown_endpoint", "embedding model has no endpoint")
+    key = _open_net_key(ep)
+    if not key:
+        fail(EXIT_POLICY, "api_key", "no key for open network '%s'" % ep.get("id"))
+    if not _open_net_allowed(ep["base_url"]):
+        fail(EXIT_POLICY, "insecure_url", "endpoint must use https (http only for loopback)")
+    if getattr(args, "input_file", None):
+        raw = _read_text_file(args.input_file, "input_file")
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            parsed = [ln for ln in raw.splitlines() if ln.strip()]
+        if isinstance(parsed, str):
+            inputs = [parsed]
+        elif isinstance(parsed, list) and all(isinstance(x, str) for x in parsed):
+            inputs = parsed
+        else:
+            fail(EXIT_FAIL, "bad_input",
+                 "input_file must be a string, a JSON string array, or newline-separated lines")
+    else:
+        inputs = [args.input] if getattr(args, "input", None) else None
+    if not inputs:
+        fail(EXIT_FAIL, "input", "Provide --input or --input-file")
+    api_model = entry.get("api_model") or entry.get("id")
+    body = {"model": api_model,
+            "input": inputs[0] if len(inputs) == 1 else inputs,
+            "encoding_format": "float"}
+    url = ep["base_url"].rstrip("/") + "/embeddings"
+    headers = _open_net_headers(ep)
+    headers["Content-Type"] = "application/json"
+    t0 = time.time()
+    try:
+        req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"),
+                                     headers=headers)
+        with _NO_REDIRECT_OPENER.open(req, timeout=args.timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8", "replace"))
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", "replace")[:600]
+        if e.code in (401, 403):
+            fail(EXIT_POLICY, "auth", "auth failed (HTTP %d): %s" % (e.code, detail),
+                 model=getattr(args, "model", None))
+        if e.code == 404:
+            fail(EXIT_POLICY, "unsupported",
+                 "endpoint has no /embeddings or rejects the model: %s" % detail,
+                 model=getattr(args, "model", None))
+        fail(EXIT_FAIL, "http_%d" % e.code, detail)
+    except Exception as e:  # noqa: BLE001
+        fail(EXIT_FAIL, "network", str(e))
+    rows = data.get("data") if isinstance(data, dict) else None
+    if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict) \
+            or not isinstance(rows[0].get("embedding"), list):
+        fail(EXIT_FAIL, "bad_response",
+             "embeddings response has no data[].embedding",
+             model=getattr(args, "model", None))
+    vectors = [r.get("embedding") for r in rows]
+    duration = round(time.time() - t0, 3)
+    usage = (data.get("usage") or {}) if isinstance(data, dict) else {}
+    in_tok = int(usage.get("prompt_tokens") or usage.get("total_tokens") or 0)
+    ws = getattr(args, "workspace", None) or workspace_label()
+    with state_lock():
+        state = load_state()
+        record_call(state, "open-net", in_tok, 0, duration_s=duration,
+                    cost_actual=0.0, cost_notional=0.0, ws=ws)
+        save_json(STATE_PATH, state)
+    dims = len(vectors[0]) if vectors and isinstance(vectors[0], list) else 0
+    if getattr(args, "json", False):
+        print(json.dumps({"model": api_model, "provider": "open-net",
+                          "kind": "embedding", "count": len(vectors),
+                          "dims": dims, "duration_s": duration,
+                          "embeddings": vectors}, indent=2))
+    else:
+        print("%s: %d vector(s), dim %d, %.2fs"
+              % (api_model, len(vectors), dims, duration))
     return 0
 
 
@@ -3731,6 +3850,9 @@ def cmd_dispatch(args):
             ident = m.get("name") or m.get("id")
             if ident in blacklisted:
                 rejected[ident] = "blacklisted"
+                continue
+            if (m.get("kind") or "chat") != "chat":
+                rejected[ident] = "not a chat model (%s)" % (m.get("kind") or "chat")
                 continue
             if circuit_open(ident):
                 circuit_skipped.append(ident)
@@ -4602,10 +4724,25 @@ def probe_open_network(endpoint, timeout=4):
     try:
         with _NO_REDIRECT_OPENER.open(req, timeout=timeout) as resp:
             data = json.loads(resp.read(1_500_000).decode("utf-8", "replace"))
-        models = sorted({m.get("id") for m in (data.get("data") or [])
-                         if isinstance(m, dict) and m.get("id")})
+        rows = [m for m in (data.get("data") or [])
+                if isinstance(m, dict) and m.get("id")]
+        models = sorted({m["id"] for m in rows})
+        model_meta = {}
+        for m in rows:
+            arch = m.get("architecture") if isinstance(m.get("architecture"), dict) else {}
+            model_meta[m["id"]] = {
+                "context_length": m.get("context_length"),
+                "input_modalities": arch.get("input_modalities")
+                                    or m.get("input_modalities") or [],
+                "output_modalities": arch.get("output_modalities")
+                                     or m.get("output_modalities") or [],
+                "modality": arch.get("modality"),
+                "pricing": m.get("pricing") or {},
+                "supported_parameters": m.get("supported_parameters") or [],
+                "n_ctx": (m.get("meta") or {}).get("n_ctx"),
+            }
         return {"status": 200, "kind": "ok", "models": models,
-                "ms": int((time.time() - t0) * 1000)}
+                "model_meta": model_meta, "ms": int((time.time() - t0) * 1000)}
     except urllib.error.HTTPError as e:
         if e.code in (301, 302, 303, 307, 308):
             kind = "redirect"  # never followed: it could carry the key elsewhere
@@ -4619,36 +4756,102 @@ def probe_open_network(endpoint, timeout=4):
                 "ms": int((time.time() - t0) * 1000), "detail": str(e)[:120]}
 
 
+def _open_model_kind(mid, meta):
+    """Classify an open-net model. Metadata (output modality) takes precedence;
+    id hints are the fallback. Only chat and embedding are routed in v1."""
+    meta = meta or {}
+    outs = " ".join(str(x).lower() for x in (meta.get("output_modalities") or []))
+    modality = str(meta.get("modality") or "").lower()
+    if "embedding" in outs or "embeddings" in modality:
+        return "embedding"
+    if "image" in outs or "image" in modality:
+        return "image"
+    if "audio" in outs or "audio" in modality:
+        return "tts"
+    low = str(mid).lower()
+    if "guard" in low or "moderation" in low:
+        return "moderation"
+    if "embed" in low:
+        return "embedding"
+    if "rerank" in low:
+        return "rerank"
+    if "whisper" in low or "transcribe" in low:
+        return "transcribe"
+    if "tts" in low or "orpheus" in low:
+        return "tts"
+    if "dall-e" in low or "stable-diffusion" in low or "flux" in low:
+        return "image"
+    return "chat"
+
+
+def _open_model_specialty(mid):
+    low = str(mid).lower()
+    if "coder" in low or "starcoder" in low or "-code" in low:
+        return "code"
+    return None
+
+
+def _per_mtok(value):
+    try:
+        return round(float(value) * 1e6, 6) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
 def merge_open_networks(reg, results, limit_per_endpoint=12):
-    """Add reachable endpoints' chat models to the provider catalog."""
+    """Add reachable endpoints' chat and embedding models with real metadata.
+
+    Metadata (context, vision/tools, pricing, kind) comes from /models. Non-chat,
+    non-embedding models (rerank/audio/image/tts/moderation) are tagged by kind
+    but not added yet. Deduped by open:<endpoint>:<model>; capped per kind."""
     prov = reg.setdefault("open-net", {})
     models = prov.setdefault("models", [])
-    existing = {m.get("id") for m in models}
+    existing = {m.get("id") for m in models if isinstance(m, dict)}
+    seen = {(m.get("endpoint"), m.get("api_model")) for m in models
+            if isinstance(m, dict)}
     added = []
     for ep in open_net_endpoints(reg):
         res = results.get(ep["id"]) or {}
-        if res.get("kind") != "ok":
-            continue
-        if not _open_net_key(ep):
+        if res.get("kind") != "ok" or not _open_net_key(ep):
             continue  # catalog readable but inference needs a key: not selectable yet
-        picks = [m for m in res.get("models", [])
-                 if not any(h in m.lower() for h in OPEN_NET_EXCLUDE_HINTS)]
-        for mid in picks[:limit_per_endpoint]:
-            ident = "open:%s:%s" % (ep["id"], mid)
-            if ident in existing:
+        meta_map = res.get("model_meta") or {}
+        counts = {"chat": 0, "embedding": 0}
+        for mid in res.get("models", []):
+            meta = meta_map.get(mid) or {}
+            kind = _open_model_kind(mid, meta)
+            if kind not in counts or counts[kind] >= limit_per_endpoint:
                 continue
+            ident = "open:%s:%s" % (ep["id"], mid)
+            if ident in existing or (ep["id"], mid) in seen:
+                continue
+            inputs = {str(x).lower() for x in (meta.get("input_modalities") or [])}
+            params = {str(x).lower() for x in (meta.get("supported_parameters") or [])}
+            price = meta.get("pricing") or {}
+            specialty = _open_model_specialty(mid)
             models.append({
                 "id": ident, "api_model": mid, "endpoint": ep["id"],
-                "tier": "free", "family": "open-net", "context": None,
-                "capabilities": {"text": True, "vision": False, "tools": False,
-                                 "json": True, "stream": True},
-                "speed": "balanced", "strengths": ["chat"],
+                "tier": "free", "family": "open-net", "kind": kind,
+                "context": int(meta.get("context_length") or meta.get("n_ctx") or 0) or None,
+                "capabilities": {
+                    "text": True,
+                    "vision": bool("image" in inputs),
+                    "tools": bool(params & {"tools", "tool_choice", "function_calling"}),
+                    "json": True, "stream": kind == "chat",
+                    "embedding": kind == "embedding",
+                },
+                "speed": "balanced",
+                "strengths": (["code", "reasoning", "chat"] if specialty == "code" else ["chat"]),
+                "specialty": specialty,
                 "privacy": "hosted", "max_concurrency": 1,
-                "capability_class": "standard",
-                "note": "open network %s; pricing/capability unverified" % ep["id"],
+                "capability_class": "strong" if specialty == "code" else "standard",
+                "pricing": {"in_per_mtok": _per_mtok(price.get("prompt")),
+                            "out_per_mtok": _per_mtok(price.get("completion"))},
+                "note": "open network %s (%s); metadata from /models" % (ep["id"], kind),
             })
             existing.add(ident)
+            seen.add((ep["id"], mid))
             added.append(ident)
+            counts[kind] += 1
     return added
 
 
@@ -6528,6 +6731,16 @@ def main():
     sp.add_argument("--mobile", action="store_true",
                     help="phone session: cap output tokens and ask for terse replies")
     sp.set_defaults(func=cmd_openai_call)
+
+    sp = sub.add_parser("embed", help="create embeddings via an open-net embedding model")
+    sp.add_argument("--input", help="text to embed")
+    sp.add_argument("--input-file",
+                    help="file with text: a JSON string array or newline-separated lines")
+    sp.add_argument("--model", help="embedding model id (default: auto-select by metadata)")
+    sp.add_argument("--timeout", type=int, default=120)
+    sp.add_argument("--json", action="store_true")
+    sp.add_argument("--workspace")
+    sp.set_defaults(func=cmd_embed)
 
     sp = sub.add_parser("stream", help="stream Gemini SSE with quota/gate/ledger")
     sp.add_argument("--model", required=True)

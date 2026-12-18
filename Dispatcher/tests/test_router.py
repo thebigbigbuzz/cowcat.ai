@@ -1359,19 +1359,21 @@ class OpenNetTest(unittest.TestCase):
         res = self.mod.probe_open_network(self.endpoint(1, "deadnet"), timeout=1)
         self.assertIn(res["kind"], ("unreachable", "timeout"))
 
-    def test_merge_adds_chat_models_only_and_is_idempotent(self):
+    def test_merge_adds_chat_and_embedding_and_is_idempotent(self):
         os.environ["OPEN_NET_TEST_KEY"] = "dummy"
         self.addCleanup(os.environ.pop, "OPEN_NET_TEST_KEY", None)
         reg = {"open_networks": {"endpoints": [self.endpoint(1)]},
                "open-net": {"models": []}}
+        # v1 routes chat AND embedding; unsupported kinds (rerank) are excluded.
         results = {"stubnet": {"kind": "ok",
-                                "models": ["m1", "text-embedding-3", "m2"]}}
+                                "models": ["m1", "text-embedding-3", "rerank-x", "m2"]}}
         added = self.mod.merge_open_networks(reg, results)
         ids = [m["id"] for m in reg["open-net"]["models"]]
         self.assertIn("open:stubnet:m1", ids)
         self.assertIn("open:stubnet:m2", ids)
-        self.assertNotIn("open:stubnet:text-embedding-3", ids)
-        self.assertEqual(len(added), 2)
+        self.assertIn("open:stubnet:text-embedding-3", ids)   # embedding now routed
+        self.assertNotIn("open:stubnet:rerank-x", ids)         # unsupported kind excluded
+        self.assertEqual(len(added), 3)
         self.assertEqual(self.mod.merge_open_networks(reg, results), [])
 
     def test_open_net_models_appear_in_catalog(self):
