@@ -235,6 +235,7 @@ struct ResearchView: View {
                     .pickerStyle(.menu)
                     .frame(width: 150)
                     Toggle("On-device only", isOn: $draft.privateOnly)
+                        .disabled(draft.webScope)
                         .onChange(of: draft.webScope) { _, web in
                             if web { draft.privateOnly = false }
                         }
