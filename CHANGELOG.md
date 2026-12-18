@@ -4,6 +4,37 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "BionicMetal"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.62.8 — 2026-12-18
+### Fixed (full code review, 2026-12-18)
+- **Dispatch on a Gemini primary no longer silently calls no tools.** Only LM
+  Studio models can call dispatcher tools on the chat path, so enabling Dispatch
+  while a Gemini model was selected produced a stream with no tools at all and
+  no indication why. The Single/Dispatch control is now disabled (and dimmed)
+  for Gemini primaries with an explanatory tooltip, and selecting a Gemini model
+  via `ChatModel.selectModel` also drops Dispatch itself — so the invariant holds
+  even if the user was already in Dispatch before switching models (independent
+  review finding).
+- **SSE stream lifecycle is serialised.** In `DispatcherClient.streamText`, the
+  stdout reader and the process termination handler could race: an in-line error
+  could `finish` the stream while the handler also finished, and a `yield` after
+  finish was possible. A `finished` flag under the existing lock guards both,
+  so the stream ends exactly once.
+- **`SetupCheck.issues` no longer takes (and wastes) a `lmsAvailable` argument**
+  it never used — it computed `LMSExecutable.locate()` on every launch for
+  nothing.
+- **Deduplicated the SSE wrappers.** `SSEParser.textDelta` and
+  `geminiTextDelta` were byte-for-byte identical (the Gemini one's doc claim was
+  already false); they and `toolFragments` are gone, with call sites now using
+  the single `event(from:)` parser.
+- **Tuning numbers have a home.** The agent-loop round cap, Gemini prompt
+  budget, text/thinking flush cadence, thinking buffer cap, inbox-poll throttle,
+  approval auto-deny timeout and review timeout are now `ChatModel.AgentTuning`
+  constants instead of scattered literals.
+- **Theme scale finished in the network-discovery sheet** (`.caption`/`opacity`
+  → `AppTheme.Text.micro` / `textTertiary`).
+- **Roadmap/GUIDE/compliance docs re-versioned** to 0.62.8 (they still said
+  ​0.62.1/​0.62.2).
+
 ## v0.62.7 — 2026-12-18
 ### Fixed
 - **The Accessibility prompt no longer loops.** The UI-automation gate compiled

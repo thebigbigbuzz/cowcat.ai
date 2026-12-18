@@ -85,9 +85,19 @@ final class ChatModel: ObservableObject {
     /// The user always owns the primary interaction model. Single mode: it
     /// executes everything itself. Dispatch mode: it stays the conversation
     /// partner and may split the task into parallel subtasks via the
-    /// dispatcher tools. Selecting a model never changes the mode.
+    /// dispatcher tools. Selecting an LM Studio model never changes the mode;
+    /// selecting a Gemini model always drops Dispatch (they cannot call tools).
     @MainActor func selectModel(_ id: String) {
         selectedModel = id
+        // Invariant: only LM Studio models can call dispatcher tools on the
+        // chat path. A Gemini primary must never stay in Dispatch mode — the
+        // picker is disabled for Gemini, but disabling the control alone leaves
+        // the mode value set if the user was already in Dispatch and then
+        // switched models. Dropping it here keeps the invariant whichever UI
+        // changed the model.
+        if AppModel.parse(id).0 == .gemini {
+            RouterControlSettings.shared.enabled = false
+        }
     }
 
     @Published var workspaceURL: URL
@@ -172,6 +182,30 @@ final class ChatModel: ObservableObject {
     /// Request budget for local/remote OpenAI-compatible models. Local models
     /// are commonly 32k–40k, so leave room for output and system context.
     static let localPromptBudget = 20_000
+
+    /// Tuning knobs for the agent loop and the streaming/approval path. Named
+    /// so the magic numbers have one home and one justification each; before
+    /// this they were scattered literals in five methods.
+    enum AgentTuning {
+        /// Hard cap on tool rounds in one user turn (each round is a full
+        /// generation plus any tool executions). Prevents a loop that keeps
+        /// asking to run tools forever.
+        static let maxToolRounds = 8
+        /// Gemini windows are much larger than local models.
+        static let geminiPromptBudget = 200_000
+        /// Flush text deltas to the transcript at most ~12 Hz.
+        static let textFlushInterval = 0.08
+        /// Flush provider thinking at most ~8 Hz.
+        static let thinkingFlushInterval = 0.12
+        /// Cap on the activity panel's thinking buffer.
+        static let thinkingMaxChars = 200_000
+        /// Route-inbox poll throttle per pane (a poll is a router subprocess).
+        static let inboxPollInterval: TimeInterval = 10
+        /// Auto-deny an unanswered approval after 120 s.
+        static let approvalTimeout: TimeInterval = 120
+        /// Bound a model-check/review round to 45 s before self-review falls back.
+        static let reviewTimeout: TimeInterval = 45
+    }
 
     // MARK: - Transcript cache (incremental assembly)
 
@@ -443,7 +477,7 @@ final class ChatModel: ObservableObject {
         guard !pendingThinking.isEmpty else { return }
         thinking += pendingThinking
         pendingThinking = ""
-        if thinking.count > 200_000 {
+        if thinking.count > AgentTuning.thinkingMaxChars {
             thinking = String(thinking.suffix(150_000))
         }
         rebuildActivity()
@@ -1046,7 +1080,7 @@ final class ChatModel: ObservableObject {
         streamTask = Task { [weak self] in
             guard let self else { return }
             var rounds = 0
-            while rounds < 8 && !Task.isCancelled {
+            while rounds < ChatModel.AgentTuning.maxToolRounds && !Task.isCancelled {
                 rounds += 1
                 let calls = await self.streamOnce(modelId: modelId, token: token)
                 if Task.isCancelled || calls.isEmpty { break }
@@ -1169,7 +1203,8 @@ final class ChatModel: ObservableObject {
             let rawHistory = messages.dropLast().map { chatMessage($0) }
             // Never send more than the model can hold: an over-long prompt
             // surfaces as a connection/HTTP error and loses the turn.
-            let promptBudget = provider == .gemini ? 200_000 : Self.localPromptBudget
+            let promptBudget = provider == .gemini
+                ? AgentTuning.geminiPromptBudget : Self.localPromptBudget
             let window = PromptWindow.trim(rawHistory, budget: promptBudget)
             if window.droppedMessages > 0 || window.truncated {
                 NSLog("cowcat.ai: prompt trimmed to %d tokens (%d older messages dropped)",
@@ -1210,7 +1245,7 @@ final class ChatModel: ObservableObject {
                 // The inbox poll is a router subprocess on the request path;
                 // the agent loop re-enters streamOnce for every tool round, so
                 // it is throttled to one poll per few seconds per pane.
-                if Date().timeIntervalSince(lastInboxPoll) >= 10 {
+                if Date().timeIntervalSince(lastInboxPoll) >= AgentTuning.inboxPollInterval {
                     lastInboxPoll = Date()
                     if let pending = await DispatcherTools.pendingNotifications(
                             identity: controllerIdentity) {
@@ -1249,7 +1284,7 @@ final class ChatModel: ObservableObject {
                 case .text(let delta):
                     pendingText += delta
                     let now = Date()
-                    if now.timeIntervalSince(lastFlush) >= 0.08 {
+                    if now.timeIntervalSince(lastFlush) >= AgentTuning.textFlushInterval {
                         if let i = messages.indices.last {
                             messages[i].text += pendingText
                         }
@@ -1264,7 +1299,8 @@ final class ChatModel: ObservableObject {
                     // (and its tool log) once per token.
                     pendingThinking += delta
                     let now = Date()
-                    if now.timeIntervalSince(lastThinkingFlush) >= 0.12 {
+                    if now.timeIntervalSince(lastThinkingFlush)
+                        >= AgentTuning.thinkingFlushInterval {
                         flushThinking()
                         lastThinkingFlush = now
                     }
@@ -1336,7 +1372,8 @@ final class ChatModel: ObservableObject {
             // Cancelled by resolveApproval/stop() so a stale fire can't hit a
             // newer approval prompt.
             let timeout = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 120_000_000_000)
+                try? await Task.sleep(nanoseconds:
+                UInt64(AgentTuning.approvalTimeout * 1_000_000_000))
                 if !Task.isCancelled { self?.resolveApproval(false) }
             }
             approvalTimeoutTask = timeout
@@ -1380,7 +1417,7 @@ final class ChatModel: ObservableObject {
             // Bounded: an unloaded secondary can JIT-load for minutes, and the
             // approval path must never look hung. A timeout counts as "no good
             // secondary available" and falls back to self-review.
-            let deadline = Date().addingTimeInterval(45)
+            let deadline = Date().addingTimeInterval(AgentTuning.reviewTimeout)
             do {
                 for try await event in client.streamChat(
                     model: model,

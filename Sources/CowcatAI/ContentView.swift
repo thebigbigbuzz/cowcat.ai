@@ -304,7 +304,10 @@ private final class UIState: ObservableObject {
 /// What blocks first launch. LM Studio is optional — models can come from the
 /// network — but a missing router means the app bundle is incomplete.
 enum SetupCheck {
-    static func issues(lmsAvailable: Bool, routerAvailable: Bool) -> [String] {
+    /// First-launch environment check. LM Studio is optional (models can come
+    /// from the network); only an incomplete app bundle blocks startup, so the
+    /// only signal that matters is whether the model router is present.
+    static func issues(routerAvailable: Bool) -> [String] {
         guard !routerAvailable else { return [] }
         return ["The model router is missing from the app bundle. "
                 + "Reinstall cowcat.ai from the releases page."]
@@ -495,8 +498,7 @@ struct ContentView: View {
     /// First-launch environment check. LM Studio is optional (models can come
     /// from the network); only an incomplete app bundle blocks startup.
     private func checkSetup() {
-        setupIssues = SetupCheck.issues(lmsAvailable: LMSExecutable.locate() != nil,
-                                        routerAvailable: RouterClient.locateScript() != nil)
+        setupIssues = SetupCheck.issues(routerAvailable: RouterClient.locateScript() != nil)
     }
 
     private var setupOverlay: some View {
@@ -1027,7 +1029,12 @@ struct ChatPaneView: View {
 
             // Dispatcher control belongs on the chat page: it decides which
             // model serves the next message, so it must be visible/toggleable
-            // where the model is picked.
+            // where the model is picked. It is disabled for Gemini primaries:
+            // only LM Studio models can call dispatcher tools on this path, so
+            // enabling Dispatch on a Gemini model would silently send it tool
+            // calls it cannot make. The model menu labels cloud choices, so the
+            // grey-out plus this help text is the affordance.
+            let geminiPrimary = AppModel.parse(chat.selectedModel).0 == .gemini
             Picker(selection: Binding(
                 get: { routerControl.enabled },
                 set: { routerControl.enabled = $0 })) {
@@ -1039,7 +1046,11 @@ struct ChatPaneView: View {
             .pickerStyle(.segmented)
             .frame(width: 132)
             .font(AppTheme.Text.micro)
-            .help("Single: the chosen model executes everything itself. Dispatch: the chosen model stays your conversation partner and can split the task into parallel subtasks through the dispatcher.")
+            .disabled(geminiPrimary)
+            .opacity(geminiPrimary ? 0.55 : 1)
+            .help(geminiPrimary
+                  ? "Dispatch tools require an LM Studio model; pick one from the model menu."
+                  : "Single: the chosen model executes everything itself. Dispatch: the chosen model stays your conversation partner and can split the task into parallel subtasks through the dispatcher.")
             .accessibilityLabel("Dispatcher control")
 
             // Per-pane text sizes live in Settings > Appearance: they are a
