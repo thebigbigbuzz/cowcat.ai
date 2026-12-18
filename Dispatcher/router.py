@@ -4887,6 +4887,27 @@ def cmd_queue_inbox(args):
     return 0
 
 
+def _resolve_run_after(schedule=None, run_after=None):
+    """Resolve a queue job's run_after from --schedule / --run-after.
+
+    run_now (default) and run_later queue immediately (run_after = now); a
+    hold/schedule uses at:<ISO> or --run-after <ISO>, which must parse as ISO.
+    Returns an ISO timestamp string, or fail()es with a structured error."""
+    if run_after:
+        if _parse_aware(run_after) is None:
+            fail(EXIT_TASK, "queue", "invalid --run-after ISO: %r" % run_after)
+        return run_after
+    sched = (schedule or "run_now").strip()
+    if sched in ("run_now", "run_later"):
+        return now_iso()
+    if sched.startswith("at:"):
+        iso = sched[3:].strip()
+        if _parse_aware(iso) is None:
+            fail(EXIT_TASK, "queue", "invalid --schedule time: %r" % iso)
+        return iso
+    fail(EXIT_TASK, "queue", "invalid --schedule: %r" % sched)
+
+
 def cmd_queue_submit(args):
     _queue_dirs()
     if not args.model:
@@ -4956,6 +4977,8 @@ def cmd_queue_submit(args):
             prompt_path = os.path.join(QUEUE_BODIES_DIR, job_id + ".prompt")
             _write_private(prompt_path, prompt or "")
         ts = now_iso()
+        run_after = _resolve_run_after(getattr(args, "schedule", None),
+                                       getattr(args, "run_after", None))
         job = {"id": job_id, "status": "queued", "created": ts, "updated": ts,
                "started": None, "finished": None, "heartbeat": None,
                "workspace": args.workspace or workspace_label(),
@@ -4970,7 +4993,7 @@ def cmd_queue_submit(args):
                "timeout": max(10, getattr(args, "timeout", 600)),
                "retry_backoff": max(0.1, float(getattr(args, "retry_backoff", 10))),
                "idempotency_key": getattr(args, "idempotency_key", None),
-               "run_after": ts,
+               "run_after": run_after,
                "events": [{"ts": ts, "state": "queued", "message": "submitted", "error": None}],
                "pid": None, "result": None, "error": None}
         if getattr(args, "controller", None) is not None or \
@@ -5511,6 +5534,8 @@ def cmd_interact(args):
         qargs += ["--prompt-file", args.prompt_file]
     else:
         qargs += ["--prompt", args.prompt or args.task]
+    if getattr(args, "schedule", None):
+        qargs += ["--schedule", args.schedule]
     qargs += ["--priority", args.priority,
               "--max-attempts", str(args.max_attempts),
               "--timeout", str(args.timeout),
@@ -5812,6 +5837,8 @@ def main():
                     choices=["balanced", "fastest", "cheapest", "best_quality",
                              "private", "high_stakes"])
     sp.add_argument("--needs")
+    sp.add_argument("--schedule",
+                    help="run_now|run_later|at:<ISO> (default run_now)")
     sp.add_argument("--private-only", action="store_true")
     sp.add_argument("--risk", default="normal", choices=["low", "normal", "high"])
     sp.add_argument("--max-attempts", type=int, default=3)
@@ -5847,6 +5874,10 @@ def main():
     qp.add_argument("--timeout", type=int, default=600)
     qp.add_argument("--retry-backoff", type=float, default=10)
     qp.add_argument("--idempotency-key")
+    qp.add_argument("--schedule",
+                    help="run_now|run_later|at:<ISO> (default run_now); at:/--run-after hold the job")
+    qp.add_argument("--run-after",
+                    help="queue no earlier than this ISO time; hold until then")
     qp.add_argument("--fallback-models",
                     help="comma-separated Gemini models tried on retry")
     qp.add_argument("--workers", type=int, default=4)

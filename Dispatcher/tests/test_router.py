@@ -3002,5 +3002,63 @@ class RunnerRecoveryFencingTest(unittest.TestCase):
                          "a confirmed-dead worker is requeued, not failed")
 
 
+# --- C1 Task 1: schedule / hold verb (run_after first-class) ---
+
+class ScheduleVerbTest(RouterTest):
+    def _submit(self, *extra):
+        return self.run_router("queue", "submit",
+                               "--model", "models/gemini-flash-latest",
+                               "--prompt", "x", "--no-start", "--json", *extra)
+
+    def _job(self, jid):
+        p = self.run_router("queue", "get", "--id", jid, "--json")
+        return json.loads(p.stdout)
+
+    def _claim_mod(self):
+        old = os.environ.get("MODEL_ROUTER_HOME")
+        os.environ["MODEL_ROUTER_HOME"] = self.tmp
+        try:
+            spec = importlib.util.spec_from_file_location(
+                "_rt_sched_" + os.urandom(4).hex(), self.router)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+        finally:
+            if old is None:
+                os.environ.pop("MODEL_ROUTER_HOME", None)
+            else:
+                os.environ["MODEL_ROUTER_HOME"] = old
+        return mod
+
+    def test_at_schedule_is_not_claimed_early(self):
+        future = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+        p = self._submit("--schedule", "at:" + future)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        jid = json.loads(p.stdout)["id"]
+        self.assertEqual(self._job(jid)["run_after"], future)
+        mod = self._claim_mod()
+        self.assertIsNone(mod._queue_claim(),
+                          "a future-scheduled job is not claimable")
+        # Once run_after passes, the job becomes claimable.
+        job = mod.queue_load(jid)
+        job["run_after"] = (datetime.now(timezone.utc)
+                             - timedelta(minutes=1)).isoformat()
+        mod.queue_save(job)
+        claimed = mod._queue_claim()
+        self.assertIsNotNone(claimed, "a due-scheduled job becomes claimable")
+        self.assertEqual(claimed["id"], jid)
+
+    def test_run_after_alias_holds(self):
+        future = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+        p = self._submit("--run-after", future)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        jid = json.loads(p.stdout)["id"]
+        self.assertEqual(self._job(jid)["run_after"], future)
+
+    def test_invalid_schedule_rejected(self):
+        p = self._submit("--schedule", "at:not-a-time")
+        self.assertNotEqual(p.returncode, 0,
+                            "malformed schedule must be rejected")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
