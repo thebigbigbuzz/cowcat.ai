@@ -168,7 +168,7 @@ struct CowcatAIApp: App {
                     NotificationCenter.default.post(name: .showMobile, object: nil)
                 }
                 .keyboardShortcut("b", modifiers: [.command, .shift])
-                Button("Deep Research...") {
+                Button("Data Mining...") {
                     NotificationCenter.default.post(name: .showResearch, object: nil)
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])

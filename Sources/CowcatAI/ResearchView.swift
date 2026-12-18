@@ -70,12 +70,12 @@ struct ResearchView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            SheetTitle(systemImage: "binoculars.fill", title: "Deep Research")
+            SheetTitle(systemImage: "binoculars.fill", title: "Data Mining")
             Text(verbatim: "\(TechnicalFormat.count(store.tasks.count)) task\(store.tasks.count == 1 ? "" : "s")")
                 .font(AppTheme.Text.label)
                 .foregroundStyle(.white.opacity(0.65))
             Spacer()
-            Button("New Research") {
+            Button("New Data Mining") {
                 store.selection = nil
                 draft.question = ""
                 draft.followUp = ""
@@ -187,7 +187,7 @@ struct ResearchView: View {
     private var composer: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                SheetTitle(systemImage: "sparkle.magnifyingglass", title: "New Research")
+                SheetTitle(systemImage: "sparkle.magnifyingglass", title: "New Data Mining")
                 Text("Ask a multi-step question. The primary agent will plan the work, dispatch bounded workers, verify evidence, and write a cited report.")
                     .font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.7))
@@ -302,7 +302,7 @@ struct ResearchView: View {
                         .foregroundStyle(AppTheme.textTertiary)
                 }
                 if draft.engine != .native {
-                    warning("Managed Deep Research uses a paid provider workflow and requires preview access. Only the approved plan is sent; local workspace files are not uploaded.",
+                    warning("Managed Data Mining uses a paid provider workflow and requires preview access. Only the approved plan is sent; local workspace files are not uploaded.",
                             color: .orange)
                 }
                 let budget = draft.depth.budget

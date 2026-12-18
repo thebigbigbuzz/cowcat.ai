@@ -114,7 +114,7 @@ enum ManagedResearchService {
             task: task,
             progress: progress,
             transport: .gemini(router, id),
-            provider: "Gemini Deep Research",
+            provider: "Gemini Data Mining",
             budgetGuard: budgetGuard)
     }
 
@@ -157,7 +157,7 @@ enum ManagedResearchService {
             progress: progress,
             transport: .openAI(URL(string: "https://api.openai.com/v1/responses/\(id)")!,
                                ["Authorization": "Bearer \(key)"]),
-            provider: "OpenAI Deep Research",
+            provider: "OpenAI Data Mining",
             budgetGuard: budgetGuard)
     }
 

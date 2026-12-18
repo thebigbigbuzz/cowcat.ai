@@ -185,8 +185,8 @@ enum ResearchEngine: String, Codable, CaseIterable, Identifiable {
     var label: String {
         switch self {
         case .native: return "cowcat.ai native"
-        case .geminiManaged: return "Gemini Deep Research (managed)"
-        case .openAIManaged: return "OpenAI Deep Research (managed)"
+        case .geminiManaged: return "Gemini Data Mining (managed)"
+        case .openAIManaged: return "OpenAI Data Mining (managed)"
         }
     }
 

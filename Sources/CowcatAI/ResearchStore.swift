@@ -131,7 +131,7 @@ final class ResearchStore: ObservableObject {
             announceRouterHeartbeat(taskID)
         }
         // Route resumption through the engine the task was created with, so a
-        // paused managed Deep Research task resumes in managed mode and never
+        // paused managed Data Mining task resumes in managed mode and never
         // silently falls back to the native engine (managed-vs-native mismatch).
         if let engine = task.engine, engine != .native {
             runManaged(taskID, engine: engine)

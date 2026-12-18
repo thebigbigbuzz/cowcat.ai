@@ -112,7 +112,7 @@ provider), open tasks, the request queue with cancel and retry, the fleet of
 workspaces active today, the model blacklist, and actual/notional cost from the
 shared ledger.
 
-With routing control on, chat and Deep Research let the dispatcher choose
+With routing control on, chat and Data Mining let the dispatcher choose
 models; with it off, your selected model leads and only delegated work follows
 dispatcher policy.
 
@@ -160,9 +160,9 @@ Safety rules:
   keyboard shortcut for Approve, so a stray Return cannot approve a call.
 - Never approve a command you don't trust.
 
-## Deep Research
+## Data Mining
 
-Deep Research answers a multi-step question by planning a set of searches across
+Data Mining answers a multi-step question by planning a set of searches across
 your workspace and the web, running a team of worker agents, and writing a
 report with citations.
 
@@ -298,7 +298,7 @@ Good to know:
 | `⇧⌘K` | Skills manager |
 | `⇧⌘L` | Model server panel |
 | `⇧⌘B` | Mobile chat |
-| `⇧⌘R` | Deep Research |
+| `⇧⌘R` | Data Mining |
 | `⇧⌘D` | Usage & routing dashboard |
 | `⇧⌘/` | Keyboard shortcuts |
 | `⌘↩` | Send message |
@@ -310,7 +310,7 @@ Good to know:
 | --- | --- | --- | --- |
 | 1 | 0.23.0 | 2026-12-14 | Initial guide covering installation, chat, the model server, workspaces, tools, skills, Markdown, Gemini, privacy, and troubleshooting. |
 | 2 | 0.23.1 | 2026-12-14 | Updated pane controls, model-server actions, split panes, status badges, and shortcuts. |
-| 3 | 0.24.0 | 2026-12-14 | Added tool controls and Deep Research, and refreshed installation instructions. |
+| 3 | 0.24.0 | 2026-12-14 | Added tool controls and Data Mining, and refreshed installation instructions. |
 | 4 | 0.25.0 | 2026-12-14 | Added dual version display and HTTPS endpoint handling. |
 | 5 | 0.26.0 | 2026-12-15 | Added dispatcher policies, capability context, and the request queue dashboard. |
 | 6 | 0.27.0 | 2026-12-15 | Improved linked-device discovery and switching, model-list reliability, cloud model sections, and access to the Single / Dispatch switch. |
