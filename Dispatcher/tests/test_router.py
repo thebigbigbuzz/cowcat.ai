@@ -3070,6 +3070,11 @@ class _Harness(unittest.TestCase):
         shutil.copy(os.path.join(ROOT, "registry.json"), self.registry)
         with open(os.path.join(self.tmp, "config.json"), "w") as f:
             json.dump({"api_key": "dummy", "paid_enabled": True}, f)
+        # Privacy/selection tests need a reachable local server; CI has no
+        # LM Studio. Serve a stub /v1/models instead of depending on a live one.
+        self.models_stub = _ModelsStub()
+        self.models_stub.__enter__()
+        self.addCleanup(self.models_stub.__exit__, None, None, None)
 
     def set_registry(self, **changes):
         with open(self.registry) as f:
@@ -3080,6 +3085,9 @@ class _Harness(unittest.TestCase):
 
     def run_router(self, *args, timeout=30, env=None):
         run_env = os.environ.copy()
+        run_env.setdefault(
+            "LMSTUDIO_BASE_URL",
+            "http://127.0.0.1:%d/v1" % self.models_stub.port)
         if env:
             run_env.update(env)
         return subprocess.run([sys.executable, self.router] + list(args),
