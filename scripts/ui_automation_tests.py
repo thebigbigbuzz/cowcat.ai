@@ -110,18 +110,22 @@ def run_as_app(args, timeout=60):
     Screen Recording to it (not the parent app), then read its --out JSON."""
     tmp = tempfile.mktemp(suffix=".json")
     try:
-        subprocess.run(["open", "-n", "-W", "-a", HELPER_APP, "--args"]
+        # No -W: blocking on an LSUIElement app that exits fast is flaky. Launch,
+        # then poll for the --out file the helper writes just before exiting.
+        subprocess.run(["open", "-n", "-a", HELPER_APP, "--args"]
                        + list(args) + ["--out", tmp], timeout=timeout)
     except subprocess.TimeoutExpired:
         return -1, {"error": "timeout"}, ""
+    deadline = time.time() + timeout
     data = {}
-    try:
-        data = json.load(open(tmp))
-    except Exception:
-        pass
-    finally:
-        try: os.remove(tmp)
-        except OSError: pass
+    while time.time() < deadline:
+        try:
+            data = json.load(open(tmp))
+            break
+        except Exception:
+            time.sleep(0.1)
+    try: os.remove(tmp)
+    except OSError: pass
     return (0 if data else 1), data, ""
 
 def app_pid():
