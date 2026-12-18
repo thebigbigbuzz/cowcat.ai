@@ -9,6 +9,8 @@ private final class ResearchDraft: ObservableObject {
     @Published var engine: ResearchEngine = .native
     @Published var reasoning = "auto"
     @Published var workerCount = 4
+    @Published var priority = "normal"
+    @Published var privateOnly = false
     @Published var paidTokenLimitText = "50000"
     @Published var approvalTopic = ""
     @Published var leadModelID = "auto"
@@ -70,12 +72,12 @@ struct ResearchView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            SheetTitle(systemImage: "binoculars.fill", title: "Deep Research")
+            SheetTitle(systemImage: "binoculars.fill", title: "Data Mining")
             Text(verbatim: "\(TechnicalFormat.count(store.tasks.count)) task\(store.tasks.count == 1 ? "" : "s")")
                 .font(AppTheme.Text.label)
                 .foregroundStyle(.white.opacity(0.65))
             Spacer()
-            Button("New Research") {
+            Button("New Data Mining") {
                 store.selection = nil
                 draft.question = ""
                 draft.followUp = ""
@@ -187,7 +189,7 @@ struct ResearchView: View {
     private var composer: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                SheetTitle(systemImage: "sparkle.magnifyingglass", title: "New Research")
+                SheetTitle(systemImage: "sparkle.magnifyingglass", title: "New Data Mining")
                 Text("Ask a multi-step question. The primary agent will plan the work, dispatch bounded workers, verify evidence, and write a cited report.")
                     .font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.7))
@@ -223,6 +225,25 @@ struct ResearchView: View {
                     Stepper("Workers \(draft.workerCount)", value: $draft.workerCount, in: 1...8)
                         .frame(width: 150)
                     Spacer()
+                }
+                HStack(spacing: 18) {
+                    Picker("Priority", selection: $draft.priority) {
+                        ForEach(["normal", "high"], id: \.self) {
+                            Text($0).tag($0)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .frame(width: 150)
+                    Toggle("On-device only", isOn: $draft.privateOnly)
+                        .disabled(draft.webScope)
+                        .onChange(of: draft.webScope) { _, web in
+                            if web { draft.privateOnly = false }
+                        }
+                    Spacer()
+                }
+                if draft.privateOnly && draft.webScope {
+                    warning("Web search leaves this Mac, so on-device-only routing is unavailable for a web-scoped run.",
+                            color: .yellow)
                 }
                 Divider().overlay(AppTheme.separator)
                 HStack(spacing: 10) {
@@ -302,7 +323,7 @@ struct ResearchView: View {
                         .foregroundStyle(AppTheme.textTertiary)
                 }
                 if draft.engine != .native {
-                    warning("Managed Deep Research uses a paid provider workflow and requires preview access. Only the approved plan is sent; local workspace files are not uploaded.",
+                    warning("Managed Data Mining uses a paid provider workflow and requires preview access. Only the approved plan is sent; local workspace files are not uploaded.",
                             color: .orange)
                 }
                 let budget = draft.depth.budget
@@ -344,9 +365,16 @@ struct ResearchView: View {
 
     private func createPlan() async {
         var auto = discovery.autoAssignments(paidAllowed: paid.allowPaidModels)
+        let scopesNow: [ResearchScope] = [
+            draft.workspaceScope ? .workspace : nil,
+            draft.webScope ? .web : nil,
+        ].compactMap { $0 }
+        let onDeviceOnly = ResearchPrivacy.requirePrivate(
+            scopes: scopesNow, onDeviceOnly: draft.privateOnly)
         if let routed = await discovery.routerAssignment(
             question: draft.question, depth: draft.depth,
-            paidAllowed: paid.allowPaidModels) {
+            paidAllowed: paid.allowPaidModels,
+            priority: draft.priority, privateOnly: onDeviceOnly) {
             auto = routed
         }
         guard let auto else { return }
@@ -371,6 +399,7 @@ struct ResearchView: View {
                 ? (Int(draft.paidTokenLimitText) ?? 0) : 0,
             approvalTopic: paid.allowPaidModels
                 ? draft.approvalTopic.trimmingCharacters(in: .whitespacesAndNewlines) : nil,
+            priority: draft.priority, privateOnly: onDeviceOnly,
             catalog: discovery.candidates,
             leadModelID: leadID, workerModelID: workerID,
             verifierModelID: verifierID)

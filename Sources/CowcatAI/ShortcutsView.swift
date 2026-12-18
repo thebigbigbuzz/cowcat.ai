@@ -14,7 +14,7 @@ struct ShortcutsView: View {
             ("Shift+Cmd+M", "Open Markdown viewer"),
             ("Shift+Cmd+K", "Open Skills manager"),
             ("Shift+Cmd+L", "Open Local Model Server"),
-            ("Shift+Cmd+R", "Open Deep Research"),
+            ("Shift+Cmd+R", "Open Data Mining"),
             ("Shift+Cmd+D", "Open Dispatcher dashboard"),
             ("Shift+Cmd+/", "Show keyboard shortcuts"),
         ]),

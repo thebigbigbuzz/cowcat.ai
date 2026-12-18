@@ -16,8 +16,9 @@ cowcat.ai is a fast, focused front end for models you already have running:
   colour rendering.
 - **An agent** that reads files, edits them, and runs shell commands inside
   your workspace — every action gated by an approval policy.
-- **Deep Research**: plan approval, bounded parallel workers, source ledger,
-  citation audit, and written reports.
+- **Data Mining**: plan approval, bounded parallel workers, inherited standing
+  rules, dispatcher priority/on-device routing, source ledger, citation audit,
+  and written reports.
 - **Dispatch**: hand work to a separate dispatcher that picks models by
   capability and policy, tracks quota and cost, and runs a durable queue while
   you keep chatting. **Wake local models** (on by default) starts the LM Studio

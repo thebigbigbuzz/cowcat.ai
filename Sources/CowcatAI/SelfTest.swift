@@ -829,6 +829,68 @@ enum SelfTest {
         metrics.paidReservedTokens = 30
         checks["budget_use_includes_reserved"] = metrics.paidBudgetUse == 90
 
+        // B-DM: standing context (AgentContext) is threaded into research role
+        // prompts. Assert on the store-level helper so the wiring is pinned, not
+        // just the pure AgentContext function.
+        MainActor.assumeIsolated {
+            let work = URL(fileURLWithPath: NSTemporaryDirectory())
+                .appendingPathComponent("bw-dm-ctx-\(UUID().uuidString)")
+            let store = ResearchStore(workspaceURL: work, backend: nil)
+            // No memory file: the block must NOT fabricate a "Standing rules"
+            // header (global installed skills may still yield a skill index,
+            // so an empty block is not required).
+            let emptyBlock = store.standingContextBlock()
+            checks["ctx_store_no_memory_no_rules_header"] =
+                !emptyBlock.contains("Standing rules for this workspace")
+            // Add a memory file -> the block must carry the standing rules.
+            try? FileManager.default.createDirectory(
+                at: work.appendingPathComponent(".engramory-memory"),
+                withIntermediateDirectories: true)
+            try? "standing rule: cite every claim".write(
+                to: work.appendingPathComponent(".engramory-memory/MEMORY.md"),
+                atomically: true, encoding: .utf8)
+            let withMemory = store.standingContextBlock()
+            checks["ctx_store_with_memory"] =
+                withMemory.contains("Standing rules for this workspace")
+            try? FileManager.default.removeItem(at: work)
+        }
+
+        // B-DM: a web-scoped run is never routed private-only; workspace-only
+        // runs may be. Priority normalizes to normal|high.
+        checks["privacy_rule"] =
+            ResearchPrivacy.requirePrivate(scopes: [.workspace], onDeviceOnly: true)
+            && !ResearchPrivacy.requirePrivate(scopes: [.web], onDeviceOnly: true)
+            && !ResearchPrivacy.requirePrivate(scopes: [.workspace, .web], onDeviceOnly: true)
+            && !ResearchPrivacy.requirePrivate(scopes: [.workspace], onDeviceOnly: false)
+        checks["priority_passthrough"] =
+            DataMiningDefaults.normalizedPriority("high") == "high"
+            && DataMiningDefaults.normalizedPriority("urgent") == "high"
+            && DataMiningDefaults.normalizedPriority("low") == "normal"
+
+        // B-DM: old persisted tasks (saved before priority/privateOnly existed)
+        // must still decode instead of throwing; the two new fields fall back
+        // to their nil defaults.
+        do {
+            var task = ResearchTask(
+                question: "q", depth: .quick, scopes: [.workspace],
+                modelID: "local", baseURL: "http://x", budget: .init(
+                    maxWorkers: 2, maxSources: 8, maxQueries: 6,
+                    maxDurationSeconds: 300, maxTokens: 1_000))
+            let data = try JSONEncoder().encode(task)
+            if var obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                obj.removeValue(forKey: "priority")
+                obj.removeValue(forKey: "privateOnly")
+                let legacy = try JSONSerialization.data(withJSONObject: obj)
+                let decoded = try JSONDecoder().decode(ResearchTask.self, from: legacy)
+                checks["legacy_task_decodes"] =
+                    decoded.priority == nil && decoded.privateOnly == nil
+            } else {
+                checks["legacy_task_decodes"] = false
+            }
+        } catch {
+            checks["legacy_task_decodes"] = false
+        }
+
         let ok = checks.values.allSatisfy { $0 }
         emit(["status": ok ? "ok" : "error", "checks": checks])
         exit(ok ? 0 : 1)

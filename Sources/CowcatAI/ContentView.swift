@@ -399,7 +399,7 @@ struct ContentView: View {
             }
             Spacer()
             AppBarAction(icon: "binoculars.fill",
-                         help: "Deep Research (Shift+Cmd+R)") {
+                         help: "Data Mining (Shift+Cmd+R)") {
                 ui.showResearch = true
             }
             AppBarAction(icon: "chart.bar.doc.horizontal",
