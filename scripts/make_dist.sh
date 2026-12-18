@@ -38,12 +38,35 @@ mkdir -p "$DIST" "$STAGE/Applications"
 cp -R cowcat.ai.app "$STAGE/Applications/"
 xattr -cr "$STAGE/Applications/cowcat.ai.app" 2>/dev/null || true
 
+SIGNED="${COWCAT_AI_NOTARIZE:-0}"
+DIST_IDENT=""
+if [ "$SIGNED" = "1" ]; then
+  DIST_IDENT="$(security find-identity -v -p codesigning 2>/dev/null \
+    | awk -F'\"' '/Developer ID Application/{print $2; exit}')"
+  if [ -z "$DIST_IDENT" ]; then
+    echo "make_dist: COWCAT_AI_NOTARIZE=1 but no 'Developer ID Application' identity found." >&2
+    exit 1
+  fi
+  echo "make_dist: signing staged app with Developer ID '$DIST_IDENT'"
+  codesign --force --deep --options runtime --timestamp \
+    --sign "$DIST_IDENT" "$STAGE/Applications/cowcat.ai.app"
+fi
+
 pkgbuild --root "$STAGE" \
          --identifier "ai.cowcat.pkg" \
          --version "$VERSION" \
          --install-location "/" \
          --ownership recommended \
          "$DIST/cowcat.ai-$VERSION.pkg"
+
+if [ "$SIGNED" = "1" ]; then
+  NOTARY="${NOTARY_PROFILE:-cowcat.ai-Notary}"
+  echo "make_dist: notarizing pkg via profile '$NOTARY'..."
+  xcrun notarytool submit "$DIST/cowcat.ai-$VERSION.pkg" \
+    --keychain-profile "$NOTARY" --wait
+  xcrun stapler staple "$DIST/cowcat.ai-$VERSION.pkg"
+  echo "make_dist: signed + notarized + stapled."
+fi
 
 (
   cd "$DIST"
@@ -56,7 +79,7 @@ pkgbuild --root "$STAGE" \
   echo "built $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo
   echo "Install: sudo installer -pkg cowcat.ai-$VERSION.pkg -target /"
-  echo "  or double-click the pkg (unsigned: right-click, Open, to bypass Gatekeeper)"
+  echo "  or double-click the pkg (signed+notarized with COWCAT_AI_NOTARIZE=1; otherwise right-click, Open to bypass Gatekeeper)"
   echo
   echo "Requirements: Apple silicon, macOS 14+, LM Studio for local/LM Link models."
   echo "Verify: shasum -a 256 -c cowcat.ai-$VERSION.sha256"
