@@ -17,6 +17,12 @@
 # Env overrides: DEVELOPER_ID (exact cert name), NOTARY_PROFILE (default cowcat.ai-Notary)
 set -euo pipefail
 
+# Codesign/notarytool want the full Xcode toolchain; CommandLineTools alone can
+# trip on the Apple Developer ID chain. Mirror make_app.sh and select Xcode.
+if [ -z "${DEVELOPER_DIR:-}" ] && [ -d /Applications/Xcode.app/Contents/Developer ]; then
+    export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+fi
+
 APP="${1:?usage: sign_notarize.sh /path/to/cowcat.ai.app [dmg-or-pkg]}"
 PROFILE="${NOTARY_PROFILE:-cowcat.ai-Notary}"
 IDENT="${DEVELOPER_ID:-$(
