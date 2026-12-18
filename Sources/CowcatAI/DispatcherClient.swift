@@ -4,7 +4,7 @@ import Foundation
 /// the repository `VERSION` file by `scripts/bump_version.sh` and is surfaced
 /// in the cowcat.ai status strip.
 public enum DispatcherCoreInfo {
-    public static let version = "0.8.2"
+    public static let version = "0.9.0"
 }
 
 /// Thin Swift bridge to the dispatcher (`Dispatcher/router.py`).
@@ -209,32 +209,23 @@ public struct RouterClient: Sendable {
         public let apiModel: String?
         public let context: Int?
         public let status: String      // loaded | unloaded | unknown
+        public let capabilityClass: String?
 
         enum CodingKeys: String, CodingKey {
             case id, server, context, status
             case apiModel = "api_model"
+            case capabilityClass = "capability_class"
         }
     }
 
-    /// llama-swap servers (e.g. gpu-a) and the load status of the models
-    /// they host. Empty when no llama-swap server is configured with a key, so
-    /// the family only appears once a server exists.
-    public func llamaswapStatus() async throws -> [LlamaswapModel] {
-        let data = try await run(["llamaswap", "status", "--json"])
-        guard let rows = try JSONSerialization.jsonObject(with: data)
-                as? [[String: Any]] else {
-            throw Failure(code: 1, kind: "decode",
-                          detail: "llamaswap status output is not a JSON array")
-        }
-        return rows.compactMap { row in
-            guard let id = row["id"] as? String,
-                  let server = row["server"] as? String,
-                  let status = row["status"] as? String else { return nil }
-            return LlamaswapModel(id: id, server: server,
-                                  apiModel: row["api_model"] as? String,
-                                  context: row["context"] as? Int,
-                                  status: status)
-        }
+    /// llama-swap servers (e.g. gpu-a) and the live load status of the
+    /// models they host. Empty when no llama-swap server is configured with a
+    /// key, so the family only appears once a server exists.
+    public func llamaswapStatus(server: String? = nil) async throws -> [LlamaswapModel] {
+        var args = ["llamaswap", "status", "--json"]
+        if let server { args += ["--server", server] }
+        return try JSONDecoder().decode([LlamaswapModel].self,
+                                        from: try await run(args))
     }
 
     /// Reconcile the llamaswap inventory overlay with the configured servers.
@@ -244,8 +235,10 @@ public struct RouterClient: Sendable {
 
     /// Force-load a llama-swap model (manual override). Accepts a bare api_model
     /// or `llamaswap:<server>:<model>`; returns the resulting load status.
-    public func llamaswapLoad(model: String) async throws -> String {
-        let data = try await run(["llamaswap", "load", model])
+    public func llamaswapLoad(model: String, server: String? = nil) async throws -> String {
+        var args = ["llamaswap", "load", model]
+        if let server { args += ["--server", server] }
+        let data = try await run(args)
         guard let obj = try JSONSerialization.jsonObject(with: data)
                 as? [String: Any], let status = obj["status"] as? String else {
             throw Failure(code: 1, kind: "decode",
