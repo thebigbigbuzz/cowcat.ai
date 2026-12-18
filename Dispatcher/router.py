@@ -1272,6 +1272,8 @@ def cmd_list(args):
     excluded = excluded_devices(reg)
     rows = []
     for provider in ("gemini", "lmstudio-cloud", "lmstudio-local", "open-net"):
+        if provider == "open-net" and not open_net_enabled():
+            continue
         for m in (reg.get(provider) or {}).get("models", []):
             ident = m.get("name") or m.get("id")
             if ident in blacklisted and not getattr(args, "all", False):
@@ -1521,6 +1523,8 @@ def dispatcher_manifest(reg=None, state=None, rt=None):
     excluded = excluded_devices(reg)
     models = []
     for provider in ("gemini", "lmstudio-cloud", "lmstudio-local", "open-net"):
+        if provider == "open-net" and not open_net_enabled():
+            continue
         for m in (reg.get(provider) or {}).get("models", []):
             models.append(_model_manifest_entry(reg, state, rt, provider, m, excluded))
     return {
@@ -2312,6 +2316,8 @@ LMSTUDIO_DEFAULT_BASE = "http://127.0.0.1:1234/v1"
 def _registry_model(reg, selector):
     bare = (selector or "").replace("models/", "")
     for provider in ("gemini", "lmstudio-cloud", "lmstudio-local", "open-net"):
+        if provider == "open-net" and not open_net_enabled():
+            continue
         for m in (reg.get(provider) or {}).get("models", []):
             ident = (m.get("name") or m.get("id") or "").replace("models/", "")
             if ident == bare or (m.get("id") or "") == selector:
@@ -2349,6 +2355,17 @@ def _lmstudio_base():
 
 _WAKE_CACHE = {"at": 0.0, "status": None}
 _WAKE_FALSE_VALUES = ("0", "false", "off", "no")
+
+
+def open_net_enabled(environment=None):
+    """Open-network providers (HuggingFace, OpenRouter, NVIDIA, Groq, ...) are
+    hidden behind an explicit opt-in: the app passes COWCAT_AI_ENABLE_OPEN_NET=1
+    only when the user enables "Open-network models" in Settings, and they must
+    be enabled regardless of whether a key is required. The standalone CLI keeps
+    open-net visible when the variable is absent, so nothing here changes for
+    direct router runs."""
+    env = os.environ if environment is None else environment
+    return env.get("COWCAT_AI_ENABLE_OPEN_NET") in (None, "", "1")
 
 
 def wake_local_enabled(environment=None):
@@ -2668,6 +2685,10 @@ def cmd_log(args):
                  "model '%s' is not in the registry; prefix cloud:/local: or pass "
                  "--family" % model)
         provider, fam = found
+    if provider == "open-net" and not open_net_enabled():
+        fail(EXIT_POLICY, "open_net_disabled",
+             "open-network models are disabled; enable them in cowcat.ai Settings "
+             "(or set COWCAT_AI_ENABLE_OPEN_NET=1)")
     cost_actual, cost_notional = compute_cost(reg, provider, model, fam,
                                               args.tokens_in, args.tokens_out)
     ws = args.workspace or workspace_label()
@@ -3182,6 +3203,8 @@ def cmd_dispatch(args):
     rejected = {}
     load_map = queue_load_by_model()
     for provider in ("gemini", "lmstudio-cloud", "lmstudio-local", "open-net"):
+        if provider == "open-net" and not open_net_enabled():
+            continue
         for m in (reg.get(provider) or {}).get("models", []):
             ident = m.get("name") or m.get("id")
             if ident in blacklisted:

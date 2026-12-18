@@ -1298,6 +1298,17 @@ class OpenNetTest(unittest.TestCase):
         return {"id": eid, "name": "Stub", "key_env": "OPEN_NET_TEST_KEY",
                 "base_url": "http://127.0.0.1:%d/v1" % port}
 
+    def test_open_net_requires_explicit_enable(self):
+        # Open LLM models are hidden behind COWCAT_AI_ENABLE_OPEN_NET=1. The app
+        # passes 0 unless the user turns on the Settings toggle, so "api required
+        # or not" a disabled run never surfaces or routes to open-net models.
+        self.assertFalse(self.mod.open_net_enabled(
+            {"COWCAT_AI_ENABLE_OPEN_NET": "0"}))
+        # The standalone CLI keeps open-net visible when the variable is absent.
+        self.assertTrue(self.mod.open_net_enabled({}))
+        self.assertTrue(self.mod.open_net_enabled(
+            {"COWCAT_AI_ENABLE_OPEN_NET": "1"}))
+
     def test_probe_reports_catalog(self):
         with _GetServer(ids=("beta", "alpha", "alpha")) as s:
             res = self.mod.probe_open_network(self.endpoint(s.port))
