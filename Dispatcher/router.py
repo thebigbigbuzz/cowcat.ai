@@ -46,10 +46,14 @@ SKILL_DIR = os.path.dirname(os.path.abspath(__file__))
 REGISTRY_PATH = os.path.join(SKILL_DIR, "registry.json")
 
 
+# Secure, machine-local home for credentials and state. Never under Documents
+# or iCloud: only this dispatcher's mutable state and the API keys live here.
+COWCAT_AI_HOME = os.path.expanduser("~/.cowcat.ai")
+APP_HOME = os.path.join(COWCAT_AI_HOME, "dispatcher")
+# Legacy homes we migrate FROM once (never write to): the Application Support
+# folder used before the relocate-to-home change, and its pre-rename form.
 APP_SUPPORT_DIR = os.path.join(os.path.expanduser("~/Library/Application Support"))
-# One product name wins everywhere: the app bundle, the Swift support files and
-# this dispatcher. BionicMetal is the pre-rename folder; it is merged once below.
-APP_HOME = os.path.join(APP_SUPPORT_DIR, "cowcat.ai", "dispatcher")
+PRE_MOVE_HOME = os.path.join(APP_SUPPORT_DIR, "cowcat.ai", "dispatcher")
 PRE_RENAME_HOME = os.path.join(APP_SUPPORT_DIR, "BionicMetal", "dispatcher")
 
 
@@ -83,7 +87,10 @@ def _migrate_legacy_home():
     # Only a real app home owns the machine-wide app folders. A
     # MODEL_ROUTER_HOME override (or a test) must never move them.
     if os.path.abspath(HOME_DIR) == os.path.abspath(APP_HOME):
-        _merge_legacy_app_home()
+        # Adopt the key + state from the pre-relocate Application Support home
+        # and its pre-rename form, in that order (canonical wins per file).
+        _merge_legacy_app_home(old=PRE_MOVE_HOME, new=APP_HOME)
+        _merge_legacy_app_home(old=PRE_RENAME_HOME, new=APP_HOME)
         _migrate_device_policy()
     try:
         os.makedirs(HOME_DIR, mode=0o700, exist_ok=True)
@@ -162,23 +169,23 @@ def _merge_legacy_app_home(old=None, new=None):
 # tests; production uses the same canonical folder as the app.
 DEVICE_POLICY_PATH = (
     os.environ.get("COWCAT_AI_DEVICE_POLICY")
-    or os.environ.get("BIONICMETAL_DEVICE_POLICY")  # legacy name
-    or os.path.join(APP_SUPPORT_DIR, "cowcat.ai", "device-policy.json")
+    or os.path.join(COWCAT_AI_HOME, "device-policy.json")
 )
 
 
 def _migrate_device_policy():
-    """Adopt the pre-rename device policy so exclusions survive the rename."""
-    if os.environ.get("COWCAT_AI_DEVICE_POLICY") or os.environ.get(
-            "BIONICMETAL_DEVICE_POLICY"):
+    """Adopt the old device policy (pre-rename / pre-relocate) so exclusions
+    survive the move into ~/.cowcat.ai."""
+    if os.environ.get("COWCAT_AI_DEVICE_POLICY"):
         return
-    legacy = os.path.join(APP_SUPPORT_DIR, "BionicMetal", "device-policy.json")
-    if os.path.exists(legacy) and not os.path.exists(DEVICE_POLICY_PATH):
-        try:
-            os.makedirs(os.path.dirname(DEVICE_POLICY_PATH), exist_ok=True)
-            shutil.move(legacy, DEVICE_POLICY_PATH)
-        except OSError:
-            pass
+    for old in (os.path.join(APP_SUPPORT_DIR, "BionicMetal", "device-policy.json"),
+               os.path.join(APP_SUPPORT_DIR, "cowcat.ai", "device-policy.json")):
+        if os.path.exists(old) and not os.path.exists(DEVICE_POLICY_PATH):
+            try:
+                os.makedirs(os.path.dirname(DEVICE_POLICY_PATH), exist_ok=True)
+                shutil.move(old, DEVICE_POLICY_PATH)
+            except OSError:
+                pass
 STATE_DIR = os.path.join(HOME_DIR, "state")
 STATE_PATH = os.path.join(STATE_DIR, "usage.json")
 RES_PATH = os.path.join(STATE_DIR, "reservations.json")

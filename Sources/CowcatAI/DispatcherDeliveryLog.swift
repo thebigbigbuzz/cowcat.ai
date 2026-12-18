@@ -13,9 +13,7 @@ enum DispatcherDeliveryLog {
     static let maxEntries = 200
 
     static func defaultDirectory() -> URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/cowcat.ai/dispatcher-delivery",
-                                    isDirectory: true)
+        CowcatAIPaths.deliveryLogDirectory
     }
 
     /// Identities contain one "/"; the file name flattens it so each controller
