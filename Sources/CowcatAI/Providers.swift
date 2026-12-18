@@ -43,6 +43,16 @@ struct AppModel: Identifiable, Hashable {
                         origin: origin, contextLength: contextLength)
     }
 
+    /// An open-network model surfaced by the router (`open:<endpoint>:<name>`).
+    /// It is not served here — chat routes it back through the dispatcher — so
+    /// the label clearly marks where it lives, and `id.hasPrefix("open:")` is the
+    /// marker the picker group and send path use.
+    static func openNetwork(id: String, endpoint: String, name: String) -> AppModel {
+        AppModel(id: id, provider: .lmstudio, name: name,
+                 label: "[open · \(endpoint)] \(name)",
+                 origin: .remoteEndpoint(name: endpoint))
+    }
+
     static func parse(_ id: String) -> (Provider, String) {
         if id.hasPrefix("gemini:") { return (.gemini, String(id.dropFirst(7))) }
         if id.hasPrefix("lmstudio:") { return (.lmstudio, String(id.dropFirst(9))) }

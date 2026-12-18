@@ -176,6 +176,33 @@ public struct RouterClient: Sendable {
         }
     }
 
+    public struct OpenNetModel {
+        public let id: String        // open:<endpoint>:<model>
+        public let endpoint: String
+        public let name: String      // api_model
+    }
+
+    /// Open-network models (HuggingFace, OpenRouter, NVIDIA, …) that the router
+    /// currently considers selectable: the caller enabled open-network models
+    /// (`COWCAT_AI_ENABLE_OPEN_NET=1`) and each endpoint's API key is present. The
+    /// router hides the rest, so key-required models never reach the picker
+    /// until a key exists.
+    public func listOpenNetModels() async throws -> [OpenNetModel] {
+        let data = try await run(["list", "--provider", "open-net", "--json"])
+        guard let rows = try JSONSerialization.jsonObject(with: data)
+                as? [[String: Any]] else {
+            throw Failure(code: 1, kind: "decode",
+                          detail: "open-net list output is not a JSON array")
+        }
+        return rows.compactMap { row in
+            guard let m = row["model"] as? [String: Any],
+                  let id = (m["id"] as? String) ?? (m["name"] as? String),
+                  let name = m["api_model"] as? String else { return nil }
+            return OpenNetModel(id: id, endpoint: m["endpoint"] as? String ?? "",
+                                name: name)
+        }
+    }
+
         public func dispatch(task: String, complexity: String = "medium",
                   priority: String = "normal",
                   latencySensitive: Bool = false,

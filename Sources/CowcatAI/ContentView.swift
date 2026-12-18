@@ -980,7 +980,12 @@ struct ChatPaneView: View {
             // The user always picks the primary interaction model; Dispatch
             // mode only changes which tools that model has (delegation).
             Menu {
-                    let local = chat.models.filter { !$0.isCloud && !$0.isLMStudioCloud }
+                    // Open-network models (toggle-gated, key-filtered) get their
+                    // own group so they are never mistaken for local models.
+                    let openNet = chat.models.filter { $0.id.hasPrefix("open:") }
+                    let local = chat.models.filter {
+                        !$0.isCloud && !$0.isLMStudioCloud && !$0.id.hasPrefix("open:")
+                    }
                     let lmsCloud = chat.models.filter(\.isLMStudioCloud)
                     let cloud = chat.models.filter { $0.isCloud }
                     Section(chat.activeWorkspace.kind == .remoteHTTP
@@ -995,6 +1000,13 @@ struct ChatPaneView: View {
                     if !lmsCloud.isEmpty {
                         Section("Cloud — LM Studio") {
                             ForEach(lmsCloud) { model in
+                                Button(model.label) { chat.selectModel(model.id) }
+                            }
+                        }
+                    }
+                    if !openNet.isEmpty {
+                        Section("Open networks") {
+                            ForEach(openNet) { model in
                                 Button(model.label) { chat.selectModel(model.id) }
                             }
                         }
@@ -1033,7 +1045,10 @@ struct ChatPaneView: View {
             // enabling Dispatch on a Gemini model would silently send it tool
             // calls it cannot make. The model menu labels cloud choices, so the
             // grey-out plus this help text is the affordance.
-            let geminiPrimary = AppModel.parse(chat.selectedModel).0 == .gemini
+            // Gemini and open-network models cannot call dispatcher tools on the
+            // chat path, so Dispatch is disabled for both.
+            let noToolsPrimary = chat.selectedModel.hasPrefix("open:")
+                || AppModel.parse(chat.selectedModel).0 == .gemini
             Picker(selection: Binding(
                 get: { routerControl.enabled },
                 set: { routerControl.enabled = $0 })) {
@@ -1045,9 +1060,9 @@ struct ChatPaneView: View {
             .pickerStyle(.segmented)
             .frame(width: 132)
             .font(AppTheme.Text.micro)
-            .disabled(geminiPrimary)
-            .opacity(geminiPrimary ? 0.55 : 1)
-            .help(geminiPrimary
+            .disabled(noToolsPrimary)
+            .opacity(noToolsPrimary ? 0.55 : 1)
+            .help(noToolsPrimary
                   ? "Dispatch tools require an LM Studio model; pick one from the model menu."
                   : "Single: the chosen model executes everything itself. Dispatch: the chosen model stays your conversation partner and can split the task into parallel subtasks through the dispatcher.")
             .accessibilityLabel("Dispatcher control")

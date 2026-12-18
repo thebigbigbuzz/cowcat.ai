@@ -90,12 +90,12 @@ final class ChatModel: ObservableObject {
     @MainActor func selectModel(_ id: String) {
         selectedModel = id
         // Invariant: only LM Studio models can call dispatcher tools on the
-        // chat path. A Gemini primary must never stay in Dispatch mode — the
-        // picker is disabled for Gemini, but disabling the control alone leaves
-        // the mode value set if the user was already in Dispatch and then
-        // switched models. Dropping it here keeps the invariant whichever UI
-        // changed the model.
-        if AppModel.parse(id).0 == .gemini {
+        // chat path. A Gemini or open-network primary must never stay in
+        // Dispatch mode — the picker is disabled for both, but disabling the
+        // control alone leaves the mode value set if the user was already in
+        // Dispatch and then switched models. Dropping it here keeps the
+        // invariant whichever UI changed the model.
+        if AppModel.parse(id).0 == .gemini || id.hasPrefix("open:") {
             RouterControlSettings.shared.enabled = false
         }
     }
@@ -900,11 +900,24 @@ final class ChatModel: ObservableObject {
                 : "connected")
         guard generation == clientGeneration else { return }
         catalog += await ModelCatalog.geminiModels(using: RouterClient())
+        // Open LLM models join the picker only when the user enabled the toggle;
+        // the router already hides ones whose endpoint key is missing, so a
+        // key-required model stays out until its key exists.
+        if RouterControlSettings.openNetModelsEnabled(),
+            let router = RouterClient(),
+            let openNet = try? await router.listOpenNetModels() {
+            catalog += openNet.map {
+                AppModel.openNetwork(id: $0.id, endpoint: $0.endpoint,
+                                     name: $0.name)
+            }
+        }
         models = catalog
         // Reviewer pool for the Model-check policy: same-endpoint, non-cloud
-        // chat models with inventory sizes where the workspace has them.
+        // chat models with inventory sizes where the workspace has them. Open
+        // models are excluded (they are external, not candidate reviewers).
         reviewCandidates = catalog
             .filter { $0.provider == .lmstudio && !$0.isLMStudioCloud
+                      && !$0.id.hasPrefix("open:")
                       && !$0.name.lowercased().contains("embedding") }
             .map { model in
                 ToolReviewCandidate(
@@ -918,9 +931,11 @@ final class ChatModel: ObservableObject {
         if selectedModel.isEmpty || !catalog.contains(where: { $0.id == selectedModel }) {
             // On a linked device, prefer that device's own models - never
             // silently fall back to a This-Mac model after a device switch.
-            selectedModel = (workspace.kind == .linkDevice ? catalog.first?.id : nil)
+            // Never auto-select an open model: those are opt-in and external.
+            let onMachine = catalog.first(where: { !$0.id.hasPrefix("open:") })?.id
+            selectedModel = (workspace.kind == .linkDevice ? onMachine : nil)
                 ?? catalog.first(where: { $0.id.hasPrefix("lmstudio:qwen3-14b") })?.id
-                ?? catalog.first?.id ?? ""
+                ?? onMachine ?? ""
         }
     }
 
@@ -1153,7 +1168,8 @@ final class ChatModel: ObservableObject {
         if id.hasPrefix("models/") {
             return models.first { $0.id == "gemini:" + String(id.dropFirst(7)) }
         }
-        if id.hasPrefix("gemini:") || id.hasPrefix("lmstudio:") {
+        if id.hasPrefix("gemini:") || id.hasPrefix("lmstudio:")
+            || id.hasPrefix("open:") {
             return models.first { $0.id == id }
         }
         if id.hasPrefix("local:") {
@@ -1260,6 +1276,11 @@ final class ChatModel: ObservableObject {
             history = AgentContext.apply(prefixes: prefixes, to: history)
             let stream: AsyncThrowingStream<StreamEvent, Error>
             switch provider {
+            case .lmstudio where modelName.hasPrefix("open:"):
+                // Open-network model: chat routes through the dispatcher, not
+                // the local server, and exposes no tools to the model.
+                stream = client.streamOpenNetwork(routerModel: modelName,
+                                                  messages: history)
             case .lmstudio:
                 let toolSpecs: [[String: Any]]? = (toolsEnabled ||
                     (dispatcherActive && provider == .lmstudio))

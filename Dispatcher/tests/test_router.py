@@ -1309,6 +1309,38 @@ class OpenNetTest(unittest.TestCase):
         self.assertTrue(self.mod.open_net_enabled(
             {"COWCAT_AI_ENABLE_OPEN_NET": "1"}))
 
+    def test_open_net_selectable_requires_key(self):
+        # A model is pickable only when the toggle is on AND its endpoint key is
+        # present. key_env is a name that is never set elsewhere, and the toggle
+        # is set explicitly, so the test does not depend on any shared config.
+        keyenv = "COWCAT_AI_TEST_UNSET_KEY_VAR"
+        reg = {"open_networks": {"endpoints": [
+            {"id": "stubnet", "key_env": keyenv}]},
+               "open-net": {"models": [{"id": "open:stubnet:m",
+                                          "endpoint": "stubnet"}]}}
+        model = reg["open-net"]["models"][0]
+        saved = {k: os.environ.get(k) for k in ("COWCAT_AI_ENABLE_OPEN_NET", keyenv)}
+        try:
+            os.environ.pop(keyenv, None)
+            # Toggle off -> hidden, even if a key existed.
+            os.environ["COWCAT_AI_ENABLE_OPEN_NET"] = "0"
+            self.assertFalse(self.mod.open_net_selectable(reg, model))
+            # Toggle on, but no key -> still hidden (api required).
+            os.environ["COWCAT_AI_ENABLE_OPEN_NET"] = "1"
+            self.assertFalse(self.mod.open_net_selectable(reg, model))
+            # Toggle on + key present -> selectable.
+            os.environ[keyenv] = "k"
+            self.assertTrue(self.mod.open_net_selectable(reg, model))
+            # Back off with the key present -> hidden again.
+            os.environ["COWCAT_AI_ENABLE_OPEN_NET"] = "0"
+            self.assertFalse(self.mod.open_net_selectable(reg, model))
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
     def test_probe_reports_catalog(self):
         with _GetServer(ids=("beta", "alpha", "alpha")) as s:
             res = self.mod.probe_open_network(self.endpoint(s.port))
