@@ -2,15 +2,25 @@ import Foundation
 
 /// Resolves the agent/session workspace folder.
 ///
-/// Launching a `.app` from Finder gives the process a working directory of `/`,
-/// which is not a usable workspace. Priority:
+/// Priority:
 ///   1. `COWCAT_AI_WORKSPACE` env (explicit override; legacy BIONIC_METAL_WORKSPACE and METAL_BIONIC_WORKSPACE still accepted)
 ///   2. persisted folder chosen in Settings
-///   3. current directory, if writable (CLI launches)
-///   4. a single existing `.bionic-metal`/`.metal-bionic` project under ~/Documents
-///   5. `~/Documents/cowcat.ai` (created)
+///   3. the app-owned default document folder (created empty)
+///
+/// The default is `/Users/<you>/Library/Application Support/cowcat.ai/Workspace`.
+/// It used to be `~/Documents/cowcat.ai`, but on this machine that path is the
+/// source repository, so a fresh install adopted the whole tree — every source
+/// and build file surfaced into the chat, which a brand-new app must not do.
 enum WorkspaceLocation {
     static let pathKey = "BionicMetalWorkspacePath"
+
+    /// The app's own documents folder: created empty, never the source tree,
+    /// so a first run sees nothing but the default workspace.
+    static func defaultWorkspaceURL() -> URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/cowcat.ai/Workspace",
+                                    isDirectory: true)
+    }
 
     static func resolve() -> URL {
         let fm = FileManager.default
@@ -24,35 +34,10 @@ enum WorkspaceLocation {
             let url = URL(fileURLWithPath: stored).standardizedFileURL
             if isUsableDirectory(url) { return url }
         }
-        // A stale stored path (for example after the workspace folder was
-        // renamed) used to fall through to "any project with .bionic-metal",
-        // which could silently adopt an unrelated folder. Prefer the app-named
-        // project directory when it exists.
-        let named = fm.homeDirectoryForCurrentUser
-            .appendingPathComponent("Documents/cowcat.ai", isDirectory: true)
-        if isUsableDirectory(named) {
-            setPath(named)
-            return named
-        }
-        let cwd = URL(fileURLWithPath: fm.currentDirectoryPath).standardizedFileURL
-        if isUsableDirectory(cwd) {
-            // Remember GUI-less project launches, but never let a flag-only run
-            // (selftests, --ws-state, diagnostics) overwrite the folder the
-            // user chose in the app.
-            let hasFlags = CommandLine.arguments.dropFirst()
-                .contains { $0.hasPrefix("-") }
-            if !hasFlags { setPath(cwd) }
-            return cwd
-        }
-        if let detected = detectExistingWorkspace() {
-            setPath(detected)
-            return detected
-        }
-        let fallback = fm.homeDirectoryForCurrentUser
-            .appendingPathComponent("Documents/cowcat.ai", isDirectory: true)
-        try? fm.createDirectory(at: fallback, withIntermediateDirectories: true)
-        setPath(fallback)
-        return fallback
+        let workspace = defaultWorkspaceURL()
+        try? fm.createDirectory(at: workspace, withIntermediateDirectories: true)
+        setPath(workspace)
+        return workspace
     }
 
     static func setPath(_ url: URL) {
@@ -71,26 +56,4 @@ enum WorkspaceLocation {
         return FileManager.default.isWritableFile(atPath: url.path)
     }
 
-    /// Finds a project folder that already contains MetalBionic/cowcat.ai
-    /// session state, so a Finder launch re-attaches to existing history.
-    private static func detectExistingWorkspace() -> URL? {
-        let docs = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Documents", isDirectory: true)
-        guard let items = try? FileManager.default.contentsOfDirectory(
-            at: docs, includingPropertiesForKeys: [.isDirectoryKey],
-            options: [.skipsHiddenFiles]) else { return nil }
-        var found: [URL] = []
-        for dir in items {
-            guard (try? dir.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
-            else { continue }
-            let candidates = [".bionic-metal", ".metal-bionic"]
-            if candidates.contains(where: {
-                FileManager.default.fileExists(
-                    atPath: dir.appendingPathComponent($0).path)
-            }) {
-                found.append(dir)
-            }
-        }
-        return found.count == 1 ? found[0] : nil
-    }
 }

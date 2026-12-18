@@ -4,6 +4,18 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "BionicMetal"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.62.12 — 2026-12-18
+### Changed
+- **Clean, app-owned default workspace on first run.** A fresh install no longer
+  adopts `~/Documents/cowcat.ai` (which on some machines is the source repository,
+  flooding the chat with the whole source tree). The default workspace now
+  resolves to the app-owned document folder
+  `~/Library/Application Support/cowcat.ai/Workspace`, created empty on first use.
+  - `WorkspaceLocation.resolve()` now uses env override → persisted folder → the
+    app-owned default. The old cwd/`Documents/cowcat.ai` auto-adoption and the now
+    unused `detectExistingWorkspace()` were removed; devs can still open any
+    folder via Settings / the workspace chooser.
+
 ## v0.62.11 — 2026-12-18
 ### Added
 - **Open-network models now appear in the chat picker** — but only when they are
