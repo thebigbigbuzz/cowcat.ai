@@ -1254,7 +1254,7 @@ def cmd_list(args):
         sync_local_inventory()
     except Exception:  # noqa: BLE001 - listing must still work
         pass
-    reg = registry_with_discovery(registry_with_local(load_json(REGISTRY_PATH, {})))
+    reg = load_registry_strict()
     state = load_state()
     rt = load_runtime()
     blacklisted = {b.get("model") for b in rt.get("blacklist", [])}
@@ -1301,7 +1301,7 @@ def cmd_list(args):
 
 
 def cmd_status(args):
-    reg = load_json(REGISTRY_PATH, {})
+    reg = load_registry_strict()
     state = load_state()
     rt = load_runtime()
     rf = load_reservations()
@@ -2657,7 +2657,7 @@ def cmd_log(args):
 
 def cmd_cost(args):
     state = load_state()
-    reg = load_json(REGISTRY_PATH, {})
+    reg = load_registry_strict()
     days = sorted(state.get("days", {}).keys())
     if args.days:
         days = days[-args.days:]
@@ -2699,7 +2699,7 @@ def cmd_cost(args):
 
 
 def cmd_optimize(args):
-    reg = load_json(REGISTRY_PATH, {})
+    reg = load_registry_strict()
     state = load_state()
     rf = load_reservations()
     day = state.get("days", {}).get(pacific_today(), {"families": {}, "decisions": []})
@@ -3860,8 +3860,7 @@ def _assist_registry_entries(added, reg, probes, hint, key, extra=()):
 def _merge_registry(live_models, probes, assist=None, key=None, dry_run=False):
     """Reconcile registry.json with the live catalog; assistant input is optional."""
     with state_lock():
-        reg = registry_with_discovery(
-            registry_with_local(load_json(REGISTRY_PATH, {})))
+        reg = load_registry_strict()
         gem = reg.get("gemini") or {}
         current = [dict(m) for m in (gem.get("models") or [])]
         live = {m["name"]: m for m in live_models}

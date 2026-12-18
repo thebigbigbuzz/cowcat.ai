@@ -7,8 +7,10 @@ from any OpenAI-compatible server on the network, found through discovery in
 Settings; LM Link peers require the user-installed llmster. LM Link is being
 replaced by the Tailscale + SSH model fabric below.
 
-Ordered queue: session migration (M2–M4) stays the active priority; the
-Tailscale + SSH model fabric (T1–T4) follows, **LAN-first**.
+Ordered queue: session migration (M2–M4) stays the active priority. The
+native macOS UI (U0–U5) starts U0 now in parallel with M2; U1–U5 follow M2 and
+may overlap M3–M4. The GUI half of M0 is verified after U2, once, on the final
+shell. The Tailscale + SSH model fabric (T1–T4) follows M4, **LAN-first**.
 
 ## Working today
 
@@ -22,7 +24,8 @@ management for linked devices, dispatcher routing with quota and cost tracking,
 a dispatcher-owned 0600 Gemini key (no Keychain prompts), automatic server
 recovery, and the mobile chat pane (⇧⌘B) that serves one workspace to a phone
 over SSH. LM Link and linked-device model management are legacy and are removed
-at T4.
+at T4. The visible shell is still the custom dark/amber UI; the native
+macOS redesign is tracked as U0–U5 below.
 
 ## Requested by users in public discussion
 
@@ -51,10 +54,10 @@ cowcat.ai. Milestones run in order; each has its own exit criteria.
 
 | # | Milestone | State | Exit criterion |
 | --- | --- | --- | --- |
-| M0 | Verification pass | CLI part done, GUI deferred | Every requirement below has recorded evidence; gaps confirmed or corrected |
+| M0 | Verification pass | CLI part done; GUI waits for U2 | Every requirement below has recorded evidence; gaps confirmed or corrected |
 | M1 | Memory & skills continuity | **Shipped in 0.50.0** (`--agent-context-test`, 12 checks) | The agent applies the standing rules without being told where memory lives |
 | M2 | Import fidelity | Proposed | An imported session round-trips visibly identical, tool calls included |
-| M3 | Release-workflow parity | Proposed | Build → dist → publish stays inside cowcat.ai; publishing still gated on order |
+| M3 | Release-workflow parity | Proposed | Build → dist → publish stays inside cowcat.ai on the U2 command/settings surface; publishing still gated on order |
 | M4 | Cutover & rollback | Not started | Two consecutive real tasks completed in cowcat.ai end to end |
 
 Verification steps V1–V6 and the gap register live with the milestone plan.
@@ -67,7 +70,52 @@ M1 landed on 2026-12-16: `AgentContext` injects the workspace's standing rules
 system message on every request, rebuilt per turn and never stored in the
 transcript or session files. It is covered by `--agent-context-test` (registered
 in CI), so it needs no GUI to verify; the remaining M0 steps are the ones that
-can only be done by clicking through the app.
+can only be done by clicking through the app. Those clicks are now sequenced
+after U2 so M0 is verified once, on the final shell, rather than twice.
+
+## Next up: native macOS UI (parallel foundation for M0/M3)
+
+Goal: replace the custom dark/amber chrome with a fully macOS-compliant
+interface — system window chrome, toolbar, sidebar, inspector, a real Settings
+window, tool windows, full menu-bar coverage, semantic colors/type, and an
+accessible transcript — without changing chat, dispatcher, or workspace
+behavior. Spec: `docs/MACOS-UI-COMPLIANCE.md`. Plan:
+`docs/superpowers/plans/2026-12-18-macos-native-gui.md` (19 tasks). External
+review: `.plans/review-gemini-2026-12-18-macos-ui-plan.md`.
+
+U0 can start now and runs alongside M2: it is a lint ratchet, a semantic
+palette, a compliance selftest, and a transcript-engine benchmark, with no
+layout rework. U1–U2 then replace the shell and the Settings/menu surface.
+U3–U5 overlap M3–M4; M3's release controls build on the U2 command/settings
+interfaces instead of the old sheets. T1–T4 are unaffected and remain after M4.
+
+Dependencies: U0 → U1 → U2 → U3 → U4 → U5. Task 15 is in U0 and gates the
+transcript hosting in U1/U4. The 2026-12-18 external review is reflected in
+U0's early spike and U3's single-instance tool windows.
+
+Compliance coverage: U1 carries R1–R3 (windows, toolbar, navigation), U2
+R4–R5 (menu bar, Settings), U3 R6 (modality/tool windows), U4 R7–R11
+(materials, color, type, controls, accessibility), and U5 R12 (identity) plus
+the full §9 verification matrix.
+
+| # | Milestone | State | Tasks | Exit criterion |
+| --- | --- | --- | --- | --- |
+| U0 | Foundation | Ready to start | 1–2, 15 | UI lint ratchet in CI (baseline may only shrink); `--ui-compliance-test` green; transcript-engine memo with a migration/optimization decision |
+| U1 | Native shell | Proposed | 3–6 | No custom app bar or bottom status strip; system toolbar, sidebar, inspector, composer, and 1 pt split divider; usable at 980×640 |
+| U2 | Commands & Settings | Proposed | 7–8 | Every toolbar action is in the menu bar with a unique standard shortcut; Settings is a `Settings` scene at ⌘, with six panes, last-pane restore, and a single Settings item |
+| U3 | Tool windows | Proposed | 9–13 | Model Server, Data Mining, Dispatcher, Skills, Markdown, Mobile, and Remote Files are single-instance windows; only Bionic import remains a sheet (approval becomes one in U4); each names its workspace |
+| U4 | Modality & content | Proposed | 14, 16–17 | Approval is a sheet with no Return-key approve; transcript has selection, copy, find, VoiceOver, and theme support; chrome uses system type/controls; lint leaves only the two allowed sheets |
+| U5 | Identity & verification | Proposed | 18–19 | Layered icon + About/Help/plist; Accessibility Inspector, VoiceOver, Full Keyboard Access, and Light/Dark/Increase Contrast matrix pass; evidence and GUIDE/README/CHANGELOG updated |
+
+**Hard gate:** U4's transcript work (Task 16) cannot claim R11.4 until
+selection, copy, find, and VoiceOver all work. If TextKit 2 misses the
+performance floor, optimize it first; a Metal fallback that lacks selection is a
+separate plan, and U5 cannot mark the migration complete.
+
+**Not in this workstream:** notarization/signing, dispatcher or mobile behavior
+changes, and new third-party dependencies. The deployment floor stays macOS 14;
+Liquid Glass appears automatically on macOS 26+ through standard components,
+with classic chrome on 14–15.
 
 ## Next up: Tailscale + SSH model fabric (replaces LM Link)
 
@@ -102,6 +150,7 @@ strict host-key checking; no LAN bind; `tailscale serve` not required.
 | --- | --- | --- |
 | Notarized distribution | Deferred | Ad-hoc signing; first launch needs right-click Open. Developer ID + notarytool when ready |
 | Peer workspace access | Not started | Read-only browse and chat between cowcat.ai instances over the LAN; design and plan written |
+| Native macOS UI | Spec + plan written; U0 ready | U0–U5 replace the custom shell with a native toolbar/sidebar/inspector, Settings window, tool windows, and accessible content; plan `docs/superpowers/plans/2026-12-18-macos-native-gui.md` |
 | Tailscale + SSH model fabric | Design written | Replaces LM Link with tailnet topology + SSH-forwarded loopback `/v1` endpoints; spec `docs/superpowers/specs/2026-12-18-tailnet-ssh-design.md` |
 | CI coverage for new selftests | **Enforced** | Release gate `scripts/release_check.sh` (a CI step) fails any release whose registered selftests are not run by CI |
 | Bionic parity milestones | Partially superseded | Migration and capability parity now tracked as M0–M4 above; the remaining workflow-parity list stays open |
