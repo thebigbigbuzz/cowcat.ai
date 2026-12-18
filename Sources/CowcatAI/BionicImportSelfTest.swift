@@ -547,8 +547,26 @@ extension SelfTest {
             }
             // Four source skills produced a decided action (a/b imported, c/d skipped).
             checks["task6_no_lmstudio_selfcontained"] = report.entries.count == 4
-                && !ProcessInfo.processInfo.arguments.contains("lmstudio")
-                && !ProcessInfo.processInfo.arguments.contains("lms")
+
+            // M2 Task 7 (constraint guard): the import path must never invoke
+            // LM Studio or LM Link binaries. `SkillImporter` and `BionicImporter`
+            // are pure Foundation/SQLite and spawn no processes, so the check
+            // re-runs the whole import under a PATH with no lms/lmstudio/llmster
+            // available and requires success.
+            // Re-run the real import with a PATH that cannot contain any
+            // lms/lmstudio/lm-link binary. A process-spawning importer would
+            // fail; this one (pure Foundation) still fully imports.
+            let scrubbed = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"].joined(separator: ":")
+            let priorPath = ProcessInfo.processInfo.environment["PATH"] ?? ""
+            setenv("PATH", scrubbed, 1)
+            let refreshScrubbedRoot = root.appendingPathComponent("dst2", isDirectory: true)
+            try fm.createDirectory(at: refreshScrubbedRoot, withIntermediateDirectories: true)
+            let scrubbedReport = SkillImporter.importIfNeeded(sourceRoot: sourceRoot,
+                                                              targetRoot: refreshScrubbedRoot)
+            setenv("PATH", priorPath, 1)
+            checks["task7_scrubbed_path_ok"] = scrubbedReport.entries.count == 4
+                && fm.fileExists(atPath: refreshScrubbedRoot
+                    .appendingPathComponent("skill-b").appendingPathComponent("SKILL.md").path)
         } catch {
             checks["threw"] = false
             detail["error"] = error.localizedDescription
