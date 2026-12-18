@@ -148,10 +148,15 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
 
     /// Jump to the top and stop following new content.
     /// Forces the transcript to be re-laid out at the next drawable size.
+    /// The rebuild path (`rebuildTranscriptIfNeeded`) is gated on
+    /// `transcriptDirty`, so nulling the texture alone would leave the pane a
+    /// black clear color on resize: the layout must also re-mark the transcript
+    /// dirty or the next draw bails out before re-rasterising.
     func invalidateLayout() {
         layoutWidthPixels = 0
         transcriptTexture = nil
         lastTranscriptHash = ""
+        transcriptDirty = true
     }
 
     func scrollToTop() {
