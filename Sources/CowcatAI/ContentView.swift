@@ -318,6 +318,9 @@ private struct SplitHandleView: View {
         .opacity(hovering ? 1 : 0)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovering)
         .frame(width: 18)
+        // One character of breathing room on either side of the divider so
+        // pane content never butts against it; the rest fills the viewport.
+        .padding(.horizontal, AppTheme.charWidth)
         .onHover { inside in
             hovering = inside
             if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
@@ -634,7 +637,10 @@ struct ContentView: View {
 
     private func splitPanes(_ secondary: ChatModel) -> some View {
         GeometryReader { geometry in
-            let dividerWidth: CGFloat = 10
+            // Total divider footprint: 18pt handle + one character of gutter on
+            // each side (see SplitHandleView). Must match so the two panes
+            // don't overflow the shared width.
+            let dividerWidth = AppTheme.charWidth * 2 + 18
             let available = max(1, geometry.size.width - dividerWidth)
             let primaryWidth = available * CGFloat(panes.splitFraction)
             HStack(spacing: 0) {
@@ -897,9 +903,12 @@ struct ChatPaneView: View {
                               onUserScroll: { chat.noteUserScroll($0) },
                               label: "Dispatcher")
                         .frame(maxHeight: .infinity)
+                    // One character of breathing room above and below the
+                    // horizontal divider between the two right panes.
                     Rectangle()
                         .fill(AppTheme.separator)
                         .frame(height: 1)
+                        .padding(.vertical, AppTheme.charWidth)
                     // Lower right: thinking + full tool output.
                     PaneBanner(title: "Thinking & tools",
                                detail: activityDetail,
@@ -926,9 +935,9 @@ struct ChatPaneView: View {
         // The composer is a bottom inset, so transcript content can never be
         // covered by the text bar (it scrolls above it instead).
         .safeAreaInset(edge: .bottom, spacing: 6) { inputBar }
-        .padding(.horizontal, 10)
-        .padding(.top, 6)
-        .padding(.bottom, 8)
+        .padding(.horizontal, AppTheme.charWidth)
+        .padding(.top, AppTheme.charWidth)
+        .padding(.bottom, AppTheme.charWidth)
         .background(AppTheme.surface)
         .overlay(
             RoundedRectangle(cornerRadius: 12)

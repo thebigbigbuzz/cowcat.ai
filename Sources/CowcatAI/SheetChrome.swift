@@ -39,6 +39,12 @@ enum AppTheme {
     /// touch; 28 pt is the practical macOS pointer floor and keeps toolbars
     /// compact).
     static let hitTarget: CGFloat = 28
+
+    /// One (near-)monospaced character column at the default reading size.
+    /// Used as the layout gutter: a character of breathing room on either side
+    /// of every pane divider and at the top/bottom of the viewport, with all
+    /// remaining space handed to the panes.
+    static let charWidth: CGFloat = 10
 }
 
 struct SheetTitle: View {
