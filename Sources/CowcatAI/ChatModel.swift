@@ -93,6 +93,20 @@ final class ChatModel: ObservableObject {
         var reviewReason: String? = nil
     }
 
+    /// Maps a stored session onto live `Message`s for chat + model payload.
+    /// Hidden entries are preserved in storage but excluded here so they never
+    /// leak into the transcript or the LLM request; `order` is a render/source-
+    /// order concern only and is not carried into the live model.
+    nonisolated static func messages(from stored: StoredSession) -> [Message] {
+        return stored.messages
+            .filter { !$0.hidden }
+            .map {
+                Message(role: Role(rawValue: $0.role) ?? .assistant, text: $0.text,
+                        toolCallId: $0.toolCallId, toolName: $0.toolName,
+                        toolCalls: $0.toolCalls ?? [])
+            }
+    }
+
     @Published var messages: [Message] = []
     /// Shared scroll position for the three panes (0 = top, 1 = bottom).
     @Published var scrollFraction: Double = 1.0
@@ -1733,11 +1747,7 @@ final class ChatModel: ObservableObject {
                     self.newSession()
                     return
                 }
-                self.messages = stored.messages.map {
-                    Message(role: Role(rawValue: $0.role) ?? .assistant, text: $0.text,
-                            toolCallId: $0.toolCallId, toolName: $0.toolName,
-                            toolCalls: $0.toolCalls ?? [])
-                }
+                self.messages = Self.messages(from: stored)
                 if !stored.model.isEmpty {
                     self.selectedModel = stored.model  // provider-qualified; legacy ids too
                 }
