@@ -87,6 +87,8 @@ enum SelfTest {
             ("127.0.0.1:1234/v1", "http"),
             ("localhost", "http"),
             ("my-mac.local", "http"),
+            ("nas.home.arpa", "http"),
+            ("box.internal", "http"),
             ("10.0.0.5:1234", "http"),
             ("172.16.0.9:1234", "http"),
             ("172.32.0.9", "https"),

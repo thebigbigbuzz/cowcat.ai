@@ -22,7 +22,7 @@ failure. CI runs the subset in `.github/workflows/ci.yml` on every push.
 | L1 Security / PII | no keys, private keys, `/Users` paths, emails, device ids/names in the built app | `scripts/scan_release_privacy.py cowcat.ai.app` |
 | L2 Dispatcher | routing, quota, privacy, queue, handoffs, cache, idempotency, corruption, fuzz | `python3 -m unittest discover -s Dispatcher/tests` |
 | L3 Mobile | render, tools, queue, models, context budget, visibility, width, sessions | `python3 -m unittest discover -s Mobile/tests` |
-| L4 Swift selftests | UI state, research, skills, model server, discovery, import, workspaces, streams | `.build/debug/CowcatAI --<flag>` |
+| L4 Swift selftests | UI state, research, skills, model server, LM Studio import, discovery, import, workspaces, streams | `.build/debug/CowcatAI --<flag>` |
 | L5 Manual smoke | live cloud, LM Link/SSH, GUI visuals, Data Mining approval | see *Manual checks* |
 
 ## Feature × automated coverage
@@ -44,6 +44,7 @@ failure. CI runs the subset in `.github/workflows/ci.yml` on every push.
 | OpenAI adapter / open networks | `OpenNetTest`, `RouterTest` stub modes | Python |
 | Key storage / paths | `KeyStoreTest`, `HomePathTest`, `LegacyKeyMigrationTest` | Python |
 | Model control / selection | `--model-server-test`, `--model-selection-test` | Swift |
+| **LM Studio import (lms CLI → app)** | **`--lmstudio-import-test`** (58 checks, fake `lms`) | Swift |
 | Workspaces / discovery / import | `--ws-switch-test`, `--discovery-test`, `--import-bionic-test` | Swift |
 | Mobile chat | Mobile suite, `--mobile-test` | Python/Swift |
 | Release + installer | `release_check`, privacy sweep, pkg build | Shell |
@@ -295,3 +296,61 @@ tile. It fails if any tile is blank or if the mark's coverage leaves the sane
 band — a view that silently stops drawing still produces a valid PNG, so
 existence of the file proves nothing. Snapshots are written outside the repo
 (`.artifacts/`, git-ignored).
+
+## LM Studio import path: mandatory on every pre-release and release build
+(2026-12-18)
+
+**Why this is its own gate.** Every other cowcat.ai feature is tested against
+cowcat.ai' own code. The LM Studio import path is the one that depends on another
+application's command-line tool (`lms`), its JSON shapes, and its failure modes.
+It is also the first thing a new user touches: the Model Server sheet, the
+workspace list, and the model pickers are all populated from it. A regression
+here does not look like a crash — it looks like "cowcat.ai found no models".
+
+**Where it runs**
+
+| Build | Enforcement |
+|---|---|
+| CI (every push) | `.github/workflows/ci.yml` → *Verify LM Studio import path* step |
+| Pre-release gate | `scripts/pre_release_test.sh` selftest list → `--lmstudio-import-test` |
+| Release artifact | `scripts/make_dist.sh` runs it against the **built `.app`** and aborts before `pkgbuild` on any failure |
+
+`scripts/release_check.sh` fails if the flag is ever registered but dropped from
+CI, so the gate cannot silently disappear.
+
+**How it works.** The suite installs a fake `lms` shell script in a temp folder
+and switches its behaviour with a mode file, so the real
+`LMSServerStore.refreshAll()` / `refreshRuntime()` / `LMSInventory.load()` code
+runs unmodified. The fake appends every invocation to a log, which is what makes
+"the 10 s cache prevented a re-read" and "Refresh really re-read" assertable.
+No LM Studio, no network, no LM Link, no user models are involved; runtime is
+~5 s.
+
+**Covered (58 checks)**
+
+| Area | What is proven |
+|---|---|
+| Healthy import | models, loaded models, preferred device, peer names, per-peer loaded models, sorted titles, context/size/tool-use fields, `hasLoadedInventory`, `executablePath` |
+| Command wiring | exactly one pass of `server status --json`, `ls --json --llm`, `ps --json`, `link status --json` |
+| Cache | second open inside the TTL shells out **zero** times and keeps the inventory; forced refresh re-reads all four |
+| Empty catalog | `[]` is a success, not an error (`models` and `loaded` both empty) |
+| Malformed JSON | error surfaces, previously imported models are preserved, inventory flag stays set |
+| Failing CLI | error names the command and exit status, models preserved |
+| No LM Link | broken `link status` still imports the catalog and degrades to local-only |
+| Runtime refresh | the sheet's 3 s timer updates loaded models without touching the catalog |
+| Inventory import | `LMSInventory.load` returns models + sources; nil on malformed/failing/missing executable; survives a dead link read |
+| Runner contract | stdout/status passthrough, `failed(...)` payload, and the hang guard (`timedOut(seconds:)`) against a wedged CLI |
+| Endpoint import | `normalizedBase` adds `/v1`, rejects blanks/credentials/ftp, keeps public hosts on https and **LAN names on http** |
+| Discovery block | configured endpoints are hidden (no double import), all-hidden and all-visible cases, kind sorting, `lmLinkHint` text |
+
+**Bug this gate found on introduction.** The scheme resolver sent every host
+without a private IP or `.local` suffix to **https**. Typing `studio.lan:1234`
+in *Add remote* therefore became `https://studio.lan:1234/v1` — a URL no LM
+Studio server serves, so importing a LAN machine by name failed before the
+connection attempt. `.lan`, `.home`, `.home.arpa`, `.localdomain` and `.internal`
+now classify as local domains (plaintext), with `--selftest` covering the same
+cases.
+
+**Not covered (deliberately).** A live `lms` install, real LM Link peers, and
+real downloads/loads: those need a machine with LM Studio and are listed under
+*Manual checks*. The fake covers the contract, not the vendor binary.

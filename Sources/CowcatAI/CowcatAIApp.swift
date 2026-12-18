@@ -33,6 +33,9 @@ struct CowcatAIApp: App {
         if args.contains("--model-server-test") {
             SelfTest.modelServerTest()
         }
+        if args.contains("--lmstudio-import-test") {
+            LMStudioImportSelfTest.run()
+        }
         if args.contains("--ui-test") {
             SelfTest.uiTest()
         }
