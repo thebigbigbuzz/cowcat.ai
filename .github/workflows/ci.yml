@@ -47,6 +47,15 @@ jobs:
       - name: Verify UI state logic
         run: .build/debug/CowcatAI --ui-test
 
+      - name: Verify UI/UX scrolling, text flow, and typeface settings
+        run: .build/debug/CowcatAI --ui-ux-test
+
+      - name: Verify Data Mining planning, citations, budgets, and models
+        run: .build/debug/CowcatAI --data-mining-test
+
+      - name: Verify tool registry and call-surface contracts
+        run: .build/debug/CowcatAI --api-tool-test
+
       - name: Verify research planning, citations, and security guards
         run: .build/debug/CowcatAI --research-test
 

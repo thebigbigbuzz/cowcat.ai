@@ -497,6 +497,11 @@ public struct RouterClient: Sendable {
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
     }
 
+    public func connectorStatus() async throws -> [String: Any] {
+        let data = try await run(["connector-status", "--json"])
+        return (try JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+    }
+
     public func status() async throws -> [String: Any] {
         let data = try await run(["status", "--json"])
         guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {

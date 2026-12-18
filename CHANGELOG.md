@@ -4,6 +4,22 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "BionicMetal"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.62.3 — 2026-12-18
+### Added
+- **Connector status tooltips.** Each chip in the bottom bar now exposes a
+  multi-line hover report: availability, whether the connector is active in the
+  focused pane, the last error (missing key, no catalog, unreachable host), a
+  per-connector status summary (peer list, reachable/open-net hosts, model and
+  loaded counts, billing), and the time the state was checked. The same text is
+  the chip's accessibility label.
+- Context meter (`used/limit` tokens with a mini bar) sits beside the version
+  badge, amber at 70% and red at 90%, with a hover explanation.
+- Overlay scrollbars on all three panes, revealed on hover or scroll.
+### Changed
+- Chat titles truncate to 19 characters plus an ellipsis (20 total).
+- Connector state is read from `router.py connector-status --json`, so the chips
+  and the dispatcher cannot disagree.
+
 ## v0.62.2 — 2026-12-18
 ### Changed
 - **Pre-alpha release.** Dispatcher **0.8.1**: LM Link clients are elucidated,

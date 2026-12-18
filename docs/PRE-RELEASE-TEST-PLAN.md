@@ -109,3 +109,139 @@ Reviews: `gemini-3-flash-preview` and local `Qwen3-14B` (saved under `.plans/`).
 - `test_concurrent_queue_submits_are_unique` — 8 parallel submissions, unique ids.
 - Installer **integrity** step — `codesign --verify --deep --strict` + `plutil -lint`.
 - **Performance smoke** — 10 dispatch calls under 120 s.
+
+## Advanced-model review (Google Gemini 3.5 Flash, 2026-12-18)
+
+Source search: LM Link — all peers disconnected; LM Studio remote instances — only
+the local `qwen3-14b-mlx`; LM Studio cloud — 0 models; Google — 12 free models
+(Pro gated/paid disabled). The most advanced reachable model was
+**`gemini-3.5-flash`** (3.8 and 3.6 failed with SSL/503).
+
+| Finding | Disposition |
+|---|---|
+| L1 misses runtime temp/crash/log leakage | Documented as a manual dynamic check; static sweep stays. |
+| Notarization/Gatekeeper/TCC not automated | `codesign --verify --deep --strict` + `plutil` added to integrity; notarization/TCC remain manual. |
+| Performance threshold too permissive | Documented; a percentile-based benchmark is on the roadmap. |
+| Quota/paid gate only static stubs | Stub coverage retained; live rate-limit/backoff validation is a gap. |
+| Mid-session model swap/server disconnect | Documented gap; model-selection selftest covers flags only. |
+| No schema-drift migration/zero-data-loss upgrade tests | Documented gap; corrupt-state quarantine is covered. |
+| Mobile lacks dynamic type/viewport/device perf | Documented gap; logic tests only. |
+| No streaming truncation/socket-dropout/timeout recovery | Empty/truncated/5xx stubs exist; timeout/partial-loss remains a gap. |
+| Data Mining approval UI gating/context boundary not automated | Manual smoke item. |
+| No rollback-on-failed-migration test | Documented gap. |
+
+**Bug found by this review and fixed:** malformed UTF-8 `--prompt-file` crashed
+`call` and `queue submit` with a traceback. `_read_text_file()` now fails with a
+clean JSON error; regression test `test_malformed_utf8_prompt_fails_cleanly`.
+
+## UI/UX responsiveness & usability (2026-12-18)
+
+`--ui-ux-test` (registered in the app, CI, and this runner) covers:
+
+- **Scroll math** (`ScrollWindow`): clamping, fraction↔offset round-trip, ends.
+- **Text flow**: the transcript window keeps the newest message and drops the
+  oldest when over budget.
+- **Typeface settings**: the size list is monotonic and includes 12 pt; the
+  selected font family is a valid choice.
+
+Scrolling architecture at this revision: a **2× viewport overscan texture** with
+a cached CoreText framesetter, so scrolling samples a sub‑rect instead of
+re‑rasterising each step; scroll‑only redraws bypass the 30 Hz text throttle;
+each pane has a hover overlay `NSScroller`.
+
+### Manual UI/UX checklist (before tagging)
+
+- Trackpad momentum in all three panes: pointer‑follow, no blank bands, no stalls.
+- Hover shows the scrollbar; drag tracks; knob proportion matches content; auto‑hides.
+- Resize and split while scrolled: text reflows, nothing clips.
+- Load a **>1 MB session**: scroll top→bottom; no multi‑hundred‑ms stalls.
+- Dispatcher/Thinking header size menus change only that pane.
+- Settings → Font family changes all panes live with no misalignment.
+- Banners stay one row; composer never covers text; minimal top gap.
+
+## Connector, task-matrix, and UI audits (2026-12-18)
+
+- **Connector matrix** (`scripts/connector_matrix.py`): probes Gemini (flash-lite
+  + catalog), Gemma API, LM Studio local (models + a tiny call), LM Studio cloud,
+  all open-network endpoints, LM Link peers, and SSH host inventory. Records
+  reachability, auth, and latency per connector.
+- **Mock user task matrix** (`scripts/pre_release_matrix.py`): 5 fabricated jobs
+  × 6 policies × privacy domains × complexity (75 routing permutations), plus a
+  capped live sample across Gemini flash-lite, local Qwen, local Gemma, and
+  Gemma 4 26B. Asserts primary≠fallback, privacy domains, and paid-model gating.
+- **UI interactable audit** (`scripts/ui_interactable_audit.py`): static inventory
+  of buttons, menus, pickers, fields, toggles, sliders, steppers, links, tap
+  gestures, and keyboard shortcuts; flags icon/gesture controls without an
+  accessibility label or help text and duplicate shortcuts.
+
+**Reporting:** every run writes a Markdown report plus `connector_matrix.json`,
+`task_matrix.json`, and `ui_audit.json`. The full report is emailed to the Gmail
+account after the run.
+
+## API / tool-call contract suite (2026-12-18)
+
+`Dispatcher/tests/test_api_tool.py` runs 11 stub-backed contract tests:
+
+- **Gemini**: request-body shape (`contents`/`generationConfig`), success parsing,
+  SSE stream assembly, cache hit (one provider request for two identical calls),
+  timeout, and the full error matrix (400/401/403/404/429/500/503).
+- **OpenAI-compatible**: request body (`messages`/`max_tokens`), tool-call
+  parsing, error matrix, empty-reply detection, and truncated reasoning.
+- **Gates**: a paid LM Studio cloud model is refused while the paid toggle is
+  off; an open-network model requires its key and succeeds with one.
+
+`--api-tool-test` (app/CI/runner) checks the 12 tool specs: unique names,
+parameters present, core workspace/web tools, and strict workspace⇄dispatcher
+separation.
+
+**Fix found by the suite:** `openai-call --json` parsed `tool_calls` but omitted
+them from its JSON result; it now returns `tool_calls` (raw OpenAI shape).
+
+## Screen automation framework (2026-12-18)
+
+- **Helper:** `scripts/ax_helper.swift` compiles to `dist/ax_helper` and exposes
+  the AX tree, element press/set-value, key events, scroll events, and window
+  screenshots (`screencapture -l`).
+- **Driver:** `scripts/ui_automation_tests.py` verifies stable accessibility
+  identifiers, split-pane toggling, Settings/Dispatcher/Model Server/Data Mining
+  sheets, composer text entry, the dispatcher font-size menu, scroll delivery,
+  optional before/after screenshots, and that the app stays alive.
+- **Identifiers added:** `appbar.research|dispatcher|split|models|settings`,
+  `composer`, `send`, `banner.conversation|dispatcher|activity`,
+  `fontsize.conversation|dispatcher|activity`.
+- **Permissions:** macOS **Accessibility** is required for the process running
+  the suite (Bionic/Terminal); **Screen Recording** is optional. The preflight
+  prompts, opens both Settings panes, and records **SKIP** with instructions if
+  denied — it never reports a false pass.
+- **Run:** `python3 scripts/ui_automation_tests.py` (also a gate step).
+
+Grant Accessibility to the host app, then rerun; the suite will exercise the
+controls and capture before/after frames when Screen Recording is also granted.
+
+## Scroll direction, output-end indicator, and three-pane sync (2026-12-18)
+
+- **Reversed default wheel direction** in the Metal transcript panes.
+- **Shared scroll state** on `ChatModel`: `scrollFraction` (0…1) and
+  `followsOutput`. All three panes apply the same position.
+- **Manual scroll** from any pane moves all three panes to that normalized
+  position and stops auto-following new output; returning to the bottom (or
+  pressing Latest) resumes follow mode.
+- **Output-end indicator**: every transcript ends with a dim
+  `── end of output ──` marker; a **Latest ↓** button appears in all three pane
+  banners whenever the view is detached from the end.
+- `--ui-ux-test` now asserts manual scroll detaches and Latest resumes.
+
+## Bottom status bar: context + connectors (2026-12-18)
+
+- **Context badge:** `used / length` tokens for the active model with a progress
+  bar (green → orange at 70% → red at 90%) and a tooltip with exact counts.
+  The length comes from the LM Studio inventory (`maxContextLength`) or the
+  Gemini window; selected-model changes update it immediately.
+- **Connector chips:** Gemini, Local, Cloud, Link, Open, Remote, SSH.
+  - Green dot = available, red = unavailable.
+  - The connector used by the active model/workspace is highlighted (accent
+    capsule); tooltips show detail (models, connected peers, ok/auth endpoints).
+  - Refreshes every 20 s and on model/workspace change.
+- **Dispatcher API:** `router.py connector-status --json` returns Gemini key +
+  catalog, LM Studio cloud model count, and the last open-network probe
+  (ok/auth/unreachable). Covered by `test_connector_status_contract`.

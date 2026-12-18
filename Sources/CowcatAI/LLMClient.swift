@@ -173,7 +173,15 @@ enum ClientError: Error, LocalizedError {
         var errorDescription: String? {
             switch self {
             case .http(let code, let detail):
-                if let detail, !detail.isEmpty { return "HTTP \(code): \(detail)" }
+                if let detail, !detail.isEmpty {
+                    let lowered = detail.lowercased()
+                    if lowered.contains("prompt is too long")
+                        || lowered.contains("context length")
+                        || lowered.contains("maximum context") {
+                        return "Prompt is too long for this model. Start a new chat, remove large tool output, or choose a model with a larger context."
+                    }
+                    return "HTTP \(code): \(detail)"
+                }
                 return "LM Studio HTTP \(code)"
             case .badResponse: return "unexpected LM Studio response"
             case .badRequestBody: return "could not encode request body"

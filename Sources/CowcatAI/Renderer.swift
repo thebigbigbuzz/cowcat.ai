@@ -22,7 +22,7 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
 
     private static let transcriptWidth = 1024
     private static let transcriptMaxHeight = 8192
-    private static let transcriptInset: CGFloat = 24
+    private static let transcriptInset: CGFloat = 12
 
     let device: MTLDevice
     let queue: MTLCommandQueue
@@ -64,10 +64,23 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
     private var lastTranscriptHash = ""
     private var lastTextureBuild = Date.distantPast
     private var scrollOffset: Float = 0
+    /// Incremented on every setTranscript so attribute-only changes
+    /// (font size/family) invalidate the raster even when the text is identical.
+    private var transcriptGeneration = 0
+    private var textureStartPixels = 0
+    private var textureHeightPixels = 0
+    private var cachedFramesetter: CTFramesetter?
+    private var cachedFramesetterKey = ""
+    private var cachedContentPixels = 0
+    /// True when the pending redraw is a scroll-only change (skip the text
+    /// throttle so a drag tracks the pointer instead of stepping at 30 Hz).
+    private var scrollDirty = false
     private var stickToBottom = true
     /// Set from the MTKView delegate callbacks so a throttled rebuild can ask
     /// for exactly one more on-demand draw instead of stranding dirty text.
     private weak var attachedView: MTKView?
+    /// Called after a user scroll so the three panes share one position.
+    var onUserScroll: ((Double) -> Void)?
 
     /// Vertex order matches `encodeScene`: bottom edge first, then top edge.
     /// The bitmap is drawn into a y-flipped context, so the lower edge samples
@@ -105,6 +118,7 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
     // MARK: - Transcript texture
 
     func setTranscript(_ attr: NSAttributedString) {
+        transcriptGeneration += 1
         // Hard safety cap only: the app's token-aware window (ChatModel) keeps
         // transcripts well below this; huge inputs still must not blow memory.
         if attr.length > 800_000 {
@@ -122,10 +136,13 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
         transcriptDirty = true
     }
 
-    /// Scroll in points; clamped to the content height during draw.
+    /// Scroll in points; converted to backing pixels and clamped during draw.
     func scroll(deltaY: Float) {
-        scrollOffset -= deltaY * 2
+        let scale = Float(layoutScale > 0 ? layoutScale : 2)
+        // Reversed default: wheel/trackpad direction is inverted for cowcat.ai.
+        scrollOffset += deltaY * scale
         stickToBottom = false
+        scrollDirty = true
         // The texture holds only the visible window, so a scroll needs a fresh
         // raster at the new offset (no-op when the window did not move).
         transcriptDirty = true
@@ -137,12 +154,14 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
         let page = Float(max(1, viewportHeightPixels)) * 0.9
         scrollOffset += up ? -page : page
         stickToBottom = false
+        scrollDirty = true
         transcriptDirty = true
     }
 
     /// Follow streaming output again.
     func scrollToBottom() {
         stickToBottom = true
+        scrollDirty = true
         transcriptDirty = true
     }
 
@@ -162,14 +181,50 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
     func scrollToTop() {
         scrollOffset = 0
         stickToBottom = false
+        scrollDirty = true
+        transcriptDirty = true
+    }
+
+    // MARK: - Scrollbar metrics
+
+    struct ScrollMetrics {
+        let value: Double      // 0 = top, 1 = bottom
+        let proportion: CGFloat
+        let enabled: Bool
+    }
+
+    func scrollMetrics() -> ScrollMetrics {
+        let viewport = max(1, viewportHeightPixels)
+        let window = ScrollWindow(contentHeight: contentHeightPixels,
+                                  viewportHeight: viewport)
+        guard window.maxOffset > 0 else {
+            return ScrollMetrics(value: 0, proportion: 1, enabled: false)
+        }
+        let value = window.fraction(offset: Int(scrollOffset.rounded()))
+        let proportion = min(1, Double(viewport) / Double(max(1, contentHeightPixels)))
+        return ScrollMetrics(value: value, proportion: CGFloat(proportion),
+                             enabled: true)
+    }
+
+    func notifyUserScroll() {
+        onUserScroll?(scrollMetrics().value)
+    }
+
+    func setScrollFraction(_ fraction: Double) {
+        let window = ScrollWindow(contentHeight: contentHeightPixels,
+                                  viewportHeight: max(1, viewportHeightPixels))
+        let clamped = min(1, max(0, fraction))
+        scrollOffset = Float(window.offset(fraction: clamped))
+        stickToBottom = clamped >= 0.999
+        scrollDirty = true
         transcriptDirty = true
     }
 
     private func rebuildTranscriptIfNeeded(force: Bool = false) {
         guard transcriptDirty else { return }
-        if !force {
-            // Coalesce rasterization to ~30 Hz during streaming; scrolling and
-            // discrete updates stay instant because they don't change text.
+        if !force && !scrollDirty {
+            // Coalesce rasterization to ~30 Hz during streaming. Scroll-only
+            // updates bypass this so a drag follows the pointer at full rate.
             let now = Date()
             let interval = 1.0 / 30.0
             let elapsed = now.timeIntervalSince(lastTextureBuild)
@@ -193,6 +248,7 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
             }
             lastTextureBuild = now
         }
+        scrollDirty = false
         transcriptDirty = false
         // `setTranscript` already windows very long transcripts to <= ~250k chars,
         // so `pendingTranscript` is always bounded here (no duplicate trimming).
@@ -214,17 +270,21 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
         }
 
         let digest = transcriptDigest(attr.string)
-        // Scroll position is part of the key: the texture is a viewport slice,
-        // so moving the view needs a new window rasterised.
+        // The texture is an overscan slice (2x viewport): scrolling inside it
+        // only changes the sampled sub-rect, so no re-raster is needed.
         let offset = Int(max(0, scrollOffset).rounded())
-        let key = "\(digest)|\(layoutWidthPixels)|\(Int(layoutScale * 100))|\(viewportHeightPixels)|\(offset)"
-        if key == lastRasterKey, transcriptTexture != nil { return }
+        let key = "\(transcriptGeneration)|\(digest)|\(layoutWidthPixels)|\(Int(layoutScale * 100))|\(viewportHeightPixels)"
+        let viewport = max(64, viewportHeightPixels)
+        let reusable = key == lastRasterKey && transcriptTexture != nil
+            && offset >= textureStartPixels
+            && offset + viewport <= textureStartPixels + textureHeightPixels
+        if reusable { return }
         lastRasterKey = key
         if synchronousRaster {
             transcriptTexture = renderTranscriptTexture(attr)
             return
         }
-        requestRaster(attr, offsetPixels: offset)
+        requestRaster(attr, offsetPixels: offset, layoutKey: key)
     }
 
     /// Queues a background rasterisation. The previous texture keeps drawing
@@ -232,7 +292,8 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
     /// time: content that changes while a raster runs simply marks the
     /// transcript dirty again and is picked up when the in-flight one lands,
     /// which keeps background CPU and texture memory bounded.
-    private func requestRaster(_ attr: NSAttributedString, offsetPixels: Int) {
+    private func requestRaster(_ attr: NSAttributedString, offsetPixels: Int,
+                               layoutKey: String) {
         guard !rasterInFlight else {
             transcriptDirty = true
             return
@@ -251,7 +312,8 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
             let result = self.rasterize(snapshot, width: width, scale: scale,
                                         offsetPixels: offsetPixels,
                                         viewportPixels: self.viewportHeightPixels,
-                                        displayed: displayed)
+                                        displayed: displayed,
+                                        layoutKey: layoutKey)
             DispatchQueue.main.async {
                 self.rasterInFlight = false
                 guard generation == self.rasterGeneration else {
@@ -259,10 +321,12 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
                     self.attachedView?.needsDisplay = true
                     return
                 }
-                if let (texture, w, h) = result {
+                if let (texture, w, h, start) = result {
                     self.transcriptTexture = texture
                     self.backWidth = w
                     self.backHeight = h
+                    self.textureStartPixels = start
+                    self.textureHeightPixels = h
                 }
                 // Content changed while this raster ran: draw again so the
                 // dirty flag triggers a fresh raster.
@@ -293,27 +357,37 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
     private func rasterize(_ attr: NSAttributedString, width: Int, scale: CGFloat,
                            offsetPixels: Int,
                            viewportPixels: Int,
-                           displayed: MTLTexture?) -> (MTLTexture, Int, Int)? {
+                           displayed: MTLTexture?,
+                           layoutKey: String) -> (MTLTexture, Int, Int, Int)? {
         let inset = Self.transcriptInset
         let widthPoints = CGFloat(width) / scale
-        let framesetter = CTFramesetterCreateWithAttributedString(attr)
-
-        // Full-content height (points). One layout pass; the same information
-        // the old code needed to size its whole-transcript texture.
-        var fit = CFRange()
-        let probe = CGSize(width: widthPoints - inset * 2,
-                           height: CGFloat(Self.transcriptMaxHeight))
-        let suggested = CTFramesetterSuggestFrameSizeWithConstraints(
-            framesetter, CFRange(location: 0, length: 0), nil, probe, &fit)
-        let contentPoints = suggested.height + inset * 2
-        let contentPixels = max(64, Int(ceil(contentPoints * scale)))
+        let framesetter: CTFramesetter
+        let contentPixels: Int
+        if layoutKey == cachedFramesetterKey, let cached = cachedFramesetter,
+           cachedContentPixels > 0 {
+            framesetter = cached
+            contentPixels = cachedContentPixels
+        } else {
+            framesetter = CTFramesetterCreateWithAttributedString(attr)
+            var fit = CFRange()
+            let probe = CGSize(width: widthPoints - inset * 2,
+                               height: CGFloat(Self.transcriptMaxHeight))
+            let suggested = CTFramesetterSuggestFrameSizeWithConstraints(
+                framesetter, CFRange(location: 0, length: 0), nil, probe, &fit)
+            contentPixels = max(64, Int(ceil((suggested.height + inset * 2) * scale)))
+            cachedFramesetter = framesetter
+            cachedFramesetterKey = layoutKey
+            cachedContentPixels = contentPixels
+        }
+        let contentPoints = CGFloat(contentPixels) / scale
         contentHeightPixels = contentPixels
 
-        // Texture covers the viewport (or the whole content when it is short).
+        // Overscan: texture is 2x the viewport, centred on the requested offset,
+        // so a scroll re-samples instead of re-rasterising.
         let viewport = max(64, viewportPixels)
-        let slicePixels = min(contentPixels, viewport)
-        let maxOffset = max(0, contentPixels - slicePixels)
-        let offset = min(max(0, offsetPixels), maxOffset)
+        let slicePixels = min(contentPixels, viewport * 2)
+        let maxStart = max(0, contentPixels - slicePixels)
+        let offset = min(max(0, offsetPixels - (slicePixels - viewport) / 2), maxStart)
 
         let ctx: CGContext
         if let cached = rasterContext, rasterContextHeight == slicePixels,
@@ -384,7 +458,7 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
         }
         tex.replace(region: MTLRegionMake2D(0, 0, width, slicePixels),
                     mipmapLevel: 0, withBytes: data, bytesPerRow: width * 4)
-        return (tex, width, slicePixels)
+        return (tex, width, slicePixels, offset)
     }
 
     /// Small ring of raster targets, rasterQueue-confined; see rasterize().
@@ -502,11 +576,14 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
             } else if scrollOffset >= Float(maxOff) - 1 {
                 stickToBottom = true           // re-stick on return to bottom
             }
-            // The texture already represents the visible window, so it is drawn
-            // 1:1 at the top of the pane; short transcripts simply occupy fewer
-            // pixels and stay top-anchored.
+            // Sample the visible sub-rect of the overscan texture (or the whole
+            // texture for a short transcript).
+            let texH = Float(max(1, tex.height))
+            let relTop = min(max(0, scrollOffset - Float(textureStartPixels)),
+                             max(0, texH - vh))
+            let visibleH = min(vh, texH - relTop)
             let topPixels: Float = 0
-            let bottomPixels = Float(tex.height)
+            let bottomPixels = visibleH
             let left: Float = -1
             let right = -1 + 2 * contentW / vw
             let top = 1 - 2 * topPixels / vh
@@ -515,13 +592,19 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
                 SIMD2<Float>(left, bottom), SIMD2<Float>(right, bottom),
                 SIMD2<Float>(left, top), SIMD2<Float>(right, top),
             ]
+            let vTop = 1 - relTop / texH
+            let vBottom = 1 - (relTop + visibleH) / texH
+            let uvs: [SIMD2<Float>] = [
+                SIMD2<Float>(0, vBottom), SIMD2<Float>(1, vBottom),
+                SIMD2<Float>(0, vTop), SIMD2<Float>(1, vTop),
+            ]
             enc.setRenderPipelineState(pso)
             verts.withUnsafeBytes { buf in
                 if let p = buf.baseAddress {
                     enc.setVertexBytes(p, length: buf.count, index: 0)
                 }
             }
-            quadUVs.withUnsafeBytes { buf in
+            uvs.withUnsafeBytes { buf in
                 if let p = buf.baseAddress {
                     enc.setVertexBytes(p, length: buf.count, index: 1)
                 }

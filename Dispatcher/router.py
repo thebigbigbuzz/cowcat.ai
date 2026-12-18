@@ -250,6 +250,17 @@ def load_json(path, default):
         return default
 
 
+def _read_text_file(path, label="file"):
+    """Read UTF-8 text, failing cleanly instead of raising a traceback."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return handle.read()
+    except OSError as exc:
+        fail(EXIT_FAIL, label, str(exc))
+    except UnicodeDecodeError as exc:
+        fail(EXIT_FAIL, label, "invalid UTF-8: %s" % exc)
+
+
 def save_json(path, data):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = "%s.%d.tmp" % (path, os.getpid())
@@ -1300,6 +1311,42 @@ def cmd_list(args):
     return 0
 
 
+def cmd_connector_status(args):
+    """Compact connector availability snapshot for the app's status bar."""
+    reg = load_registry_strict()
+    key = load_api_key()
+    gem = reg.get("gemini") or {}
+    cloud = reg.get("lmstudio-cloud") or {}
+    probe = load_json(os.path.join(STATE_DIR, "open_net_probe.json"), {})
+    results = probe.get("results") or {}
+    ok, auth, other = [], [], {}
+    if isinstance(results, dict):
+        for endpoint, value in results.items():
+            kind = (value or {}).get("kind")
+            if kind == "ok":
+                ok.append(endpoint)
+            elif kind == "auth":
+                auth.append(endpoint)
+            else:
+                other[endpoint] = kind
+    out = {
+        "schema": 1,
+        "gemini": {"key": bool(key),
+                   "models": len(gem.get("models") or []),
+                   "billing": bool(reg.get("billing_active"))},
+        "lmstudio-cloud": {"models": len(cloud.get("models") or [])},
+        "open-net": {"ok": sorted(ok), "auth": sorted(auth), "other": other,
+                     "fetched": probe.get("fetched")},
+    }
+    if args.json:
+        print(json.dumps(out, indent=2))
+    else:
+        print("Gemini key: %s · cloud models: %d · open-net ok: %d, auth: %d"
+              % ("yes" if key else "no", out["lmstudio-cloud"]["models"],
+                 len(ok), len(auth)))
+    return 0
+
+
 def cmd_status(args):
     reg = load_registry_strict()
     state = load_state()
@@ -1729,11 +1776,7 @@ def cmd_call(args):
     else:
         prompt = args.prompt
         if args.prompt_file:
-            try:
-                with open(args.prompt_file, "r", encoding="utf-8") as f:
-                    prompt = f.read()
-            except OSError as e:
-                fail(EXIT_FAIL, "prompt_file", str(e))
+            prompt = _read_text_file(args.prompt_file, "prompt_file")
         if not prompt:
             fail(EXIT_FAIL, "prompt", "Provide --prompt or --prompt-file.")
         body = {"contents": [{"parts": [{"text": prompt}]}]}
@@ -2012,11 +2055,7 @@ def cmd_stream(args):
     else:
         prompt = args.prompt
         if args.prompt_file:
-            try:
-                with open(args.prompt_file, "r", encoding="utf-8") as f:
-                    prompt = f.read()
-            except OSError as e:
-                fail(EXIT_FAIL, "prompt_file", str(e))
+            prompt = _read_text_file(args.prompt_file, "prompt_file")
         if not prompt:
             fail(EXIT_FAIL, "prompt", "Provide --prompt or --prompt-file.")
         body = {"contents": [{"parts": [{"text": prompt}]}]}
@@ -2439,8 +2478,7 @@ def cmd_openai_call(args):
     else:
         prompt = args.prompt
         if args.prompt_file:
-            with open(args.prompt_file, encoding="utf-8") as f:
-                prompt = f.read()
+            prompt = _read_text_file(args.prompt_file, "prompt_file")
         if not prompt:
             fail(EXIT_FAIL, "prompt", "Provide --prompt, --prompt-file, or --body-file")
         body = {"messages": [{"role": "user", "content": prompt}]}
@@ -2539,6 +2577,7 @@ def cmd_openai_call(args):
         print(json.dumps({"model": data.get("model") or api_model,
                           "family": fam, "provider": provider, "reply": reply,
                           "finish_reason": finish,
+                          "tool_calls": tool_calls or [],
                           "truncated": truncated, "warnings": warnings,
                           "usage": usage, "duration_s": duration,
                           "tokens_in": (usage or {}).get("prompt_tokens"),
@@ -5150,16 +5189,12 @@ def cmd_queue_submit(args):
         prompt_path = body_path = None
         if args.body_file:
             body_path = os.path.join(QUEUE_BODIES_DIR, job_id + ".json")
-            with open(args.body_file, "r", encoding="utf-8") as src:
-                _write_private(body_path, src.read())
+            _write_private(body_path,
+                           _read_text_file(args.body_file, "body_file"))
         else:
             prompt = args.prompt
             if args.prompt_file:
-                try:
-                    with open(args.prompt_file, "r", encoding="utf-8") as f:
-                        prompt = f.read()
-                except OSError as e:
-                    fail(EXIT_FAIL, "queue", str(e))
+                prompt = _read_text_file(args.prompt_file, "queue")
             prompt_path = os.path.join(QUEUE_BODIES_DIR, job_id + ".prompt")
             _write_private(prompt_path, prompt or "")
         ts = now_iso()
@@ -5826,6 +5861,10 @@ def main():
     sp.add_argument("--workspace", help="label shown as 'this workspace'")
     sp.add_argument("--json", action="store_true")
     sp.set_defaults(func=cmd_status)
+
+    sp = sub.add_parser("connector-status", help="connector availability snapshot")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_connector_status)
 
     sp = sub.add_parser("link", help="show LM Link clients and remote cloud LM hosts")
     sp.add_argument("--json", action="store_true")
