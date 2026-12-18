@@ -1,8 +1,8 @@
 # Universal dispatcher parity + workspace sync — design
 
-Date: 2026-12-18 · Status: **draft, awaiting user approval** (brainstorming gate)
-Supersedes/extends: `2026-12-17-dispatcher-v2-mesh-broker-design.md` (v2). C0/C1 already merged
-(`main`=f5b739f). This revision reflects the **LM Studio pivot** and three new requirements:
+Date: 2026-12-18 · Status: **APPROVED by user 2026-12-18** (brainstorming gate passed)
+Supersedes/extends: `2026-12-17-dispatcher-v2-mesh-broker-design.md` (v2). C0/C1 are already
+merged. This revision reflects the **LM Studio pivot** and three new requirements:
 universal provider parity, a self-service dispatcher data-plane, and per-workspace SSH sync.
 Priorities (user): **speed, token efficiency, security.**
 
@@ -83,10 +83,10 @@ OpenAI-compatible HTTP remains the workhorse for network/WAN/open models.
 
 - **Universal parity mechanism.** Two considered: (A) capability-gated parity (tool-less models become
   dispatch-targets-only) vs (B) universal parity with a **compact text/JSON command protocol**. Chose
-  **B**, staged: the command protocol is the primary transport for SSH-exec local jobs and the fallback
-  for tool-less HTTP models; native function-calling is used where the provider supports it. Rationale:
-  user requires *all* models at parity, and the command protocol is the token-cheapest universal
-  interface.
+  **B**, staged: the command protocol is the fallback for primary models without native tool calling;
+  native function-calling is used where the provider supports it. The SSH peer wire protocol remains
+  app-to-app JSON job control and is never model-visible. Rationale: user requires *all* primary models
+  at parity, and the command protocol is the token-cheapest universal interface.
 - **Workspace sync mechanism.** Chose **rsync-over-SSH (or hashed file-diff fallback)** inside the
   existing tunnel; per-workspace peer list + `shared` flag; last-writer-wins with a
   `.cowcat.ai-conflicts/` sidecar for diverged files. Alternatives (git-based sync, a shared network FS)
@@ -111,8 +111,18 @@ Everything else assumes a coherent shared workspace, so this lands first.
   silently discard.
 - **Excludes:** `.build`, `dist`, `.git` internals, node_modules, large binary/model caches — a fixed
   ignore list to keep sync fast and cheap.
+- **Privacy boundary (my call, derived from maximum security):** sharing authorizes ordinary project
+  content to reach only the explicitly selected `trusted-LAN` peers; it is **not** blanket replication
+  rights. `.env`/`.env.*` (except `.env.example`), private keys, credential stores, dispatcher state,
+  and `this-device` prompts/results/attachments are denied by default and cannot be included by an
+  agent. Sharing never widens a job's privacy domain or sends workspace content to WAN automatically.
+- **Deletion semantics (my call):** use three-way sync state and tombstones, not blanket `rsync
+  --delete`. A deletion propagates when the other replica is unchanged since the common baseline. A
+  delete-vs-edit divergence keeps the edited file at its original path, preserves the pre-delete copy
+  in `.cowcat.ai-conflicts/` when available, and emits a conflict event; no side silently loses content.
 - **Security:** reuses authorized peers + key/agent auth; no new listeners; paths confined to the
-  workspace root (symlink-escape guarded).
+  workspace root (symlink-escape guarded). Secret exclusions and privacy checks apply to on-demand and
+  watched sync alike.
 
 ### Workstream 2 — Universal dispatcher transports + parity
 
@@ -124,18 +134,43 @@ Everything else assumes a coherent shared workspace, so this lands first.
   dispatcher's existing `fitness_record` / `quality` / `evals` stores; selection blends self-reported
   capability with observed quality. The primary agent's capability set always includes full dispatcher
   access; it is excluded from the dispatch-eligible target pool.
+- **Capability provenance and defaults (my call):** authenticated peer manifests, provider metadata,
+  and explicit user configuration supply self-reported task capabilities (for example code, reasoning,
+  context size); they are stored as labelled claims, not silently treated as measurements. Adapter-owned
+  transport facts remain authoritative: `supportsTools` requires both model support and an implemented
+  native-tool adapter, `supportsDispatcher` describes the app-provided native/fenced interface, and
+  `supportsInterrupt` belongs to the primary-turn controller rather than a model's text claim. Missing
+  claims remain `unknown`; only baseline text generation is assumed, unknown capabilities cannot satisfy
+  a hard routing requirement, and quality/post-report observations accumulate separately. No expensive
+  discovery probe is added.
 - **Transport 1 — SSH-exec (LAN local):** `ssh <peer> <pinned-entrypoint> <subcommand>`, job JSON on
   stdin, one `schema:1` JSON result on stdout, logs on stderr. Bounded long-poll (`queue wait
-  --timeout`) or batched per-peer reconciliation — no per-second polling. Reuses v2 §D.
+  --timeout`) or batched per-peer reconciliation — no per-second polling. **Includes the still-unbuilt
+  v2 A1/§D mesh and proxy-job contract**, not merely an SSH call: peer manifests, pinned entrypoint,
+  idempotent submission, private executor IDs, unknown-timeout reconciliation, durable result retention,
+  fencing, and `max_hops:1` are all required.
+- **SSH worker authority (my call, from the shared-workspace requirement):** a dispatched SSH worker is
+  an agent session, not prompt-only inference. The pinned entrypoint launches the peer's configured
+  runner with the assigned synced workspace as its root. It may read/write regular files inside that
+  root and return progress/result through the peer protocol; it cannot escape through symlinks, read
+  dispatcher credentials/state, re-delegate, mutate registry/quota/ledger, or issue another dispatch.
+  Workspace edits return through normal sync and conflict handling. The model never receives raw SSH or
+  arbitrary shell control through the dispatcher entrypoint.
 - **Transport 2 — OpenAI-compatible HTTP (network/WAN/open):** native function-calling where the
   endpoint supports it; otherwise the model emits the compact command protocol (below) and the app
   parses it. This is what gives WAN/open-pool models dispatcher parity.
 - **Transport 3 — Gemini/provider API:** add tool transport to `streamGemini` (B1) and ungate delivery.
-- **Compact command protocol (universal fallback + SSH primary):** a single fenced block the model can
-  emit and the app can parse deterministically. Fixed minimal grammar (verb + JSON args), e.g.
+- **Compact command protocol (universal primary fallback):** a single fenced block the model can emit
+  and the app can parse deterministically. Fixed minimal grammar (verb + JSON args), e.g.
   `query capabilities`, `dispatch {task, needs, privacy, priority, delivery, schedule}`,
   `report {scope}`, `status {id}`, `cancel {id}`. Strictly parsed and sandboxed; unknown verbs fail
   closed; no shell interpolation. This is the token-cheap universal interface.
+- **Tool-less follow-up loop (my call, required for parity):** after a valid fenced command, the app
+  executes it and automatically returns a compact synthetic result to the same primary for another
+  turn, just as it does for native tool calls. This repeats until the model answers without a command,
+  the user cancels, or the existing turn's command/deadline/cost bound is reached. Commands are
+  idempotency-keyed where appropriate, malformed/unknown commands return a structured error, and an
+  exhausted bound surfaces an explicit error rather than looping or charging indefinitely.
 
 ### Workstream 3 — Session lifecycle + condensed reporting
 
@@ -146,6 +181,14 @@ Everything else assumes a coherent shared workspace, so this lands first.
 - **Condensed reporting (`report` verb).** New `dispatcher report` returning a tight digest — open
   jobs + states, tokens/cost this session, quota headroom by family, and top capability findings —
   instead of raw ledger dumps. JSON for the app, a 5-line text form for small models.
+- **Record mutation authority (my call, least privilege):** agents never edit store files directly. A
+  primary may create/schedule/cancel jobs it owns, query condensed views, request refresh/eval, and
+  append a post-report linked to one of its completed jobs. Execution alone writes usage ledger facts;
+  refresh writes validated observation overlays rather than the signed static registry; the dispatcher
+  owns eval scoring and aggregates post-reports into quality/fitness. Agents cannot rewrite ledger,
+  quality, fitness, eval results, signed policy, another controller's jobs, or quota. Quota and static
+  policy changes remain local-user operations. Every accepted mutation is validated, controller-scoped,
+  and audited.
 - **Delivery ladder (step 6/7).** `notify` → `inject` (next natural round, claim/ack) → `push` (idle
   watcher) → `interrupt` (urgent; primary-turn controller holds veto with hysteresis + cost guard).
   Provider/route-independent via the proxy-job model (works whether the executor is local, LAN, or WAN).
@@ -177,8 +220,13 @@ plan**, not a permanent removal. Plan: keep LM Studio as one optional OpenAI-com
 among others (Ollama, llama.cpp, vLLM). Provide a migration that (a) imports existing LM Studio model
 lists/server settings into the new endpoint+workspace model, (b) maps the retired `lms`-CLI wake/load
 helpers onto the generic OpenAI-compatible transport, and (c) reuses the LM Studio model files on disk
-so no re-download is needed. Until migrated, an existing LM Studio install keeps working as a generic
-local endpoint. This is deliberately **last** in the build order so it does not block parity.
+so no re-download is needed. **My runtime/format call:** inventory both GGUF and MLX files without
+converting weights; serve them through an explicitly configured compatible external OpenAI-compatible
+runtime (for example llama.cpp for GGUF, an MLX server for MLX, or the optional LM Studio server). W4
+does not introduce another runtime manager. A model whose format has no configured compatible runtime
+remains inventoried but unavailable with an explicit reason; migration never silently converts or
+re-downloads it. Until migrated, an existing LM Studio install keeps working as a generic local
+endpoint. This is deliberately **last** in the build order so it does not block parity.
 
 ### Standing item — frozen Drive backup
 
@@ -186,17 +234,20 @@ Preserve a **frozen copy of the entire cowcat.ai (bionic) dataset on Google Driv
 a timestamped snapshot (source, Dispatcher, Mobile, docs, `.engramory-memory`, `.plans`, registry/state
 minus secrets) uploaded to the maintainer Drive account. Keys/tokens are excluded from the snapshot.
 
-## Build order (proposed)
+## Build order (approved dependency order; builder-check correction applied)
 
-1. **W1 workspace sync** (foundation).
+1. **W1 workspace sync** (foundation; secret exclusions + deletion tombstones).
 2. **W2a capability model + manifest** (session-start block; retires provider gating).
 3. **W2b OpenAI-compatible tool transport + compact command protocol** (universal parity).
 4. **W2c Gemini tool transport** (B1 parity).
-5. **W3a `report` + condensed data-plane.**
-6. **W3b delivery ladder** (inject → push) + timeout-notify.
-7. **W3c interrupt** (urgent preempt with veto/hysteresis).
-8. **W2d open-net ingestion** (OpenRouter/Groq/Together auto-discovery + key slots) — can parallel W3.
-9. **W4 LM Studio migration** (last; non-blocking).
+5. **W2d LAN mesh + proxy jobs** (the unimplemented v2 A1/§D layer; explicit prerequisite for
+   route-independent cross-host delivery).
+6. **W2e open-net ingestion** (OpenRouter/Groq/Together auto-discovery + key slots) — may parallel
+   W2d/W3a once W2b supplies the common HTTP transport.
+7. **W3a `report` + condensed data-plane.**
+8. **W3b delivery ladder** (inject → push) + timeout-notify, after proxy-job reconciliation is stable.
+9. **W3c interrupt** (urgent preempt with veto/hysteresis).
+10. **W4 LM Studio migration** (last; non-blocking).
 
 ## Decisions log
 
@@ -212,7 +263,14 @@ minus secrets) uploaded to the maintainer Drive account. Keys/tokens are exclude
   local, LAN-peer, or API/WAN; (4) trust self-reported capabilities + quality registry/agent
   post-reports; (5) frozen Drive backup of the dataset (executed as a standing item); (6) LM Studio
   migration added as a planned workstream.
+- **Builder-check triage (Kimi K3.1 Pro, 2026-12-18):** all eight questions resolved without
+  reopening user decisions. The mesh/proxy-job layer was already implied by approved cross-host scope
+  and is now explicit as W2d. The remaining resolutions above are my calls: secret/`this-device`
+  exclusions, three-way deletion tombstones, workspace-capable but least-privilege SSH workers,
+  automatic bounded tool-less follow-up turns, capability provenance/unknown defaults, controller-
+  scoped record mutations, and GGUF+MLX import through external compatible runtimes.
 - **My calls (defaults, can override):** rsync sync engine with hashed-diff fallback; last-writer-wins
   conflict policy + `.cowcat.ai-conflicts/` sidecar; manifest token budget ~120; "API-compatible" =
   OpenAI-compatible; one umbrella design doc for the interlocking workstreams; the three open-endpoint
-  picks (OpenRouter/Groq/Together) and their key env var names.
+  picks (OpenRouter/Groq/Together) and their key env var names; all builder-check resolutions listed
+  immediately above.
