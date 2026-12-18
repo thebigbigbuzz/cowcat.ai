@@ -271,11 +271,18 @@ enum MarkdownRenderer {
                                        indent: CGFloat, spacing: CGFloat) -> NSAttributedString {
         let style = NSMutableParagraphStyle()
         style.alignment = .left          // responses are always left-justified
-        // 1.45x line box: 20 pt text on black needs air between rows for
-        // comfortable scanning while streaming.
-        style.minimumLineHeight = font.pointSize * 1.45
-        style.maximumLineHeight = font.pointSize * 1.45
-        style.lineSpacing = spacing
+        // One consistent line box. A 1.45x box was previously paired with an
+        // additive per-line `lineSpacing` (3 body / 8 heading / 1 code), which
+        // double-counted vertical space and gave every block a different, airy
+        // gap — text read loose and uneven. A single 1.4x box with optical
+        // paragraph spacing for headings reads far cleaner and stays legible
+        // while streaming.
+        style.minimumLineHeight = font.pointSize * 1.4
+        style.maximumLineHeight = font.pointSize * 1.4
+        style.lineSpacing = 0
+        // Each physical line is its own paragraph, so this becomes the gap
+        // above the line — uniform for prose, generous for headings (8).
+        style.paragraphSpacingBefore = spacing
         style.firstLineHeadIndent = indent
         style.headIndent = indent
         let line = NSMutableAttributedString(
