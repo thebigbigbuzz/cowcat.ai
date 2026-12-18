@@ -36,6 +36,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
   an accessible static-text value (`Conversation`, `Dispatcher`, `Thinking &
   tools`), and the one-row banners are proper accessibility containers so
   labels like "Status, Connected" appear once instead of twice.
+- **Center bar only appears on hover.** The divider between the conversation
+  pane and the right panes is guarded by a layer-level opacity, so it never
+  renders as a stray grey line at rest — only on hover does the thin line and
+  grip fade in.
 
 ## v0.62.12 — 2026-12-18
 ### Changed
