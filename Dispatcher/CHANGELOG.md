@@ -3,6 +3,15 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.8.2 — 2026-12-18
+### Fixed
+- **Open-network models were silently unroutable.** The `open_net_selectable`
+  guard sat above the per-model loop, so it read a stale `m` from the previous
+  provider instead of the current model; open-net was skipped in listing,
+  manifest, model resolution, and dispatch whenever that stale model lacked a
+  key. The guard now runs per model inside the loop, so a keyed open-net model
+  resolves and routes correctly.
+
 ## v0.8.1 — 2026-12-18
 ### Added
 - **LM Link client lifecycle.** LM Link clients are elucidated at process start

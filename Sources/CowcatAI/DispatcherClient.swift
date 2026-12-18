@@ -4,7 +4,7 @@ import Foundation
 /// the repository `VERSION` file by `scripts/bump_version.sh` and is surfaced
 /// in the cowcat.ai status strip.
 public enum DispatcherCoreInfo {
-    public static let version = "0.8.1"
+    public static let version = "0.8.2"
 }
 
 /// Thin Swift bridge to the dispatcher (`Dispatcher/router.py`).
