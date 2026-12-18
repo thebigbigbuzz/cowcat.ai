@@ -63,6 +63,14 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
     private var deferralPending = false
     private var lastTranscriptHash = ""
     private var lastTextureBuild = Date.distantPast
+    /// Live-resize coalescing. While the pane width is still changing we keep
+    /// the previous texture on screen (stretched) and delay the re-raster until
+    /// the size has been stable, so a window drag never blanks the panes.
+    private var targetWidthPixels = 0
+    private var targetScale: CGFloat = 2
+    private var lastResizeDate = Date.distantPast
+    private var resizeRedrawScheduled = false
+    private static let resizeDebounceInterval: TimeInterval = 0.12
     private var scrollOffset: Float = 0
     /// Incremented on every setTranscript so attribute-only changes
     /// (font size/family) invalidate the raster even when the text is identical.
@@ -186,9 +194,12 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
     /// black clear color on resize: the layout must also re-mark the transcript
     /// dirty or the next draw bails out before re-rasterising.
     func invalidateLayout() {
-        layoutWidthPixels = 0
-        transcriptTexture = nil
+        // Force a fresh evaluation on the next draw. The texture is deliberately
+        // NOT nulled: keeping the previous frame on screen (stretched) while a
+        // new-sized raster is produced is what stops the black flash / flicker
+        // on every layout pass (window resize, zoom, split drag, restore).
         lastTranscriptHash = ""
+        lastRasterKey = ""
         transcriptDirty = true
     }
 
@@ -269,26 +280,50 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
             }
             lastTextureBuild = now
         }
+        // Resize coalescing: runs while transcriptDirty is still true, so the
+        // early return during an active drag keeps showing the last good frame
+        // (the texture is never nulled) and re-runs once the size has settled.
+        if let view = attachedView {
+            let pixels = Int(view.drawableSize.width.rounded())
+            if pixels > 0, pixels != targetWidthPixels {
+                let wasSettled = targetWidthPixels != 0
+                targetWidthPixels = pixels
+                targetScale = view.window?.backingScaleFactor ?? 2
+                // A brand-new pane (nothing rastered yet) or an explicit
+                // invalidate must raster immediately; only an actual size
+                // change while content is shown starts the debounce timer.
+                lastResizeDate = wasSettled ? Date() : Date.distantPast
+                resizeRedrawScheduled = false
+            }
+            if targetWidthPixels != layoutWidthPixels {
+                if Date().timeIntervalSince(lastResizeDate) >= Self.resizeDebounceInterval {
+                    // Size settled: adopt the final width once. The old texture
+                    // keeps drawing while the new-sized texture is produced.
+                    layoutWidthPixels = targetWidthPixels
+                    layoutScale = targetScale
+                    lastTranscriptHash = ""
+                    lastRasterKey = ""
+                } else {
+                    // Still resizing: schedule exactly one redraw once the size
+                    // has been stable, then resume the rebuild.
+                    let delay = Self.resizeDebounceInterval
+                        - Date().timeIntervalSince(lastResizeDate)
+                    if !resizeRedrawScheduled {
+                        resizeRedrawScheduled = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                            self?.resizeRedrawScheduled = false
+                            self?.attachedView?.needsDisplay = true
+                        }
+                    }
+                    return   // transcriptDirty stays true; previous frame stays up
+                }
+            }
+        }
         scrollDirty = false
         transcriptDirty = false
         // `setTranscript` already windows very long transcripts to <= ~250k chars,
         // so `pendingTranscript` is always bounded here (no duplicate trimming).
         guard let attr = pendingTranscript else { return }
-
-        // Append-friendly digest: length + head + tail only. The transcript is
-        // append-only (or windowed), so this detects changes without hashing
-        // the whole string on every frame.
-        // A width change (divider drag / window resize) re-lays out the text at
-        // the new pixel width; glyph size stays fixed at the chosen point size.
-        if let view = attachedView {
-            let pixels = Int(view.drawableSize.width.rounded())
-            if pixels > 0, pixels != layoutWidthPixels {
-                layoutWidthPixels = pixels
-                layoutScale = view.window?.backingScaleFactor ?? 2
-                lastTranscriptHash = ""
-                transcriptTexture = nil
-            }
-        }
 
         let digest = transcriptDigest(attr.string)
         // The texture is an overscan slice (2x viewport): scrolling inside it
