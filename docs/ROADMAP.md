@@ -155,7 +155,9 @@ strict host-key checking; no LAN bind; `tailscale serve` not required.
 | CI coverage for new selftests | **Enforced** | Release gate `scripts/release_check.sh` (a CI step) fails any release whose registered selftests are not run by CI |
 | Bionic parity milestones | Partially superseded | Migration and capability parity now tracked as M0–M4 above; the remaining workflow-parity list stays open |
 | Open-network providers | Inactive | Endpoints for 8 providers are defined but disabled with zero models; enable with your own keys |
-| Intel / Windows builds | Declined | Apple silicon only; documented as unsupported |
+| Intel Mac builds | Considered for future expansion | Apple silicon only today; Intel (x86_64) support is a candidate if demand warrants — requires an x86_64 build target, re-verified Metal/CPU paths and bundled runtime for both architectures (universal binary or separate artifact) |
+| Fully portable single binary | Considered for future expansion | A single self-contained binary with the workspace fully self-contained (bundled Python runtime, dispatcher, models/runtime state, and workspace carried together) so the app runs from anywhere with no install or external runtime |
+| Windows builds | Declined | Apple silicon only; documented as unsupported |
 | Release history | — | See `CHANGELOG.md` and the GitHub releases page; only the current prerelease is tracked here |
 
 ## Security posture
