@@ -15,6 +15,7 @@ final class ScrollableMTKView: MTKView {
     var accessiblePaneLabel: String = "Text"
     private let scroller = NSScroller()
     private var hovering = false
+    private var scrollerGeneration = 0
     private var hideWork: DispatchWorkItem?
     private var metricsTimer: Timer?
 
@@ -117,7 +118,7 @@ final class ScrollableMTKView: MTKView {
     }
 
     private func layoutScroller() {
-        let width: CGFloat = 12
+        let width: CGFloat = 10   // thin + unobtrusive; overlay style
         scroller.frame = NSRect(x: bounds.width - width - 2, y: 4,
                                 width: width, height: max(0, bounds.height - 8))
     }
@@ -128,12 +129,17 @@ final class ScrollableMTKView: MTKView {
         scroller.isEnabled = metrics.enabled
         scroller.knobProportion = metrics.proportion
         scroller.doubleValue = metrics.value
+        // Visibility is owned by reveal/hide; never leave a grey bar when
+        // there is nothing left to scroll.
         if !metrics.enabled { scroller.isHidden = true }
     }
 
+    /// Thin, unobtrusive overlay scroller: shown only while the pointer is
+    /// over the pane or while the user is actively scrolling, then it fades.
     private func revealScroller() {
         guard let renderer, renderer.scrollMetrics().enabled else { return }
         hideWork?.cancel()
+        scrollerGeneration += 1
         scroller.isHidden = false
         scroller.alphaValue = 1
         scheduleHide()
@@ -141,12 +147,24 @@ final class ScrollableMTKView: MTKView {
 
     private func scheduleHide() {
         hideWork?.cancel()
+        // Keep visible while hovering; otherwise fade quickly so it never
+        // lingers as a grey line after the mouse leaves. A generation token
+        // stops a stale hide completion (from a previous fade) from hiding the
+        // scroller while it has just been re-revealed by a new hover/scroll.
+        let delay: TimeInterval = hovering ? 0.9 : 0.4
+        let generation = scrollerGeneration
         let work = DispatchWorkItem { [weak self] in
-            guard let self, !self.hovering else { return }
-            self.scroller.isHidden = true
+            guard let self, !self.hovering, self.scrollerGeneration == generation else { return }
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.2
+                self.scroller.animator().alphaValue = 0
+            } completionHandler: {
+                guard !self.hovering, self.scrollerGeneration == generation else { return }
+                self.scroller.isHidden = true
+            }
         }
         hideWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     @objc private func scrollerChanged(_ sender: NSScroller) {
@@ -278,29 +296,32 @@ private struct SplitHandleView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        // A layer-level opacity guard guarantees the center bar is fully
+        // invisible on rest (child opacities alone could leave a faint grey
+        // line). Only the (deliberately wider) invisible hit area stays live,
+        // so it fades in as a small line + grip on hover.
         ZStack {
-            // Invisible until the pointer enters the (deliberately wide) hit
-            // area, then it fades in as a line with a grip.
             Rectangle()
-                .fill(AppTheme.focus.opacity(hovering ? 0.55 : 0))
+                .fill(AppTheme.focus.opacity(hovering ? 0.5 : 0))
                 .frame(width: 1)
             Capsule()
-                .fill(AppTheme.focus.opacity(hovering ? 0.90 : 0))
+                .fill(AppTheme.focus.opacity(hovering ? 0.78 : 0))
                 .frame(width: 3, height: 48)
             VStack(spacing: 3) {
                 ForEach(0..<3, id: \.self) { _ in
                     Circle()
-                        .fill(.white.opacity(hovering ? 0.90 : 0))
+                        .fill(.white.opacity(hovering ? 0.80 : 0))
                         .frame(width: 2, height: 2)
                 }
             }
         }
+        .opacity(hovering ? 1 : 0)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovering)
         .frame(width: 18)
         .onHover { inside in
             hovering = inside
             if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovering)
         .frame(maxHeight: .infinity)
         .contentShape(Rectangle())
         .gesture(
