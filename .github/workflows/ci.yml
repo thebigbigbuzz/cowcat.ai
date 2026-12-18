@@ -16,7 +16,14 @@ jobs:
           echo "cowcat.ai $(cat VERSION)"
           swift --version
 
+      - name: Install dispatcher skill (consistency check needs a reference copy)
+        env:
+          COWCAT_AI_SKILL_DIR: ${{ runner.temp }}/dispatcher-skill
+        run: ./scripts/sync_dispatcher_skill.sh
+
       - name: Release consistency (versions, changelog, CI covers every selftest)
+        env:
+          COWCAT_AI_SKILL_DIR: ${{ runner.temp }}/dispatcher-skill
         run: ./scripts/release_check.sh
 
       - name: Dispatcher core tests (bundled in Dispatcher/)
