@@ -2989,14 +2989,18 @@ def _primary_model_ident():
 _PRIVACY_DOMAINS = ("this-device", "trusted-LAN", "wan-allowed")
 
 
-def _privacy_allows(provider, domain):
-    """Provider is allowed under a privacy domain. wan-allowed permits WAN
-    egress; this-device/trusted-LAN do not. trusted-LAN will add LAN-peer pools
-    in A1; until then it is on-device-only for provider filtering."""
+def _privacy_allows(provider, domain, model=None):
+    """Provider/model are allowed under a privacy domain. wan-allowed permits WAN
+    egress; this-device/trusted-LAN require an actually-on-device model
+    (lmstudio-local AND a 'local' privacy field). A remote/LM-Link member of
+    lmstudio-local is not on-device; trusted-LAN adds LAN-peer routes in A1,
+    until then it is on-device-only for both domains."""
     domain = (domain or "wan-allowed")
     if domain == "wan-allowed":
         return True
-    return provider == "lmstudio-local"
+    if provider != "lmstudio-local":
+        return False
+    return (model.get("privacy") if isinstance(model, dict) else "") == "local"
 
 
 def cmd_dispatch(args):
@@ -3065,7 +3069,7 @@ def cmd_dispatch(args):
             if circuit_open(ident):
                 circuit_skipped.append(ident)
                 continue
-            if not _privacy_allows(provider, privacy_domain):
+            if not _privacy_allows(provider, privacy_domain, m):
                 rejected[ident] = "privacy domain %s" % privacy_domain
                 continue
             if provider == "lmstudio-local" and model_excluded(m, excluded):
@@ -4914,17 +4918,19 @@ def _resolve_run_after(schedule=None, run_after=None):
     hold/schedule uses at:<ISO> or --run-after <ISO>, which must parse as ISO.
     Returns an ISO timestamp string, or fail()es with a structured error."""
     if run_after:
-        if _parse_aware(run_after) is None:
+        parsed = _parse_aware(run_after)
+        if parsed is None:
             fail(EXIT_TASK, "queue", "invalid --run-after ISO: %r" % run_after)
-        return run_after
+        return parsed.isoformat()
     sched = (schedule or "run_now").strip()
     if sched in ("run_now", "run_later"):
         return now_iso()
     if sched.startswith("at:"):
         iso = sched[3:].strip()
-        if _parse_aware(iso) is None:
+        parsed = _parse_aware(iso)
+        if parsed is None:
             fail(EXIT_TASK, "queue", "invalid --schedule time: %r" % iso)
-        return iso
+        return parsed.isoformat()
     fail(EXIT_TASK, "queue", "invalid --schedule: %r" % sched)
 
 
@@ -4981,6 +4987,10 @@ def cmd_queue_submit(args):
                                   "deduplicated": True}, indent=2))
                 return 0
         job_id = "q" + secrets.token_hex(6)
+        # Resolve/validate the schedule before any payload write so an invalid
+        # schedule can never leave an orphan body file behind.
+        run_after = _resolve_run_after(getattr(args, "schedule", None),
+                                       getattr(args, "run_after", None))
         prompt_path = body_path = None
         if args.body_file:
             body_path = os.path.join(QUEUE_BODIES_DIR, job_id + ".json")
@@ -4997,8 +5007,6 @@ def cmd_queue_submit(args):
             prompt_path = os.path.join(QUEUE_BODIES_DIR, job_id + ".prompt")
             _write_private(prompt_path, prompt or "")
         ts = now_iso()
-        run_after = _resolve_run_after(getattr(args, "schedule", None),
-                                       getattr(args, "run_after", None))
         job = {"id": job_id, "status": "queued", "created": ts, "updated": ts,
                "started": None, "finished": None, "heartbeat": None,
                "workspace": args.workspace or workspace_label(),
@@ -5519,17 +5527,13 @@ def cmd_interact(args):
     mobile = mobile_mode(args)
     if mobile and args.max_output_tokens is None:
         args.max_output_tokens = MOBILE_OUTPUT_TOKENS
-    if mobile and not args.body_file and not args.prompt_file:
-        # The worker sees the phone constraint as part of the task text.
-        args.prompt = ((args.prompt or args.task).rstrip()
-                       + "\n\n" + MOBILE_INSTRUCTION)
     privacy_domain = getattr(args, "privacy", None) or "wan-allowed"
-    if getattr(args, "private_only", False):
+    if getattr(args, "private_only", False) or args.policy == "private":
         privacy_domain = "this-device"
     if args.model:
         if privacy_domain != "wan-allowed":
             provider, _entry = _registry_model(load_registry_strict(), args.model)
-            if provider and not _privacy_allows(provider, privacy_domain):
+            if provider and not _privacy_allows(provider, privacy_domain, _entry):
                 fail(EXIT_POLICY, "privacy_domain",
                      "model %s is %s; refused by privacy domain %s"
                      % (args.model, provider, privacy_domain))
@@ -5537,6 +5541,11 @@ def cmd_interact(args):
                     "policy": args.policy, "profile": {"task_class": classify_task(args.task)},
                     "warnings": []}
     else:
+        if len((args.task or "")) > _INTERACT_ARGV_LIMIT:
+            fail(EXIT_POLICY, "task_too_large",
+                 "--task is %d chars (max %d); use --prompt/--prompt-stdin "
+                 "for a large payload" % (len(args.task or ""),
+                                           _INTERACT_ARGV_LIMIT))
         dargs = [sys.executable, os.path.abspath(__file__), "dispatch",
                  "--task", args.task, "--complexity", args.complexity,
                  "--policy", args.policy, "--risk", args.risk, "--json"]
@@ -5572,6 +5581,8 @@ def cmd_interact(args):
         # a multi-hundred-KB prompt cannot hit ARG_MAX on the submit hop.
         prompt_text = (sys.stdin.read() if getattr(args, "prompt_stdin", False)
                        else "") or args.prompt or args.task
+        if mobile:
+            prompt_text = prompt_text.rstrip() + "\n\n" + MOBILE_INSTRUCTION
         if getattr(args, "prompt_stdin", False) \
                 or len(prompt_text) > _INTERACT_ARGV_LIMIT:
             fd, _tmp_prompt = tempfile.mkstemp(prefix="interact_", suffix=".prompt")

@@ -3086,6 +3086,23 @@ class ScheduleVerbTest(_Harness):
         jid = json.loads(p.stdout)["id"]
         self.assertEqual(self._job(jid)["run_after"], future)
 
+    def test_naive_future_schedule_is_aware_and_not_claimed_early(self):
+        # A naive (tz-less) future ISO must be normalized to aware so _queue_claim
+        # does not fail-open and run it immediately.
+        naive_future = "2030-01-01T00:00:00"
+        p = self._submit("--schedule", "at:" + naive_future)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        jid = json.loads(p.stdout)["id"]
+        stored = self._job(jid)["run_after"]
+        self.assertNotEqual(stored, naive_future,
+                            "naive schedule must be normalized to aware")
+        self.assertIsNotNone(datetime.fromisoformat(stored).tzinfo,
+                             "normalized schedule carries a tz")
+        self.assertTrue("2030-01-01T00:00:00" != stored)
+        mod = self._claim_mod()
+        self.assertIsNone(mod._queue_claim(),
+                          "a future-aware hold is not claimed early")
+
     def test_invalid_schedule_rejected(self):
         p = self._submit("--schedule", "at:not-a-time")
         self.assertNotEqual(p.returncode, 0,
@@ -3123,6 +3140,32 @@ class PrivacyDomainTest(_Harness):
         r = self._dispatch("--private-only")
         self.assertEqual(r["primary"]["provider"], "lmstudio-local",
                          "private_only keeps the same on-device-only behavior")
+
+    def test_remote_local_model_rejected_this_device(self):
+        with open(self.registry) as f:
+            reg = json.load(f)
+        reg["lmstudio-local"] = {"models": [
+            {"id": "local:clean", "name": "local:clean", "privacy": "local",
+             "tier": "free", "family": "lmstudio-local",
+             "capability_class": "standard"},
+            {"id": "local:remotetest", "name": "local:remotetest",
+             "privacy": "remote", "tier": "free", "family": "lmstudio-local",
+             "capability_class": "standard"}]}
+        with open(self.registry, "w") as f:
+            json.dump(reg, f)
+        r = self._dispatch("--privacy", "this-device")
+        self.assertIn("local:remotetest", r["rejected"],
+                      "an off-device (remote) local model is not on-device")
+        self.assertEqual(r["primary"]["provider"], "lmstudio-local",
+                         "selection stays on-device under this-device")
+
+    def test_policy_private_cannot_bypass_with_model(self):
+        p = self.run_router("interact", "--task", "x", "--policy", "private",
+                            "--model", "models/gemini-flash-latest",
+                            "--no-start", "--json")
+        self.assertNotEqual(p.returncode, 0,
+                            "--policy private must not route a forced WAN model")
+        self.assertIn("privacy", (p.stderr + p.stdout).lower())
 
     def test_escape_hatch_cannot_bypass_privacy(self):
         p = self.run_router("interact", "--task", "x", "--privacy", "this-device",
@@ -3285,6 +3328,37 @@ class InteractLargePayloadTest(_Harness):
         self.assertNotIn("--prompt", q)
         self.assertEqual(captured.get("prompt"), text,
                          "stdin payload was written to the prompt file")
+
+    def test_mobile_stdin_keeps_mobile_instruction(self):
+        tmp = tempfile.mkdtemp(prefix="router-ip-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        mod = self._load_router(tmp)
+        text = "stdin body"
+        captured = self._capture(mod)
+        old_stdin = sys.stdin
+        sys.stdin = io.StringIO(text)
+        try:
+            mod.cmd_interact(self._ns(prompt_stdin=True, mobile=True))
+        finally:
+            sys.stdin = old_stdin
+        self.assertIn(text, captured.get("prompt", ""))
+        self.assertIn(mod.MOBILE_INSTRUCTION, captured.get("prompt", ""),
+                      "mobile instruction survives the stdin payload")
+        self.assertNotIn("--prompt", captured["qargs"])
+
+    def test_oversized_task_rejected_for_no_model_dispatch(self):
+        tmp = tempfile.mkdtemp(prefix="router-ip-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        mod = self._load_router(tmp)
+        big_task = "x" * (mod._INTERACT_ARGV_LIMIT + 1)
+        old = os.environ.get("COWCAT_AI_WAKE_LOCAL_MODELS")
+        os.environ["COWCAT_AI_WAKE_LOCAL_MODELS"] = "0"
+        self.addCleanup(
+            lambda: (os.environ.pop("COWCAT_AI_WAKE_LOCAL_MODELS", None)
+                     if old is None
+                     else os.environ.__setitem__("COWCAT_AI_WAKE_LOCAL_MODELS", old)))
+        with self.assertRaises(SystemExit):
+            mod.cmd_interact(self._ns(task=big_task, model=None))
 
 
 if __name__ == "__main__":
