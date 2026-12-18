@@ -26,7 +26,14 @@ Run these steps in order. The release gate enforces most of them automatically.
 
    ```sh
    ./scripts/make_dist.sh        # dist/cowcat.ai-<version>.{pkg,sha256,txt}
+   COWCAT_AI_NOTARIZE=1 ./scripts/make_dist.sh   # + Developer ID sign + notarize + staple
+   ./scripts/sign_notarize.sh cowcat.ai.app      # standalone: sign + notarize + staple a built app
    ```
+
+   Developer ID signing is opt-in: set `COWCAT_AI_NOTARIZE=1` (and, if your
+   notarytool profile isn't named `cowcat.ai-Notary`, `NOTARY_PROFILE=<name>`). It
+   requires a `Developer ID Application` certificate in the login keychain and a
+   stored notarytool profile (see the header of `scripts/sign_notarize.sh`).
 
    Upload the three files to Google Drive, folder `dist/<version>` in the
    maintainer account (drive id `9990c181`, `dist` folder id
