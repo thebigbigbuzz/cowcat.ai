@@ -12,14 +12,22 @@ enum AppVersionInfo {
 /// Bottom-strip badge showing both version numbers at all times: the app's own
 /// version and the linked dispatcher core version.
 struct VersionStatusBadge: View {
+    /// "v" for a real semantic version, nothing for the "dev" placeholder.
+    private static var appPrefix: String {
+        AppVersionInfo.version.first?.isNumber == true ? "v" : ""
+    }
+
     var body: some View {
-        Text("cowcat.ai v\(AppVersionInfo.version) - dispatcher v\(DispatcherCoreInfo.version)")
-            .font(.system(size: 10, weight: .medium, design: .monospaced))
-            .foregroundStyle(.white.opacity(0.78))
-            .padding(.horizontal, 9)
-            .padding(.vertical, 3)
-            .background(Color.black.opacity(0.9), in: Capsule())
-            .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 1))
-            .help("cowcat.ai \(AppVersionInfo.version) - dispatcher core \(DispatcherCoreInfo.version)")
+        // Compact form on purpose: the strip also carries a context meter and
+        // seven connector chips, and the spelled-out version string used to
+        // crowd them out at the 760 pt minimum window width. The full names live
+        // in the tooltip and the accessibility label.
+        StatusPill {
+            // Unbundled runs report "dev", which must not read "vdev".
+            Text("\(Self.appPrefix)\(AppVersionInfo.version) · d\(DispatcherCoreInfo.version)")
+        }
+        .help("cowcat.ai \(AppVersionInfo.version) - dispatcher core \(DispatcherCoreInfo.version)")
+        .accessibilityLabel("cowcat.ai \(AppVersionInfo.version), dispatcher \(DispatcherCoreInfo.version)")
+        .accessibilityIdentifier("status.version")
     }
 }

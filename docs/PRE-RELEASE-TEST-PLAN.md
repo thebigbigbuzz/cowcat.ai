@@ -259,3 +259,39 @@ controls and capture before/after frames when Screen Recording is also granted.
 - **Dispatcher API:** `router.py connector-status --json` returns Gemini key +
   catalog, LM Studio cloud model count, and the last open-network probe
   (ok/auth/unreachable). Covered by `test_connector_status_contract`.
+
+## Chrome conventions and the visual check (2026-12-18)
+
+The app bar, pane headers, bottom strip and Settings sheet now share one set of
+rules; anything added to those surfaces is expected to follow them.
+
+- **The mark.** `CowcatAIMark` draws a cat head (pointed ears, bright eyes, and a nose) instead of using
+  an SF Symbol. The app bar is the only place that wears it; the previous
+  `bolt.fill` said "power", not the product the app is named for.
+- **One capsule per concept.** The app bar had two workspace capsules side by
+  side (one for the machine, one for the folder), both showing the same name.
+  There is now one capsule whose menu holds the machine-grouped workspace list
+  and a `Folder: …` submenu for Bionic projects.
+- **One readout per number.** Context usage lives only in the bottom strip; the
+  input bar no longer repeats it in a second format.
+- **Pickers look like pickers.** The model menu uses the same capsule as the
+  chat and workspace menus, and icon-only actions use `AppBarAction` so every
+  one of them keeps a 28 pt hit target.
+- **Status pills never squash.** `StatusPill` is `.fixedSize()` and the version
+  badge is compact (`v0.62.4 · d0.8.2`), so a narrow window truncates chips
+  rather than the version readout.
+- **Settings rows line up.** `SettingsSectionHeader`, `SettingsRow` (one 150 pt
+  label column) and `SettingsNote` replace the mix of `.caption`, `.subheadline`
+  and hand-tuned widths. The sheet scrolls, so Cancel/Save are always reachable,
+  and all three panes now have a size picker (the dispatcher pane was missing).
+- **Icons come from the model.** `Workspace.systemImage` is the single source for
+  the machine glyph; the duplicate switches in the app bar and Settings are gone.
+
+**Visual check: `--render-ui <dir>`.** Screen Recording is often denied to the
+test host, so the chrome cannot be screenshotted from an agent session. This
+command renders the mark (16/32/96 pt), an app-bar composition, a settings
+section and the status strip to PNG at 4× and reports the ink coverage of each
+tile. It fails if any tile is blank or if the mark's coverage leaves the sane
+band — a view that silently stops drawing still produces a valid PNG, so
+existence of the file proves nothing. Snapshots are written outside the repo
+(`.artifacts/`, git-ignored).

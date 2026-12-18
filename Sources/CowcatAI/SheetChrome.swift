@@ -54,3 +54,71 @@ struct SheetTitle: View {
         }
     }
 }
+
+/// Section header inside a settings sheet. One weight above body text, so the
+/// scan path is title → rows → note everywhere instead of bold-vs-caption
+/// guesswork from section to section.
+struct SettingsSectionHeader: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(AppTheme.Text.heading)
+            .foregroundStyle(AppTheme.textPrimary)
+            .padding(.top, 2)
+    }
+}
+
+/// One-line explanation under a control. Same size, tone and wrapping rules in
+/// every section.
+struct SettingsNote: View {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(AppTheme.Text.micro)
+            .foregroundStyle(AppTheme.textTertiary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Label + control row with one fixed label column, so every picker and field
+/// in the sheet lines up instead of stair-stepping.
+struct SettingsRow<Content: View>: View {
+    static var labelWidth: CGFloat { 150 }
+
+    let label: String
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(label)
+                .font(AppTheme.Text.label)
+                .foregroundStyle(AppTheme.textSecondary)
+                .frame(width: Self.labelWidth, alignment: .leading)
+            content
+        }
+    }
+}
+
+/// The bottom bar pill used by the version and memory readouts: near-black
+/// capsule with a hairline. Shared so the two ends of the strip match.
+struct StatusPill<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        content
+            .font(.system(size: 10, weight: .medium, design: .monospaced))
+            .foregroundStyle(.white.opacity(0.78))
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2)
+            .background(Color.black.opacity(0.9), in: Capsule())
+            .overlay(Capsule().stroke(Color.white.opacity(0.20), lineWidth: 1))
+            // A pill is a fixed readout: it must never be squeezed into
+            // "v0.0.0 -…" on a narrow window. Let the chip row give way.
+            .fixedSize()
+    }
+}

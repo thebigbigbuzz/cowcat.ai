@@ -312,14 +312,18 @@ enum SetupCheck {
 }
 
 /// One-row banner for a side pane (dispatcher / activity).
-private struct PaneBanner: View {
+///
+/// `Trailing` is generic rather than `AnyView?`: the banners sit above views
+/// that redraw on every streaming token, and type erasure there costs SwiftUI
+/// the structural identity it uses to skip unchanged subtrees.
+private struct PaneBanner<Trailing: View>: View {
     let title: String
     var detail: String = ""
     var active: Bool = false
     var color: Color = .white.opacity(0.62)
-    var trailing: AnyView? = nil
     var identifier: String? = nil
     var onLatest: (() -> Void)? = nil
+    let trailing: Trailing
 
     var body: some View {
         HStack(spacing: 6) {
@@ -349,7 +353,7 @@ private struct PaneBanner: View {
                 .accessibilityIdentifier((identifier ?? title) + ".latest")
             }
             Spacer(minLength: 0)
-            if let trailing { trailing }
+            trailing
         }
         .padding(.horizontal, 8)
         .frame(maxWidth: .infinity, minHeight: 20)
@@ -524,46 +528,14 @@ struct ContentView: View {
     }
 
     private var appBar: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "bolt.fill").foregroundStyle(.yellow)
+        HStack(spacing: 10) {
+            // The mark is drawn, not an SF Symbol: a bolt said "power", not
+            // the tool this app is named for.
+            CowcatAIMark(size: 16)
             Text("cowcat.ai")
-                .font(.system(size: 13, weight: .semibold))
+                .font(AppTheme.Text.heading)
             workspaceMenu
-            Menu {
-                Section("Bionic projects") {
-                    if panes.bionicProjects.isEmpty {
-                        Text("No Bionic projects found")
-                    }
-                    ForEach(panes.bionicProjects) { project in
-                        Button {
-                            panes.changeWorkspaceFolder(project.workingDirectory)
-                        } label: {
-                            Label(project.name,
-                                  systemImage: project.workingDirectory.standardizedFileURL.path
-                                     == panes.primary.workspaceURL.standardizedFileURL.path
-                                     ? "checkmark.circle.fill" : "folder")
-                        }
-                    }
-                }
-                Divider()
-                Button("Refresh project list") { panes.refreshBionicProjects() }
-                // Import / network discovery / folder picking live in Settings;
-                // this menu is for switching projects.
-                Button("Import from Bionic…") { ui.showBionicImport = true }
-                Button("More workspace options…") { ui.showSettings = true }
-            } label: {
-                HStack(spacing: 3) {
-                    Image(systemName: "folder")
-                    Text(panes.primary.workspaceName)
-                }
-                .font(AppTheme.Text.label)
-                .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(.white.opacity(0.08), in: Capsule())
-            }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .help("Workspace folder - open a Bionic project or another folder")
-            Spacer()
+            Spacer(minLength: 8)
             AppBarAction(icon: "binoculars.fill",
                          help: "Data Mining (Shift+Cmd+R)",
                          identifier: "appbar.research") {
@@ -594,8 +566,8 @@ struct ContentView: View {
                 ui.showSettings = true
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
         .background(AppTheme.surface)
         .overlay(alignment: .bottom) {
             Rectangle().fill(AppTheme.separator).frame(height: 1)
@@ -632,9 +604,14 @@ struct ContentView: View {
         }
     }
 
-    /// Machines group the workspace list: every workspace belongs to the
-    /// machine that runs its models, and the menu says so with a headed
-    /// section per machine instead of one flat list.
+    /// One capsule for everything about *where this chat lives*: the machine
+    /// that runs the models, and the folder it works in. The folder picker
+    /// used to be a second capsule beside this one, which showed the same name
+    /// twice and forced the user to guess which menu held the projects.
+    ///
+    /// Machines group the list: every workspace belongs to the machine that
+    /// runs its models, and the menu says so with a headed section per machine
+    /// instead of one flat list.
     private var workspaceMenu: some View {
         Menu {
             let all = panes.primary.workspaces
@@ -663,19 +640,47 @@ struct ContentView: View {
                 }
             }
             Divider()
+            Menu("Folder: \(panes.primary.workspaceName)") {
+                Section("Bionic projects") {
+                    if panes.bionicProjects.isEmpty {
+                        Text("No Bionic projects found")
+                    }
+                    ForEach(panes.bionicProjects) { project in
+                        Button {
+                            panes.changeWorkspaceFolder(project.workingDirectory)
+                        } label: {
+                            Label(project.name,
+                                  systemImage: project.workingDirectory.standardizedFileURL.path
+                                     == panes.primary.workspaceURL.standardizedFileURL.path
+                                     ? "checkmark.circle.fill" : "folder")
+                        }
+                    }
+                }
+                Divider()
+                Button("Refresh project list") { panes.refreshBionicProjects() }
+                // Import / network discovery / folder picking live in Settings;
+                // this submenu is for switching projects.
+                Button("Import from Bionic…") { ui.showBionicImport = true }
+            }
+            Divider()
             Button("Refresh devices") { Task { await panes.refreshAll() } }
             Button("Manage workspaces…") { ui.showSettings = true }
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: workspaceIcon(panes.primary.activeWorkspace))
+                Image(systemName: panes.primary.activeWorkspace.systemImage)
                 Text(panes.primary.activeWorkspace.name)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
             .font(AppTheme.Text.label)
-            .padding(.horizontal, 6).padding(.vertical, 2)
-            .background(.white.opacity(0.10), in: Capsule())
+            .foregroundStyle(.white.opacity(0.88))
+            .padding(.horizontal, 7).padding(.vertical, 3)
+            .background(.white.opacity(0.08), in: Capsule())
         }
         .menuStyle(.borderlessButton)
-        .frame(width: 150, alignment: .leading)
+        .frame(maxWidth: 190, alignment: .leading)
+        .help("Machine and folder for this conversation")
+        .accessibilityIdentifier("appbar.workspace")
     }
 
     private func workspaceRow(_ ws: Workspace) -> some View {
@@ -683,7 +688,7 @@ struct ContentView: View {
             panes.switchWorkspace(ws.id)
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: workspaceIcon(ws))
+                Image(systemName: ws.systemImage)
                 Text(ws.name)
                 if !ws.menuDetail.isEmpty {
                     Text(verbatim: " - " + ws.menuDetail)
@@ -693,15 +698,6 @@ struct ContentView: View {
                     Image(systemName: "checkmark")
                 }
             }
-        }
-    }
-
-    private func workspaceIcon(_ ws: Workspace) -> String {
-        switch ws.kind {
-        case .local: return "desktopcomputer"
-        case .linkDevice: return "link"
-        case .remoteHTTP: return "network"
-        case .ssh: return "server.rack"
         }
     }
 }
@@ -745,21 +741,21 @@ struct ChatPaneView: View {
     }
 
     private func fontMenu(_ identifier: String,
-                          _ size: Binding<CGFloat>) -> AnyView {
-        AnyView(
-            Menu {
-                ForEach(ChatModel.textSizes, id: \.self) { value in
-                    Button("\(value) pt") { size.wrappedValue = CGFloat(value) }
-                }
-            } label: {
-                Text("\(Int(size.wrappedValue)) pt")
-                    .font(AppTheme.Text.micro)
-                    .foregroundStyle(.white.opacity(0.6))
+                          _ size: Binding<CGFloat>) -> some View {
+        Menu {
+            ForEach(ChatModel.textSizes, id: \.self) { value in
+                Button("\(value) pt") { size.wrappedValue = CGFloat(value) }
             }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .accessibilityIdentifier(identifier)
-        )
+        } label: {
+            Text("\(Int(size.wrappedValue)) pt")
+                .font(AppTheme.Text.micro)
+                .foregroundStyle(.white.opacity(0.62))
+                .monospacedDigit()
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("Text size for this pane")
+        .accessibilityIdentifier(identifier)
     }
 
     private var latestAction: (() -> Void)? {
@@ -799,11 +795,11 @@ struct ChatPaneView: View {
                 VStack(spacing: 0) {
                     PaneBanner(title: statusTitle, detail: statusDetail,
                                active: chat.isStreaming, color: statusColor,
+                               identifier: "banner.conversation",
+                               onLatest: latestAction,
                                trailing: fontMenu("fontsize.conversation", Binding(
                                    get: { chat.conversationTextSize },
-                                   set: { chat.conversationTextSize = $0 })),
-                               identifier: "banner.conversation",
-                               onLatest: latestAction)
+                                   set: { chat.conversationTextSize = $0 })))
                     MetalView(transcript: chat.transcript,
                               isStreaming: chat.isStreaming,
                               scrollFraction: chat.scrollFraction,
@@ -824,11 +820,11 @@ struct ChatPaneView: View {
                                active: routerControl.enabled && chat.isStreaming,
                                color: routerControl.enabled
                                    ? AppTheme.accent : .white.opacity(0.4),
+                               identifier: "banner.dispatcher",
+                               onLatest: latestAction,
                                trailing: fontMenu("fontsize.dispatcher", Binding(
                                    get: { chat.dispatcherTextSize },
-                                   set: { chat.dispatcherTextSize = $0 })),
-                               identifier: "banner.dispatcher",
-                               onLatest: latestAction)
+                                   set: { chat.dispatcherTextSize = $0 })))
                     MetalView(transcript: chat.dispatcherTranscript,
                               isStreaming: chat.isStreaming,
                               scrollFraction: chat.scrollFraction,
@@ -843,11 +839,11 @@ struct ChatPaneView: View {
                                detail: activityDetail,
                                active: chat.isStreaming,
                                color: activity.color,
+                               identifier: "banner.activity",
+                               onLatest: latestAction,
                                trailing: fontMenu("fontsize.activity", Binding(
                                    get: { chat.activityTextSize },
-                                   set: { chat.activityTextSize = $0 })),
-                               identifier: "banner.activity",
-                               onLatest: latestAction)
+                                   set: { chat.activityTextSize = $0 })))
                     MetalView(transcript: chat.activityTranscript,
                               isStreaming: chat.isStreaming,
                               scrollFraction: chat.scrollFraction,
@@ -999,13 +995,23 @@ struct ChatPaneView: View {
                         }
                     }
                 } label: {
-                    Text(chat.models.first(where: { $0.id == chat.selectedModel })?.label
-                         ?? (chat.models.isEmpty ? "Loading models…" : "Choose a model"))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                    HStack(spacing: 4) {
+                        Image(systemName: "cpu")
+                        Text(chat.models.first(where: { $0.id == chat.selectedModel })?.label
+                             ?? (chat.models.isEmpty ? "Loading models…" : "Choose a model"))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    .font(AppTheme.Text.label)
+                    .foregroundStyle(.white.opacity(0.88))
+                    .padding(.horizontal, 7).padding(.vertical, 3)
+                    .background(.white.opacity(0.08), in: Capsule())
                 }
-                .frame(maxWidth: 300, alignment: .leading)
+                .menuStyle(.borderlessButton)
+                .frame(maxWidth: 280, alignment: .leading)
+                .help("Model that answers in this pane")
                 .accessibilityLabel("Model")
+                .accessibilityIdentifier("pane.model")
 
             Menu {
                 ForEach(["auto", "off", "low", "medium", "high"], id: \.self) { level in
@@ -1047,27 +1053,21 @@ struct ChatPaneView: View {
             }
             if activity != .ready && !chat.isStreaming && !repeatsBadge {
                 Text(chat.status)
-                    .font(.system(size: 12, design: .monospaced))
+                    .font(AppTheme.Text.body)
                     .foregroundStyle(activity.color)
                     .lineLimit(1)
                     .minimumScaleFactor(0.9)
                     .help(chat.status)
             }
             Spacer(minLength: 4)
-            Button { chat.regenerate() } label: {
-                Image(systemName: "arrow.counterclockwise")
-            }
-            .buttonStyle(.plain)
-            .disabled(chat.isStreaming)
-            .help("Regenerate")
-            .accessibilityLabel("Regenerate response")
+            // Same icon-button affordance (and 28 pt hit target) as the app bar:
+            // these two used to be bare glyphs a few pixels wide.
             if chat.isStreaming {
-                Button { chat.stop() } label: {
-                    Image(systemName: "stop.fill")
-                }
-                .buttonStyle(.plain)
-                .help("Stop")
-                .accessibilityLabel("Stop response")
+                AppBarAction(icon: "stop.fill", help: "Stop response",
+                             identifier: "pane.stop") { chat.stop() }
+            } else {
+                AppBarAction(icon: "arrow.counterclockwise", help: "Regenerate response",
+                             identifier: "pane.regenerate") { chat.regenerate() }
             }
         }
         .padding(8)
@@ -1188,11 +1188,8 @@ struct ChatPaneView: View {
     private var inputBar: some View {
         HStack(spacing: 8) {
             ComposerField(composer: chat.composer, onSubmit: { chat.send() })
-            // Context estimate: rough tokens in the prompt that will be sent.
-            Text("Context " + TechnicalFormat.count(chat.contextEstimate))
-                .font(AppTheme.Text.micro)
-                .foregroundStyle(.white.opacity(0.62))
-                .help("Estimated tokens in the next request (heuristic)")
+            // Context usage lives in the bottom bar as one meter; repeating a
+            // second, differently formatted count here only added clutter.
             Button("Send") { chat.send() }
                 .keyboardShortcut(.return, modifiers: [.command])
                 .disabled(chat.isStreaming || chat.input.isEmpty)
@@ -1275,241 +1272,251 @@ private struct SettingsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 0) {
             SheetTitle(systemImage: "gearshape", title: "Settings")
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Workspace folder (sessions + agent sandbox)")
-                    .font(.caption).opacity(0.7)
-                HStack {
-                    Text(chat.workspaceURL.path)
+                .padding(.bottom, 12)
+            // Settings outgrew a laptop screen; the sections scroll so the
+            // footer (Cancel / Save & Reconnect) is always reachable.
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        SettingsSectionHeader(title: "Workspace")
+                        SettingsRow(label: "Folder") {
+                            Text(chat.workspaceURL.path)
+                                .font(AppTheme.Text.label)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer(minLength: 8)
+                            Button("Reveal in Finder") {
+                                NSWorkspace.shared.open(chat.workspaceURL)
+                            }
+                            Button("Choose…") { chooseFolder() }
+                        }
+                        SettingsNote("Sessions and the agent sandbox live in this folder.")
+                    }
+                    // Per-pane text sizes: a once-in-a-while adjustment that used to
+                    // sit in the working bar of every chat pane.
+                    VStack(alignment: .leading, spacing: 8) {
+                        SettingsSectionHeader(title: "Appearance")
+                        SettingsRow(label: "Font") {
+                            Picker("", selection: $fontPrefs.familyName) {
+                                ForEach(fontPrefs.choices, id: \.self) { family in
+                                    Text(family).tag(family)
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(width: 240)
+                            Spacer(minLength: 0)
+                        }
+                        SettingsRow(label: "Conversation pane") {
+                            sizePicker(Binding(get: { chat.conversationTextSize },
+                                               set: { chat.conversationTextSize = $0 }),
+                                       identifier: "settings.size.conversation")
+                            Spacer(minLength: 0)
+                        }
+                        SettingsRow(label: "Dispatcher pane") {
+                            sizePicker(Binding(get: { chat.dispatcherTextSize },
+                                               set: { chat.dispatcherTextSize = $0 }),
+                                       identifier: "settings.size.dispatcher")
+                            Spacer(minLength: 0)
+                        }
+                        SettingsRow(label: "Thinking & tools") {
+                            sizePicker(Binding(get: { chat.activityTextSize },
+                                               set: { chat.activityTextSize = $0 }),
+                                       identifier: "settings.size.activity")
+                            Spacer(minLength: 0)
+                        }
+                        SettingsNote("Sizes apply immediately. Each pane also has a size "
+                                     + "menu in its header for quick changes.")
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        SettingsSectionHeader(title: "Model server")
+                        SettingsRow(label: "Base URL") {
+                            TextField("http://127.0.0.1:1234/v1", text: $draft.url)
+                                .textFieldStyle(.roundedBorder)
+                                .font(AppTheme.Text.label)
+                                .frame(width: 400)
+                            Spacer(minLength: 0)
+                        }
+                        SettingsNote("Any OpenAI-compatible server: LM Studio on this Mac, "
+                                     + "a LAN host, or an https endpoint.")
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        SettingsSectionHeader(title: "Cloud provider")
+                        HStack(spacing: 8) {
+                            SecureField("paste key", text: $apiKeyField)
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 300)
+                            Button("Save") {
+                                let trimmed = apiKeyField
+                                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                                if !trimmed.isEmpty { APIKeyStore.store(trimmed) }
+                                apiKeyField = ""
+                                refreshKeyState()
+                            }
+                            Button("Clear") {
+                                APIKeyStore.clear()
+                                apiKeyField = ""
+                                refreshKeyState()
+                            }
+                            if canImportKey {
+                                Button("Import from Keychain") {
+                                    APIKeyStore.importLegacyKey()
+                                    refreshKeyState()
+                                }
+                                .help("Move the key an older build stored in your login Keychain")
+                            }
+                        }
+                        HStack(spacing: 6) {
+                            Image(systemName: keyStored
+                                  ? "checkmark.circle.fill" : "exclamationmark.triangle")
+                            Text(keyStatusText)
+                        }
                         .font(AppTheme.Text.label)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Spacer()
-                    Button("Reveal in Finder") {
-                        NSWorkspace.shared.open(chat.workspaceURL)
+                        SettingsNote("The key is stored in a 0600 file owned by the "
+                                     + "dispatcher, outside the app bundle.")
                     }
-                    Button("Choose…") { chooseFolder() }
-                }
-            }
-            // Per-pane text sizes: a once-in-a-while adjustment that used to
-            // sit in the working bar of every chat pane.
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Appearance").font(.subheadline).bold()
-                HStack(spacing: 12) {
-                    Text("Conversation pane")
-                        .frame(width: 130, alignment: .leading)
-                    Picker("", selection: Binding(
-                        get: { Int(chat.conversationTextSize) },
-                        set: { chat.conversationTextSize = CGFloat($0) })) {
-                        ForEach(ChatModel.textSizes, id: \.self) { value in
-                            Text(verbatim: "\(value) pt").tag(value)
+                    .onAppear { refreshKeyState() }
+                    Divider()
+                    VStack(alignment: .leading, spacing: 8) {
+                        SettingsSectionHeader(title: "Dispatcher behaviour")
+                        Toggle("Wake local models before dispatch",
+                               isOn: $routerControl.wakeLocalModels)
+                            .toggleStyle(.switch)
+                        SettingsNote("Starts the model server when the dispatcher needs "
+                                     + "local or LM Link models; they load just in time "
+                                     + "on first use.")
+                        Toggle("Treat dispatcher calls as mobile",
+                               isOn: $routerControl.mobileDispatcher)
+                            .toggleStyle(.switch)
+                            .padding(.top, 4)
+                        SettingsNote("Routes for speed and caps output at 700 tokens with "
+                                     + "terse replies. The mobile chat sets this for "
+                                     + "itself; this switch does it for every dispatcher "
+                                     + "call from this Mac.")
+                    }
+                    Divider()
+                    VStack(alignment: .leading, spacing: 8) {
+                        SettingsSectionHeader(
+                            title: "Always-allowed tools ("
+                                + TechnicalFormat.count(toolPrefs.alwaysAllowed.count) + ")")
+                        if toolPrefs.alwaysAllowed.isEmpty {
+                            SettingsNote("None - every tool asks first.")
+                        } else {
+                            ForEach(toolPrefs.alwaysAllowed.sorted(), id: \.self) { tool in
+                                HStack {
+                                    Image(systemName: "checkmark.circle")
+                                        .foregroundStyle(AppTheme.textTertiary)
+                                    Text(tool).font(AppTheme.Text.body)
+                                    Spacer()
+                                    Button("Revoke") { toolPrefs.revokeAlwaysAllow(tool) }
+                                        .font(AppTheme.Text.label)
+                                }
+                            }
                         }
                     }
-                    .labelsHidden()
-                    .frame(width: 90)
-                    Text("Activity pane")
-                        .frame(width: 100, alignment: .leading)
-                    Picker("", selection: Binding(
-                        get: { Int(chat.activityTextSize) },
-                        set: { chat.activityTextSize = CGFloat($0) })) {
-                        ForEach(ChatModel.textSizes, id: \.self) { value in
-                            Text(verbatim: "\(value) pt").tag(value)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: 90)
-                }
-                .font(AppTheme.Text.label)
-                HStack(spacing: 12) {
-                    Text("Font")
-                        .frame(width: 130, alignment: .leading)
-                    Picker("", selection: $fontPrefs.familyName) {
-                        ForEach(fontPrefs.choices, id: \.self) { family in
-                            Text(family).tag(family)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: 220)
-                }
-                .font(AppTheme.Text.label)
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                Text("LM Studio server (OpenAI-compatible base URL)")
-                    .font(.caption).opacity(0.7)
-                TextField("http://127.0.0.1:1234/v1", text: $draft.url)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 400)
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Gemini API key (0600 file owned by the dispatcher, outside the app)")
-                    .font(.caption).opacity(0.7)
-                HStack(spacing: 8) {
-                    SecureField("paste key", text: $apiKeyField)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 300)
-                    Button("Save") {
-                        let trimmed = apiKeyField
-                            .trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !trimmed.isEmpty { APIKeyStore.store(trimmed) }
-                        apiKeyField = ""
-                        refreshKeyState()
-                    }
-                    Button("Clear") {
-                        APIKeyStore.clear()
-                        apiKeyField = ""
-                        refreshKeyState()
-                    }
-                    if canImportKey {
-                        Button("Import from Keychain") {
-                            APIKeyStore.importLegacyKey()
-                            refreshKeyState()
-                        }
-                        .help("Move the key an older build stored in your login Keychain")
-                    }
-                }
-                HStack(spacing: 6) {
-                    Image(systemName: keyStored
-                          ? "checkmark.circle.fill" : "exclamationmark.triangle")
-                    Text(keyStatusText)
-                }
-                .font(.caption)
-            }
-            .onAppear { refreshKeyState() }
-            Divider()
-            VStack(alignment: .leading, spacing: 6) {
-                Toggle("Wake local models before dispatch",
-                       isOn: $routerControl.wakeLocalModels)
-                    .toggleStyle(.switch)
-                Text("Starts the LM Studio server when the dispatcher needs local "
-                     + "or LM Link models; they load just in time on first use.")
-                    .font(.caption).opacity(0.6)
-                Toggle("Treat dispatcher calls as mobile",
-                       isOn: $routerControl.mobileDispatcher)
-                    .toggleStyle(.switch)
-                Text("Routes for speed and caps output at 700 tokens with terse "
-                     + "replies. The mobile chat sets this for itself; this switch "
-                     + "does it for every dispatcher call from this Mac.")
-                    .font(.caption).opacity(0.6)
-            }
-            Divider()
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("Always-allowed tools").font(.subheadline).bold()
-                    Text(verbatim: TechnicalFormat.count(toolPrefs.alwaysAllowed.count))
-                        .font(.caption).opacity(0.6)
-                    Spacer()
-                }
-                if toolPrefs.alwaysAllowed.isEmpty {
-                    Text("None - every tool asks first.")
-                        .font(.caption).opacity(0.6)
-                } else {
-                    ForEach(toolPrefs.alwaysAllowed.sorted(), id: \.self) { tool in
+                    Divider()
+                    VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            Text(tool).font(AppTheme.Text.body)
+                            SettingsSectionHeader(title: "Workspaces")
                             Spacer()
-                            Button("Revoke") { toolPrefs.revokeAlwaysAllow(tool) }
-                                .font(.caption)
+                            Button("Refresh devices") { Task { await panes.refreshAll() } }
+                                .font(AppTheme.Text.label)
                         }
-                    }
-                }
-            }
-            Divider()
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("Workspaces").font(.subheadline).bold()
-                    Spacer()
-                    Button("Refresh devices") { Task { await panes.refreshAll() } }
-                }
-                ForEach(chat.workspaces) { ws in
-                    HStack(spacing: 8) {
-                        Image(systemName: settingsIcon(ws))
-                            .foregroundStyle(ws.id == chat.activeWorkspaceID
-                                             ? AppTheme.accent : .white.opacity(0.7))
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(ws.name)
-                                .font(.system(size: 12, weight: .semibold))
-                            Text(ws.subtitle)
+                        ForEach(chat.workspaces) { ws in
+                            HStack(spacing: 8) {
+                                Image(systemName: ws.systemImage)
+                                    .frame(width: 16)
+                                    .foregroundStyle(ws.id == chat.activeWorkspaceID
+                                                     ? AppTheme.accent : .white.opacity(0.7))
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(ws.name)
+                                        .font(AppTheme.Text.labelStrong)
+                                    Text(ws.subtitle)
+                                        .font(AppTheme.Text.label)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if ws.id != chat.activeWorkspaceID {
+                                    Button("Use") { panes.switchWorkspace(ws.id) }
+                                }
+                                if ws.kind == .remoteHTTP || ws.kind == .ssh {
+                                    Button("Remove") {
+                                        chat.removeWorkspace(id: ws.id)
+                                        Task { await panes.refreshAll() }
+                                    }
+                                }
+                            }
+                        }
+                        HStack(spacing: 8) {
+                            TextField("Name", text: $draft.wsName).frame(width: 110)
+                            TextField("host:1234 or https://host:1234", text: $draft.wsURL).frame(width: 210)
+                            Button("Add remote") {
+                                if let id = chat.addRemoteWorkspace(name: draft.wsName,
+                                                                    url: draft.wsURL) {
+                                    Task {
+                                        await panes.refreshAll()
+                                        panes.switchWorkspace(id)
+                                    }
+                                }
+                                draft.wsName = ""
+                                draft.wsURL = ""
+                            }
+                        }
+                        if let preview = EndpointInput.normalizedBase(draft.wsURL),
+                           preview != draft.wsURL.trimmingCharacters(in: .whitespaces) {
+                            Text("saves as \(preview)")
                                 .font(AppTheme.Text.label)
                                 .foregroundStyle(.secondary)
                         }
-                        Spacer()
-                        if ws.id != chat.activeWorkspaceID {
-                            Button("Use") { panes.switchWorkspace(ws.id) }
-                        }
-                        if ws.kind == .remoteHTTP || ws.kind == .ssh {
-                            Button("Remove") {
-                                chat.removeWorkspace(id: ws.id)
-                                Task { await panes.refreshAll() }
+                        HStack(spacing: 6) {
+                            TextField("Name", text: $draft.sshName).frame(width: 90)
+                            TextField("user", text: $draft.sshUser).frame(width: 80)
+                            TextField("host", text: $draft.sshHost).frame(width: 130)
+                            TextField("22", text: $draft.sshPort).frame(width: 42)
+                            TextField("~/path", text: $draft.sshRoot).frame(width: 110)
+                            Button("Add SSH") {
+                                if let id = chat.addSSHWorkspace(
+                                    name: draft.sshName,
+                                    user: draft.sshUser,
+                                    host: draft.sshHost,
+                                    port: Int(draft.sshPort) ?? 22,
+                                    root: draft.sshRoot) {
+                                    Task {
+                                        await panes.refreshAll()
+                                        panes.switchWorkspace(id)
+                                    }
+                                }
+                                draft.sshName = ""
+                                draft.sshUser = ""
+                                draft.sshHost = ""
+                                draft.sshRoot = "~"
                             }
                         }
+                        SettingsNote("SSH: enable Remote Login on the other Mac, then "
+                                     + "user@host. Agent tools run remotely inside that "
+                                     + "path.")
                     }
-                }
-                HStack(spacing: 8) {
-                    TextField("Name", text: $draft.wsName).frame(width: 110)
-                    TextField("host:1234 or https://host:1234", text: $draft.wsURL).frame(width: 210)
-                    Button("Add remote") {
-                        if let id = chat.addRemoteWorkspace(name: draft.wsName,
-                                                            url: draft.wsURL) {
-                            Task {
-                                await panes.refreshAll()
-                                panes.switchWorkspace(id)
-                            }
+                    Divider()
+                    VStack(alignment: .leading, spacing: 8) {
+                        SettingsSectionHeader(title: "Tools")
+                        HStack(spacing: 8) {
+                            Button("Markdown Viewer…") { openTool(.markdown) }
+                            Button("Skills…") { openTool(.skills) }
+                            Button("Keyboard Shortcuts…") { openTool(.shortcuts) }
+                            Button("Remote Workspace Files…") { openTool(.remoteFiles) }
+                                .disabled(chat.activeWorkspace.sshConfig == nil)
                         }
-                        draft.wsName = ""
-                        draft.wsURL = ""
+                        SettingsNote("Remote files are available in SSH workspaces.")
                     }
+                    Divider()
+                    DiscoverySection(panes: panes)
                 }
-                if let preview = EndpointInput.normalizedBase(draft.wsURL),
-                   preview != draft.wsURL.trimmingCharacters(in: .whitespaces) {
-                    Text("saves as \(preview)")
-                        .font(AppTheme.Text.label)
-                        .foregroundStyle(.secondary)
-                }
-                HStack(spacing: 6) {
-                    TextField("Name", text: $draft.sshName).frame(width: 90)
-                    TextField("user", text: $draft.sshUser).frame(width: 80)
-                    TextField("host", text: $draft.sshHost).frame(width: 130)
-                    TextField("22", text: $draft.sshPort).frame(width: 42)
-                    TextField("~/path", text: $draft.sshRoot).frame(width: 110)
-                    Button("Add SSH") {
-                        if let id = chat.addSSHWorkspace(
-                            name: draft.sshName,
-                            user: draft.sshUser,
-                            host: draft.sshHost,
-                            port: Int(draft.sshPort) ?? 22,
-                            root: draft.sshRoot) {
-                            Task {
-                                await panes.refreshAll()
-                                panes.switchWorkspace(id)
-                            }
-                        }
-                        draft.sshName = ""
-                        draft.sshUser = ""
-                        draft.sshHost = ""
-                        draft.sshRoot = "~"
-                    }
-                }
-                Text("SSH: enable Remote Login on the other Mac, then user@host. "
-                     + "Agent tools run remotely inside that path.")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
+                .padding(.trailing, 2)
             }
+            .frame(maxHeight: 540)
             Divider()
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Tools").font(.subheadline).bold()
-                HStack(spacing: 8) {
-                    Button("Markdown Viewer…") { openTool(.markdown) }
-                    Button("Skills…") { openTool(.skills) }
-                    Button("Keyboard Shortcuts…") { openTool(.shortcuts) }
-                    Button("Remote Workspace Files…") { openTool(.remoteFiles) }
-                        .disabled(chat.activeWorkspace.sshConfig == nil)
-                }
-                Text("Remote files are available in SSH workspaces.")
-                    .font(.caption).opacity(0.6)
-            }
-            Divider()
-            DiscoverySection(panes: panes)
+                .padding(.top, 8)
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }
@@ -1519,12 +1526,27 @@ private struct SettingsView: View {
                 }
                 .keyboardShortcut(.defaultAction)
             }
+            .padding(.top, 10)
         }
         .padding(.horizontal, 16)
         .padding(.top, 10)
         .padding(.bottom, 14)
         .background(AppTheme.surface)
         .onAppear { draft.url = chat.serverURLString }
+    }
+
+    /// One size picker for every pane, so the three lists cannot drift apart.
+    private func sizePicker(_ value: Binding<CGFloat>, identifier: String) -> some View {
+        Picker("", selection: Binding(
+            get: { Int(value.wrappedValue) },
+            set: { value.wrappedValue = CGFloat($0) })) {
+            ForEach(ChatModel.textSizes, id: \.self) { size in
+                Text(verbatim: "\(size) pt").tag(size)
+            }
+        }
+        .labelsHidden()
+        .frame(width: 90)
+        .accessibilityIdentifier(identifier)
     }
 
     private func chooseFolder() {
@@ -1535,15 +1557,6 @@ private struct SettingsView: View {
         panel.directoryURL = chat.workspaceURL
         guard panel.runModal() == .OK, let url = panel.url else { return }
         panes.changeWorkspaceFolder(url)
-    }
-
-    private func settingsIcon(_ ws: Workspace) -> String {
-        switch ws.kind {
-        case .local: return "desktopcomputer"
-        case .linkDevice: return "link"
-        case .remoteHTTP: return "network"
-        case .ssh: return "server.rack"
-        }
     }
 }
 
