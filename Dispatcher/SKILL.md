@@ -1,11 +1,21 @@
 ---
-name: model-router
-display-name: Model Router & Quota Hub
-description: Route work to free/paid models (Gemini API + LM Studio cloud/local)
-  with one shared cross-workspace quota, cost and task ledger.
+name: dispatcher
+display-name: Dispatcher
+description: Hand delegated work to free, local, and cloud models through one shared quota, cost, queue, and task ledger.
 ---
 
-# Model Router & Quota Hub
+# Dispatcher
+
+**Where this copy runs.** This folder is the canonical source for the cowcat.ai
+Dispatcher skill: `Dispatcher/SKILL.md`, `router.py`, `registry.json`, `docs/`,
+and `VERSION` all match the dispatcher release. A release snapshot installs the
+same files as the global Bionic skill `~/.lmstudio/skills/dispatcher` (via
+`scripts/sync_dispatcher_skill.sh`, which also writes a `bundle.json` of content
+hashes so the release gate can detect drift). Inside cowcat.ai.app, the bundle's
+`Resources/Dispatcher` is authoritative; from a checkout, `Dispatcher/` here is.
+A copy under `~/.lmstudio/skills/` always uses the app's single canonical home
+(`~/Library/Application Support/cowcat.ai/dispatcher/`), so a skill run and the
+app share one key, quota ledger and queue. `MODEL_ROUTER_HOME` overrides.
 
 **Local inventory.** `lms ls` and `lms link status` are synced into an overlay
 (`state/local_inventory.json`) that every registry read merges, so local and
@@ -29,13 +39,14 @@ Single source of truth for choosing and budgeting LLM calls across **all workspa
 python3 <this-skill-folder>/router.py <command> [options]
 ```
 
-All state lives in the dispatcher home's `state/` — beside the script from a checkout, or `~/Library/Application Support/cowcat.ai/dispatcher/` when bundled in the app (`MODEL_ROUTER_HOME` overrides) — so every session on every project shares one ledger. Writes are serialized by an advisory `flock` on `state/.lock`; files are written via unique per-PID temp files, `fsync`, then atomic rename. Corrupt state files are quarantined (`*.corrupt-<ts>`) with a loud warning instead of being silently overwritten.
+All state lives in the dispatcher home's `state/` — beside the script from a checkout, or `~/Library/Application Support/cowcat.ai/dispatcher/` when bundled in the app or installed as a skill (`MODEL_ROUTER_HOME` overrides) — so every session on every project shares one ledger. Writes are serialized by an advisory `flock` on `state/.lock`; files are written via unique per-PID temp files, `fsync`, then atomic rename. Corrupt state files are quarantined (`*.corrupt-<ts>`) with a loud warning instead of being silently overwritten.
 
 ## Cost policy (user directives)
 
 1. **FREE first** for bulk/routine work and polling votes: `gemini-flash-lite-*`, `gemma4-api`, LM Studio **local** models.
 2. **LM Studio cloud** (DeepSeek V4.x, GLM-5.x, Kimi K3.x, Muse Spark, Beam): credit-based but **use freely at any level — no gating**. Invoke via Bionic sessions, then record: `router.py log --model cloud:... --tokens-in N --tokens-out N --duration-s S`.
 3. **Gemini paid/pro**: high-priority issues only. Fail-closed gate: requires `billing_active: true` in `registry.json` (verify at https://aistudio.google.com/rate-limit) **and** `--approval-topic T` naming a poll recorded today via `decision` with `approves >= 2`, `denies >= 0`, and a majority. Paid-tier limits (`paid_rpm`/`paid_rpd`) switch on automatically with billing.
+4. **Priority override is never a billing bypass.** `--priority high` queue-jumps and may exceed the free→paid ladder cost threshold, but hard gates (billing, quota, primary-refusal, `run_after`) still apply.
 
 ## Mobile mode (speed and tokens first)
 
@@ -62,8 +73,8 @@ much is said and how fast the model is picked.
 ```bash
 router.py dispatch --task "DESC" [--complexity low|medium|high] [--priority normal|high]
                    [--policy balanced|fastest|cheapest|best_quality|private|high_stakes]
-                   [--needs vision,tools,json,long-context] [--private-only]
-                   [--risk low|normal|high] [--latency-sensitive]
+                   [--needs vision,tools,json,long-context] [--privacy this-device|trusted-LAN|wan-allowed]
+                   [--private-only] [--risk low|normal|high] [--latency-sensitive]
                    [--allow-duplicate] [--workspace W] [--json]
 router.py call --model M [--prompt P|--prompt-file F|--body-file B] [--system S]
                [--max-output-tokens N] [--thinking-budget 0] [--wait] [--timeout S]
@@ -74,8 +85,13 @@ router.py stream --model M [--prompt P|--prompt-file F|--body-file B] [--system 
                  [--approval-topic T] [--allow-self-approval] [--allow-corrupt-reset]
                  # Gemini SSE to stdout; key/quota/gate stay in Python
 router.py openai-call --model M [--prompt P|--prompt-file F|--body-file B]
-router.py interact --task "DESC" [--model M] [--policy ...] [--needs ...]
-                  [--workspace W] [--no-start] [--delivery MODE] [--controller ID] [--json]
+router.py interact --task "DESC" [--model M] [--prompt P|--prompt-stdin|--prompt-file F|--body-file B]
+                  [--policy ...] [--needs ...] [--complexity ...]
+                  [--priority normal|high] [--privacy this-device|trusted-LAN|wan-allowed]
+                  [--private-only] [--schedule run_now|run_later|at:<ISO>]
+                  [--risk low|normal|high] [--delivery notify|inject|push] [--controller ID]
+                  [--max-attempts N] [--timeout S] [--retry-backoff S] [--idempotency-key K]
+                  [--workspace W] [--no-start] [--json]
 router.py http --method GET|POST --path v1beta/... [--body-file B] [--timeout S]
                  # narrow Gemini API proxy for the optional managed-research adapter
 router.py log --model M [--family F] [--tokens-in N --tokens-out N --requests N]
@@ -94,16 +110,21 @@ router.py decision --topic T --approves N --denies M [--used] [--note N] [--json
 router.py feedback --model M|--task-id T [--success true|false] [--quality 1..5] [--note N]
 router.py quality [--json]              # aggregate per-model score/success
 router.py compact [--dry-run] [--task-days 30] [--keep-days 7]
-router.py refresh                       # re-cache live Gemini model list
+router.py refresh [--probe] [--probe-cloud] [--update-registry] [--assist-model auto]
+router.py sync-local [--force] [--json]  # push lms local + LM Link inventory into the overlay
 router.py capabilities [--json|--prompt] [--model M]
                                         # dispatcher protocol manifest
 router.py key status|set|clear [--json]
                  # Gemini key: set reads stdin, stores config.json 0600, never echoes
+router.py paid status|enable|disable [--json]  # shared machine-local paid toggle (off by default)
+router.py probe-open-net [--update-registry] [--timeout S] [--json]
+                 # probe registry.open_networks.endpoints' /models; ingest with a key
 router.py queue submit --model M [--prompt P|--prompt-file F|--body-file B]
                   [--fallback-models M1,M2] [--priority normal|high]
                   [--max-attempts 3] [--timeout 600] [--retry-backoff S]
-                  [--idempotency-key K] [--workspace W] [--no-start]
-                  [--delivery notify|inject|push] [--controller ID] [--json]
+                  [--idempotency-key K] [--schedule run_now|run_later|at:<ISO>] [--run-after <ISO>]
+                  [--delivery notify|inject|push] [--controller ID]
+                  [--workspace W] [--no-start] [--json]
 router.py queue list [--limit N] [--json]
 router.py queue get --id JOB [--json]
 router.py queue wait --id JOB [--timeout S] [--json]
@@ -121,9 +142,42 @@ router.py queue ack --id JOB --token T [--via MODE]
                   # acknowledge durable delivery of a claimed handoff
 ```
 
-**Exit codes:** 0 ok · 1 request/IO failure · 2 quota refused · 3 task conflict (missing/closed/duplicate-work/not-owner) · 4 gated but billing unverified · 5 gated but no approving poll · 6 policy/registry/state unreadable · 7 idempotency conflict (same key in flight).
+**Exit codes:** 0 ok · 1 request/IO failure · 2 quota refused · 3 task conflict (missing/closed/duplicate-work/not-owner/controller-mismatch/claim) · 4 gated but billing unverified · 5 gated but no approving poll · 6 policy/registry/state unreadable · 7 idempotency conflict (same key in flight).
 
 **Machine contract:** read commands accept `--json`; success payloads go to stdout (with `"schema": 1` where applicable), and every failure is one JSON object on stderr: `{"error": KIND, "code": N, "detail": "…"}`. Use `stream` when a client needs SSE but must not hold the Gemini key.
+
+## Privacy domains
+
+C1 added explicit data-locality domains instead of ambiguous local/private/remote words:
+
+- `--privacy this-device|trusted-LAN|wan-allowed` on `dispatch` and `interact` (default `wan-allowed`). `--private-only` is a legacy alias that forces `this-device`.
+- **On-device routing is strict:** `this-device`/`trusted-LAN` require a model that is actually installed locally — provider `lmstudio-local` **and** a `privacy: local` registry field. A remote/LM-Link member of `lmstudio-local` is no longer admitted.
+- `interact --model` **cannot bypass** a privacy domain; the selected model is validated against the domain and refused (exit 6 `privacy_domain`) otherwise.
+- `--policy private` forces `this-device`.
+
+## Priority override
+
+`--priority normal|high` on `dispatch`, `interact`, and `queue submit`. A
+`high` job queue-jumps and may raise the cost-ladder threshold, but it is
+still hard-gated against billing/quota/primary-refusal/`run_after` misuse —
+priority is honored routing metadata, not a policy bypass.
+
+## Schedule & hold
+
+`queue submit` accepts `--schedule run_now|run_later|at:<ISO>` and
+`--run-after <ISO>`; `interact` accepts `--schedule`. A held/scheduled job is
+first-class (`run_after` on the record) and `_queue_claim` never claims a
+future hold early. Naive future timestamps are normalized to aware. The schedule
+is resolved/validated **before** any payload file is written, so an invalid
+schedule never leaves an orphan body file.
+
+## Large payloads
+
+`interact` (and `call`/`stream`/`openai-call`/`queue submit`) accept
+`--prompt-stdin` and `--prompt-file` in addition to `--prompt`; `--body-file`
+carries a full provider request JSON. Large prompts travel by file/stdin,
+never by argv. In the no-model path an oversized `--task` fails cleanly with
+`task_too_large` instead of a truncated argv.
 
 ## Role of the dispatcher in cowcat.ai
 
@@ -137,9 +191,14 @@ tools are not exposed.
 work into independent subtasks, calling `dispatcher_interact` once per
 subtask. Consecutive calls run **in parallel** (each is a queued job); the
 model polls `dispatcher_result` / `dispatcher_updates` and synthesises.
-- The app exports `MODEL_ROUTER_PRIMARY_MODEL`; `dispatch` rejects that model
-as "primary conversation model" so subtasks never bounce back to the model
-that is already talking to the user.
+- The app exports `MODEL_ROUTER_PRIMARY_MODEL`; `dispatch`, `interact`,
+  `queue submit` (including `--fallback-models` and `--model`) reject that
+  model as "primary conversation model" (exit 1, `"error": "primary_model"`),
+  so subtasks never bounce back to the model that is already talking to the
+  user. The capability prompt names it as `Primary (you): <id> - it is never a
+  dispatch target.`
+- The UI-selected model is always the primary. Selecting a model never changes
+  the mode, and no delegate ever runs on the primary.
 
 ## Standard dispatch workflow
 
@@ -167,7 +226,7 @@ that is already talking to the user.
 ## Cache & idempotency
 
 - `--cache-ttl S` caches identical (model+prompt+system+generation config) successful responses under `state/cache/`; hits cost $0, consume no quota, and are tallied as `cache_hits`. Cache hits still pass the paid gate before replaying.
-- `--idempotency-key K` returns the first successful result for that key (default TTL 86400s) and is **workspace-scoped**. The key is registered as `pending` in `state/idempotency.json` under the state lock *before* provider I/O. A concurrent caller gets exit 7 (`idempotency` conflict) unless it passes `--wait`, in which case it waits for the in-flight result and replays the cache. Ambiguous outcomes remain pending for 900s to prevent double billing.
+- `--idempotency-key K` returns the first successful result for that key (default TTL 86400s) and is **workspace-scoped** since v0.7 (controller-scoped on `interact`/`queue submit`). The key is registered as `pending` in `state/idempotency.json` under the state lock *before* provider I/O. A concurrent caller gets exit 7 (`idempotency` conflict) unless it passes `--wait`, in which case it waits for the in-flight result and replays the cache. Ambiguous outcomes remain pending for 900s to prevent double billing.
 
 ## Inter-workspace interconnect
 
@@ -209,15 +268,15 @@ models under a policy:
 - `private` — local-only privacy filter
 - `high_stakes` — quality/success plus provider/family diversity
 
-Filter flags: `--needs vision,tools,json,long-context`, `--private-only`,
-`--risk low|normal|high`. The result includes the task profile, primary,
-diverse fallbacks, rejected models, and open-circuit models.
+Filter flags: `--needs vision,tools,json,long-context`, `--privacy
+this-device|trusted-LAN|wan-allowed`, `--private-only`, `--risk low|normal|high`.
+The result includes the task profile, primary, diverse fallbacks, rejected
+models, and open-circuit models.
 
 Learned priors are Bayesian-shrunk per model from `feedback` quality/success
 samples. A per-model circuit breaker opens for 5 minutes after repeated recent
 failures and removes that model from dispatch. Queue submit can carry
 `--fallback-models`; retryable failures rotate to the next model.
-
 
 ## Durable request queue
 
@@ -239,8 +298,8 @@ The queue is a file-backed, multi-worker request broker under `state/queue/`:
 - `queue get` returns the full job/result; `queue wait` waits for completion;
   `queue list/status` show counts and recent jobs; `queue retry` requeues
   failed/cancelled jobs; `queue purge` removes old terminal jobs.
-- Queue submission is idempotent when `--idempotency-key` matches a
-  queued/running/succeeded job.
+- Queue submission and `interact` are idempotent when `--idempotency-key`
+  matches a queued/running/succeeded job.
 
 The queue executes **both** Gemini `call` jobs and LM Studio cloud/local jobs
 through the OpenAI-compatible `openai-call` adapter. Set `LMSTUDIO_BASE_URL` if
@@ -289,17 +348,19 @@ record — the single canonical state, no second store:
 ## cowcat.ai dispatcher control
 
 cowcat.ai exposes a persisted **Dispatcher controls routing** switch in the
-Router Dashboard. When enabled:
+Router Dashboard (on unless the user turns it off). When enabled:
 
-- Chat asks `dispatch` for a primary/fallback model under the persisted policy
-  (`balanced`, `fastest`, `cheapest`, `best_quality`, `private`,
-  `high_stakes`) and overrides the selected model for that turn.
-- Deep Research ignores the per-role pickers and uses the dispatcher’s
-  primary/fallback assignment for Lead, Workers, and Verifier.
+- Every chat and Deep Research request carries the dispatcher protocol block
+  (`capabilities --prompt`) as a per-request system message, so each session
+  knows how to delegate without reading this file first.
+- Chat keeps the model the user selected as the primary conversation partner
+  and adds delegation tools; it never swaps the model.
+- Deep Research/Data Mining uses the dispatcher’s primary/fallback assignment
+  for Lead, Workers, and Verifier, and threads the composer's **Priority**
+  (`normal`/`high`) and **On-device only** controls through routing.
 - Research tasks continue to mirror into private router leases.
 - The dashboard shows live queue counts, jobs, attempts, and cancel/retry
   controls.
-
 
 ## Capability manifest
 
@@ -310,7 +371,7 @@ returns:
 - policy modes and weights
 - task classes and requirement names
 - gateway execution paths (direct, queue, session-managed, managed HTTP)
-- operational limits (billing, disabled Pro, excluded devices, blacklist)
+- operational limits (billing, disabled Pro, excluded devices, blacklist, paid toggle)
 - queue state
 - per-model capability records: context, vision/tools/JSON/streaming, speed,
   strengths, privacy, pricing, quota, circuit availability
@@ -320,7 +381,6 @@ this context into chat system messages and all Deep Research lead/worker/
 verifier calls whenever **Dispatcher controls routing** is enabled. The model is
 told that model selection is automatic and must state missing capabilities
 instead of assuming it can switch models mid-task.
-
 
 ## Bionic session introspection
 
@@ -338,7 +398,6 @@ When checking session-driven work (LM Studio cloud/local):
 - Use `introspection.list_projects` / `list_sessions` to resolve identifiers
   before reading.
 
-
 ## cowcat.ai integration
 
 cowcat.ai must use `RouterClient.swift`, which launches this CLI with `MODEL_ROUTER_WORKSPACE` set to the project id:
@@ -349,6 +408,8 @@ cowcat.ai must use `RouterClient.swift`, which launches this CLI with `MODEL_ROU
 - dispatch → `dispatch --json`
 - LM Studio usage → `log --model … --tokens-in … --tokens-out …`
 - research leases → `announce … --json`
+- async handoffs → `interact --delivery … --controller …` then `queue wait/updates/inbox/watch`
+- durable delivery → `queue claim` → insert result → `queue ack`
 
 `status --json` exposes `gemini_key_present`, `billing_active`, per-family quota, workspaces, open tasks, blacklist, and reservation health for the app dashboard. cowcat.ai also uses this for its Router Dashboard, dispatch-driven research roles, paid-approval poll, private research leases, and the managed-research `http` proxy.
 
@@ -357,7 +418,8 @@ cowcat.ai must use `RouterClient.swift`, which launches this CLI with `MODEL_ROU
 - **Default priority (top to bottom): free → free-complex → paid → paid-complex.**
   Dispatch always ranks free models ahead of paid ones; complexity only changes
   the capability floor (complex tasks require a strong enough model), never the
-  tier order.
+  tier order. `--priority high` may raise the cost-ladder threshold but never
+  removes the hard gates above.
 - **Paid toggle: off by default.** One machine-local setting in the dispatcher
   `config.json` (0600), shared by every cowcat.ai instance on the Mac — a
   toggle in the Router Dashboard or `router.py paid enable|disable|status`
@@ -394,5 +456,5 @@ cowcat.ai must use `RouterClient.swift`, which launches this CLI with `MODEL_ROU
 
 - **Device exclusions:** machine-local configuration. The dispatcher merges `registry.policy.excluded_devices` (keep empty) with the shared cowcat.ai device policy file at `~/Library/Application Support/cowcat.ai/device-policy.json`; `list`, `dispatch`, and `capabilities` honor both. Exclusion rules carry an `identifier` (matched against local model IDs, which embed their source-device segment) and a case-insensitive `name_pattern`. Nothing deployment-specific is hardcoded in this repo.
 - API key: `GEMINI_API_KEY` env var, else the dispatcher's `config.json` (`{"api_key": "..."}`) written mode 0600. Store it with `router.py key set` (reads stdin) and inspect with `key status`; the app never holds the secret. Only Python reads it; Swift calls `stream`/`call`.
-- Re-run `refresh` weekly; re-scan LM Studio via `models.list --type cloud/local` (self only) and update `registry.json` when the catalog changes.
+- Re-run `refresh` weekly; re-scan LM Studio via `sync-local` and update `registry.json` when the catalog changes.
 - Thinking caveat: `--thinking-budget 0` is rejected by flash-lite models (HTTP 400); fine on flash.

@@ -28,6 +28,11 @@ MCONST=$(grep -oE 'static let version = "[^"]+"' Sources/CowcatAI/MobileSession.
 grep -qxF "VERSION = \"$MOBILE_VERSION\"" Mobile/wsk.py \
     || fail "Mobile/wsk.py VERSION does not match Mobile/VERSION ($MOBILE_VERSION)"
 
+# 1c. The global Bionic dispatcher skill snapshot must match Dispatcher/.
+if ! ./scripts/sync_dispatcher_skill.sh --check; then
+  fail "installed dispatcher skill is out of sync with the repo; run scripts/sync_dispatcher_skill.sh"
+fi
+
 # 2. CHANGELOG must document the current app version.
 grep -q "^## v$APP_VERSION" CHANGELOG.md || fail "CHANGELOG.md has no '## v$APP_VERSION' entry"
 

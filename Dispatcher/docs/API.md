@@ -1,7 +1,7 @@
 # cowcat.ai Dispatcher Core — API Reference
 
-**Version:** 0.6.4  
-**Protocol:** `dispatcher`  
+**Version:** 0.8.0
+**Protocol:** `dispatcher`
 **Status:** local-first, stdlib Python core bundled in the app
 
 The dispatcher is the model-selection, quota, accounting, queueing, and task-dispatch layer used by the cowcat.ai app. It exposes two protocols:
@@ -47,7 +47,8 @@ Keychain, then `config.json` — the app passes no key and never reads one.
 ```text
 router.py list status blacklist note-running call stream http log cost
           optimize dispatch announce decision feedback quality compact
-          refresh capabilities key openai-call interact queue
+          refresh sync-local capabilities key paid probe-open-net openai-call
+          interact queue
 ```
 
 ### Read / discovery
@@ -91,13 +92,13 @@ than reporting a silent success.
 
 | Command | Purpose |
 |---|---|
-| `dispatch --task "..." [...]` | Recommend primary + fallbacks |
+| `dispatch --task "..." [...]` | Recommend primary + fallbacks (`--privacy`, `--private-only`) |
 | `announce --event start\|heartbeat\|finish\|fail\|note` | Task lifecycle/lease |
 | `decision --topic T --approves N --denies M` | Record paid-model approval poll |
 | `feedback --model M --success true\|false --quality 1..5` | Record outcome telemetry |
 | `blacklist --add\|--remove --model M` | Hide models from dispatch |
 | `note-running --model M [--device D]` | Record observed running model |
-| `interact --task "..." [...]` | Dispatch + enqueue an async external-model interaction (`--delivery`, `--controller`) |
+| `interact --task "..." [--privacy …] [--private-only] [--priority …] [--schedule …] [--prompt-stdin\|--prompt-file] [--delivery …] [--controller …]` | Dispatch + enqueue an async external-model interaction |
 | `queue claim --id J [--controller C] [--lease S]` | Atomically claim a ready handoff for delivery |
 | `queue ack --id J --token T [--via MODE]` | Acknowledge durable delivery of a claimed handoff |
 | `compact [--dry-run]` | Expire/prune state |
@@ -129,8 +130,8 @@ Errors are emitted as one JSON object on stderr:
 
 ```bash
 router.py dispatch --task "write a Swift parser and tests" \
-  --complexity high --priority normal \
-  --policy best_quality --needs tools --risk high --json
+  --complexity high --priority high \
+  --policy best_quality --needs tools --privacy this-device --risk high --json
 ```
 
 ### Policy modes
@@ -142,9 +143,11 @@ router.py dispatch --task "write a Swift parser and tests" \
 The dispatcher classifies the task as `chat`, `code`, `vision`, `extraction`, `summarization`, or `research`, estimates tokens, and applies requirements:
 
 - `--needs vision,tools,json,long-context`
-- `--private-only`
+- `--privacy this-device|trusted-LAN|wan-allowed` (default `wan-allowed`; `--private-only` forces `this-device`)
+- `--private-only` (legacy alias for this-device privacy)
 - `--risk low|normal|high`
 - `--latency-sensitive`
+- `--priority normal|high` (queue-jump + cost-ladder override; hard gates still apply)
 
 ### Response shape
 

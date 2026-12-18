@@ -55,6 +55,12 @@ open cowcat.ai.app
 Packaging helpers: `make_dmg.sh` (drag-to-Applications DMG), `make_dist.sh`
 (pkg + sha256 + manifest for distribution), `bump_version.sh`,
 `fetch_python.sh` (bundled runtime), `build_metallib.sh`.
+`scripts/sync_dispatcher_skill.sh` installs the canonical `Dispatcher/` snapshot
+(router, registry, SKILL, docs, VERSION) as the global Bionic skill
+`~/.lmstudio/skills/dispatcher` and writes a `bundle.json` of content hashes.
+`make_dist.sh` refreshes it on release and `release_check.sh` runs
+`sync_dispatcher_skill.sh --check` to fail a release whose installed skill is out
+of sync; `COWCAT_AI_SKILL_DIR` overrides the destination for tests.
 
 The dispatcher is copied into `cowcat.ai.app/Contents/Resources/Dispatcher/` at
 build time; a shipped app never depends on a skill folder or a source checkout.
