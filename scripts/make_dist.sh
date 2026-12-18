@@ -11,7 +11,7 @@ VERSION="$(tr -d '[:space:]' < VERSION)"
 DIST="$ROOT/dist"
 STAGE="$(mktemp -d)"
 
-# Refresh the global Bionic dispatcher skill snapshot so a release carries the
+# Refresh the global LmStudio dispatcher skill snapshot so a release carries the
 # same instructions the repo documents (bundle.json hashes keep it drift-checked).
 ./scripts/sync_dispatcher_skill.sh
 trap 'rm -rf "$STAGE"' EXIT

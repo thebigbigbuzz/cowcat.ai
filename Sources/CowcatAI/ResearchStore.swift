@@ -874,7 +874,7 @@ final class ResearchStore: ObservableObject {
     }
 
     private var researchRoot: URL {
-        workspaceURL.appendingPathComponent(".bionic-metal/research", isDirectory: true)
+        workspaceURL.appendingPathComponent(".cowcat.ai/research", isDirectory: true)
     }
 
     private func taskDirectory(_ id: String) -> URL {

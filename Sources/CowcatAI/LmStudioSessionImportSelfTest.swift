@@ -2,11 +2,11 @@ import CryptoKit
 import Foundation
 import SQLite3
 
-private let bionicImportTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+private let lmstudioImportTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
-/// A tiny fixture writer for `--import-bionic-test`. It creates a throwaway
-/// Bionic-shaped app root so the importer can be exercised offline.
-private final class BionicImportFixtureDB {
+/// A tiny fixture writer for `--import-lmstudio-test`. It creates a throwaway
+/// LmStudio-shaped app root so the importer can be exercised offline.
+private final class LmStudioImportFixtureDB {
     private var db: OpaquePointer?
 
     init(path: URL) throws {
@@ -15,7 +15,7 @@ private final class BionicImportFixtureDB {
                                  SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil)
         guard rc == SQLITE_OK, let handle else {
             if let handle { sqlite3_close(handle) }
-            throw BionicImportError.sqlite("could not create fixture database")
+            throw LmStudioImportError.sqlite("could not create fixture database")
         }
         db = handle
         try exec("""
@@ -40,7 +40,7 @@ private final class BionicImportFixtureDB {
 
     func exec(_ sql: String) throws {
         guard let db, sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
-            throw BionicImportError.sqlite("fixture exec failed")
+            throw LmStudioImportError.sqlite("fixture exec failed")
         }
     }
 
@@ -48,17 +48,17 @@ private final class BionicImportFixtureDB {
         let sql = "insert into chat_entries (id, previous_id, entry_json) values (?, ?, ?)"
         var stmt: OpaquePointer?
         guard let db, sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK,
-              let stmt else { throw BionicImportError.sqlite("fixture entry prepare") }
+              let stmt else { throw LmStudioImportError.sqlite("fixture entry prepare") }
         defer { sqlite3_finalize(stmt) }
-        sqlite3_bind_text(stmt, 1, id, -1, bionicImportTransient)
+        sqlite3_bind_text(stmt, 1, id, -1, lmstudioImportTransient)
         if let previousID {
-            sqlite3_bind_text(stmt, 2, previousID, -1, bionicImportTransient)
+            sqlite3_bind_text(stmt, 2, previousID, -1, lmstudioImportTransient)
         } else {
             sqlite3_bind_null(stmt, 2)
         }
-        sqlite3_bind_text(stmt, 3, json, -1, bionicImportTransient)
+        sqlite3_bind_text(stmt, 3, json, -1, lmstudioImportTransient)
         guard sqlite3_step(stmt) == SQLITE_DONE else {
-            throw BionicImportError.sqlite("fixture entry insert")
+            throw LmStudioImportError.sqlite("fixture entry insert")
         }
     }
 
@@ -73,36 +73,36 @@ private final class BionicImportFixtureDB {
         """
         var stmt: OpaquePointer?
         guard let db, sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK,
-              let stmt else { throw BionicImportError.sqlite("fixture session prepare") }
+              let stmt else { throw LmStudioImportError.sqlite("fixture session prepare") }
         defer { sqlite3_finalize(stmt) }
-        sqlite3_bind_text(stmt, 1, id, -1, bionicImportTransient)
+        sqlite3_bind_text(stmt, 1, id, -1, lmstudioImportTransient)
         if let name {
-            sqlite3_bind_text(stmt, 2, name, -1, bionicImportTransient)
+            sqlite3_bind_text(stmt, 2, name, -1, lmstudioImportTransient)
         } else {
             sqlite3_bind_null(stmt, 2)
         }
         if let head {
-            sqlite3_bind_text(stmt, 3, head, -1, bionicImportTransient)
+            sqlite3_bind_text(stmt, 3, head, -1, lmstudioImportTransient)
         } else {
             sqlite3_bind_null(stmt, 3)
         }
-        sqlite3_bind_text(stmt, 4, json, -1, bionicImportTransient)
+        sqlite3_bind_text(stmt, 4, json, -1, lmstudioImportTransient)
         sqlite3_bind_int64(stmt, 5, updated)
         sqlite3_bind_int(stmt, 6, transient ? 1 : 0)
         sqlite3_bind_int(stmt, 7, temporary ? 1 : 0)
         guard sqlite3_step(stmt) == SQLITE_DONE else {
-            throw BionicImportError.sqlite("fixture session insert")
+            throw LmStudioImportError.sqlite("fixture session insert")
         }
     }
 }
 
 extension SelfTest {
-    /// `--import-bionic [--dry-run] [--project <id>]`: import into the
+    /// `--import-lmstudio [--dry-run] [--project <id>]`: import into the
     /// workspace resolved by cowcat.ai (current folder for CLI runs).
-    static func bionicImportRun(dryRun: Bool, project: String?) -> Never {
+    static func lmstudioImportRun(dryRun: Bool, project: String?) -> Never {
         let workspace = WorkspaceLocation.resolve()
         do {
-            var candidates = try BionicImporter.scan()
+            var candidates = try LmStudioImporter.scan()
             if let project, !project.isEmpty {
                 candidates = candidates.filter { $0.projectID == project }
             }
@@ -110,10 +110,10 @@ extension SelfTest {
                 emitImport(["status": "empty",
                             "workspace": workspace.path,
                             "message": project == nil
-                                ? "No importable Bionic sessions found"
+                                ? "No importable LmStudio sessions found"
                                 : "No importable sessions for project \(project!)"])
             }
-            let report = try BionicImporter.importSessions(
+            let report = try LmStudioImporter.importSessions(
                 candidates, workspaceURL: workspace, dryRun: dryRun)
             var payload: [String: Any] = [
                 "status": report.errors.isEmpty ? "ok" : "error",
@@ -139,16 +139,16 @@ extension SelfTest {
         }
     }
 
-    /// `--import-bionic-test`: offline fixture covering visible/transient
+    /// `--import-lmstudio-test`: offline fixture covering visible/transient
     /// sessions, hidden entries, tool calls/results, dry run, and idempotency.
-    static func bionicImportTest() -> Never {
+    static func lmstudioImportTest() -> Never {
         var checks: [String: Bool] = [:]
         var detail: [String: Any] = [:]
         let fm = FileManager.default
         let root = fm.temporaryDirectory
-            .appendingPathComponent("bm-bionic-import-\(UUID().uuidString.prefix(8))",
+            .appendingPathComponent("bm-lmstudio-import-\(UUID().uuidString.prefix(8))",
                                     isDirectory: true)
-        let base = root.appendingPathComponent("bionic", isDirectory: true)
+        let base = root.appendingPathComponent("lmstudio", isDirectory: true)
         let workspace = root.appendingPathComponent("workspace", isDirectory: true)
         let dryWorkspace = root.appendingPathComponent("dry-workspace", isDirectory: true)
         let projectDir = base.appendingPathComponent("projects/proj-1", isDirectory: true)
@@ -178,7 +178,7 @@ extension SelfTest {
             try JSONSerialization.data(withJSONObject: ["name": "Fixture Project"])
                 .write(to: projectDir.appendingPathComponent("project.json"))
 
-            let db = try BionicImportFixtureDB(path: dbURL)
+            let db = try LmStudioImportFixtureDB(path: dbURL)
             func json(_ object: [String: Any]) -> String {
                 String(decoding: try! JSONSerialization.data(
                     withJSONObject: object, options: [.sortedKeys]), as: UTF8.self)
@@ -260,7 +260,7 @@ extension SelfTest {
                 "type": "fileAttachment",
             ]))
             let sessionJSON = json([
-                "programId": "lmstudio/bionic-omni",
+                "programId": "lmstudio/lmstudio-omni",
                 "modelSpecifier": ["type": "cloudInference", "model": "test/model"],
             ])
             try db.insertSession(id: "s-visible", name: "Fixture Chat", head: "e10",
@@ -277,10 +277,10 @@ extension SelfTest {
                                  transient: true, temporary: false)
 
             let beforeHash = sha256(dbURL)
-            let candidates = try BionicImporter.scan(baseURL: base)
+            let candidates = try LmStudioImporter.scan(baseURL: base)
             checks["scan_one_visible"] = candidates.count == 1
             let candidate = candidates.first
-            checks["candidate_identity"] = candidate?.bionicSessionID == "s-visible"
+            checks["candidate_identity"] = candidate?.lmstudioSessionID == "s-visible"
             checks["candidate_title"] = candidate?.title == "Fixture Chat"
             checks["candidate_messages"] = candidate?.messageCount == 7
             checks["candidate_skipped"] = candidate?.skippedEntryCount == 3
@@ -293,29 +293,29 @@ extension SelfTest {
                 "model": candidate?.model ?? "",
             ]
 
-            let dry = try BionicImporter.importSessions(
+            let dry = try LmStudioImporter.importSessions(
                 candidates, workspaceURL: dryWorkspace, dryRun: true)
             checks["dry_run_reports"] = dry.importedCount == 1
             checks["dry_run_wrote_nothing"] = !fm.fileExists(
-                atPath: dryWorkspace.appendingPathComponent(".bionic-metal").path)
+                atPath: dryWorkspace.appendingPathComponent(".cowcat.ai").path)
 
-            let first = try BionicImporter.importSessions(
+            let first = try LmStudioImporter.importSessions(
                 candidates, workspaceURL: workspace, dryRun: false)
             checks["import_one"] = first.importedCount == 1
             checks["import_messages"] = first.messageCount == 7
             // A preview after the fact must agree with reality: nothing new,
             // one session already present.
-            let after = try BionicImporter.importSessions(
+            let after = try LmStudioImporter.importSessions(
                 candidates, workspaceURL: workspace, dryRun: true)
             checks["dry_run_predicts_existing"] =
                 after.importedCount == 0 && after.skippedExisting == 1
             let sessionsDir = workspace
-                .appendingPathComponent(".bionic-metal/workspaces/local/sessions")
+                .appendingPathComponent(".cowcat.ai/workspaces/local/sessions")
             let files = (try? fm.contentsOfDirectory(at: sessionsDir,
                                                      includingPropertiesForKeys: nil)) ?? []
             checks["session_written"] = files.contains { $0.lastPathComponent.hasSuffix(".json") }
             let indexURL = workspace
-                .appendingPathComponent(".bionic-metal/workspaces/local/index.json")
+                .appendingPathComponent(".cowcat.ai/workspaces/local/index.json")
             checks["index_written"] = fm.fileExists(atPath: indexURL.path)
 
             if let id = candidate?.id,
@@ -357,7 +357,7 @@ extension SelfTest {
                     "model": stored.model,
                 ]
                 let sidecar = workspace.appendingPathComponent(
-                    ".bionic-metal/import/bionic/\(id).json")
+                    ".cowcat.ai/import/lmstudio/\(id).json")
                 checks["sidecar_written"] = fm.fileExists(atPath: sidecar.path)
             } else {
                 checks["stored_roles"] = false
@@ -374,23 +374,23 @@ extension SelfTest {
                 checks["sidecar_written"] = false
             }
 
-            let second = try BionicImporter.importSessions(
+            let second = try LmStudioImporter.importSessions(
                 candidates, workspaceURL: workspace, dryRun: false)
             checks["idempotent"] = second.importedCount == 0 && second.skippedExisting == 1
-            checks["bionic_untouched"] = sha256(dbURL) == beforeHash
+            checks["lmstudio_untouched"] = sha256(dbURL) == beforeHash
 
             // M2 Task 4: deterministic encoding + byte-exact tool payloads.
             let wsA = root.appendingPathComponent("wsA", isDirectory: true)
             let wsB = root.appendingPathComponent("wsB", isDirectory: true)
             try fm.createDirectory(at: wsA, withIntermediateDirectories: true)
             try fm.createDirectory(at: wsB, withIntermediateDirectories: true)
-            _ = try BionicImporter.importSessions(candidates, workspaceURL: wsA, dryRun: false)
-            _ = try BionicImporter.importSessions(candidates, workspaceURL: wsB, dryRun: false)
+            _ = try LmStudioImporter.importSessions(candidates, workspaceURL: wsA, dryRun: false)
+            _ = try LmStudioImporter.importSessions(candidates, workspaceURL: wsB, dryRun: false)
             let importedID = candidate?.id ?? ""
             let sA = wsA.appendingPathComponent(
-                ".bionic-metal/workspaces/local/sessions/\(importedID).json")
+                ".cowcat.ai/workspaces/local/sessions/\(importedID).json")
             let sB = wsB.appendingPathComponent(
-                ".bionic-metal/workspaces/local/sessions/\(importedID).json")
+                ".cowcat.ai/workspaces/local/sessions/\(importedID).json")
             checks["task4_deterministic_bytes"] = sha256(sA) == sha256(sB)
             if let decoded = try? JSONDecoder().decode(StoredSession.self,
                     from: Data(contentsOf: sA)) {
@@ -571,7 +571,7 @@ extension SelfTest {
             checks["task6_no_lmstudio_selfcontained"] = report.entries.count == 5
 
             // M2 Task 7 (constraint guard): the import path must never invoke
-            // LM Studio or LM Link binaries. `SkillImporter` and `BionicImporter`
+            // LM Studio or LM Link binaries. `SkillImporter` and `LmStudioImporter`
             // are pure Foundation/SQLite and spawn no processes, so the check
             // re-runs the whole import under a PATH with no lms/lmstudio/llmster
             // available and requires success.

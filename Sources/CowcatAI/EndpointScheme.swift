@@ -81,7 +81,7 @@ enum EndpointSchemeResolver {
 
 extension URLSessionConfiguration {
     /// Ephemeral configuration with a TLS 1.2 floor for outbound HTTPS work.
-    static func bionicSecure() -> URLSessionConfiguration {
+    static func lmstudioSecure() -> URLSessionConfiguration {
         let config = URLSessionConfiguration.ephemeral
         config.tlsMinimumSupportedProtocolVersion = .TLSv12
         return config

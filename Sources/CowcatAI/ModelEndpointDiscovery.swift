@@ -106,7 +106,7 @@ enum ModelEndpointDiscovery {
         for host in hosts {
             for port in ports { pairs.append((host, port)) }
         }
-        var config = URLSessionConfiguration.bionicSecure()
+        var config = URLSessionConfiguration.lmstudioSecure()
         config.timeoutIntervalForRequest = 0.8
         config.timeoutIntervalForResource = 0.8
         let session = URLSession(configuration: config)

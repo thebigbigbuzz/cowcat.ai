@@ -2,36 +2,36 @@ import CryptoKit
 import Foundation
 import SQLite3
 
-private let bionicImporterTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+private let lmstudioImporterTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
-/// One visible Bionic session that can be imported into cowcat.ai.
-struct BionicImportCandidate: Identifiable, Hashable, Sendable {
-    /// Stable imported id: `bionic-` plus a hash of project + session.
+/// One visible LmStudio session that can be imported into cowcat.ai.
+struct LmStudioImportCandidate: Identifiable, Hashable, Sendable {
+    /// Stable imported id: `lmstudio-` plus a hash of project + session.
     let id: String
     let projectID: String
     let projectName: String
-    let bionicSessionID: String
+    let lmstudioSessionID: String
     let title: String
     let updated: Date
     let messageCount: Int
     let skippedEntryCount: Int
     let model: String
 
-    /// Internal: the Bionic session database and raw row data. Not shown in UI.
+    /// Internal: the LmStudio session database and raw row data. Not shown in UI.
     let databaseURL: URL
     let headEntryID: String?
     let rawSessionJSON: String
 }
 
-struct BionicImportedSession: Sendable {
+struct LmStudioImportedSession: Sendable {
     let id: String
     let title: String
     let messageCount: Int
 }
 
-struct BionicImportReport: Sendable {
+struct LmStudioImportReport: Sendable {
     var dryRun: Bool
-    var imported: [BionicImportedSession]
+    var imported: [LmStudioImportedSession]
     var skippedExisting: Int
     var skippedEntries: [String: Int]
     var errors: [String]
@@ -40,8 +40,8 @@ struct BionicImportReport: Sendable {
     var messageCount: Int { imported.reduce(0) { $0 + $1.messageCount } }
 }
 
-enum BionicImportError: Error, LocalizedError {
-    case bionicFolderMissing(URL)
+enum LmStudioImportError: Error, LocalizedError {
+    case lmstudioFolderMissing(URL)
     case registryMissing(URL)
     case malformedRegistry
     case databaseMissing(URL)
@@ -51,14 +51,14 @@ enum BionicImportError: Error, LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .bionicFolderMissing(let url):
-            return "Bionic data folder not found at \(url.path)"
+        case .lmstudioFolderMissing(let url):
+            return "LmStudio data folder not found at \(url.path)"
         case .registryMissing(let url):
-            return "Bionic project registry not found at \(url.path)"
+            return "LmStudio project registry not found at \(url.path)"
         case .malformedRegistry:
-            return "Bionic project registry could not be read"
+            return "LmStudio project registry could not be read"
         case .databaseMissing(let url):
-            return "Bionic session database not found at \(url.path)"
+            return "LmStudio session database not found at \(url.path)"
         case .sqlite(let message):
             return "SQLite error: \(message)"
         case .indexUnreadable(let url):
@@ -69,7 +69,7 @@ enum BionicImportError: Error, LocalizedError {
     }
 }
 
-private struct BionicRawSession {
+private struct LmStudioRawSession {
     let id: String
     let name: String?
     let head: String?
@@ -78,7 +78,7 @@ private struct BionicRawSession {
 }
 
 /// Read-only access to one `ng-sessions.sqlite` file. Never writes.
-private final class BionicSessionReader {
+private final class LmStudioSessionReader {
     private var db: OpaquePointer?
 
     /// Opens a snapshot file. Snapshots are temporary copies made by
@@ -90,14 +90,14 @@ private final class BionicSessionReader {
                                  SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil)
         guard rc == SQLITE_OK, let handle else {
             if let handle { sqlite3_close(handle) }
-            throw BionicImportError.sqlite("could not open \(path.lastPathComponent)")
+            throw LmStudioImportError.sqlite("could not open \(path.lastPathComponent)")
         }
         db = handle
     }
 
     deinit { if let db { sqlite3_close(db) } }
 
-    func sessions() throws -> [BionicRawSession] {
+    func sessions() throws -> [LmStudioRawSession] {
         // Current schema carries visibility flags; older files may not.
         if let rows = try? querySessions("""
             select session_id, session_name, committed_head_entry_id,
@@ -105,7 +105,7 @@ private final class BionicSessionReader {
             from sessions
             """) {
             return rows.filter { !$0.transient && !$0.temporary }.map {
-                BionicRawSession(id: $0.id, name: $0.name, head: $0.head,
+                LmStudioRawSession(id: $0.id, name: $0.name, head: $0.head,
                                  updated: $0.updated, sessionJSON: $0.sessionJSON)
             }
         }
@@ -114,7 +114,7 @@ private final class BionicSessionReader {
                    updated_timestamp, session_json
             from sessions
             """)
-        return legacy.map { BionicRawSession(id: $0.id, name: $0.name, head: $0.head,
+        return legacy.map { LmStudioRawSession(id: $0.id, name: $0.name, head: $0.head,
                                              updated: $0.updated,
                                              sessionJSON: $0.sessionJSON) }
     }
@@ -130,10 +130,10 @@ private final class BionicSessionReader {
     }
 
     private func querySessions(_ sql: String) throws -> [RawRow] {
-        guard let db else { throw BionicImportError.sqlite("database is closed") }
+        guard let db else { throw LmStudioImportError.sqlite("database is closed") }
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK,
-              let stmt else { throw BionicImportError.sqlite(sqliteMessage()) }
+              let stmt else { throw LmStudioImportError.sqlite(sqliteMessage()) }
         defer { sqlite3_finalize(stmt) }
         var rows: [RawRow] = []
         while sqlite3_step(stmt) == SQLITE_ROW {
@@ -152,13 +152,13 @@ private final class BionicSessionReader {
     }
 
     func entryJSON(id: String) throws -> String? {
-        guard let db else { throw BionicImportError.sqlite("database is closed") }
+        guard let db else { throw LmStudioImportError.sqlite("database is closed") }
         let sql = "select entry_json from chat_entries where id = ? limit 1"
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK,
-              let stmt else { throw BionicImportError.sqlite(sqliteMessage()) }
+              let stmt else { throw LmStudioImportError.sqlite(sqliteMessage()) }
         defer { sqlite3_finalize(stmt) }
-        sqlite3_bind_text(stmt, 1, id, -1, bionicImporterTransient)
+        sqlite3_bind_text(stmt, 1, id, -1, lmstudioImporterTransient)
         guard sqlite3_step(stmt) == SQLITE_ROW else { return nil }
         return text(stmt, 0)
     }
@@ -174,20 +174,20 @@ private final class BionicSessionReader {
     }
 }
 
-enum BionicImporter {
-    /// Bionic stores its app data here. Tests inject a different root.
+enum LmStudioImporter {
+    /// LmStudio stores its app data here. Tests inject a different root.
     static var defaultBaseURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".lmstudio/apps/bionic", isDirectory: true)
+            .appendingPathComponent(".lmstudio/apps/lmstudio", isDirectory: true)
     }
 
     // MARK: - Scan (read-only)
 
-    /// Lists visible sessions in every Bionic project. Read-only.
-    static func scan(baseURL: URL = defaultBaseURL) throws -> [BionicImportCandidate] {
+    /// Lists visible sessions in every LmStudio project. Read-only.
+    static func scan(baseURL: URL = defaultBaseURL) throws -> [LmStudioImportCandidate] {
         let fm = FileManager.default
         guard fm.fileExists(atPath: baseURL.path) else {
-            throw BionicImportError.bionicFolderMissing(baseURL)
+            throw LmStudioImportError.lmstudioFolderMissing(baseURL)
         }
         let registryURL = baseURL.appendingPathComponent(".internal/projects-registry.json")
         guard fm.fileExists(atPath: registryURL.path),
@@ -195,10 +195,10 @@ enum BionicImporter {
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let json = root["json"] as? [String: Any],
               let projects = json["projects"] as? [[Any]] else {
-            throw BionicImportError.registryMissing(registryURL)
+            throw LmStudioImportError.registryMissing(registryURL)
         }
 
-        var candidates: [BionicImportCandidate] = []
+        var candidates: [LmStudioImportCandidate] = []
         for entry in projects {
             guard entry.count == 2,
                   let projectID = entry[0] as? String,
@@ -224,11 +224,11 @@ enum BionicImporter {
                 projectName = name
             }
 
-            // Scan a consistent snapshot so Bionic can keep writing while we read.
+            // Scan a consistent snapshot so LmStudio can keep writing while we read.
             let snapshotURL: URL
             do { snapshotURL = try snapshot(databaseURL) } catch { continue }
             defer { try? fm.removeItem(at: snapshotURL.deletingLastPathComponent()) }
-            guard let reader = try? BionicSessionReader(path: snapshotURL),
+            guard let reader = try? LmStudioSessionReader(path: snapshotURL),
                   let rawSessions = try? reader.sessions() else { continue }
             for session in rawSessions {
                 guard let head = session.head, !head.isEmpty else { continue }
@@ -248,20 +248,20 @@ enum BionicImporter {
         }
     }
 
-    private static func buildCandidate(reader: BionicSessionReader, projectID: String,
+    private static func buildCandidate(reader: LmStudioSessionReader, projectID: String,
                                        projectName: String, databaseURL: URL,
-                                       session: BionicRawSession) -> BionicImportCandidate? {
+                                       session: LmStudioRawSession) -> LmStudioImportCandidate? {
         guard let head = session.head else { return nil }
         do {
             let entries = try entryChain(reader, head: head)
             let parsed = parseEntries(entries)
             guard !parsed.messages.isEmpty else { return nil }
             let title = importTitle(sessionName: session.name, messages: parsed.messages)
-            return BionicImportCandidate(
+            return LmStudioImportCandidate(
                 id: importedSessionID(projectID: projectID, sessionID: session.id),
                 projectID: projectID,
                 projectName: projectName,
-                bionicSessionID: session.id,
+                lmstudioSessionID: session.id,
                 title: title,
                 updated: date(fromMilliseconds: session.updated),
                 messageCount: parsed.messages.count,
@@ -277,20 +277,20 @@ enum BionicImporter {
 
     // MARK: - Import (writes only inside the workspace)
 
-    /// Imports the selected sessions. Bionic's database is only ever read.
+    /// Imports the selected sessions. LmStudio's database is only ever read.
     /// Existing imported sessions are skipped; nothing in cowcat.ai is deleted.
-    static func importSessions(_ candidates: [BionicImportCandidate],
+    static func importSessions(_ candidates: [LmStudioImportCandidate],
                                workspaceURL: URL,
                                workspaceID: String = "local",
-                               dryRun: Bool) throws -> BionicImportReport {
+                               dryRun: Bool) throws -> LmStudioImportReport {
         let fm = FileManager.default
         guard fm.fileExists(atPath: workspaceURL.path),
               fm.fileExists(atPath: workspaceURL.path, isDirectory: nil),
               fm.isWritableFile(atPath: workspaceURL.path) else {
-            throw BionicImportError.workspaceNotWritable(workspaceURL)
+            throw LmStudioImportError.workspaceNotWritable(workspaceURL)
         }
 
-        let stateDir = workspaceURL.appendingPathComponent(".bionic-metal", isDirectory: true)
+        let stateDir = workspaceURL.appendingPathComponent(".cowcat.ai", isDirectory: true)
             .appendingPathComponent("workspaces/\(workspaceID)", isDirectory: true)
         let sessionsDir = stateDir.appendingPathComponent("sessions", isDirectory: true)
         let indexURL = stateDir.appendingPathComponent("index.json")
@@ -302,10 +302,10 @@ enum BionicImporter {
            let decoded = try? JSONDecoder().decode([SessionIndexEntry].self, from: data) {
             indexEntries = decoded
         } else if fm.fileExists(atPath: indexURL.path) {
-            throw BionicImportError.indexUnreadable(indexURL)
+            throw LmStudioImportError.indexUnreadable(indexURL)
         }
 
-        var report = BionicImportReport(dryRun: dryRun, imported: [], skippedExisting: 0,
+        var report = LmStudioImportReport(dryRun: dryRun, imported: [], skippedExisting: 0,
                                         skippedEntries: [:], errors: [])
         if dryRun {
             // The preview must predict the real run: sessions already in this
@@ -317,7 +317,7 @@ enum BionicImporter {
                     report.skippedExisting += 1
                     continue
                 }
-                report.imported.append(BionicImportedSession(
+                report.imported.append(LmStudioImportedSession(
                     id: candidate.id, title: candidate.title,
                     messageCount: candidate.messageCount))
             }
@@ -339,8 +339,8 @@ enum BionicImporter {
             }
             defer { try? fm.removeItem(at: snapshotURL.deletingLastPathComponent()) }
 
-            let reader: BionicSessionReader
-            do { reader = try BionicSessionReader(path: snapshotURL) } catch {
+            let reader: LmStudioSessionReader
+            do { reader = try LmStudioSessionReader(path: snapshotURL) } catch {
                 report.errors.append("\(databaseURL.lastPathComponent): \(error.localizedDescription)")
                 continue
             }
@@ -379,7 +379,7 @@ enum BionicImporter {
                                                           updated: stored.updated))
                     indexEntries.sort { $0.updated > $1.updated }
                     try writeJSON(encoder.encode(indexEntries), to: indexURL)
-                    report.imported.append(BionicImportedSession(
+                    report.imported.append(LmStudioImportedSession(
                         id: stored.id, title: stored.title, messageCount: stored.messages.count))
                 } catch {
                     report.errors.append("\(candidate.title): \(error.localizedDescription)")
@@ -393,7 +393,7 @@ enum BionicImporter {
 
     // MARK: - Entry chain and mapping
 
-    private static func entryChain(_ reader: BionicSessionReader, head: String) throws -> [String] {
+    private static func entryChain(_ reader: LmStudioSessionReader, head: String) throws -> [String] {
         var ids: [String] = []
         var seen = Set<String>()
         var current: String? = head
@@ -416,7 +416,7 @@ enum BionicImporter {
         var skipped: [String: Int]
     }
 
-    /// Maps Bionic's linked entry list onto cowcat.ai's flat session shape.
+    /// Maps LmStudio's linked entry list onto cowcat.ai's flat session shape.
     /// Hidden messages, reasoning, state changes, forks, and attachments: hidden
     /// and reasoning are imported into the fidelity fields; state changes,
     /// forks, and attachments are counted but not imported (raw JSON is
@@ -655,7 +655,7 @@ enum BionicImporter {
 
     private static func importedSessionID(projectID: String, sessionID: String) -> String {
         let digest = SHA256.hash(data: Data("\(projectID):\(sessionID)".utf8))
-        return "bionic-" + digest.map { String(format: "%02x", $0) }.joined().prefix(12)
+        return "lmstudio-" + digest.map { String(format: "%02x", $0) }.joined().prefix(12)
     }
 
     private static func importTitle(sessionName: String?, messages: [StoredMessage]) -> String {
@@ -697,10 +697,10 @@ enum BionicImporter {
                                                ofItemAtPath: url.path)
     }
 
-    private static func writeSidecar(_ candidate: BionicImportCandidate,
+    private static func writeSidecar(_ candidate: LmStudioImportCandidate,
                                      workspaceURL: URL) throws {
         let fm = FileManager.default
-        let dir = workspaceURL.appendingPathComponent(".bionic-metal/import/bionic",
+        let dir = workspaceURL.appendingPathComponent(".cowcat.ai/import/lmstudio",
                                                       isDirectory: true)
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
@@ -710,7 +710,7 @@ enum BionicImporter {
         var payload: [String: Any] = [
             "projectID": candidate.projectID,
             "projectName": candidate.projectName,
-            "bionicSessionID": candidate.bionicSessionID,
+            "lmstudioSessionID": candidate.lmstudioSessionID,
             "importedAt": ISO8601DateFormatter().string(from: Date()),
         ]
         if let data = candidate.rawSessionJSON.data(using: .utf8),
@@ -732,16 +732,16 @@ enum BionicImporter {
         return stmt
     }
 
-    /// Copies a Bionic database (plus its WAL, if present) into a temporary
-    /// directory. The source is never opened by SQLite, so Bionic's files are
+    /// Copies a LmStudio database (plus its WAL, if present) into a temporary
+    /// directory. The source is never opened by SQLite, so LmStudio's files are
     /// not checkpointed, recovered, or locked by the import.
     private static func snapshot(_ source: URL) throws -> URL {
         let fm = FileManager.default
         guard fm.fileExists(atPath: source.path) else {
-            throw BionicImportError.databaseMissing(source)
+            throw LmStudioImportError.databaseMissing(source)
         }
         let dir = fm.temporaryDirectory.appendingPathComponent(
-            "BionicMetalImport-\(UUID().uuidString.prefix(8))", isDirectory: true)
+            "CowcatAIImport-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
         let destination = dir.appendingPathComponent("snapshot.sqlite")
@@ -755,14 +755,14 @@ enum BionicImporter {
                 try fm.copyItem(at: wal, to: dir.appendingPathComponent("snapshot.sqlite-wal"))
             }
         } catch {
-            throw BionicImportError.sqlite("could not copy \(source.lastPathComponent)")
+            throw LmStudioImportError.sqlite("could not copy \(source.lastPathComponent)")
         }
 
         var destinationHandle: OpaquePointer?
         guard sqlite3_open_v2(destination.path, &destinationHandle,
                               SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK,
               let destinationHandle else {
-            throw BionicImportError.sqlite("could not open snapshot")
+            throw LmStudioImportError.sqlite("could not open snapshot")
         }
         // Replay the copied WAL and normalize to a plain journal so any reader
         // can open the copy without write access.

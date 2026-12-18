@@ -2,7 +2,7 @@
 """model-router: unified free/paid model routing with shared quota awareness.
 
 Works for any workspace: all state lives inside this skill folder, so every
-Bionic session on every project shares one ledger, registry, task store,
+LmStudio session on every project shares one ledger, registry, task store,
 reservation journal and evaluation log.
 
 Providers:
@@ -54,7 +54,7 @@ APP_HOME = os.path.join(COWCAT_AI_HOME, "dispatcher")
 # folder used before the relocate-to-home change, and its pre-rename form.
 APP_SUPPORT_DIR = os.path.join(os.path.expanduser("~/Library/Application Support"))
 PRE_MOVE_HOME = os.path.join(APP_SUPPORT_DIR, "cowcat.ai", "dispatcher")
-PRE_RENAME_HOME = os.path.join(APP_SUPPORT_DIR, "BionicMetal", "dispatcher")
+PRE_RENAME_HOME = os.path.join(APP_SUPPORT_DIR, "cowcat.ai", "dispatcher")
 
 
 def _home_dir():
@@ -100,7 +100,7 @@ def _migrate_legacy_home():
             except OSError:
                 pass
         if os.path.isdir(LEGACY_HOME):
-            # Adopt the API key left by a copy installed as a Bionic skill.
+            # Adopt the API key left by a copy installed as a LmStudio skill.
             src = os.path.join(LEGACY_HOME, "config.json")
             # Only adopt on the very first run. Copying whenever the canonical
             # config lacks a key would resurrect a key the user just cleared.
@@ -130,7 +130,7 @@ def _migrate_legacy_home():
 
 
 def _merge_legacy_app_home(old=None, new=None):
-    """Adopt the pre-rename support folder (BionicMetal -> cowcat.ai) once.
+    """Adopt the pre-rename support folder (cowcat.ai -> cowcat.ai) once.
 
     The canonical folder always wins for a file that exists in both, so a fresh
     ledger can never shadow real history; files only the old folder has (queue
@@ -178,7 +178,7 @@ def _migrate_device_policy():
     survive the move into ~/.cowcat.ai."""
     if os.environ.get("COWCAT_AI_DEVICE_POLICY"):
         return
-    for old in (os.path.join(APP_SUPPORT_DIR, "BionicMetal", "device-policy.json"),
+    for old in (os.path.join(APP_SUPPORT_DIR, "cowcat.ai", "device-policy.json"),
                os.path.join(APP_SUPPORT_DIR, "cowcat.ai", "device-policy.json")):
         if os.path.exists(old) and not os.path.exists(DEVICE_POLICY_PATH):
             try:
@@ -657,7 +657,7 @@ def _keychain_api_key():
     try:
         proc = subprocess.run(
             ["/usr/bin/security", "find-generic-password",
-             "-s", "BionicMetalGeminiKey", "-w"],
+             "-s", "CowcatAIGeminiKey", "-w"],
             capture_output=True, text=True, timeout=5)
         if proc.returncode == 0:
             return (proc.stdout or "").strip() or None
@@ -1774,7 +1774,7 @@ def cmd_call(args):
         if model.startswith("cloud:") or model.startswith("local:"):
             fail(EXIT_POLICY, "session_managed_model",
                  "model '%s' is session-managed; router.py call cannot execute it. "
-                 "Use a Bionic session, then record usage with log --session/--tokens"
+                 "Use a LmStudio session, then record usage with log --session/--tokens"
                  % model, model=model)
         fail(EXIT_POLICY, "unknown_model",
              "model '%s' is not in registry.gemini.models; add it before calling" % model,
@@ -2234,11 +2234,11 @@ def cmd_stream(args):
 
 
 BIONIC_PROJECTS_DIR = os.environ.get("BIONIC_PROJECTS_DIR") or os.path.join(
-    os.path.expanduser("~"), ".lmstudio", "apps", "bionic", "projects")
+    os.path.expanduser("~"), ".lmstudio", "apps", "lmstudio", "projects")
 SESSION_USAGE_PATH = os.path.join(STATE_DIR, "session_usage.json")
 
 
-def _find_bionic_project(spec):
+def _find_lmstudio_project(spec):
     if os.path.isdir(spec):
         return spec
     try:
@@ -2259,8 +2259,8 @@ def _find_bionic_project(spec):
     return None
 
 
-def _bionic_session_estimate(project_spec, session_spec):
-    project_dir = _find_bionic_project(project_spec)
+def _lmstudio_session_estimate(project_spec, session_spec):
+    project_dir = _find_lmstudio_project(project_spec)
     if not project_dir:
         raise ValueError("project not found: %s" % project_spec)
     db = os.path.join(project_dir, ".internal", "ng-sessions.sqlite")
@@ -2660,7 +2660,7 @@ def cmd_log(args):
             for name in os.listdir(BIONIC_PROJECTS_DIR) \
                     if os.path.isdir(BIONIC_PROJECTS_DIR) else []:
                 try:
-                    _bionic_session_estimate(os.path.join(BIONIC_PROJECTS_DIR, name),
+                    _lmstudio_session_estimate(os.path.join(BIONIC_PROJECTS_DIR, name),
                                              session_spec)
                     project_spec = os.path.join(BIONIC_PROJECTS_DIR, name)
                     break
@@ -2669,7 +2669,7 @@ def cmd_log(args):
         if not project_spec:
             fail(EXIT_POLICY, "session", "session not found: %s" % raw)
         try:
-            session_info = _bionic_session_estimate(project_spec, session_spec)
+            session_info = _lmstudio_session_estimate(project_spec, session_spec)
         except ValueError as e:
             fail(EXIT_POLICY, "session", str(e))
         din, dout = _session_delta(session_info["project"], session_info["session"],
@@ -6012,7 +6012,7 @@ def main():
     sp.add_argument("--model")
     sp.add_argument("--family")
     sp.add_argument("--session",
-                    help="Bionic <project>/<session>; estimates token usage from the session store")
+                    help="LmStudio <project>/<session>; estimates token usage from the session store")
     sp.add_argument("--tokens-in", type=int, default=0)
     sp.add_argument("--tokens-out", type=int, default=0)
     sp.add_argument("--requests", type=int, default=1)

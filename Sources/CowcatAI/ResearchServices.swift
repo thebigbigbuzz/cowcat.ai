@@ -223,7 +223,7 @@ struct ResearchSearchService: @unchecked Sendable {
     private func workspaceSources(queries: [String], backend: WorkspaceBackend,
                                   limit: Int) -> [ResearchSource] {
         let terms = Self.queryTerms(queries)
-        let skip: Set<String> = [".git", ".build", ".bionic-metal", "node_modules",
+        let skip: Set<String> = [".git", ".build", ".cowcat.ai", "node_modules",
                                 "DerivedData", "Pods", "vendor"]
         var queue: [(String, Int)] = [(".", 0)]
         var visited = 0

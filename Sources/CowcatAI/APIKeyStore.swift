@@ -17,9 +17,9 @@ enum APIKeyStore {
         let path: String
     }
 
-    private static let legacyService = "BionicMetalGeminiKey"
-    private static let legacyAccount = "bionicmetal"
-    private static let declinedKey = "BionicMetalKeychainImportDeclined"
+    private static let legacyService = "CowcatAIGeminiKey"
+    private static let legacyAccount = "cowcat_ai"
+    private static let declinedKey = "CowcatAIKeychainImportDeclined"
 
     // MARK: - Dispatcher-backed store
 

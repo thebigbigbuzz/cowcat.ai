@@ -4,7 +4,7 @@ enum WorkspaceKind: String, Codable {
     case local        // LM Studio server on this machine
     case remoteHTTP   // user-provided LM Studio server URL (LAN / VPN / tunnel)
     case linkDevice   // LM Link peer; its models are bridged through the local server
-    case ssh          // remote Bionic machine files/shell over SSH
+    case ssh          // remote LmStudio machine files/shell over SSH
 }
 
 struct Workspace: Identifiable, Codable, Hashable {
@@ -83,11 +83,11 @@ struct Workspace: Identifiable, Codable, Hashable {
 }
 
 enum WorkspaceStore {
-    static let customKey = "BionicMetalCustomWorkspaces"
-    static let activeKey = "BionicMetalActiveWorkspace"
-    static let legacyCustomKey = "MetalBionicCustomWorkspaces"
-    static let legacyActiveKey = "MetalBionicActiveWorkspace"
-    static let cachedLinksKey = "BionicMetalCachedLinkWorkspaces"
+    static let customKey = "CowcatAICustomWorkspaces"
+    static let activeKey = "CowcatAIActiveWorkspace"
+    static let legacyCustomKey = "CowcatAICustomWorkspaces"
+    static let legacyActiveKey = "CowcatAIActiveWorkspace"
+    static let cachedLinksKey = "CowcatAICachedLinkWorkspaces"
 
     /// Machine-local device policy (hidden devices + paired peers). All
     /// cowcat.ai instances on this Mac share the same file; tests may point

@@ -374,7 +374,7 @@ enum SelfTest {
             // 1:1 layout: the sample must fit the 256 px target for the
             // margin/centering probes to be meaningful.
             renderer.setTranscript(MarkdownRenderer.attributed(
-                from: "# Metal Bionic\n- alpha\n- beta\nbody text", baseSize: 12))
+                from: "# Metal LmStudio\n- alpha\n- beta\nbody text", baseSize: 12))
 
             if let frame = renderer.renderOffscreen(width: 256, height: 256) {
                 let n = frame.width * frame.height
@@ -804,16 +804,16 @@ enum SelfTest {
             usedTokens: 0, estimatedInputTokens: 10)
 
         let oldPaid = UserDefaults.standard.object(
-            forKey: "BionicMetalResearchPaidEnabled")
-        UserDefaults.standard.set(false, forKey: "BionicMetalResearchPaidEnabled")
+            forKey: "CowcatAIResearchPaidEnabled")
+        UserDefaults.standard.set(false, forKey: "CowcatAIResearchPaidEnabled")
         setenv("BIONIC_METAL_ENABLE_MANAGED_RESEARCH", "1", 1)
         checks["managed_requires_paid_toggle"] =
             !ResearchEngine.available.contains(.geminiManaged)
             && !ResearchEngine.available.contains(.openAIManaged)
         if let oldPaid {
-            UserDefaults.standard.set(oldPaid, forKey: "BionicMetalResearchPaidEnabled")
+            UserDefaults.standard.set(oldPaid, forKey: "CowcatAIResearchPaidEnabled")
         } else {
-            UserDefaults.standard.removeObject(forKey: "BionicMetalResearchPaidEnabled")
+            UserDefaults.standard.removeObject(forKey: "CowcatAIResearchPaidEnabled")
         }
         unsetenv("BIONIC_METAL_ENABLE_MANAGED_RESEARCH")
 
@@ -859,25 +859,25 @@ enum SelfTest {
             source: .local, isPaid: false, contextLength: 131_072,
             toolUse: true, vision: false)
         let trustDefaults = UserDefaults.standard.object(
-            forKey: "BionicMetalTrustedResearchEndpoints")
+            forKey: "CowcatAITrustedResearchEndpoints")
         UserDefaults.standard.removeObject(
-            forKey: "BionicMetalTrustedResearchEndpoints")
+            forKey: "CowcatAITrustedResearchEndpoints")
         checks["lan_untrusted_excluded"] =
             !ResearchModelDiscovery.isUsable(lanCandidate)
                 && ResearchModelDiscovery.isUsable(localCandidate)
         UserDefaults.standard.set(
             ["http://192.168.1.10:1234/v1"],
-            forKey: "BionicMetalTrustedResearchEndpoints")
+            forKey: "CowcatAITrustedResearchEndpoints")
         checks["lan_trusted_included"] =
             ResearchModelDiscovery.isUsable(lanCandidate)
         UserDefaults.standard.removeObject(
-            forKey: "BionicMetalTrustedResearchEndpoints")
+            forKey: "CowcatAITrustedResearchEndpoints")
         if let trustDefaults {
             UserDefaults.standard.set(trustDefaults,
-                                      forKey: "BionicMetalTrustedResearchEndpoints")
+                                      forKey: "CowcatAITrustedResearchEndpoints")
         } else {
             UserDefaults.standard.removeObject(
-                forKey: "BionicMetalTrustedResearchEndpoints")
+                forKey: "CowcatAITrustedResearchEndpoints")
         }
 
         // B4: paid budget reservation accounting - reservations are tracked
@@ -1302,7 +1302,7 @@ enum SelfTest {
 
     // MARK: - Live checks
 
-    /// `--skills`: lists installed Bionic skills with editable settings.
+    /// `--skills`: lists installed LmStudio skills with editable settings.
     static func skillsReport() -> Never {
         let skills = SkillStore.discover()
         emit(["status": "ok", "count": skills.count,
@@ -1322,7 +1322,7 @@ enum SelfTest {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("bm-skill-\(UUID().uuidString.prefix(6))")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        // Discovery must find project skills in the workspace folder (Bionic uses
+        // Discovery must find project skills in the workspace folder (LmStudio uses
         // <workspace>/skills) and never depend on the process working directory.
         let projectRoot = dir.appendingPathComponent("project/skills/demo-skill",
                                                     isDirectory: true)
@@ -1356,9 +1356,9 @@ enum SelfTest {
         exit((ok && discoveryOK) ? 0 : 1)
     }
 
-    /// `--bionic-projects`: lists Bionic projects discovered on this machine.
-    static func bionicProjectsReport() -> Never {
-        let projects = BionicProjects.discover()
+    /// `--lmstudio-projects`: lists LmStudio projects discovered on this machine.
+    static func lmstudioProjectsReport() -> Never {
+        let projects = LmStudioProjects.discover()
         emit(["status": projects.isEmpty ? "empty" : "ok",
               "count": projects.count,
               "projects": projects.map {
@@ -1802,15 +1802,15 @@ enum SelfTest {
         task.report = "A long uncited claim without any source markers at all."
         checks["quality_fail_uncited"] = !ResearchEvaluation.evaluate(task).passes
 
-        let oldPaid = UserDefaults.standard.object(forKey: "BionicMetalResearchPaidEnabled")
-        UserDefaults.standard.set(false, forKey: "BionicMetalResearchPaidEnabled")
+        let oldPaid = UserDefaults.standard.object(forKey: "CowcatAIResearchPaidEnabled")
+        UserDefaults.standard.set(false, forKey: "CowcatAIResearchPaidEnabled")
         unsetenv("COWCAT_AI_ENABLE_MANAGED_RESEARCH")
         unsetenv("BIONIC_METAL_ENABLE_MANAGED_RESEARCH")
         checks["engines_native_only"] = ResearchEngine.available == [.native]
         if let oldPaid {
-            UserDefaults.standard.set(oldPaid, forKey: "BionicMetalResearchPaidEnabled")
+            UserDefaults.standard.set(oldPaid, forKey: "CowcatAIResearchPaidEnabled")
         } else {
-            UserDefaults.standard.removeObject(forKey: "BionicMetalResearchPaidEnabled")
+            UserDefaults.standard.removeObject(forKey: "CowcatAIResearchPaidEnabled")
         }
 
         for depth in ResearchDepth.allCases {
@@ -2041,7 +2041,7 @@ enum SelfTest {
             let cloudSessionID = paneA.currentSessionId
             paneA.saveCurrent()
             let cloudSessionURL = temp
-                .appendingPathComponent(".bionic-metal/workspaces/link-testdevice/sessions")
+                .appendingPathComponent(".cowcat.ai/workspaces/link-testdevice/sessions")
                 .appendingPathComponent(cloudSessionID + ".json")
             var cloudSessionSaved = false
             for _ in 0..<200 {

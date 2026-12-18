@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Installs the canonical Dispatcher skill snapshot into the global Bionic skill
+# Installs the canonical Dispatcher skill snapshot into the global LmStudio skill
 # folder (~/.lmstudio/skills/dispatcher) and records a bundle.json of content
 # hashes so the release gate can detect drift.
 #
