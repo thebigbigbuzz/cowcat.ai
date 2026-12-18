@@ -19,3 +19,7 @@ Dispatcher/config.json
 # build outputs (never commit bundles)
 *.app/
 dist/
+
+# Benchmark scratch runs and generated test reports (machine-specific data)
+bench/
+Dispatcher-test-report*.md

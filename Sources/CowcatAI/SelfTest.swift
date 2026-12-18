@@ -359,8 +359,14 @@ enum SelfTest {
                                   text: "```swift\nlet ok = true\n```\nDone."),
             ]).attr
             let sampleText = sample.string
-            transcriptTextOK = sampleText.contains("YOU") && sampleText.contains("ASSISTANT")
-                && sampleText.contains("TOOL") && sampleText.contains("let ok = true")
+            // Labels were removed from the panes; assert the actual text flows
+            // through and that the old in-window labels are gone.
+            transcriptTextOK = sampleText.contains("Hello")
+                && sampleText.contains("let ok = true")
+                && sampleText.contains("Done.")
+                && !sampleText.contains("[YOU]")
+                && !sampleText.contains("[ASSISTANT]")
+                && !sampleText.contains("-> right pane")
 
             // 1:1 layout: the sample must fit the 256 px target for the
             // margin/centering probes to be meaningful.
@@ -650,6 +656,52 @@ enum SelfTest {
             candidates: [primary]) == nil
         checks["reviewer_nil_when_empty"] = ToolReviewer.pick(
             primaryModelID: primaryID, candidates: []) == nil
+
+        // Connector chips: every chip must explain itself on hover, including
+        // the failing case, and must name the last check time.
+        func chip(_ id: ConnectorID, available: Bool, active: Bool = false,
+                  report: String = "ok", error: String? = nil) -> ConnectorStatus {
+            ConnectorStatus(id: id, label: "Label \(id.rawValue)", short: id.rawValue,
+                            available: available, active: active, detail: "",
+                            report: report, error: error, checkedAt: Date())
+        }
+        let chips = ConnectorID.allCases.enumerated().map { index, id in
+            chip(id, available: index.isMultiple(of: 2), active: index == 1,
+                 error: index == 0 ? "No key configured." : nil)
+        }
+        checks["connector_all_cases"] = ConnectorID.allCases.count == 7
+        checks["connector_tooltip_present"] = chips.allSatisfy {
+            $0.tooltip.split(separator: "\n").count >= 4
+        }
+        checks["connector_tooltip_names_label"] = chips.allSatisfy {
+            $0.tooltip.hasPrefix($0.label)
+        }
+        checks["connector_tooltip_availability"] = chips.allSatisfy {
+            $0.tooltip.contains($0.available ? "Available" : "Unavailable")
+        }
+        checks["connector_tooltip_active_state"] = chips.allSatisfy {
+            $0.tooltip.contains($0.active ? "Active in this pane" : "Inactive")
+        }
+        checks["connector_tooltip_reports_error"] = chips.allSatisfy {
+            $0.error == nil || $0.tooltip.contains("Error: " + ($0.error ?? ""))
+        }
+        checks["connector_tooltip_reports_check_time"] = chips.allSatisfy {
+            $0.tooltip.contains("Checked ")
+        }
+        checks["connector_tooltip_includes_report"] = chips.allSatisfy {
+            $0.tooltip.contains($0.report)
+        }
+
+        // Chat titles stay one line: at most 20 characters including the ellipsis.
+        checks["chat_title_short_passthrough"] = ChatTitle.short("Fix scroll") == "Fix scroll"
+        checks["chat_title_trimmed_whitespace"] = ChatTitle.short("  Chat  ") == "Chat"
+        checks["chat_title_empty_placeholder"] = ChatTitle.short("   ") == "New Chat"
+        checks["chat_title_capped"] = ChatTitle.short(
+            String(repeating: "a", count: 60)).count == ChatTitle.limit
+        checks["chat_title_exactly_at_limit"] = ChatTitle.short(
+            String(repeating: "b", count: 20)).count == 20
+        checks["chat_title_uses_ellipsis"] = ChatTitle.short(
+            String(repeating: "c", count: 25)).hasSuffix("…")
 
         let ok = checks.values.allSatisfy { $0 }
         emit(["status": ok ? "ok" : "error", "checks": checks])
@@ -1541,9 +1593,27 @@ enum SelfTest {
             model.selectModel("lmstudio:test-model")
             // Selecting a model never changes the mode: the user always owns
             // the primary interaction model.
+            let huge = [ChatMessage(role: "user",
+                                    content: String(repeating: "word ", count: 50_000))]
+            let window = PromptWindow.trim(huge, budget: 1_000)
+            let hugeTool = ChatMessage(role: "assistant", content: "",
+                                       toolCalls: [ToolCall(id: "1", name: "write_file",
+                                                            arguments: String(repeating: "x", count: 200_000))])
+            let toolWindow = PromptWindow.trim([hugeTool,
+                                                ChatMessage(role: "user", content: "hi")],
+                                               budget: 1_000)
+            let jsonBlob = String(repeating: "{\"a\":1},", count: 20_000)
+            let jsonWindow = PromptWindow.trim([ChatMessage(role: "user", content: jsonBlob)],
+                                               budget: 1_000)
             let checks: [String: Bool] = [
                 "selection_applied": model.selectedModel == "lmstudio:test-model",
                 "dispatch_preserved": RouterControlSettings.shared.enabled,
+                "prompt_window_trims": window.messages.count == 1
+                    && window.estimatedTokens <= 1_200
+                    && window.messages[0].content.contains("truncated"),
+                "prompt_window_counts_tool_args": toolWindow.messages.count == 1
+                    && toolWindow.estimatedTokens <= 1_200,
+                "prompt_window_conservative": jsonWindow.estimatedTokens <= 1_200,
             ]
             box.payload["checks"] = checks
             box.payload["status"] = checks.values.allSatisfy { $0 } ? "ok" : "error"
@@ -1556,6 +1626,226 @@ enum SelfTest {
         try? FileManager.default.removeItem(at: temp)
         emit(box.payload.merging(["status": box.done ? box.payload["status"] as? String ?? "error" : "timeout"]) { $1 })
         exit((box.payload["status"] as? String) == "ok" && box.done ? 0 : 1)
+    }
+
+    /// `--ui-ux-test`: scroll math, text-flow windowing, and typeface choices.
+    static func uiUXTest() -> Never {
+        var checks: [String: Bool] = [:]
+        let win = ScrollWindow(contentHeight: 1000, viewportHeight: 200)
+        checks["scroll_max_offset"] = win.maxOffset == 800
+        checks["scroll_fraction_ends"] = win.fraction(offset: 0) == 0
+            && win.fraction(offset: 800) == 1
+        checks["scroll_fraction_mid"] = abs(win.fraction(offset: 400) - 0.5) < 0.001
+        checks["scroll_offset_roundtrip"] = win.offset(fraction: 0.5) == 400
+        checks["scroll_clamps"] = win.clampedOffset(-5) == 0
+            && win.clampedOffset(9999) == 800
+
+        let huge = [ChatMessage(role: "user",
+                                content: String(repeating: "word ", count: 50_000))]
+        let trimmed = PromptWindow.trim(huge, budget: 1_000)
+        checks["prompt_window_trims"] = trimmed.messages.count == 1
+            && trimmed.estimatedTokens <= 1_200
+
+        let messages = (0..<200).map {
+            ChatModel.Message(role: .assistant,
+                              text: String(repeating: "line \($0) ", count: 120))
+        }
+        let (kept, dropped) = TranscriptBuilder.windowed(messages: messages,
+                                                         tokenBudget: 4_000)
+        checks["text_flow_keeps_newest"] = dropped > 0
+            && kept.count < messages.count
+            && kept.last?.id == messages.last?.id
+
+        checks["font_sizes_monotonic"] = ChatModel.textSizes == ChatModel.textSizes.sorted()
+            && ChatModel.textSizes.contains(12)
+        checks["font_family_valid"] = FontPreferences.shared.choices
+            .contains(FontPreferences.shared.familyName)
+
+        MainActor.assumeIsolated {
+            let chat = ChatModel()
+            chat.noteUserScroll(0.4)
+            checks["scroll_detaches_on_manual"] = !chat.followsOutput
+                && abs(chat.scrollFraction - 0.4) < 0.001
+            chat.jumpToLatest()
+            checks["scroll_latest_resumes"] = chat.followsOutput
+                && chat.scrollFraction == 1
+        }
+
+        emit(["checks": checks,
+              "status": checks.values.allSatisfy { $0 } ? "ok" : "error"])
+        exit(checks.values.allSatisfy { $0 } ? 0 : 1)
+    }
+
+    /// `--data-mining-test`: exhaustive Data Mining permutations.
+    static func dataMiningTest() -> Never {
+        var checks: [String: Bool] = [:]
+
+        let six = (1...6).map {
+            "{\"question\":\"Q\($0)\",\"queries\":[\"q\($0)\"]}"
+        }.joined(separator: ",")
+        let planJSON = "{\"subquestions\":[\(six)],\"successCriteria\":[\"cite\"]}"
+        for maxWorkers in 1...5 {
+            let plan = ResearchPlanParser.parse(planJSON,
+                                                 fallbackQuestion: "F",
+                                                 maxWorkers: maxWorkers)
+            checks["plan_cap_\(maxWorkers)"] = plan.subquestions.count == min(maxWorkers, 6)
+        }
+        let noQueries = ResearchPlanParser.parse(
+            "{\"subquestions\":[{\"question\":\"Only question\"}]}",
+            fallbackQuestion: "F", maxWorkers: 3)
+        checks["plan_default_queries"] = noQueries.subquestions.first?.queries == ["Only question"]
+        let fallback = ResearchPlanParser.parse("not json",
+                                                fallbackQuestion: "Fallback",
+                                                maxWorkers: 4)
+        checks["plan_fallback"] = fallback.subquestions.count == 1
+            && fallback.subquestions[0].question == "Fallback"
+
+        func source(_ id: String) -> ResearchSource {
+            ResearchSource(id: id, kind: .web, title: id, location: "https://\(id)",
+                           excerpt: "", retrievedAt: Date(), contentHash: id, trustTier: 0)
+        }
+        let sources = [source("S1"), source("S2")]
+        let good = CitationAuditor.audit(
+            report: "# Report\nA supported factual claim with a citation [S1].",
+            sources: sources)
+        checks["citation_good"] = good.passes && good.citedIDs == ["S1"]
+        let bad = CitationAuditor.audit(
+            report: "A supported factual claim with a citation [S1].\nThis is a long uncited claim that should be flagged.",
+            sources: sources)
+        checks["citation_uncited"] = !bad.passes && bad.uncitedLineCount >= 1
+        let invalid = CitationAuditor.audit(
+            report: "A claim citing a missing source [S99] in this long line.",
+            sources: sources)
+        checks["citation_invalid"] = invalid.invalidIDs == ["S99"] && !invalid.passes
+        let dup = CitationAuditor.audit(
+            report: "First citation [S1] then again [S1].", sources: sources)
+        checks["citation_dedup"] = dup.citedIDs == ["S1"]
+
+        checks["budget_monotonic"] = ResearchDepth.quick.budget.maxSources
+            < ResearchDepth.standard.budget.maxSources
+            && ResearchDepth.standard.budget.maxSources < ResearchDepth.deep.budget.maxSources
+            && ResearchDepth.quick.budget.maxTokens < ResearchDepth.deep.budget.maxTokens
+            && ResearchDepth.deep.budget.maxWorkers <= 4
+
+        let local = ResearchModelCandidate(
+            id: "local", label: "Local", provider: .lmstudio,
+            modelName: "qwen", baseURL: "http://127.0.0.1:1234/v1",
+            source: .local, isPaid: false, contextLength: 40_960,
+            toolUse: false, vision: false)
+        let cloud = ResearchModelCandidate(
+            id: "cloud", label: "Cloud", provider: .gemini,
+            modelName: "flash", baseURL: "http://127.0.0.1:1234/v1",
+            source: .geminiFree, isPaid: false, contextLength: 1_000_000,
+            toolUse: true, vision: true)
+        let paid = ResearchModelCandidate(
+            id: "paid", label: "Paid", provider: .gemini,
+            modelName: "pro", baseURL: "http://127.0.0.1:1234/v1",
+            source: .geminiPaid, isPaid: true, contextLength: 1_000_000,
+            toolUse: false, vision: true)
+        let free = ResearchModelSelector.autoAssign(candidates: [local, cloud, paid],
+                                                   paidAllowed: false)
+        checks["selector_free_only"] = free != nil
+            && free!.lead != "paid" && free!.worker != "paid"
+            && free!.verifier != "paid"
+        checks["selector_paid_available"] = ResearchModelSelector.autoAssign(
+            candidates: [local, cloud, paid], paidAllowed: true) != nil
+        let single = ResearchModelSelector.autoAssign(candidates: [local],
+                                                     paidAllowed: false)
+        checks["selector_single"] = single?.lead == "local" && single?.worker == "local"
+
+        checks["paid_policy_disabled"] = !ResearchPaidPolicy.allows(
+            candidate: paid, paidEnabled: false, tokenLimit: 100,
+            usedTokens: 0, estimatedInputTokens: 10)
+        checks["paid_policy_limit"] = !ResearchPaidPolicy.allows(
+            candidate: paid, paidEnabled: true, tokenLimit: 100,
+            usedTokens: 95, estimatedInputTokens: 10)
+        checks["paid_policy_allowed"] = ResearchPaidPolicy.allows(
+            candidate: paid, paidEnabled: true, tokenLimit: 100,
+            usedTokens: 80, estimatedInputTokens: 10)
+        checks["paid_policy_free"] = ResearchPaidPolicy.allows(
+            candidate: local, paidEnabled: false, tokenLimit: 0,
+            usedTokens: 0, estimatedInputTokens: 10)
+
+        var metrics = ResearchMetrics()
+        metrics.paidInputTokens = 60
+        metrics.paidReservedTokens = 30
+        checks["metrics_reserved"] = metrics.paidBudgetUse == 90
+
+        var task = ResearchTask(question: "Mock", depth: .standard,
+                                scopes: [.workspace, .web],
+                                modelID: "lmstudio:qwen",
+                                baseURL: "http://127.0.0.1:1234/v1",
+                                budget: ResearchDepth.standard.budget)
+        task.sources = sources
+        task.report = "# Findings\nA supported factual claim with a citation [S1].\n"
+            + String(repeating: "Detail. ", count: 40)
+        checks["quality_pass"] = ResearchEvaluation.evaluate(task).passes
+        task.report = "A long uncited claim without any source markers at all."
+        checks["quality_fail_uncited"] = !ResearchEvaluation.evaluate(task).passes
+
+        let oldPaid = UserDefaults.standard.object(forKey: "BionicMetalResearchPaidEnabled")
+        UserDefaults.standard.set(false, forKey: "BionicMetalResearchPaidEnabled")
+        unsetenv("COWCAT_AI_ENABLE_MANAGED_RESEARCH")
+        unsetenv("BIONIC_METAL_ENABLE_MANAGED_RESEARCH")
+        checks["engines_native_only"] = ResearchEngine.available == [.native]
+        if let oldPaid {
+            UserDefaults.standard.set(oldPaid, forKey: "BionicMetalResearchPaidEnabled")
+        } else {
+            UserDefaults.standard.removeObject(forKey: "BionicMetalResearchPaidEnabled")
+        }
+
+        for depth in ResearchDepth.allCases {
+            for workers in [1, 3, 5] {
+                var t = ResearchTask(question: "Q", depth: depth,
+                                     scopes: [.workspace],
+                                     modelID: "lmstudio:qwen",
+                                     baseURL: "http://127.0.0.1:1234/v1",
+                                     budget: depth.budget)
+                t.workerCount = workers
+                t.privateOnly = true
+                checks["task_\(depth.rawValue)_\(workers)"] =
+                    t.budget.maxWorkers == depth.budget.maxWorkers
+                    && t.privateOnly == true
+            }
+        }
+
+        emit(["checks": checks,
+              "status": checks.values.allSatisfy { $0 } ? "ok" : "error"])
+        exit(checks.values.allSatisfy { $0 } ? 0 : 1)
+    }
+
+    /// `--api-tool-test`: tool registry and call-surface contracts.
+    static func apiToolTest() -> Never {
+        var checks: [String: Bool] = [:]
+        func names(_ specs: [[String: Any]]) -> [String] {
+            specs.compactMap { ($0["function"] as? [String: Any])?["name"] as? String }
+        }
+        let all = ToolRegistry.specs(includeWorkspace: true, includeDispatcher: true)
+        let allNames = names(all)
+        checks["specs_unique"] = !allNames.isEmpty
+            && allNames.count == Set(allNames).count
+        checks["specs_core"] = Set(["list_dir", "read_file", "write_file",
+                                    "run_shell", "web_search"])
+            .isSubset(of: Set(allNames))
+        checks["specs_have_parameters"] = all.allSatisfy {
+            ($0["function"] as? [String: Any])?["parameters"] != nil
+        }
+
+        let workspace = names(ToolRegistry.specs(includeWorkspace: true,
+                                                 includeDispatcher: false))
+        checks["workspace_tools"] = workspace.contains("read_file")
+            && workspace.contains("run_shell")
+        checks["workspace_no_dispatcher"] = !workspace.contains { $0.hasPrefix("dispatcher_") }
+
+        let dispatcher = names(ToolRegistry.specs(includeWorkspace: false,
+                                                  includeDispatcher: true))
+        checks["dispatcher_tools"] = dispatcher.contains { $0.hasPrefix("dispatcher_") }
+        checks["dispatcher_no_workspace"] = !dispatcher.contains("read_file")
+
+        emit(["checks": checks,
+              "count": allNames.count,
+              "status": checks.values.allSatisfy { $0 } ? "ok" : "error"])
+        exit(checks.values.allSatisfy { $0 } ? 0 : 1)
     }
 
     /// `--ws-state`: prints the workspace registry exactly as the running app

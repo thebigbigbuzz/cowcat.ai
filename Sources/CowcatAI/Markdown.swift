@@ -40,7 +40,7 @@ enum MarkdownRenderer {
     static let accentColor = MarkdownTheme.highContrast.accent
 
     /// Default typeface + size for chat content and Markdown documents.
-    static let familyName = "Atkinson Hyperlegible Mono"
+    static var familyName: String { FontPreferences.shared.familyName }
     static let baseSize: CGFloat = 16
 
     /// Atkinson Hyperlegible Mono with a graceful fallback to the system
@@ -58,16 +58,24 @@ enum MarkdownRenderer {
         // CoreText (NSFontDescriptor.variation is ignored for this family).
         let wght: CGFloat = weight == .semibold ? 600
             : (weight == .bold || weight == .heavy || weight == .black ? 700 : 400)
-        let key = "\(size)|\(Int(wght))" as NSString
+        let family = familyName
+        let key = "\(family)|\(size)|\(Int(wght))" as NSString
         if let cached = monoCache.object(forKey: key) { return cached }
-        let axis = NSNumber(value: 0x7767_6874)          // 'wght'
-        let base = CTFontDescriptorCreateWithNameAndSize(familyName as CFString, size)
-        let varied = CTFontDescriptorCreateCopyWithVariation(base, axis, wght)
-        let font = NSFont(descriptor: varied as NSFontDescriptor, size: size)
-            ?? NSFont.monospacedSystemFont(ofSize: size, weight: weight)
+        let font: NSFont
+        if family == FontPreferences.systemFamily {
+            font = NSFont.monospacedSystemFont(ofSize: size, weight: weight)
+        } else {
+            let axis = NSNumber(value: 0x7767_6874)          // 'wght'
+            let base = CTFontDescriptorCreateWithNameAndSize(family as CFString, size)
+            let varied = CTFontDescriptorCreateCopyWithVariation(base, axis, wght)
+            font = NSFont(descriptor: varied as NSFontDescriptor, size: size)
+                ?? NSFont.monospacedSystemFont(ofSize: size, weight: weight)
+        }
         monoCache.setObject(font, forKey: key)
         return font
     }
+
+    static func clearFontCache() { monoCache.removeAllObjects() }
 
     static func bold(_ font: NSFont) -> NSFont {
         mono(font.pointSize, weight: .bold)

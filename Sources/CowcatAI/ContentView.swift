@@ -2,11 +2,67 @@ import SwiftUI
 import AppKit
 import MetalKit
 
-/// MTKView subclass that forwards scroll-wheel events to the renderer.
+/// MTKView subclass that forwards scroll-wheel events to the renderer and
+/// shows an overlay scrollbar on hover or while scrolling.
 final class ScrollableMTKView: MTKView {
     weak var renderer: MetalRenderer?
+    private let scroller = NSScroller()
+    private var hovering = false
+    private var hideWork: DispatchWorkItem?
+    private var metricsTimer: Timer?
 
     override var acceptsFirstResponder: Bool { true }
+
+    override init(frame frameRect: CGRect, device: MTLDevice?) {
+        super.init(frame: frameRect, device: device)
+        configureScroller()
+    }
+
+    required init(coder: NSCoder) {
+        super.init(coder: coder)
+        configureScroller()
+    }
+
+    deinit { metricsTimer?.invalidate() }
+
+    private func configureScroller() {
+        scroller.scrollerStyle = .overlay
+        scroller.controlSize = .small
+        scroller.target = self
+        scroller.action = #selector(scrollerChanged(_:))
+        scroller.autoresizingMask = [.minXMargin, .height]
+        scroller.isHidden = true
+        addSubview(scroller)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        metricsTimer?.invalidate()
+        guard window != nil else { return }
+        // Content height changes while streaming; refresh the knob periodically.
+        metricsTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) {
+            [weak self] _ in self?.updateScroller()
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach { removeTrackingArea($0) }
+        addTrackingArea(NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self, userInfo: nil))
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        hovering = true
+        revealScroller()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hovering = false
+        scheduleHide()
+    }
 
     override func mouseDown(with event: NSEvent) {
         // Take focus so PageUp/PageDown/Home/End reach this pane.
@@ -22,7 +78,10 @@ final class ScrollableMTKView: MTKView {
             : event.deltaY * 12
         guard delta != 0 else { return }
         renderer?.scroll(deltaY: Float(delta))
+        renderer?.notifyUserScroll()
         needsDisplay = true   // on-demand mode: a scroll must repaint once
+        updateScroller()
+        revealScroller()
     }
 
     override func keyDown(with event: NSEvent) {
@@ -34,6 +93,9 @@ final class ScrollableMTKView: MTKView {
         default: super.keyDown(with: event); return
         }
         needsDisplay = true
+        renderer?.notifyUserScroll()
+        updateScroller()
+        revealScroller()
     }
 
     /// SwiftUI can resize this view without the drawable-size delegate firing
@@ -43,19 +105,65 @@ final class ScrollableMTKView: MTKView {
         super.layout()
         layer?.masksToBounds = true
         renderer?.invalidateLayout()
+        layoutScroller()
         needsDisplay = true
+    }
+
+    private func layoutScroller() {
+        let width: CGFloat = 12
+        scroller.frame = NSRect(x: bounds.width - width - 2, y: 4,
+                                width: width, height: max(0, bounds.height - 8))
+    }
+
+    private func updateScroller() {
+        guard let renderer else { scroller.isHidden = true; return }
+        let metrics = renderer.scrollMetrics()
+        scroller.isEnabled = metrics.enabled
+        scroller.knobProportion = metrics.proportion
+        scroller.doubleValue = metrics.value
+        if !metrics.enabled { scroller.isHidden = true }
+    }
+
+    private func revealScroller() {
+        guard let renderer, renderer.scrollMetrics().enabled else { return }
+        hideWork?.cancel()
+        scroller.isHidden = false
+        scroller.alphaValue = 1
+        scheduleHide()
+    }
+
+    private func scheduleHide() {
+        hideWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.hovering else { return }
+            self.scroller.isHidden = true
+        }
+        hideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
+    }
+
+    @objc private func scrollerChanged(_ sender: NSScroller) {
+        renderer?.setScrollFraction(sender.doubleValue)
+        renderer?.notifyUserScroll()
+        needsDisplay = true
+        revealScroller()
     }
 }
 
 struct MetalView: NSViewRepresentable {
     let transcript: NSAttributedString
     let isStreaming: Bool
+    var scrollFraction: Double = 1
+    var followsOutput: Bool = true
+    var onUserScroll: ((Double) -> Void)? = nil
 
     final class Coordinator {
         let renderer: MetalRenderer?
         /// SwiftUI republishes the same NSAttributedString when nothing changed;
         /// re-feeding it forced a digest + rebuild check on every keystroke.
         weak var lastTranscript: NSAttributedString?
+        var lastFollowsOutput: Bool?
+        var lastScrollFraction: Double?
         init() { renderer = MetalRenderer() }
     }
 
@@ -86,6 +194,20 @@ struct MetalView: NSViewRepresentable {
         }
         // Always on demand: the renderer requests a redraw when a newly
         // rasterised texture is published, on scroll, and on resize.
+        let coordinator = context.coordinator
+        coordinator.renderer?.onUserScroll = onUserScroll
+        if coordinator.lastFollowsOutput != followsOutput {
+            coordinator.lastFollowsOutput = followsOutput
+            if followsOutput {
+                coordinator.renderer?.scrollToBottom()
+            } else {
+                coordinator.lastScrollFraction = scrollFraction
+                coordinator.renderer?.setScrollFraction(scrollFraction)
+            }
+        } else if !followsOutput, coordinator.lastScrollFraction != scrollFraction {
+            coordinator.lastScrollFraction = scrollFraction
+            coordinator.renderer?.setScrollFraction(scrollFraction)
+        }
         nsView.isPaused = true
         nsView.enableSetNeedsDisplay = true
         nsView.needsDisplay = true
@@ -96,6 +218,7 @@ private struct AppBarAction: View {
     let icon: String
     let help: String
     var badge: Color? = nil
+    var identifier: String? = nil
     let action: () -> Void
 
     var body: some View {
@@ -115,6 +238,7 @@ private struct AppBarAction: View {
         .buttonStyle(.plain)
         .help(help)
         .accessibilityLabel(help)
+        .accessibilityIdentifier(identifier ?? help)
     }
 }
 
@@ -187,11 +311,70 @@ enum SetupCheck {
     }
 }
 
+/// One-row banner for a side pane (dispatcher / activity).
+private struct PaneBanner: View {
+    let title: String
+    var detail: String = ""
+    var active: Bool = false
+    var color: Color = .white.opacity(0.62)
+    var trailing: AnyView? = nil
+    var identifier: String? = nil
+    var onLatest: (() -> Void)? = nil
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if active {
+                ProgressView().controlSize(.mini).scaleEffect(0.65)
+            } else {
+                Circle().fill(color.opacity(0.75)).frame(width: 5, height: 5)
+            }
+            Text(title)
+                .font(AppTheme.Text.micro)
+                .fontWeight(.semibold)
+                .foregroundStyle(.white.opacity(0.85))
+            if !detail.isEmpty {
+                Text(detail)
+                    .font(AppTheme.Text.micro)
+                    .foregroundStyle(color)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            if let onLatest {
+                Button(action: onLatest) {
+                    Text("Latest ↓").font(AppTheme.Text.micro)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(AppTheme.accent)
+                .help("Jump to the latest output")
+                .accessibilityIdentifier((identifier ?? title) + ".latest")
+            }
+            Spacer(minLength: 0)
+            if let trailing { trailing }
+        }
+        .padding(.horizontal, 8)
+        .frame(maxWidth: .infinity, minHeight: 20)
+        .background(AppTheme.elevated.opacity(0.35))
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(AppTheme.separator).frame(height: 1)
+        }
+        .accessibilityLabel(detail.isEmpty ? title : "\(title), \(detail)")
+        .accessibilityIdentifier(identifier ?? title)
+    }
+}
+
 struct ContentView: View {
     @StateObject private var panes = PaneStore()
     @StateObject private var ui = UIState()
     @StateObject private var modelServer = LMSServerStore()
+    @ObservedObject private var fontPrefs = FontPreferences.shared
     @State private var setupIssues: [String] = []
+
+    private var activeChat: ChatModel {
+        if panes.activePane == .secondary, let secondary = panes.secondary {
+            return secondary
+        }
+        return panes.primary
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -211,7 +394,9 @@ struct ContentView: View {
         .onAppear { checkSetup() }
         // Default typeface for the whole window; views that need compact
         // chrome still set their own sizes explicitly.
-        .font(.custom(MarkdownRenderer.familyName, size: MarkdownRenderer.baseSize))
+        .font(fontPrefs.familyName == FontPreferences.systemFamily
+              ? .system(size: MarkdownRenderer.baseSize, design: .monospaced)
+              : .custom(fontPrefs.familyName, size: MarkdownRenderer.baseSize))
         .tint(AppTheme.accent)
         .sheet(isPresented: $ui.showSettings) {
             SettingsView(panes: panes) { tool in
@@ -300,17 +485,7 @@ struct ContentView: View {
     }
 
     private var statusStrip: some View {
-        HStack {
-            VersionStatusBadge()
-            Spacer()
-            MemoryStatusBadge()
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 4)
-        .background(AppTheme.surface)
-        .overlay(alignment: .top) {
-            Rectangle().fill(AppTheme.separator).frame(height: 1)
-        }
+        StatusStripView(chat: activeChat, modelServer: modelServer, panes: panes)
     }
 
     /// First-launch environment check. LM Studio is optional (models can come
@@ -374,8 +549,8 @@ struct ContentView: View {
                 Button("Refresh project list") { panes.refreshBionicProjects() }
                 // Import / network discovery / folder picking live in Settings;
                 // this menu is for switching projects.
-                Button("Import from Bionic...") { ui.showBionicImport = true }
-                Button("More workspace options...") { ui.showSettings = true }
+                Button("Import from Bionic…") { ui.showBionicImport = true }
+                Button("More workspace options…") { ui.showSettings = true }
             } label: {
                 HStack(spacing: 3) {
                     Image(systemName: "folder")
@@ -388,38 +563,34 @@ struct ContentView: View {
             .menuStyle(.borderlessButton)
             .fixedSize()
             .help("Workspace folder - open a Bionic project or another folder")
-            if panes.primary.isStreaming {
-                HStack(spacing: 5) {
-                    ProgressView().controlSize(.mini).scaleEffect(0.7)
-                    Text("thinking").font(AppTheme.Text.micro)
-                        .foregroundStyle(AppTheme.accent)
-                }
-                .help("The model is working. Stop in the composer ends the reply.")
-                .accessibilityLabel("Model is thinking")
-            }
             Spacer()
             AppBarAction(icon: "binoculars.fill",
-                         help: "Data Mining (Shift+Cmd+R)") {
+                         help: "Data Mining (Shift+Cmd+R)",
+                         identifier: "appbar.research") {
                 ui.showResearch = true
             }
             AppBarAction(icon: "chart.bar.doc.horizontal",
-                         help: "Dispatcher dashboard (Shift+Cmd+D)") {
+                         help: "Dispatcher dashboard (Shift+Cmd+D)",
+                         identifier: "appbar.dispatcher") {
                 ui.showRouter = true
             }
             AppBarAction(icon: panes.isSplit
                          ? "rectangle.split.2x1.fill" : "rectangle.split.2x1",
-                         help: "Toggle side-by-side panes") {
+                         help: "Toggle side-by-side panes",
+                         identifier: "appbar.split") {
                 panes.toggleSplit()
             }
             AppBarAction(
                 icon: "server.rack",
                 help: "Local model server (Shift+Cmd+L)",
                 badge: modelServer.server == nil
-                    ? .gray : (modelServer.isRunning ? .green : .red)
+                    ? .gray : (modelServer.isRunning ? .green : .red),
+                identifier: "appbar.models"
             ) {
                 ui.showModelServer = true
             }
-            AppBarAction(icon: "gearshape", help: "Settings") {
+            AppBarAction(icon: "gearshape", help: "Settings",
+                         identifier: "appbar.settings") {
                 ui.showSettings = true
             }
         }
@@ -493,7 +664,7 @@ struct ContentView: View {
             }
             Divider()
             Button("Refresh devices") { Task { await panes.refreshAll() } }
-            Button("Manage workspaces...") { ui.showSettings = true }
+            Button("Manage workspaces…") { ui.showSettings = true }
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: workspaceIcon(panes.primary.activeWorkspace))
@@ -563,6 +734,61 @@ struct ChatPaneView: View {
             status: chat.status)
     }
 
+    private var activityDetail: String {
+        var parts = [activity.label]
+        if chat.isStreaming,
+           let tool = chat.messages.last(where: { $0.role == .tool })?.toolName,
+           !tool.isEmpty {
+            parts.append(tool)
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func fontMenu(_ identifier: String,
+                          _ size: Binding<CGFloat>) -> AnyView {
+        AnyView(
+            Menu {
+                ForEach(ChatModel.textSizes, id: \.self) { value in
+                    Button("\(value) pt") { size.wrappedValue = CGFloat(value) }
+                }
+            } label: {
+                Text("\(Int(size.wrappedValue)) pt")
+                    .font(AppTheme.Text.micro)
+                    .foregroundStyle(.white.opacity(0.6))
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .accessibilityIdentifier(identifier)
+        )
+    }
+
+    private var latestAction: (() -> Void)? {
+        chat.followsOutput ? nil : { chat.jumpToLatest() }
+    }
+
+    private var statusTitle: String {
+        let raw = chat.status.lowercased()
+        if raw.hasPrefix("error") { return "Error" }
+        if chat.isStreaming { return "Thinking" }
+        return "Status"
+    }
+
+    private var statusDetail: String {
+        let raw = chat.status.trimmingCharacters(in: .whitespacesAndNewlines)
+        if raw.lowercased().hasPrefix("error") {
+            return raw.replacingOccurrences(of: "error: ", with: "")
+        }
+        if chat.isStreaming { return activity == .thinking ? "" : activity.label }
+        if raw.isEmpty { return "Ready" }
+        return raw.prefix(1).uppercased() + String(raw.dropFirst())
+    }
+
+    private var statusColor: Color {
+        if chat.status.lowercased().hasPrefix("error") { return .red }
+        if chat.isStreaming { return AppTheme.accent }
+        return .white.opacity(0.62)
+    }
+
     var body: some View {
         VStack(spacing: 6) {
             paneBar
@@ -571,21 +797,19 @@ struct ChatPaneView: View {
             // scroll independently; the divider resizes them.
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
-                    // Activity banner: one column wide, above the conversation,
-                    // no label. Only while a reply streams.
-                    if chat.isStreaming && chat.pendingApproval == nil {
-                        Text(borgCatLines)
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(AppTheme.accent.opacity(0.85))
-                            .frame(maxWidth: .infinity, alignment: .center)
-                            .padding(.vertical, 2)
-                            .background(AppTheme.elevated.opacity(0.35))
-                            .accessibilityLabel("Thinking")
-                            .transition(.opacity)
-                    }
-                    MetalView(transcript: chat.transcript, isStreaming: chat.isStreaming)
+                    PaneBanner(title: statusTitle, detail: statusDetail,
+                               active: chat.isStreaming, color: statusColor,
+                               trailing: fontMenu("fontsize.conversation", Binding(
+                                   get: { chat.conversationTextSize },
+                                   set: { chat.conversationTextSize = $0 })),
+                               identifier: "banner.conversation",
+                               onLatest: latestAction)
+                    MetalView(transcript: chat.transcript,
+                              isStreaming: chat.isStreaming,
+                              scrollFraction: chat.scrollFraction,
+                              followsOutput: chat.followsOutput,
+                              onUserScroll: { chat.noteUserScroll($0) })
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 SplitHandleView(onDrag: { dx in
@@ -593,24 +817,52 @@ struct ChatPaneView: View {
                 }, onEnd: {}, onReset: { activityWidth = 420 })
                     .frame(width: 18)
                 VStack(spacing: 0) {
-                    // Upper half: dispatcher <-> model protocol trace.
+                    // Upper right: dispatcher <-> model protocol trace.
+                    PaneBanner(title: "Dispatcher",
+                               detail: routerControl.enabled
+                                   ? (chat.isStreaming ? "live" : "armed") : "off",
+                               active: routerControl.enabled && chat.isStreaming,
+                               color: routerControl.enabled
+                                   ? AppTheme.accent : .white.opacity(0.4),
+                               trailing: fontMenu("fontsize.dispatcher", Binding(
+                                   get: { chat.dispatcherTextSize },
+                                   set: { chat.dispatcherTextSize = $0 })),
+                               identifier: "banner.dispatcher",
+                               onLatest: latestAction)
                     MetalView(transcript: chat.dispatcherTranscript,
-                              isStreaming: chat.isStreaming)
+                              isStreaming: chat.isStreaming,
+                              scrollFraction: chat.scrollFraction,
+                              followsOutput: chat.followsOutput,
+                              onUserScroll: { chat.noteUserScroll($0) })
                         .frame(maxHeight: .infinity)
                     Rectangle()
                         .fill(AppTheme.separator)
                         .frame(height: 1)
-                    // Lower half: thinking + full tool output.
+                    // Lower right: thinking + full tool output.
+                    PaneBanner(title: "Thinking & tools",
+                               detail: activityDetail,
+                               active: chat.isStreaming,
+                               color: activity.color,
+                               trailing: fontMenu("fontsize.activity", Binding(
+                                   get: { chat.activityTextSize },
+                                   set: { chat.activityTextSize = $0 })),
+                               identifier: "banner.activity",
+                               onLatest: latestAction)
                     MetalView(transcript: chat.activityTranscript,
-                              isStreaming: chat.isStreaming)
+                              isStreaming: chat.isStreaming,
+                              scrollFraction: chat.scrollFraction,
+                              followsOutput: chat.followsOutput,
+                              onUserScroll: { chat.noteUserScroll($0) })
                         .frame(maxHeight: .infinity)
                 }
                 .frame(width: activityWidth)
                 .frame(maxHeight: .infinity)
             }
             .frame(maxHeight: .infinity)
-            inputBar
         }
+        // The composer is a bottom inset, so transcript content can never be
+        // covered by the text bar (it scrolls above it instead).
+        .safeAreaInset(edge: .bottom, spacing: 6) { inputBar }
         .padding(.horizontal, 10)
         .padding(.top, 6)
         .padding(.bottom, 8)
@@ -640,20 +892,21 @@ struct ChatPaneView: View {
         .onChange(of: toolPrefs.showToolCalls) { _, value in
             chat.setShowToolCalls(value)
         }
-    }
-
-    private func panelTag(_ text: String, color: Color) -> some View {
-        Text(text)
-            .font(AppTheme.Text.micro)
-            .foregroundStyle(color.opacity(0.8))
-            .padding(.horizontal, 4).padding(.vertical, 2)
-            .allowsHitTesting(false)
+        .onReceive(NotificationCenter.default.publisher(for: .fontPreferencesChanged)) { _ in
+            chat.applyFontChange()
+        }
     }
 
     /// Title of the open chat, shown in the pane bar so the active conversation
     /// is identifiable at a glance instead of hiding behind a bare icon.
     private var currentChatTitle: String {
-        chat.sessions.first { $0.id == chat.currentSessionId }?.title ?? "New chat"
+        shortTitle(chat.sessions.first { $0.id == chat.currentSessionId }?.title
+                   ?? "New Chat")
+    }
+
+    /// Chat titles are capped at 20 characters in the pane bar and menu.
+    private func shortTitle(_ title: String) -> String {
+        ChatTitle.short(title)
     }
 
     private var paneBar: some View {
@@ -661,7 +914,7 @@ struct ChatPaneView: View {
             Menu {
                 // Chats belong to the machine/workspace above them; the header
                 // names it so a pane's history is never ambiguous.
-                Section("Chats - \(chat.activeWorkspace.name)") {
+                Section("Chats in \(chat.activeWorkspace.name)") {
                     if chat.sessions.isEmpty {
                         Text("No chats yet")
                     }
@@ -670,7 +923,7 @@ struct ChatPaneView: View {
                             chat.selectSession(session.id)
                         } label: {
                             HStack(spacing: 6) {
-                                Text(session.title)
+                                Text(shortTitle(session.title))
                                 if session.id == chat.currentSessionId {
                                     Image(systemName: "checkmark")
                                 }
@@ -681,7 +934,7 @@ struct ChatPaneView: View {
                 Divider()
                 Button("New Chat") { chat.newSession() }
                 if chat.sessions.contains(where: { $0.id == chat.currentSessionId }) {
-                    Button("Delete This Chat...", role: .destructive) {
+                    Button("Delete This Chat…", role: .destructive) {
                         sessionPendingDelete = chat.sessions.first {
                             $0.id == chat.currentSessionId
                         }
@@ -723,23 +976,23 @@ struct ChatPaneView: View {
                     let lmsCloud = chat.models.filter(\.isLMStudioCloud)
                     let cloud = chat.models.filter { $0.isCloud }
                     Section(chat.activeWorkspace.kind == .remoteHTTP
-                            ? "LM Studio - remote endpoint"
+                            ? "LM Studio — remote endpoint"
                             : chat.activeWorkspace.kind == .linkDevice
-                                ? "LM Link - \(chat.activeWorkspace.name)"
-                                : "LM Studio - local + LM Link") {
+                                ? "LM Link — \(chat.activeWorkspace.name)"
+                                : "LM Studio — local + LM Link") {
                         ForEach(local) { model in
                             Button(model.label) { chat.selectModel(model.id) }
                         }
                     }
                     if !lmsCloud.isEmpty {
-                        Section("Cloud - LM Studio") {
+                        Section("Cloud — LM Studio") {
                             ForEach(lmsCloud) { model in
                                 Button(model.label) { chat.selectModel(model.id) }
                             }
                         }
                     }
                     if !cloud.isEmpty {
-                        Section("Cloud - Gemini free tier") {
+                        Section("Cloud — Gemini free tier") {
                             ForEach(cloud) { model in
                                 Button(model.label) { chat.selectModel(model.id) }
                             }
@@ -747,7 +1000,7 @@ struct ChatPaneView: View {
                     }
                 } label: {
                     Text(chat.models.first(where: { $0.id == chat.selectedModel })?.label
-                         ?? (chat.models.isEmpty ? "loading models..." : "choose a model"))
+                         ?? (chat.models.isEmpty ? "Loading models…" : "Choose a model"))
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -917,18 +1170,6 @@ struct ChatPaneView: View {
         .frame(maxWidth: 560)
     }
 
-    /// User-region activity indicator: an ASCII tuxedo cat head with a Borg
-    /// ocular implant. Plain ASCII only, tinted with the pane accent.
-    /// ASCII tuxedo cat with a Borg ocular implant, used as the activity
-    /// banner above the conversation pane.
-    private static let borgCatArt = """
-       /\\_/\\
-      (o+ o )=
-       > ^ <
-    """
-
-    private var borgCatLines: String { Self.borgCatArt }
-
     /// Own view so typing invalidates just this row (SwiftUI re-renders any
     /// view observing the object whose @Published value changed).
     private struct ComposerField: View {
@@ -936,26 +1177,28 @@ struct ChatPaneView: View {
         let onSubmit: () -> Void
 
         var body: some View {
-            TextField("Message...", text: $composer.text)
+            TextField("Message…", text: $composer.text)
                 .textFieldStyle(.plain)
                 .font(.system(size: 14))
+                .accessibilityIdentifier("composer")
                 .onSubmit(onSubmit)
         }
     }
 
     private var inputBar: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             ComposerField(composer: chat.composer, onSubmit: { chat.send() })
             // Context estimate: rough tokens in the prompt that will be sent.
-            Text("ctx " + TechnicalFormat.count(chat.contextEstimate))
+            Text("Context " + TechnicalFormat.count(chat.contextEstimate))
                 .font(AppTheme.Text.micro)
                 .foregroundStyle(.white.opacity(0.62))
                 .help("Estimated tokens in the next request (heuristic)")
             Button("Send") { chat.send() }
                 .keyboardShortcut(.return, modifiers: [.command])
                 .disabled(chat.isStreaming || chat.input.isEmpty)
+                .accessibilityIdentifier("send")
         }
-        .padding(12)
+        .padding(10)
         .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10)
             .stroke(dropActive ? AppTheme.focus.opacity(0.8) : AppTheme.separator,
@@ -1005,6 +1248,7 @@ private struct SettingsView: View {
     @State private var canImportKey = false
     @ObservedObject private var toolPrefs = ToolPreferences.shared
     @ObservedObject private var routerControl = RouterControlSettings.shared
+    @ObservedObject private var fontPrefs = FontPreferences.shared
     @ObservedObject var panes: PaneStore
     let openTool: (SettingsTool) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -1045,7 +1289,7 @@ private struct SettingsView: View {
                     Button("Reveal in Finder") {
                         NSWorkspace.shared.open(chat.workspaceURL)
                     }
-                    Button("Choose...") { chooseFolder() }
+                    Button("Choose…") { chooseFolder() }
                 }
             }
             // Per-pane text sizes: a once-in-a-while adjustment that used to
@@ -1075,6 +1319,18 @@ private struct SettingsView: View {
                     }
                     .labelsHidden()
                     .frame(width: 90)
+                }
+                .font(AppTheme.Text.label)
+                HStack(spacing: 12) {
+                    Text("Font")
+                        .frame(width: 130, alignment: .leading)
+                    Picker("", selection: $fontPrefs.familyName) {
+                        ForEach(fontPrefs.choices, id: \.self) { family in
+                            Text(family).tag(family)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 220)
                 }
                 .font(AppTheme.Text.label)
             }
@@ -1243,10 +1499,10 @@ private struct SettingsView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Tools").font(.subheadline).bold()
                 HStack(spacing: 8) {
-                    Button("Markdown Viewer...") { openTool(.markdown) }
-                    Button("Skills...") { openTool(.skills) }
-                    Button("Keyboard Shortcuts...") { openTool(.shortcuts) }
-                    Button("Remote Workspace Files...") { openTool(.remoteFiles) }
+                    Button("Markdown Viewer…") { openTool(.markdown) }
+                    Button("Skills…") { openTool(.skills) }
+                    Button("Keyboard Shortcuts…") { openTool(.shortcuts) }
+                    Button("Remote Workspace Files…") { openTool(.remoteFiles) }
                         .disabled(chat.activeWorkspace.sshConfig == nil)
                 }
                 Text("Remote files are available in SSH workspaces.")

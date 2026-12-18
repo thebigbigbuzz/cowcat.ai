@@ -11,6 +11,7 @@ struct AppModel: Identifiable, Hashable {
     let name: String        // raw provider model id
     let label: String
     var origin: ModelOrigin = .unknown
+    var contextLength: Int? = nil
 
     var isCloud: Bool { provider == .gemini }
     /// LM Studio-hosted cloud models surfaced by the local server (`cloud:`
@@ -18,15 +19,17 @@ struct AppModel: Identifiable, Hashable {
     var isLMStudioCloud: Bool { provider == .lmstudio && name.hasPrefix("cloud:") }
 
     init(id: String, provider: Provider, name: String, label: String,
-         origin: ModelOrigin = .unknown) {
+         origin: ModelOrigin = .unknown, contextLength: Int? = nil) {
         self.id = id
         self.provider = provider
         self.name = name
         self.label = label
         self.origin = origin
+        self.contextLength = contextLength
     }
 
-    static func lmStudio(name: String, origin: ModelOrigin) -> AppModel {
+    static func lmStudio(name: String, origin: ModelOrigin,
+                         contextLength: Int? = nil) -> AppModel {
         let marker: String
         switch origin {
         case .local: marker = "(o)"
@@ -37,7 +40,7 @@ struct AppModel: Identifiable, Hashable {
         let label = "\(marker) \(origin.label) - \(name)"
         return AppModel(id: qualify(provider: .lmstudio, name: name),
                         provider: .lmstudio, name: name, label: label,
-                        origin: origin)
+                        origin: origin, contextLength: contextLength)
     }
 
     static func parse(_ id: String) -> (Provider, String) {

@@ -13,6 +13,11 @@ struct SessionIndexEntry: Codable, Identifiable {
     var id: String
     var title: String
     var updated: Date
+    /// Workspace identity for this chat. nil for legacy/imported entries.
+    var workspace: String? = nil
+    /// Model id recorded when the chat was saved; used to hide chats whose
+    /// model is no longer available in this workspace.
+    var model: String? = nil
 }
 
 struct StoredSession: Codable {
@@ -44,6 +49,11 @@ final class ChatModel: ObservableObject {
     }
 
     @Published var messages: [Message] = []
+    /// Shared scroll position for the three panes (0 = top, 1 = bottom).
+    @Published var scrollFraction: Double = 1.0
+    /// True while all panes follow new output; a manual scroll turns it off
+    /// and synchronizes the panes to the user's position.
+    @Published var followsOutput = true
     /// The composer text lives in its own observable object so a keystroke
     /// re-renders only the input row, not the panes, the transcript views and
     /// the status strip (which cost ~11% CPU for a 40-character burst).
@@ -130,12 +140,18 @@ final class ChatModel: ObservableObject {
         didSet { ChatModel.storeSize(activityTextSize, "BionicMetalRightFontSize")
                  invalidateActivityCache(); rebuildActivity() }
     }
+    @Published var dispatcherTextSize: CGFloat =
+        ChatModel.storedSize("BionicMetalDispatcherFontSize", default: 12) {
+        didSet { ChatModel.storeSize(dispatcherTextSize, "BionicMetalDispatcherFontSize")
+                 rebuildDispatcherTranscript() }
+    }
     static let defaultTextSize: CGFloat = 20
     static let textSizes: [Int] = [10, 12, 14, 16, 18, 20, 22, 24, 28, 32]
 
-    private static func storedSize(_ key: String) -> CGFloat {
+    private static func storedSize(_ key: String,
+                                   default def: CGFloat = defaultTextSize) -> CGFloat {
         let value = UserDefaults.standard.double(forKey: key)
-        return value >= 8 ? CGFloat(value) : defaultTextSize
+        return value >= 8 ? CGFloat(value) : def
     }
 
     private static func storeSize(_ size: CGFloat, _ key: String) {
@@ -152,6 +168,10 @@ final class ChatModel: ObservableObject {
     /// Token budget for the rendered transcript window (~heuristic estimate).
     /// Older messages are dropped whole (never split mid-message) past this.
     static let tokenBudget = 100_000
+
+    /// Request budget for local/remote OpenAI-compatible models. Local models
+    /// are commonly 32k–40k, so leave room for output and system context.
+    static let localPromptBudget = 20_000
 
     // MARK: - Transcript cache (incremental assembly)
 
@@ -170,7 +190,42 @@ final class ChatModel: ObservableObject {
     /// appeared when the message count changed). The copy is bounded by the
     /// transcript window (~24k chars) and costs microseconds per flush.
     private func publishTranscript() {
-        transcript = NSAttributedString(attributedString: transcriptCache)
+        let out = NSMutableAttributedString(attributedString: transcriptCache)
+        out.append(Self.endMarker(size: conversationTextSize,
+                                  color: Self.conversationTheme.dim))
+        transcript = out
+    }
+
+    /// Manual scroll in any pane: keep the panes synchronized at this
+    /// normalized position, but stop auto-following new output until the user
+    /// returns to the bottom (or presses Latest).
+    func noteUserScroll(_ fraction: Double) {
+        let clamped = min(1, max(0, fraction))
+        scrollFraction = clamped
+        followsOutput = clamped >= 0.999
+    }
+
+    func jumpToLatest() {
+        scrollFraction = 1
+        followsOutput = true
+    }
+
+    private static func endMarker(size: CGFloat, color: NSColor) -> NSAttributedString {
+        NSAttributedString(string: "\n── end of output ──\n", attributes: [
+            .font: MarkdownRenderer.mono(max(9, size - 4)),
+            .foregroundColor: color.withAlphaComponent(0.8),
+        ])
+    }
+
+    /// Re-render every pane after the user changes the typeface.
+    func applyFontChange() {
+        transcriptCache = NSMutableAttributedString()
+        transcriptLastBlockRange = nil
+        renderedMessageCount = -1
+        messageEstimateCache = []
+        refreshTranscript(force: true)
+        rebuildActivity()
+        rebuildDispatcherTranscript()
     }
 
     /// Internal (not private) so SelfTest can drive the streaming flush path.
@@ -304,13 +359,7 @@ final class ChatModel: ObservableObject {
 
     private func rebuildActivity() {
         let out = NSMutableAttributedString()
-        out.append(header("THINKING + TOOLS", theme: Self.activityTheme))
         if !thinking.isEmpty {
-            out.append(NSAttributedString(string: "== THINKING ==\n", attributes: [
-                .font: MarkdownRenderer.mono(max(10, activityTextSize * 0.62),
-                                             weight: .semibold),
-                .foregroundColor: Self.activityTheme.accent,
-            ]))
             if isStreaming {
                 out.append(NSAttributedString(string: thinking + "\n", attributes: [
                     .font: MarkdownRenderer.mono(max(11, activityTextSize - 2)),
@@ -333,6 +382,8 @@ final class ChatModel: ObservableObject {
             rebuildDispatcherTranscript()
         }
         if let section = cachedToolSection { out.append(section) }
+        out.append(Self.endMarker(size: activityTextSize,
+                                  color: Self.activityTheme.dim))
         activityTranscript = out
     }
 
@@ -361,7 +412,7 @@ final class ChatModel: ObservableObject {
         for message in kept.reversed() {
             out.append(TranscriptBuilder.block(for: message,
                                                theme: Self.activityTheme,
-                                               size: conversationTextSize,
+                                               size: activityTextSize,
                                                panel: .activity,
                                                toolOrdinal: ordinals[message.id]))
         }
@@ -404,28 +455,31 @@ final class ChatModel: ObservableObject {
             $0.role == .tool && DispatcherLog.isDispatcherTool($0.toolName)
         }
         let out = NSMutableAttributedString()
-        out.append(header("DISPATCHER", theme: Self.conversationTheme))
         if exchanges.isEmpty {
             out.append(NSAttributedString(
                 string: "no dispatcher traffic yet\n",
-                attributes: [.font: MarkdownRenderer.mono(12),
+                attributes: [.font: MarkdownRenderer.mono(dispatcherTextSize),
                              .foregroundColor: Self.activityTheme.dim]))
+            out.append(Self.endMarker(size: dispatcherTextSize,
+                                      color: Self.activityTheme.dim))
             dispatcherTranscript = out
             return
         }
         // Bound the trace: the last 60 exchanges are plenty to see flow.
         let recent = exchanges.suffix(60)
         if recent.count < exchanges.count {
-            out.append(TranscriptBuilder.marker(size: 12))
+            out.append(TranscriptBuilder.marker(size: dispatcherTextSize))
         }
         for message in recent {
             guard let line = DispatcherLog.line(toolName: message.toolName,
                                                 text: message.text) else { continue }
             out.append(NSAttributedString(
                 string: line + "\n",
-                attributes: [.font: MarkdownRenderer.mono(12),
+                attributes: [.font: MarkdownRenderer.mono(dispatcherTextSize),
                              .foregroundColor: Self.activityTheme.body]))
         }
+        out.append(Self.endMarker(size: dispatcherTextSize,
+                                  color: Self.activityTheme.dim))
         dispatcherTranscript = out
     }
 
@@ -747,6 +801,19 @@ final class ChatModel: ObservableObject {
         contextMessageTokens + (input.isEmpty ? 0 : max(1, input.count / 4))
     }
 
+    /// Context window of the selected model, when known. Falls back to a
+    /// conservative local window or the Gemini window.
+    var selectedModelContextLength: Int {
+        if let model = models.first(where: { $0.id == selectedModel }),
+           let context = model.contextLength, context > 0 {
+            return context
+        }
+        let (provider, name) = AppModel.parse(selectedModel)
+        if provider == .gemini { return 1_000_000 }
+        if name.hasPrefix("cloud:") { return 131_072 }
+        return 40_960
+    }
+
     /// Sum of per-message token estimates, rebuilt with the transcript window.
     private(set) var contextMessageTokens = 0
 
@@ -783,8 +850,13 @@ final class ChatModel: ObservableObject {
                                   inventory: inventory)
         let origins = Self.originsForModels(
             ids: ids, inventory: inventory, sources: sources, workspace: workspace)
+        let contexts = Dictionary(inventory.compactMap { info -> (String, Int)? in
+            guard let context = info.maxContextLength, context > 0 else { return nil }
+            return (info.modelKey, context)
+        }, uniquingKeysWith: { first, _ in first })
         catalog = ids.filter { !$0.contains("embedding") }.map {
-            AppModel.lmStudio(name: $0, origin: origins[$0] ?? .unknown)
+            AppModel.lmStudio(name: $0, origin: origins[$0] ?? .unknown,
+                              contextLength: contexts[$0])
         }
         status = live == nil
             ? ChatModel.offlineStatus(workspaceKind: workspace.kind,
@@ -1094,7 +1166,16 @@ final class ChatModel: ObservableObject {
         // await that a session switch may have changed.
         let controllerIdentity = RouterController.identity ?? RouterClient.workspaceID
         do {
-            var history = messages.dropLast().map { chatMessage($0) }
+            let rawHistory = messages.dropLast().map { chatMessage($0) }
+            // Never send more than the model can hold: an over-long prompt
+            // surfaces as a connection/HTTP error and loses the turn.
+            let promptBudget = provider == .gemini ? 200_000 : Self.localPromptBudget
+            let window = PromptWindow.trim(rawHistory, budget: promptBudget)
+            if window.droppedMessages > 0 || window.truncated {
+                NSLog("cowcat.ai: prompt trimmed to %d tokens (%d older messages dropped)",
+                      window.estimatedTokens, window.droppedMessages)
+            }
+            var history = window.messages
             var prefixes: [String] = []
             // Standing rules and the skill index travel with the workspace, so a
             // workflow moved in from another harness keeps its conventions.
@@ -1418,7 +1499,27 @@ final class ChatModel: ObservableObject {
         guard let data = try? Data(contentsOf: indexURL),
               let decoded = try? JSONDecoder().decode([SessionIndexEntry].self, from: data)
         else { sessions = []; return }
-        sessions = decoded.sorted { $0.updated > $1.updated }
+        let currentKey = workspaceKey(for: activeWorkspaceID)
+        let currentID = activeWorkspaceID
+        sessions = decoded.filter { entry in
+            // Workspace-scoped: only entries tagged for this workspace (or
+            // legacy/imported entries with no tag) are accessible.
+            if let ws = entry.workspace, ws != currentKey, ws != currentID {
+                return false
+            }
+            // Hide entries whose transcript file is gone.
+            let file = stateDir(workspaceID: currentID)
+                .appendingPathComponent("sessions/\(entry.id).json")
+            guard FileManager.default.fileExists(atPath: file.path) else { return false }
+            return true
+        }.sorted { $0.updated > $1.updated }
+    }
+
+    /// Stable workspace identity for session records. Folder workspaces share
+    /// the `local` id, so include the folder path.
+    private func workspaceKey(for workspaceID: String) -> String {
+        guard workspaceID == activeWorkspaceID else { return workspaceID }
+        return workspaceID + "|" + workspaceURL.standardizedFileURL.path
     }
 
     func newSession() {
@@ -1622,7 +1723,9 @@ final class ChatModel: ObservableObject {
             updated: Date(),
             reasoning: reason)
         let entry = SessionIndexEntry(id: stored.id, title: stored.title,
-                                      updated: stored.updated)
+                                      updated: stored.updated,
+                                      workspace: workspaceKey(for: workspaceID),
+                                      model: stored.model)
         if workspaceID == activeWorkspaceID, id == currentSessionId {
             var entries = sessions.filter { $0.id != id }
             entries.append(entry)
@@ -1715,27 +1818,17 @@ enum TranscriptBuilder {
         let out = NSMutableAttributedString()
         if panel == .activity {
             guard m.role == .tool else { return out }
-            let name = m.toolName ?? "?"
-            let badge = toolOrdinal.map { "[\($0)] " } ?? ""
-            // Banner rules make the start (and end) of every tool block
-            // unmistakable in the activity pane, matching the left notice.
-            appendLabel("\(badge)======== \(name) ========",
-                        color: theme.accent, size: size, to: out)
             out.append(NSAttributedString(styledTool: m.text, color: theme.body))
-            appendLabel("-------- end \(badge)\(name) --------",
-                        color: theme.dim, size: size, to: out)
             out.append(NSAttributedString(string: "\n", attributes: [
                 .font: NSFont.systemFont(ofSize: 6)]))
             return out
         }
         switch m.role {
         case .user:
-            appendLabel("[YOU]", color: theme.accent, size: size, to: out)
             out.append(MarkdownRenderer.attributed(from: m.text, baseSize: size,
                                                    theme: theme))
         case .assistant:
             if m.text.isEmpty && m.toolCalls.isEmpty { return out }
-            appendLabel("[ASSISTANT]", color: theme.body, size: size, to: out)
             if !m.text.isEmpty {
                 out.append(markdown
                     ? MarkdownRenderer.attributed(from: m.text, baseSize: size,
@@ -1746,10 +1839,7 @@ enum TranscriptBuilder {
                     ]))
             }
         case .tool:
-            // Compact notice only; the full output lives in the activity panel.
-            let badge = toolOrdinal.map { "[\($0)] " } ?? ""
-            appendLabel("> TOOL \(badge)\(m.toolName ?? "?")  -> right pane",
-                        color: theme.dim, size: size, to: out)
+            break   // full output lives in the activity pane
         case .system:
             return out
         }
@@ -1872,5 +1962,18 @@ extension ChatModel {
                 ? "LM Studio offline - Gemini via router"
                 : "no model server - find one in Settings"
         }
+    }
+}
+
+/// Chat titles are capped so the pane bar and workspace menu stay one line.
+/// The limit counts the ellipsis: 19 characters plus `…` is 20.
+enum ChatTitle {
+    static let limit = 20
+
+    static func short(_ title: String) -> String {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "New Chat" }
+        guard trimmed.count > limit else { return trimmed }
+        return String(trimmed.prefix(limit - 1)) + "…"
     }
 }

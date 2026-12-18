@@ -143,6 +143,22 @@ class PreReleaseBugSearch(_Harness):
         self.assertEqual(proc.returncode, 6, proc.stderr)
         self.assertIn("unknown_model", proc.stderr + proc.stdout)
 
+    def test_malformed_utf8_prompt_fails_cleanly(self):
+        bad = os.path.join(self.tmp, "bad.prompt")
+        with open(bad, "wb") as f:
+            f.write(b"\xff\xfe\x00bad")
+        cases = [
+            ["queue", "submit", "--model", "models/gemini-flash-latest",
+             "--prompt-file", bad, "--no-start", "--json"],
+            ["call", "--model", "models/gemini-flash-lite-latest",
+             "--prompt-file", bad, "--json"],
+        ]
+        for args in cases:
+            proc = self.run_router(*args)
+            self.assertEqual(proc.returncode, 1, args)
+            self.assertNotIn("Traceback", proc.stderr)
+            self.assertIn("UTF-8", proc.stderr)
+
     # -- error contract --------------------------------------------------
     def _last_json(self, text):
         for line in reversed(text.strip().splitlines()):

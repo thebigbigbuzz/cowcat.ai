@@ -100,6 +100,15 @@ struct CowcatAIApp: App {
         if args.contains("--model-selection-test") {
             SelfTest.modelSelectionTest()
         }
+        if args.contains("--ui-ux-test") {
+            SelfTest.uiUXTest()
+        }
+        if args.contains("--data-mining-test") {
+            SelfTest.dataMiningTest()
+        }
+        if args.contains("--api-tool-test") {
+            SelfTest.apiToolTest()
+        }
         if args.contains("--device-policy-test") {
             SelfTest.devicePolicyTest()
         }

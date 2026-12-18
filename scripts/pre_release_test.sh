@@ -61,7 +61,7 @@ performance() {
 
 selftests() {
   local flags=(
-    --selftest --skills-test --model-server-test --ui-test --research-test
+    --selftest --skills-test --model-server-test --ui-test --ui-ux-test --data-mining-test --api-tool-test --research-test
     --shelltimeout --mobile-test --web-search-test --agent-context-test
     --ws-switch-test --model-selection-test --dispatch-catalog-test
     --device-policy-test --import-bionic-test --always-allow-test
@@ -84,6 +84,10 @@ run_step "Installer privacy sweep (keys/PII/device ids)" privacy
 run_step "Installer integrity (codesign + Info.plist)" integrity
 run_step "Dispatcher unit + adversarial bug-search tests" python3 -m unittest discover -s Dispatcher/tests
 run_step "Mobile chat unit tests" python3 -m unittest discover -s Mobile/tests
+run_step "Connector matrix (Gemini, LM Studio local/cloud, open-net, LM Link, SSH)" python3 scripts/connector_matrix.py
+run_step "Mock user task matrix (routing permutations + live sample)" python3 scripts/pre_release_matrix.py
+run_step "UI interactable inventory + accessibility/shortcut audit" python3 scripts/ui_interactable_audit.py
+run_step "UI automation (AX tree, actions, screenshots)" python3 scripts/ui_automation_tests.py
 run_step "Performance smoke (10 dispatch calls, <=120s)" performance
 run_step "Swift build (debug)" swift build
 run_step "Swift headless selftests" selftests
