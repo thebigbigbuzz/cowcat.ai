@@ -45,6 +45,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
   viewport has one character at top and bottom, with all remaining space
   handed to the panes. The two-tab split geometry was updated to match the
   divider's full width.
+- **No more black-flash flicker on window resize.** The Metal panes used to
+  null their transcript texture on every layout pass, so a window drag blanked
+  each pane between the resize event and its async re-raster. The previous
+  frame is now kept on screen (stretched) while the new-sized texture is
+  rasterised, and the re-raster is debounced (~120 ms of stable size) so an
+  active drag never blanks or re-rasterises per frame.
 
 ## v0.62.12 — 2026-12-18
 ### Changed
