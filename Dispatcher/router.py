@@ -1272,9 +1272,13 @@ def cmd_list(args):
     excluded = excluded_devices(reg)
     rows = []
     for provider in ("gemini", "lmstudio-cloud", "lmstudio-local", "open-net"):
-        if provider == "open-net" and not open_net_selectable(reg, m):
-            continue
         for m in (reg.get(provider) or {}).get("models", []):
+            # Check selectability per model: `m` is the current model here, not a
+            # stale leftover from the previous provider (which made open-net
+            # silently un-routable whenever the last non-open-net model lacked a
+            # key). Open-net models without a key stay hidden.
+            if provider == "open-net" and not open_net_selectable(reg, m):
+                continue
             ident = m.get("name") or m.get("id")
             if ident in blacklisted and not getattr(args, "all", False):
                 continue
@@ -1523,9 +1527,13 @@ def dispatcher_manifest(reg=None, state=None, rt=None):
     excluded = excluded_devices(reg)
     models = []
     for provider in ("gemini", "lmstudio-cloud", "lmstudio-local", "open-net"):
-        if provider == "open-net" and not open_net_selectable(reg, m):
-            continue
         for m in (reg.get(provider) or {}).get("models", []):
+            # Check selectability per model: `m` is the current model here, not a
+            # stale leftover from the previous provider (which made open-net
+            # silently un-routable whenever the last non-open-net model lacked a
+            # key). Open-net models without a key stay hidden.
+            if provider == "open-net" and not open_net_selectable(reg, m):
+                continue
             models.append(_model_manifest_entry(reg, state, rt, provider, m, excluded))
     return {
         "schema": 1,
@@ -2316,9 +2324,13 @@ LMSTUDIO_DEFAULT_BASE = "http://127.0.0.1:1234/v1"
 def _registry_model(reg, selector):
     bare = (selector or "").replace("models/", "")
     for provider in ("gemini", "lmstudio-cloud", "lmstudio-local", "open-net"):
-        if provider == "open-net" and not open_net_selectable(reg, m):
-            continue
         for m in (reg.get(provider) or {}).get("models", []):
+            # Check selectability per model: `m` is the current model here, not a
+            # stale leftover from the previous provider (which made open-net
+            # silently un-routable whenever the last non-open-net model lacked a
+            # key). Open-net models without a key stay hidden.
+            if provider == "open-net" and not open_net_selectable(reg, m):
+                continue
             ident = (m.get("name") or m.get("id") or "").replace("models/", "")
             if ident == bare or (m.get("id") or "") == selector:
                 return provider, m
@@ -3215,9 +3227,13 @@ def cmd_dispatch(args):
     rejected = {}
     load_map = queue_load_by_model()
     for provider in ("gemini", "lmstudio-cloud", "lmstudio-local", "open-net"):
-        if provider == "open-net" and not open_net_selectable(reg, m):
-            continue
         for m in (reg.get(provider) or {}).get("models", []):
+            # Check selectability per model: `m` is the current model here, not a
+            # stale leftover from the previous provider (which made open-net
+            # silently un-routable whenever the last non-open-net model lacked a
+            # key). Open-net models without a key stay hidden.
+            if provider == "open-net" and not open_net_selectable(reg, m):
+                continue
             ident = m.get("name") or m.get("id")
             if ident in blacklisted:
                 rejected[ident] = "blacklisted"

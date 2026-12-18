@@ -1378,12 +1378,22 @@ class OpenNetTest(unittest.TestCase):
         path = os.path.join(self.tmp, "registry.json")
         with open(path) as f:
             reg = json.load(f)
+        # Open-net models are only selectable (and therefore listable) once the
+        # endpoint has a key; provide one so the model legitimately appears.
+        reg.setdefault("open_networks", {"endpoints": []})["endpoints"].append(
+            {"id": "stubnet", "name": "Stub",
+             "base_url": "http://127.0.0.1:1/v1",
+             "key_env": "COWCAT_AI_TEST_OPENNET_KEY"})
         reg.setdefault("open-net", {"models": []})["models"].append(
-            {"id": "open:stubnet:m1", "family": "open-net", "tier": "free"})
+            {"id": "open:stubnet:m1", "family": "open-net", "tier": "free",
+             "endpoint": "stubnet"})
         with open(path, "w") as f:
             json.dump(reg, f)
+        env = dict(os.environ)
+        env["COWCAT_AI_TEST_OPENNET_KEY"] = "test"
         p = subprocess.run([sys.executable, self.router, "list", "--json"],
-                           cwd=self.tmp, capture_output=True, text=True, timeout=30)
+                           cwd=self.tmp, capture_output=True, text=True, timeout=30,
+                           env=env)
         self.assertEqual(p.returncode, 0, p.stderr)
         providers = {row["provider"] for row in json.loads(p.stdout)}
         self.assertIn("open-net", providers)

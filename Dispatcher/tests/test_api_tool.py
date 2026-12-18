@@ -249,8 +249,11 @@ class APIToolMatrix(_Harness):
             missing = self.run_router("openai-call", "--model", "open:stubnet:stub-model",
                                       "--prompt", "hi", "--json",
                                       env={"COWCAT_AI_TEST_OPENNET_KEY": ""})
+            # 0.62.11 gate: an open-net model whose endpoint key is missing is
+            # not selectable/routable at all (the model "stays hidden until the
+            # key exists"), so it surfaces as unknown rather than a key error.
             self.assertEqual(missing.returncode, 6, missing.stderr)
-            self.assertIn("api_key", missing.stderr)
+            self.assertIn("unknown_model", missing.stderr)
             ok = self.run_router("openai-call", "--model", "open:stubnet:stub-model",
                                  "--prompt", "hi", "--json",
                                  env={"COWCAT_AI_TEST_OPENNET_KEY": "test"})
