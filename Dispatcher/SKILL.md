@@ -125,6 +125,8 @@ router.py llamaswap list [--json]             # list configurable llama-swap mod
                  # has a server with a resolvable key; `llamaswap sync` populates it.
                  # Reach: tunnel_base_url preferred over base_url. auto_swap prewarms
                  # the chosen model before dispatch; unload is llama-swap TTL only.
+router.py embed --input TEXT [--input-file F] [--model M] [--json]
+                 # open-net embeddings; auto-selects an embedding model by metadata
 router.py capabilities [--json|--prompt] [--model M]
                                         # dispatcher protocol manifest
 router.py key status|set|clear [--json]

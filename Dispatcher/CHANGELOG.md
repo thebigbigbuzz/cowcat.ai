@@ -3,6 +3,15 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.10.0 — 2026-12-18
+### Added
+- **Metadata-driven routing.** The open-net probe now stores each model's real metadata (context_length, input/output modalities, pricing, supported parameters). Ingest builds entries with real context/vision/tools/pricing and a `kind` (chat | embedding); unsupported kinds (rerank/audio/image/tts/moderation) are tagged but not routed.
+- **Embeddings execution.** `router.py embed --input TEXT [--input-file F] [--model M] [--json]` posts to `/embeddings`, auto-selecting an embedding model by metadata (free -> cheaper -> larger context), `--model` override validated against `kind`. Chat paths exclude non-chat models.
+- **Code-specialty routing.** Code specialists (`*-coder`, `starcoder`) carry `specialty: code` and are preferred for `task_class=code`.
+- **LAN llama.cpp hosts.** Self-hosted llama.cpp/llama-swap servers register via the OpenAI-compatible family; trusted-LAN admits loopback/private-LAN hosts; llamaswap ranks alongside lmstudio-local.
+### Tests
+- Dispatcher/tests/test_open_embed.py (probe metadata, kind mapping, merge, embed call/parse, wrong-kind, bad-response). 212 tests; only the pre-existing SIGTERM test fails.
+
 ## v0.9.0 — 2026-12-18
 ### Added
 - **`llamaswap` provider family.** The dispatcher can host work on one or more
