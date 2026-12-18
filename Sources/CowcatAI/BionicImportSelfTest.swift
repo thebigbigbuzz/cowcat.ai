@@ -320,6 +320,41 @@ extension SelfTest {
                 candidates, workspaceURL: workspace, dryRun: false)
             checks["idempotent"] = second.importedCount == 0 && second.skippedExisting == 1
             checks["bionic_untouched"] = sha256(dbURL) == beforeHash
+
+            // M2 Task 1: optional fidelity fields decode with defaults and round-trip.
+            let legacyJSON = """
+            {"role":"assistant","text":"hi"}
+            """
+            if let legacy = try? JSONDecoder().decode(StoredMessage.self, from: Data(legacyJSON.utf8)) {
+                checks["task1_legacy_defaults"] = legacy.order == 0
+                    && legacy.reasoning == nil
+                    && legacy.hidden == false
+                    && legacy.toolStdOut == nil
+                    && legacy.toolStdErr == nil
+                    && legacy.exitCode == nil
+                    && legacy.cancelled == false
+                    && legacy.isError == false
+            } else {
+                checks["task1_legacy_defaults"] = false
+            }
+            let fullMessage = StoredMessage(role: "assistant", text: "think", toolCallId: nil,
+                                            toolName: nil, toolCalls: nil, order: 4,
+                                            reasoning: "r", hidden: true,
+                                            toolStdOut: "o", toolStdErr: "e",
+                                            exitCode: 1, cancelled: true, isError: true)
+            if let enc = try? JSONEncoder().encode(fullMessage),
+               let dec = try? JSONDecoder().decode(StoredMessage.self, from: enc) {
+                checks["task1_full_roundtrip"] = dec.order == 4
+                    && dec.reasoning == "r"
+                    && dec.hidden == true
+                    && dec.toolStdOut == "o"
+                    && dec.toolStdErr == "e"
+                    && dec.exitCode == 1
+                    && dec.cancelled == true
+                    && dec.isError == true
+            } else {
+                checks["task1_full_roundtrip"] = false
+            }
         } catch {
             checks["threw"] = false
             detail["error"] = error.localizedDescription
