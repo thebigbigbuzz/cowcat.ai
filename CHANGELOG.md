@@ -14,6 +14,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
   (`(o)`/`link`/`>`/`<>`), keeping just the explicit origin label ("This Mac",
   "LM Link - <device>", …). Research-model discovery labels are cleaned the
   same way.
+- **Readable, consistent prose formatting.** Rendered text now uses one
+  uniform 1.4× line box with no additive per-line `lineSpacing`. Previously a
+  1.45× box was combined with per-line spacing (3 body / 8 heading / 1 code)
+  that double-counted vertical space, giving every block an airy, uneven gap
+  that read as sloppy text. Headings keep their breathing room as optical
+  paragraph spacing; body/code stay uniformly spaced and comfortable to scan
+  while streaming.
 
 ## v0.62.12 — 2026-12-18
 ### Changed
