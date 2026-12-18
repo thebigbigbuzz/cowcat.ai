@@ -120,13 +120,18 @@ final class ResearchModelDiscovery: ObservableObject {
     /// chain does not cover at least two roles, so callers can fall back to the
     /// local ability score.
     func routerAssignment(question: String, depth: ResearchDepth,
-                          paidAllowed: Bool) async
+                          paidAllowed: Bool,
+                          priority: String = "normal",
+                          privateOnly: Bool = false) async
         -> (lead: String, worker: String, verifier: String)? {
         guard let router = RouterClient() else { return nil }
         let complexity = depth == .quick ? "low" : (depth == .deep ? "high" : "medium")
+        let prio = DataMiningDefaults.normalizedPriority(priority)
         guard let result = try? await router.dispatch(
             task: question, complexity: complexity,
-            policy: RouterControlSettings.shared.policy) else {
+            priority: prio,
+            policy: RouterControlSettings.shared.policy,
+            privateOnly: privateOnly) else {
             return nil
         }
         var routerIDs: [String] = []

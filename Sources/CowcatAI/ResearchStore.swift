@@ -81,6 +81,7 @@ final class ResearchStore: ObservableObject {
                     baseURL: String, engine: ResearchEngine = .native,
                     reasoning: String = "auto", workerCount: Int = 4,
                     paidTokenLimit: Int = 0, approvalTopic: String? = nil,
+                    priority: String = "normal", privateOnly: Bool = false,
                     catalog: [ResearchModelCandidate] = [],
                     leadModelID: String? = nil, workerModelID: String? = nil,
                     verifierModelID: String? = nil) -> String {
@@ -93,6 +94,8 @@ final class ResearchStore: ObservableObject {
             workerCount: budget.maxWorkers,
             paidTokenLimit: max(0, paidTokenLimit),
             approvalTopic: approvalTopic,
+            priority: DataMiningDefaults.normalizedPriority(priority),
+            privateOnly: privateOnly,
             modelCatalog: catalog, leadModelID: leadModelID,
             workerModelID: workerModelID, verifierModelID: verifierModelID,
             budget: budget)

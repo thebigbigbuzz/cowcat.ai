@@ -176,6 +176,24 @@ enum ResearchScope: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// Decision rule for dispatcher on-device-only routing. A run may only be
+/// private-only when it has no web scope: web search queries leave this Mac,
+/// so claiming on-device-only for a web-scoped run would be false.
+enum ResearchPrivacy {
+    static func requirePrivate(scopes: [ResearchScope], onDeviceOnly: Bool) -> Bool {
+        onDeviceOnly && !scopes.contains(.web)
+    }
+}
+
+/// Normalizes a dispatcher priority from any UI/argument source onto the two
+/// supported values. "high" and "urgent" both map to "high"; everything else
+/// falls back to "normal" (the brief's test pins urgent->high).
+enum DataMiningDefaults {
+    static func normalizedPriority(_ raw: String) -> String {
+        raw == "high" || raw == "urgent" ? "high" : "normal"
+    }
+}
+
 enum ResearchEngine: String, Codable, CaseIterable, Identifiable {
     case native
     case geminiManaged
@@ -363,6 +381,14 @@ struct ResearchTask: Codable, Identifiable {
     var paidTokenLimit: Int? = nil
     var approvalTopic: String? = nil
     var routerTaskID: String? = nil
+    /// Dispatcher priority ("normal"/"high"). Optional so old persisted tasks
+    /// decode; the composer stores the normalized value.
+    var priority: String? = nil
+    /// True when the run must stay on this device (no web scope). Optional so
+    /// synthesized Decodable uses decodeIfPresent: old persisted tasks without
+    /// this key (saved before this feature landed) still decode instead of
+    /// throwing. nil == false. Never routed web-scoped.
+    var privateOnly: Bool? = nil
     var modelCatalog: [ResearchModelCandidate]? = nil
     var leadModelID: String? = nil
     var workerModelID: String? = nil
