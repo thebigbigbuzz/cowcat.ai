@@ -983,19 +983,28 @@ class RegistrySyncTest(unittest.TestCase):
         self.assertNotIn("models/x-tts", result["added"])
         self.assertIn("models/old-flash", result["removed"])
         self.assertIn("models/gone-lite", result["removed"])
-        reg = self.read_registry()
+        # Discoveries are served through the merged view (registry + overlay),
+        # not written into the signed registry.
+        reg = self.mod.load_registry_strict()
         names = [m["name"] for m in reg["gemini"]["models"]]
         self.assertIn("models/new-flash", names)
         self.assertIn("models/keep-flash", names)
         self.assertNotIn("models/old-flash", names)
         retired = [r["name"] for r in reg["gemini"]["retired"]]
         self.assertIn("models/old-flash", retired)
-        self.assertEqual(reg["updated"], self.mod.pacific_today())
         new = next(m for m in reg["gemini"]["models"]
                    if m["name"] == "models/new-flash")
         self.assertEqual(new["family"], "gemini-flash")
         self.assertEqual(new["tier"], "free")
         self.assertEqual(new["context"], 1048576)
+        # The signed registry itself stays byte-unchanged (static policy).
+        signed = self.read_registry()
+        self.assertEqual([m["name"] for m in signed["gemini"]["models"]],
+                         ["models/keep-flash", "models/old-flash",
+                          "models/gone-lite"])
+        self.assertEqual(signed["updated"], "2026-01-01")
+        self.assertEqual(self.mod.load_discovery_overlay()["updated"],
+                         self.mod.pacific_today())
 
     def test_merge_honors_probe_not_found_and_quota(self):
         live = [self.live("models/keep-flash"),
@@ -1005,7 +1014,7 @@ class RegistrySyncTest(unittest.TestCase):
         result = self.mod._merge_registry(live, probes, None, None)
         self.assertIn("models/keep-flash", result["removed"])
         self.assertIn("models/gemini-9.9-pro-test", result["added"])
-        reg = self.read_registry()
+        reg = self.mod.load_registry_strict()
         new = next(m for m in reg["gemini"]["models"]
                    if m["name"] == "models/gemini-9.9-pro-test")
         self.assertEqual(new["tier"], "gated")
@@ -2836,6 +2845,52 @@ class IdempotencyAtomicTest(unittest.TestCase):
             else:
                 os.environ["MODEL_ROUTER_HOME"] = old
         return mod
+
+
+# --- C0 Task 2: refresh/probe must never mutate the signed registry ---
+
+class RegistryMutabilityTest(unittest.TestCase):
+    """The signed registry.json is static policy and must be byte-unchanged by any
+    refresh/probe/merge. Dynamic discoveries go to a state overlay the strict
+    loader merges at read time.
+    """
+    def _load_router_copy(self, tmp):
+        # Copy router.py + registry.json into tmp so REGISTRY_PATH points at the
+        # copy (the signed real file is never touched by this test).
+        shutil.copy(os.path.join(ROOT, "router.py"), os.path.join(tmp, "router.py"))
+        shutil.copy(os.path.join(ROOT, "registry.json"), os.path.join(tmp, "registry.json"))
+        old = os.environ.get("MODEL_ROUTER_HOME")
+        os.environ["MODEL_ROUTER_HOME"] = tmp
+        try:
+            spec = importlib.util.spec_from_file_location(
+                "_rt_regmut_" + os.urandom(4).hex(), os.path.join(tmp, "router.py"))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+        finally:
+            if old is None:
+                os.environ.pop("MODEL_ROUTER_HOME", None)
+            else:
+                os.environ["MODEL_ROUTER_HOME"] = old
+        return mod
+
+    def test_merge_registry_does_not_mutate_signed_registry(self):
+        tmp = tempfile.mkdtemp(prefix="router-regmut-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        mod = self._load_router_copy(tmp)
+        with open(mod.REGISTRY_PATH, "rb") as f:
+            before = f.read()
+        # An empty live catalog removes every current model: forces a write.
+        result = mod._merge_registry([], {}, dry_run=False)
+        with open(mod.REGISTRY_PATH, "rb") as f:
+            after = f.read()
+        self.assertTrue(result["removed"], "fixture should produce a removal")
+        self.assertEqual(before, after,
+                         "merged discovery, not the signed registry")
+        # The discovery must be visible through the strict loader's overlay.
+        ov = mod.load_discovery_overlay()
+        self.assertIn("gemini", ov.get("providers", {}), "overlay holds the catalog")
+        self.assertEqual(mod.load_registry_strict()["gemini"]["models"], [],
+                         "strict loader reflects the overlay")
 
 
 if __name__ == "__main__":

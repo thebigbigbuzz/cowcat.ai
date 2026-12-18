@@ -286,7 +286,7 @@ def load_registry_strict():
              % (REGISTRY_PATH, e))
     if not isinstance(reg, dict):
         fail(EXIT_POLICY, "registry", "registry.json has wrong root type; refusing to admit calls")
-    return registry_with_local(reg)
+    return registry_with_discovery(registry_with_local(reg))
 
 
 def load_device_policy():
@@ -347,6 +347,7 @@ def model_excluded(m, rules):
 # are merged into registry reads: the registry inside a signed app bundle must
 # never be rewritten.
 LOCAL_INVENTORY_PATH = os.path.join(STATE_DIR, "local_inventory.json")
+DISCOVERY_OVERLAY_PATH = os.path.join(STATE_DIR, "discovery_overlay.json")
 _LOCAL_SYNC_AT = {"at": 0.0}
 
 
@@ -491,6 +492,39 @@ def registry_with_local(reg):
         have_ids.add(entry.get("id"))
         if entry.get("api_model"):
             have_api.add(entry["api_model"])
+    return reg
+
+
+def load_discovery_overlay():
+    """Mutable model discoveries refresh/probe own (gemini/cloud/open-net)."""
+    d = load_json(DISCOVERY_OVERLAY_PATH,
+                  {"version": 1, "updated": None, "providers": {}})
+    if not isinstance(d, dict) or not isinstance(d.get("providers"), dict):
+        return {"version": 1, "updated": None, "providers": {}}
+    return d
+
+
+def save_discovery_overlay(overlay):
+    save_json(DISCOVERY_OVERLAY_PATH, overlay)
+
+
+def registry_with_discovery(reg):
+    """Merge discovered model catalogs into a registry read. The overlay is
+    authoritative for the dynamic gemini/lmstudio-cloud/open-net lists; the
+    signed registry.json stays static and byte-immutable."""
+    overlay = load_discovery_overlay()
+    providers = overlay.get("providers", {})
+    for provider in ("gemini", "lmstudio-cloud", "open-net"):
+        ov = providers.get(provider)
+        if not isinstance(ov, dict):
+            continue
+        prov = reg.setdefault(provider, {})
+        if not isinstance(prov, dict):
+            continue
+        if "models" in ov:
+            prov["models"] = ov["models"]
+        if "retired" in ov:
+            prov["retired"] = ov["retired"]
     return reg
 
 
@@ -1114,7 +1148,7 @@ def cmd_list(args):
         sync_local_inventory()
     except Exception:  # noqa: BLE001 - listing must still work
         pass
-    reg = registry_with_local(load_json(REGISTRY_PATH, {}))
+    reg = registry_with_discovery(registry_with_local(load_json(REGISTRY_PATH, {})))
     state = load_state()
     rt = load_runtime()
     blacklisted = {b.get("model") for b in rt.get("blacklist", [])}
@@ -3683,7 +3717,8 @@ def _assist_registry_entries(added, reg, probes, hint, key, extra=()):
 def _merge_registry(live_models, probes, assist=None, key=None, dry_run=False):
     """Reconcile registry.json with the live catalog; assistant input is optional."""
     with state_lock():
-        reg = load_json(REGISTRY_PATH, {})
+        reg = registry_with_discovery(
+            registry_with_local(load_json(REGISTRY_PATH, {})))
         gem = reg.get("gemini") or {}
         current = [dict(m) for m in (gem.get("models") or [])]
         live = {m["name"]: m for m in live_models}
@@ -3726,14 +3761,14 @@ def _merge_registry(live_models, probes, assist=None, key=None, dry_run=False):
                                                 extra=[m for m in eligible])
 
         if not dry_run and (added or removed):
-            gem["models"] = kept + added
             retired = list(gem.get("retired") or [])
             retired += [{"name": m["name"], "removed": pacific_today()}
                         for m in removed]
-            gem["retired"] = retired[-100:]
-            reg["gemini"] = gem
-            reg["updated"] = pacific_today()
-            save_json(REGISTRY_PATH, reg)
+            overlay = load_discovery_overlay()
+            overlay.setdefault("providers", {})["gemini"] = {
+                "models": kept + added, "retired": retired[-100:]}
+            overlay["updated"] = pacific_today()
+            save_discovery_overlay(overlay)
 
         return {"added": [m["name"] for m in added],
                 "removed": [m["name"] for m in removed],
@@ -3966,8 +4001,10 @@ def cmd_probe_open_net(args):
                                 "models": len(res.get("models", [])),
                                 "ms": res.get("ms"), "at": pacific_today()}
         added = merge_open_networks(reg, results)
-        reg["updated"] = pacific_today()
-        save_json(REGISTRY_PATH, reg)
+        overlay = load_discovery_overlay()
+        overlay.setdefault("providers", {})["open-net"] = reg.get("open-net") or {}
+        overlay["updated"] = pacific_today()
+        save_discovery_overlay(overlay)
     payload = {"probed": len(results),
                "summary": {k: {"kind": v["kind"],
                                "models": len(v.get("models", [])),
@@ -4068,7 +4105,7 @@ def cmd_refresh(args):
             save_json(os.path.join(STATE_DIR, "cloud_probe.json"),
                       {"fetched": now_iso(), "results": cloud_probes})
         if getattr(args, "update_registry", False) and not getattr(args, "dry_run", False):
-            reg = load_json(REGISTRY_PATH, {})
+            reg = load_registry_strict()
             prov = reg.get("lmstudio-cloud") or {}
             kept = [m for m in (prov.get("models") or [])
                     if (cloud_probes.get(m.get("id") or "") or {}).get("kind") != "not_found"]
@@ -4078,11 +4115,11 @@ def cmd_refresh(args):
                         if (cloud_probes.get(m.get("id") or "") or {}).get("kind") == "not_found"]
             removed_count = len(prov.get("models") or []) - len(kept)
             if removed_count:
-                prov["models"] = kept
-                prov["retired"] = retired[-100:]
-                reg["lmstudio-cloud"] = prov
-                reg["updated"] = pacific_today()
-                save_json(REGISTRY_PATH, reg)
+                overlay = load_discovery_overlay()
+                overlay.setdefault("providers", {})["lmstudio-cloud"] = {
+                    "models": kept, "retired": retired[-100:]}
+                overlay["updated"] = pacific_today()
+                save_discovery_overlay(overlay)
             result["cloud_retired"] = removed_count
     if getattr(args, "update_registry", False):
         result["registry"] = _merge_registry(
