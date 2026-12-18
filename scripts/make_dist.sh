@@ -17,6 +17,8 @@ STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 
 [[ -d cowcat.ai.app ]] || ./scripts/make_app.sh
+# Never package/upload an artifact that contains secrets or identifying data.
+./scripts/scan_release_privacy.py cowcat.ai.app
 mkdir -p "$DIST" "$STAGE/Applications"
 cp -R cowcat.ai.app "$STAGE/Applications/"
 xattr -cr "$STAGE/Applications/cowcat.ai.app" 2>/dev/null || true

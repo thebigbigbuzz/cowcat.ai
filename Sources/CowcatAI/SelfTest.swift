@@ -2603,7 +2603,7 @@ extension SelfTest {
                 == "lmstudio-community/Qwen3-14B-MLX-4bit"
             checks["local_device_prefix_stripped"] =
                 model.catalogModel(forRouterID:
-                    "local:devicea:nvidia/nemotron-3.5-super-vl")?.name
+                    "local:testdevice:nvidia/nemotron-3.5-super-vl")?.name
                 == "nvidia/nemotron-3.5-super-vl"
             checks["local_modelkey_still_matches"] =
                 model.catalogModel(forRouterID: "local:qwen3-14b-mlx")?.id

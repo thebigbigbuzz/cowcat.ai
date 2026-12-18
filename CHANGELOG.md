@@ -15,6 +15,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
   removed at T4.
 ### Added
 - Design spec `docs/superpowers/specs/2026-12-18-tailnet-ssh-design.md`.
+### Security
+- Pre-upload privacy sweep (`scripts/scan_release_privacy.py`) now runs in
+  `make_app.sh` and `make_dist.sh` and fails the build on provider keys, private
+  keys, user home paths, emails, real LM Link device identifiers, or known
+  device/host names. The bundled registry is sanitized (device-segmented
+  entries removed) and the compiled selftest no longer embeds a real device id.
 
 ## v0.62.1 — 2026-12-18
 ### Changed

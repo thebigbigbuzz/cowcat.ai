@@ -17,6 +17,11 @@ Run these steps in order. The release gate enforces most of them automatically.
 6. **Build and verify:** `./scripts/make_app.sh`, install to `/Applications`,
    then run the selftests from the installed bundle and smoke test chat,
    workspaces and the model server.
+6b. **Privacy sweep (automatic).** `make_app.sh` bundles a sanitized registry
+   (no LM Link device ids) and both `make_app.sh` and `make_dist.sh` run
+   `scripts/scan_release_privacy.py`. The build fails on provider keys, private
+   keys, `/Users/<name>` paths, emails, real device identifiers, or known
+   device/host names. Never upload an artifact that fails the sweep.
 7. **Build the installer and publish it (every version change):**
 
    ```sh
