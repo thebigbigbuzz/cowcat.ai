@@ -30,14 +30,11 @@ struct AppModel: Identifiable, Hashable {
 
     static func lmStudio(name: String, origin: ModelOrigin,
                          contextLength: Int? = nil) -> AppModel {
-        let marker: String
-        switch origin {
-        case .local: marker = "(o)"
-        case .lmLink: marker = "link"
-        case .remoteEndpoint: marker = ">"
-        case .unknown: marker = "<>"
-        }
-        let label = "\(marker) \(origin.label) - \(name)"
+        // The picker groups LM Studio rows under a section header that already
+        // names the origin, so a per-row marker character would be unneeded
+        // text. `origin.label` alone ("This Mac", "LM Link - <device>", …) is
+        // enough to tell rows apart inside the mixed local section.
+        let label = "\(origin.label) - \(name)"
         return AppModel(id: qualify(provider: .lmstudio, name: name),
                         provider: .lmstudio, name: name, label: label,
                         origin: origin, contextLength: contextLength)
@@ -51,6 +48,16 @@ struct AppModel: Identifiable, Hashable {
         AppModel(id: id, provider: .lmstudio, name: name,
                  label: "[open · \(endpoint)] \(name)",
                  origin: .remoteEndpoint(name: endpoint))
+    }
+
+    /// Clean display name for a Gemini model. Every Gemini name shares the same
+    /// "gemini-" family prefix, and the surrounding UI already carries a
+    /// "Gemini" heading, so the repeated prefix (and any "models/" path
+    /// decoration) is unneeded text. Non-`gemini-` names are returned intact.
+    static func geminiDisplayName(_ raw: String) -> String {
+        let base = raw.replacingOccurrences(of: "models/", with: "")
+        guard base.hasPrefix("gemini-") else { return base }
+        return String(base.dropFirst("gemini-".count))
     }
 
     static func parse(_ id: String) -> (Provider, String) {
@@ -90,7 +97,8 @@ enum ModelCatalog {
             .filter(\.isFree)
             .map {
                 AppModel(id: AppModel.qualify(provider: .gemini, name: $0.name),
-                         provider: .gemini, name: $0.name, label: "[cloud] " + $0.name)
+                         provider: .gemini, name: $0.name,
+                         label: AppModel.geminiDisplayName($0.name))
             }
     }
 
