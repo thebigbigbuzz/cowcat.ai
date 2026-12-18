@@ -51,6 +51,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
   frame is now kept on screen (stretched) while the new-sized texture is
   rasterised, and the re-raster is debounced (~120 ms of stable size) so an
   active drag never blanks or re-rasterises per frame.
+- **Center divider hover shows only a small grip.** The split handle used to
+  fade in a full-height line on hover (reading as a grey bar across the panes);
+  it now reveals just a small, centred resize grip.
 
 ## v0.62.12 — 2026-12-18
 ### Changed
