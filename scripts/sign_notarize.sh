@@ -38,15 +38,24 @@ if [ -z "$IDENT" ]; then
 fi
 
 echo "sign_notarize: signing '$APP' with '$IDENT'"
-codesign --force --deep --options runtime --timestamp --sign "$IDENT" "$APP"
-codesign --verify --deep --strict --verbose=2 "$APP"
+"$(dirname "$0")/sign_nested.sh" "$APP" "$IDENT"
 echo "sign_notarize: code signature verified."
 
 ART="${2:-$APP}"
-echo "sign_notarize: notarizing '$ART' via profile '$PROFILE'..."
-xcrun notarytool submit "$ART" --keychain-profile "$PROFILE" --wait
+# notarytool accepts .zip/.pkg/.dmg, not a bare .app. Zip the signed app for
+# submission, then staple the .app (zip/dmg/pkg are stapled only when passed).
+SUBMIT="$ART"
+ZIPTMP=""
+if [[ "$ART" == *.app ]]; then
+  ZIPTMP="$(mktemp -d)/$(basename "$ART").zip"
+  ditto -c -k --keepParent --sequesterRsrc "$ART" "$ZIPTMP"
+  SUBMIT="$ZIPTMP"
+fi
+echo "sign_notarize: notarizing via profile '$PROFILE'..."
+xcrun notarytool submit "$SUBMIT" --keychain-profile "$PROFILE" --wait
 echo "sign_notarize: notarization accepted; stapling."
 xcrun stapler staple "$ART"
+[ -n "$ZIPTMP" ] && rm -rf "$(dirname "$ZIPTMP")"
 echo "sign_notarize: stapled."
 
 echo "--- Gatekeeper assessment of ${APP} ---"
