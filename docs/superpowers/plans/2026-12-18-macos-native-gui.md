@@ -1168,7 +1168,7 @@ Create `AppIcon.appiconset` entries for 16/32/128/256/512/@2x plus the 1024 vari
 
 - [ ] **Step 3: About and Help**
 
-App menu About uses `NSApplication.orderFrontStandardAboutPanel(options: [.credits: credits])` with a short credits string (GPL-2.0, dispatcher/mobile components, links). Help menu: cowcat.ai Help (bundled `GUIDE.md` in a help window), Keyboard Shortcuts (existing window), Release Notes (bundled `CHANGELOG.md`), Report an Issue (`https://github.com/maintainer/cowcat.ai/issues`). Bundle `GUIDE.md` and `CHANGELOG.md` into `Contents/Resources`.
+App menu About uses `NSApplication.orderFrontStandardAboutPanel(options: [.credits: credits])` with a short credits string (GPL-2.0, dispatcher/mobile components, links). Help menu: cowcat.ai Help (bundled `GUIDE.md` in a help window), Keyboard Shortcuts (existing window), Release Notes (bundled `CHANGELOG.md`), Report an Issue (`https://github.com/thebigbigbuzz/cowcat.ai/issues`). Bundle `GUIDE.md` and `CHANGELOG.md` into `Contents/Resources`.
 
 - [ ] **Step 4: Info.plist**
 

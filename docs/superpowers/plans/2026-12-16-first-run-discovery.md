@@ -328,7 +328,7 @@ Run the installed-bundle self-tests (`--selftest`, `--discovery-test`) and the n
 
 - [ ] **Step 4: Publish to Drive (standing rule)**
 
-Copy the three dist files to the session scratchpad and upload to Drive `9990c181` → `dist` (`1svpAeKAzYC2h-9CQii-cqGuxntsXaONB`) → `0.47.0` (create; never overwrite). Verify by listing the folder.
+Copy the three dist files to the session scratchpad and upload them to the maintainer-selected private release folder for `0.47.0` (create; never overwrite). Verify by listing the folder. Do not record account, drive, or folder identifiers in tracked documentation.
 
 - [ ] **Step 5: Tag on sign-off; no GitHub release**
 

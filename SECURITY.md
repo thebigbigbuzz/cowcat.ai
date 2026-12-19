@@ -2,33 +2,43 @@
 
 ## Supported Versions
 
-cowcat.ai ships installers from the [releases page](https://github.com/maintainer/cowcat.ai/releases).
-Security fixes land on the current release line only; older versions are not
-backported.
+cowcat.ai is currently pre-release software. Security fixes land on the `main`
+branch and in new packages published on the [releases
+page](https://github.com/thebigbigbuzz/cowcat.ai/releases). Older releases are
+not backported.
 
-| Version | Supported          |
-| ------- | ------------------ |
-| 0.48.x  | :white_check_mark: |
-| < 0.48  | :x:                |
+| Version | Supported |
+| --- | --- |
+| `main` and the newest published pre-release | :white_check_mark: |
+| Older releases | :x: |
+
+There is no automatic update channel. Check for new releases and follow each
+release’s signing and installation notes.
 
 ## Scope notes
 
-cowcat.ai is a single-user macOS app with no listening ports, no telemetry and
-no accounts. The security-relevant surfaces are:
+cowcat.ai is a single-user macOS app with no telemetry and no cowcat.ai account
+system. The security-relevant surfaces are:
 
 - **Agent tools** (file read/write, shell) — sandboxed to the workspace folder;
-  approval is default-deny. See `docs/ROADMAP.md` ("Security posture").
-- **The dispatcher's Gemini API key** — a 0600 file under
-  `~/Library/Application Support/cowcat.ai`, owned by the Python dispatcher;
-  the app never reads it and it never appears in process arguments.
-- **Network fetches** (model discovery, deep research, web search) — outbound
-  only; research fetches block loopback/private/link-local addresses and
-  re-check every redirect hop.
+  writes and commands are approval-gated by default. See `docs/ROADMAP.md`
+  (“Security posture”).
+- **The dispatcher’s Gemini API key** — stored in a 0600 file under
+  `~/.cowcat.ai/dispatcher/`, owned by the Python dispatcher; the app never reads
+  it and it never appears in process arguments.
+- **Network fetches** (model discovery, deep research, web search) — outbound;
+  research fetches block loopback/private/link-local addresses and re-check every
+  redirect hop. Local model discovery is on demand, not a launch-time LAN scan.
+- **Optional remote workspaces** — LM Link, LAN endpoints, and SSH workspaces
+  exchange data with the destination selected by the user.
 
 ## Reporting a Vulnerability
 
-Please report security issues by email to maintainer@gmail.com (or open a
-GitHub issue for anything that is not sensitive). Expect an acknowledgement
-within about a week. For fixes, note that releases are ad-hoc signed rather
-than notarized; there is no automatic update channel, so updates require
-installing a new package.
+Please report security issues privately by email to
+[thebigbigbuzz@gmail.com](mailto:thebigbigbuzz@gmail.com). Expect an
+acknowledgement within about a week. Do not include credentials, personal
+conversations, or other sensitive material unless the maintainer agrees on a
+safe way to share a minimal reproduction.
+
+For non-sensitive bugs, you can instead [open a GitHub
+issue](https://github.com/thebigbigbuzz/cowcat.ai/issues).
