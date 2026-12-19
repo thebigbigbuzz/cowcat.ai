@@ -53,9 +53,8 @@ struct SkillsView: View {
         if let workspaceURL {
             return workspaceURL.appendingPathComponent("skills", isDirectory: true)
         }
-        // No workspace: the installed library is ~/.lmstudio/skills, not ~/skills.
-        return FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".lmstudio/skills", isDirectory: true)
+        // No workspace: install into cowcat.ai' own visible library.
+        return SkillStore.cowcatAIRoot()
     }
 
     @Environment(\.dismiss) private var dismiss
@@ -128,6 +127,64 @@ struct SkillsView: View {
         return path.hasPrefix(home) ? "~" + path.dropFirst(home.count) : path
     }
 
+    /// A skill that came from LM Studio is shown, never changed. When it is
+    /// fully compatible we offer to copy it into cowcat.ai' own library and leave
+    /// the original where it is.
+    @ViewBuilder
+    private func courtesyNotice(_ skill: SkillInfo) -> some View {
+        if skill.source == "lmstudio" {
+            // Empty problems == compatible. (The first version of this line had
+            // the polarity backwards and disabled every valid skill.)
+            let problems = SkillMarketplace.validate(
+                name: skill.name, description: skill.description,
+                text: (try? String(contentsOf: URL(fileURLWithPath: skill.id),
+                                   encoding: .utf8)) ?? "")
+            let compatible = problems.isEmpty
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "info.circle")
+                    .foregroundStyle(AppTheme.textTertiary)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Read from LM Studio as a courtesy. cowcat.ai never modifies or removes it.")
+                        .font(AppTheme.Text.micro)
+                        .foregroundStyle(AppTheme.textTertiary)
+                    HStack(spacing: 8) {
+                        Button("Copy to cowcat.ai") {
+                            copy(skill)
+                        }
+                        .disabled(!compatible)
+                        .help(compatible
+                              ? "Copy this skill into ~/Documents/cowcat.ai/Skills"
+                              : "This skill is missing front-matter fields, so it is not copied")
+                        .accessibilityIdentifier("skills.copy-to-cowcat_ai")
+                        if !compatible {
+                            Text("not compatible").font(AppTheme.Text.micro)
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func copy(_ skill: SkillInfo) {
+        let fm = FileManager.default
+        let target = SkillStore.cowcatAIRoot().appendingPathComponent(skill.name,
+                                                                    isDirectory: true)
+        do {
+            try fm.createDirectory(at: SkillStore.cowcatAIRoot(),
+                                   withIntermediateDirectories: true)
+            if fm.fileExists(atPath: target.path) {
+                editor.message = "cowcat.ai already has a skill named \(skill.name)."
+            } else {
+                try fm.copyItem(at: skill.folder, to: target)
+                editor.message = "Copied \(skill.name) to cowcat.ai. The LM Studio copy is untouched."
+            }
+            store.reload()
+        } catch {
+            editor.message = "Copy failed: \(error.localizedDescription)"
+        }
+    }
+
     private var detail: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -141,6 +198,8 @@ struct SkillsView: View {
                     Text(skill.description)
                         .font(AppTheme.Text.body)
                         .fixedSize(horizontal: false, vertical: true)
+
+                    courtesyNotice(skill)
 
                     Divider().overlay(Color.white.opacity(0.15))
 
@@ -223,6 +282,7 @@ struct SkillFinderSheet: View {
     @State private var notes: [String] = []
     @State private var message = ""
     @State private var pending: SkillMarketplace.Candidate?
+    @State private var reviewing: SkillMarketplace.Candidate?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -254,8 +314,14 @@ struct SkillFinderSheet: View {
                         Text(candidate.host).font(AppTheme.Text.micro)
                             .foregroundStyle(AppTheme.textTertiary)
                         Spacer()
-                        Button("Install…") { pending = candidate }
-                            .accessibilityIdentifier("skills.find.install.\(candidate.name)")
+                        Button("Install…") {
+                            if candidate.secondary.isEmpty {
+                                pending = candidate
+                            } else {
+                                reviewing = candidate
+                            }
+                        }
+                        .accessibilityIdentifier("skills.find.install.\(candidate.name)")
                     }
                     Text(candidate.description)
                         .font(AppTheme.Text.label)
@@ -284,6 +350,14 @@ struct SkillFinderSheet: View {
         .padding(16)
         .frame(minWidth: 640, minHeight: 480)
         .background(AppTheme.surface)
+        .sheet(item: $reviewing) { candidate in
+            SecondaryFilesApproval(candidate: candidate) {
+                reviewing = nil
+                pending = candidate
+            } onCancel: {
+                reviewing = nil
+            }
+        }
         .confirmationDialog(
             "Install \(pending?.name ?? "skill")?",
             isPresented: Binding(get: { pending != nil },
@@ -334,5 +408,64 @@ struct SkillFinderSheet: View {
             message = error.localizedDescription
             pending = nil
         }
+    }
+}
+
+
+// MARK: - Secondary files approval
+
+/// A visible, blocking modal: a skill whose instructions point at other files
+/// (scripts, data) is asking for more trust than "read this markdown". Nothing
+/// is installed until the user says so, and the files themselves are still not
+/// downloaded — this is about trusting the instructions, not fetching payloads.
+struct SecondaryFilesApproval: View {
+    let candidate: SkillMarketplace.Candidate
+    let onApprove: () -> Void
+    let onCancel: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                Text("This skill expects \(candidate.secondary.count) more file\(candidate.secondary.count == 1 ? "" : "s")")
+                    .font(AppTheme.Text.heading)
+            }
+            Text("The instructions reference files that are **not** part of this download. "
+                 + "They will not be installed, and the model may try to find or fetch them later.")
+                .font(AppTheme.Text.label)
+                .foregroundStyle(AppTheme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(candidate.secondary, id: \.self) { path in
+                        Text(path).font(AppTheme.Text.micro)
+                            .foregroundStyle(AppTheme.accent)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: 140)
+            .padding(8)
+            .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip))
+
+            Text("Source: \(candidate.rawURL.absoluteString)")
+                .font(AppTheme.Text.micro)
+                .foregroundStyle(AppTheme.textTertiary)
+                .lineLimit(1).truncationMode(.middle)
+
+            HStack {
+                Button("Cancel", role: .cancel) { onCancel() }
+                    .keyboardShortcut(.cancelAction)
+                Spacer()
+                Button("Install anyway — I trust these") { onApprove() }
+                    .keyboardShortcut(.defaultAction)
+                    .accessibilityIdentifier("skills.find.approve-secondary")
+            }
+        }
+        .padding(18)
+        .frame(width: 520)
+        .background(AppTheme.surface)
     }
 }

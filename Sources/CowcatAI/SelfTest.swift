@@ -1424,6 +1424,11 @@ enum SelfTest {
                                      text: "---\nname: big\ndescription: x\n---\n\(oversizeBody)").isEmpty {
             market = false
         }
+        let secondary = SkillMarketplace.secondaryReferences(in:
+            "---\nname: s\ndescription: d\n---\nRun `scripts/fetch.py` then read assets/data.json and ../escape.md")
+        let secondaryOK = secondary.contains("scripts/fetch.py")
+            && secondary.contains("assets/data.json")
+            && !secondary.contains { $0.contains("..") }
         var installOK = false
         var provenanceOK = false
         let marketRoot = dir.appendingPathComponent("market")
@@ -1439,12 +1444,30 @@ enum SelfTest {
             }
         }
         try? FileManager.default.removeItem(at: marketRoot)
-        let marketOK = market && installOK && provenanceOK
+        // Courtesy roots are never written to, not even by a direct call.
+        var courtesyGuardOK = false
+        let courtesyRoot = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".lmstudio/skills", isDirectory: true)
+        if let candidate = try? SkillMarketplace.fetchText(
+            good, rawURL: URL(string: "https://raw.githubusercontent.com/o/r/HEAD/SKILL.md")!) {
+            do {
+                _ = try SkillMarketplace.install(candidate, into: courtesyRoot)
+            } catch {
+                courtesyGuardOK = true
+            }
+        }
+        // cowcat.ai' own library is a visible folder under Documents.
+        let cowcatAIRootOK = SkillStore.cowcatAIRoot().path.hasSuffix("Documents/cowcat.ai/Skills")
+        let marketOK = market && installOK && provenanceOK && secondaryOK
+            && courtesyGuardOK && cowcatAIRootOK
 
         let allOK = ok && discoveryOK && marketOK
         emit(["status": allOK ? "ok" : "error",
               "front_matter_edits": ok, "project_discovery": discoveryOK,
               "skill_marketplace": marketOK, "marketplace_urls": market,
+              "marketplace_secondary": secondaryOK,
+              "marketplace_courtesy_guard": courtesyGuardOK,
+              "cowcat_ai_skill_root": cowcatAIRootOK,
               "marketplace_install": installOK, "marketplace_provenance": provenanceOK])
         exit(allOK ? 0 : 1)
     }
