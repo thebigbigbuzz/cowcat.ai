@@ -148,6 +148,11 @@ Turning **Dispatch** on makes the dispatcher the only way out to a model. No
 setting, retry, or fallback calls a provider directly; every call is authorized
 first and its cost is booked.
 
+- **Local is its own tier.** Models on **This Mac** are exempt from every
+  shared limit: no request, token or spend cap applies, and their usage never
+  counts against the caps that gate LAN, HF or provider models. Only the model's
+  own context window, memory and throughput bound it. `router.py bounds` prints
+  the local tier as **EXEMPT** so the split stays visible.
 - **Hard caps** live in `~/.cowcat.ai/dispatcher/config.json` under `bounds`:
   `daily_requests` (400), `hourly_requests` (80), `daily_tokens` (400000),
   `monthly_spend_usd` (2.00), plus optional per-family overrides under
@@ -466,3 +471,4 @@ actions”, each followed by its hint.
 | 37 | 0.70.01 | 2026-12-18 | Numeric readouts are fixed-column: the context meter, RAM pill and every Routing-today row reserve their digit widths and the quota bar has a fixed track, so a value moving from 9 to 10 (or `1.4k` to `14.3k`) changes the number, never the layout. |
 | 38 | 0.70.01 | 2026-12-18 | Model placement is one axis — This Mac / LAN / HF / Provider — after a three-model design review. Menu grouped by class, four status chips, LAN vs Endpoint origin labels, per-model facts tooltip, and a `class` field on every dispatcher model row. "Cloud" and "Remote" retired. |
 | 39 | 0.70.01 | 2026-12-18 | LAN fixes: the dispatcher discovers LM Studio's live port (1234 can be taken; 1235 was serving), and local models whose LM Link peer is disconnected are hidden from the list and refused with `device_disconnected` instead of a provider 400. New taxonomy/liveness tests. |
+| 40 | 0.70.01 | 2026-12-18 | Local tier made explicit: This Mac models are exempt from strict bounds and excluded from shared request/token/spend aggregates; usage is recorded per class so LAN (same quota family) stays bounded and auditable. Fixture seam for inventory tests. |

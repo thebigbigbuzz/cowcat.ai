@@ -536,6 +536,11 @@ def _inventory_hash(entries):
 def sync_local_inventory(force=False, environment=None):
     """Refresh the overlay from `lms ls` + `lms link status`. Never raises."""
     env = environment or os.environ
+    # Explicit fixture seam: tests declare the inventory they mean to be true and
+    # must not have it overwritten by whatever this machine happens to have
+    # installed.
+    if (env.get("COWCAT_AI_LOCAL_INVENTORY_FIXTURE") or "").strip():
+        return {"changed": False, "fixture": True}
     now = time.time()
     if not force and _LOCAL_SYNC_AT["at"] and now - _LOCAL_SYNC_AT["at"] < 30:
         return {"changed": False, "skipped": True}
@@ -1311,10 +1316,23 @@ def check_quota(state, family, limits, day=None, input_tokens=0):
 
 
 def apply_usage(fe, in_tokens=0, out_tokens=0, duration_s=None,
-                cost_actual=None, cost_notional=None, ws=None, ws_requests=1):
-    """Accumulate usage into a family entry; never touches requests/call_times."""
+                cost_actual=None, cost_notional=None, ws=None, ws_requests=1,
+                klass=None):
+    """Accumulate usage into a family entry; never touches requests/call_times.
+
+    `klass` (ModelTaxonomy: this-mac | lan | hf | provider) keeps the local tier
+    separable inside a shared family bucket: LAN models also live in
+    `lmstudio-local`, and local must never be pooled with them."""
     fe["input_tokens"] += in_tokens
     fe["output_tokens"] += out_tokens
+    if klass:
+        bc = fe.setdefault("by_class", {}).setdefault(
+            klass, {"requests": 0, "in": 0, "out": 0, "cost_usd": 0.0})
+        bc["requests"] += ws_requests
+        bc["in"] += in_tokens
+        bc["out"] += out_tokens
+        if cost_actual:
+            bc["cost_usd"] = round(bc.get("cost_usd", 0.0) + float(cost_actual), 6)
     if ws:
         w = fe.setdefault("by_ws", {}).setdefault(
             ws, {"requests": 0, "in": 0, "out": 0})
@@ -1335,13 +1353,14 @@ def apply_usage(fe, in_tokens=0, out_tokens=0, duration_s=None,
 
 
 def record_call(state, family, in_tokens=0, out_tokens=0, duration_s=None,
-                cost_actual=None, cost_notional=None, ws=None, requests=1):
+                cost_actual=None, cost_notional=None, ws=None, requests=1,
+                klass=None):
     """One-shot record of completed call(s); all dimensions stay consistent."""
     fe = today_family(state, family)
     n = max(1, int(requests))
     fe["requests"] += n
     apply_usage(fe, in_tokens, out_tokens, duration_s, cost_actual,
-                cost_notional, ws, ws_requests=n)
+                cost_notional, ws, ws_requests=n, klass=klass)
     ts = now_iso()
     fe["call_times"].extend([ts] * n)
     if in_tokens:
@@ -1734,7 +1753,7 @@ def cmd_list(args):
     blacklisted = {b.get("model") for b in rt.get("blacklist", [])}
     excluded = excluded_devices(reg)
     rows = []
-    live_local = _live_local_models()
+    live_local = _live_local_models(reg)
     for provider in ("gemini", "lmstudio-cloud", "lmstudio-local", "open-net",
                      "llamaswap"):
         for m in (reg.get(provider) or {}).get("models", []):
@@ -1993,14 +2012,18 @@ def model_class(provider, m, server=None):
 
 
 
-def _live_local_models():
+def _live_local_models(reg=None):
     """api_model names this Mac can actually serve right now.
 
     The registry also carries models from LM Link peers that were connected
     when it was written. A disconnected peer cannot serve one, and the server
-    answers with a bare 400 "Invalid model identifier" — which reads like a
-    broken model rather than an absent device. The overlay `lms ls` just wrote
-    is the live truth; None means "no fresh truth, do not prune"."""
+    answers a bare 400 "Invalid model identifier" — which reads like a broken
+    model rather than an absent device.
+
+    The `lms ls` overlay is the live truth, but only when it demonstrably
+    describes the same registry: an inventory that shares no model with the
+    registry is describing another world (a fixture or a temporary home), and
+    pruning against it would delete models this machine really has."""
     inv = load_json(os.path.join(STATE_DIR, "local_inventory.json"), {})
     gen = inv.get("generated")
     if not gen:
@@ -2012,9 +2035,17 @@ def _live_local_models():
         return None
     if age > 600:
         return None
-    names = {str(e.get("api_model") or "").strip()
-             for e in (inv.get("entries") or []) if e.get("api_model")}
-    return names or None
+    entries = [e for e in (inv.get("entries") or []) if e.get("api_model")]
+    names = {str(e.get("api_model")).strip() for e in entries}
+    if not names:
+        return None
+    if reg is not None:
+        registry_names = {str(m.get("api_model") or "").strip()
+                          for m in (reg.get("lmstudio-local") or {}).get("models", [])}
+        registry_names.discard("")
+        if registry_names and not (registry_names & names):
+            return None      # inventory describes a different machine
+    return names
 
 
 def _local_model_live(entry, live):
@@ -3113,8 +3144,9 @@ def cmd_openai_call(args):
              "the Router Dashboard or: router.py paid enable)", model=args.model)
     fam = entry.get("family") or provider
     api_model = entry.get("api_model") or args.model.split(":", 1)[-1]
-    enforce_bounds(fam)
-    if provider == "lmstudio-local" and not _local_model_live(entry, _live_local_models()):
+    klass = model_class(provider, entry)
+    enforce_bounds(fam, klass=klass)
+    if provider == "lmstudio-local" and not _local_model_live(entry, _live_local_models(reg)):
         fail(EXIT_POLICY, "device_disconnected",
              "model '%s' belongs to an LM Link peer that is not connected; "
              "reconnect the device or pick a model this Mac can serve"
@@ -3245,7 +3277,7 @@ def cmd_openai_call(args):
         state = load_state()
         record_call(state, fam, in_tok, out_tok, duration_s=duration,
                     cost_actual=cost_actual, cost_notional=cost_notional,
-                    ws=ws)
+                    ws=ws, klass=klass)
         save_json(STATE_PATH, state)
     truncated = finish == "length"
     warnings = (["reply truncated at max_output_tokens (finish_reason=length)"]
@@ -3397,7 +3429,8 @@ def cmd_log(args):
             st = load_state()
             fe = today_family(st, fam)
             apply_usage(fe, args.tokens_in, args.tokens_out, None, None, None,
-                        args.workspace or workspace_label(), ws_requests=0)
+                        args.workspace or workspace_label(), ws_requests=0,
+                        klass=getattr(args, "klass", None))
             save_json(STATE_PATH, st)
         if args.json:
             print(json.dumps({"ok": True, "family": fam,
@@ -6901,27 +6934,70 @@ def month_spend(state, today=None):
     return round(total, 6)
 
 
-def bounds_snapshot(state, family, est_tokens=0, day=None):
+LOCAL_CLASS = "this-mac"
+
+
+def _nonlocal_totals(fams):
+    """Requests and tokens that belong to a tier other than local.
+
+    Local is its own tier: it is exempt from the shared bounds and must never
+    consume headroom that a bounded tier needs. `by_class` is the precise
+    measure; a bucket written before class accounting existed is counted as
+    non-local, because a bounded tier must never silently gain headroom."""
+    req = tok = 0
+    for f in fams.values():
+        by_class = f.get("by_class") or {}
+        if by_class:
+            for name, bucket in by_class.items():
+                if name == LOCAL_CLASS:
+                    continue
+                req += int(bucket.get("requests") or 0)
+                tok += int(bucket.get("in") or 0) + int(bucket.get("out") or 0)
+        else:
+            req += int(f.get("requests") or 0)
+            tok += int(f.get("input_tokens") or 0) + int(f.get("output_tokens") or 0)
+    return req, tok
+
+
+def bounds_snapshot(state, family, est_tokens=0, day=None, klass=None):
     """Headroom for one admission decision. Caller holds state_lock."""
     day = day or pacific_today()
     bounds = bounds_config()
     caps = _family_caps(bounds, family)
     fams = _day_families(state, day)
     fam = fams.get(family) or {}
-    total_req = sum(int(f.get("requests") or 0) for f in fams.values())
-    total_tok = sum(int(f.get("input_tokens") or 0) + int(f.get("output_tokens") or 0)
-                    for f in fams.values())
+    total_req, total_tok = _nonlocal_totals(fams)
+    local_only = klass == LOCAL_CLASS
+    if local_only:
+        # Exempt by design: local is limited only by the model itself (context,
+        # memory, throughput) — never by a shared request, token or spend cap.
+        return {
+            "ok": True, "reason": "", "family": family, "exempt": "local",
+            "caps": caps,
+            "used": {"requests_today": total_req, "requests_hour": 0,
+                     "tokens_today": total_tok,
+                     "family_requests": int(fam.get("requests") or 0),
+                     "family_tokens_today": int(fam.get("input_tokens") or 0)
+                        + int(fam.get("output_tokens") or 0),
+                     "month_spend_usd": month_spend(state, day)},
+            "estimated_input_tokens": int(est_tokens or 0),
+        }
     fam_tok = int(fam.get("input_tokens") or 0) + int(fam.get("output_tokens") or 0)
     now = datetime.now(PACIFIC)
     hour_ago = now - timedelta(hours=1)
     hourly = 0
-    for f in fams.values():
+    for name, f in fams.items():
+        # Local turns are not counted against the shared hourly cap.
+        recent = (f.get("by_class") or {}).get(LOCAL_CLASS) or {}
+        local_recent = int(recent.get("requests") or 0)
+        stamps = 0
         for ts in f.get("call_times") or []:
             try:
                 if datetime.fromisoformat(ts) >= hour_ago:
-                    hourly += 1
+                    stamps += 1
             except ValueError:
                 continue
+        hourly += max(0, stamps - local_recent) if f.get("by_class") else stamps
     spend = month_spend(state, day)
     snap = {
         "ok": True, "reason": "", "family": family,
@@ -6960,10 +7036,13 @@ def bounds_snapshot(state, family, est_tokens=0, day=None):
     return snap
 
 
-def enforce_bounds(family, est_tokens=0):
-    """Refuse the call when a hard bound is met. Exit 2, like quota."""
+def enforce_bounds(family, est_tokens=0, klass=None):
+    """Refuse the call when a hard bound is met. Exit 2, like quota.
+
+    `klass == "this-mac"` is exempt: local models answer to the model's own
+    context and throughput, nothing else."""
     with state_lock():
-        snap = bounds_snapshot(load_state(), family, est_tokens)
+        snap = bounds_snapshot(load_state(), family, est_tokens, klass=klass)
     if not snap["ok"]:
         fail(EXIT_QUOTA, "bounds", snap["reason"], family=family, bounds=snap)
     return snap
@@ -6992,6 +7071,14 @@ def cmd_bounds(args):
         print(json.dumps(report, indent=2))
         return 0
     print("Strict bounds — always enforced (no disable switch)")
+    local = {"requests": 0, "tokens": 0}
+    with state_lock():
+        for bucket in _day_families(load_state(), pacific_today()).values():
+            b = (bucket.get("by_class") or {}).get(LOCAL_CLASS) or {}
+            local["requests"] += int(b.get("requests") or 0)
+            local["tokens"] += int(b.get("in") or 0) + int(b.get("out") or 0)
+    print("  %-16s EXEMPT (own tier) — %d req, %d tok today — only the model's own "
+          "context/throughput limits apply" % ("this-mac", local["requests"], local["tokens"]))
     for fam, snap in report["families"].items():
         caps, used = snap["caps"], snap["used"]
         print("  %-16s family %d/%s req  %d/%s tok   | global day %d/%s  hour %d/%s  spend $%.4f/$%s"
@@ -7014,7 +7101,22 @@ def cmd_authorize(args):
     family = (args.family or "lmstudio-local").strip()
     model = (args.model or "").strip()
     reg = load_registry_strict()
-    snap = enforce_bounds(family, args.tokens or 0)
+    klass = None
+    # Registry first, then the live `lms ls` overlay: a model this Mac serves
+    # today may exist only in the overlay, and it must still be recognised as
+    # local (exempt) or LAN (bounded).
+    candidates = [(p, m) for p in ("lmstudio-local", "lmstudio-cloud", "gemini",
+                                   "open-net", "llamaswap")
+                  for m in (reg.get(p) or {}).get("models", [])]
+    candidates += [("lmstudio-local", e) for e in
+                   (load_json(os.path.join(STATE_DIR, "local_inventory.json"),
+                              {}).get("entries") or [])]
+    for provider, m in candidates:
+        if model and model in (str(m.get("api_model") or ""),
+                               str(m.get("id") or ""), str(m.get("name") or "")):
+            klass = model_class(provider, m)
+            break
+    snap = enforce_bounds(family, args.tokens or 0, klass=klass)
     limits = (reg.get("quota_limits") or {}).get(family)
     if limits:
         with state_lock():
@@ -7026,7 +7128,7 @@ def cmd_authorize(args):
     # after a completion that a runaway loop might never reach.
     with state_lock():
         st = load_state()
-        record_call(st, family, 0, 0)
+        record_call(st, family, 0, 0, klass=klass)
         save_json(STATE_PATH, st)
     now = datetime.now(PACIFIC)
     lease = {
@@ -7188,6 +7290,9 @@ def main():
     sp.add_argument("--duration-s", type=float)
     sp.add_argument("--tokens-only", action="store_true",
                     help="tokens only: the request was already counted by authorize")
+    sp.add_argument("--class", dest="klass",
+                    choices=["this-mac", "lan", "hf", "provider"],
+                    help="model class for per-tier accounting")
     sp.add_argument("--workspace")
     sp.add_argument("--json", action="store_true")
     sp.set_defaults(func=cmd_log)

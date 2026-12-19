@@ -55,3 +55,33 @@ class LiveModelTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LocalExemptionTest(unittest.TestCase):
+    """Local is its own tier: never pooled, never bounded."""
+
+    @staticmethod
+    def _state():
+        return {"days": {"2026-12-18": {"families": {
+            "open-net": {"requests": 5, "input_tokens": 500, "output_tokens": 100,
+                         "call_times": [], "by_class": {
+                             "provider": {"requests": 5, "in": 500, "out": 100}}},
+            "lmstudio-local": {"requests": 40, "input_tokens": 4000,
+                               "output_tokens": 1000, "call_times": [], "by_class": {
+                                   "this-mac": {"requests": 38, "in": 3900, "out": 990},
+                                   "lan": {"requests": 2, "in": 100, "out": 10}}},
+        }}}}
+
+    def test_local_is_exempt(self):
+        snap = router.bounds_snapshot(self._state(), "lmstudio-local", klass="this-mac")
+        self.assertTrue(snap["ok"])
+        self.assertEqual(snap.get("exempt"), "local")
+
+    def test_local_usage_not_counted_against_shared_caps(self):
+        req, tok = router._nonlocal_totals(self._state()["days"]["2026-12-18"]["families"])
+        self.assertEqual(req, 7)          # 5 provider + 2 lan, never the 38 local
+        self.assertEqual(tok, 710)        # 600 + 110
+
+    def test_lan_is_bounded(self):
+        snap = router.bounds_snapshot(self._state(), "lmstudio-local", klass="lan")
+        self.assertNotEqual(snap.get("exempt"), "local")

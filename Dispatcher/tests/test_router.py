@@ -6,6 +6,7 @@ Run: python3 -m unittest discover -s tests -v
 import http.server
 import importlib.util
 import io
+import datetime
 import json
 import os
 import shutil
@@ -825,6 +826,19 @@ class DevicePolicyTest(unittest.TestCase):
                     os.path.join(self.tmp, "registry.json"))
         with open(os.path.join(self.tmp, "config.json"), "w") as f:
             json.dump({"api_key": "dummy"}, f)
+        # The router hides local models that no connected device serves, so the
+        # fixture must declare its own inventory — otherwise the answer depends
+        # on which models happen to be installed on the machine running tests.
+        registry = json.load(open(os.path.join(self.tmp, "registry.json")))
+        entries = [{"id": m.get("id"), "api_model": m.get("api_model"),
+                    "family": "lmstudio-local", "tier": "free"}
+                   for m in (registry.get("lmstudio-local") or {}).get("models", [])
+                   if m.get("api_model")]
+        os.makedirs(os.path.join(self.tmp, "state"), exist_ok=True)
+        with open(os.path.join(self.tmp, "state", "local_inventory.json"), "w") as f:
+            json.dump({"schema": 1,
+                       "generated": datetime.now(timezone.utc).astimezone().isoformat(),
+                       "hash": "fixture", "entries": entries}, f)
         self.policy = os.path.join(self.tmp, "device-policy.json")
 
     def tearDown(self):
@@ -841,9 +855,12 @@ class DevicePolicyTest(unittest.TestCase):
                 json.dump(data, f)
 
     def run_router(self, *args):
+        # Keep the fixture inventory authoritative: without this the router
+        # would refresh it from whatever is installed on the host machine.
+        env = dict(os.environ, COWCAT_AI_LOCAL_INVENTORY_FIXTURE="1")
         return subprocess.run(
             [sys.executable, self.router] + list(args),
-            cwd=self.tmp, capture_output=True, text=True, timeout=30)
+            cwd=self.tmp, capture_output=True, text=True, timeout=30, env=env)
 
     def local_rows(self):
         p = self.run_router("list", "--json")
