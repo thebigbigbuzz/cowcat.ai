@@ -17,7 +17,7 @@
 - Apple silicon and macOS 14+ requirements must be clear.
 - No personal paths, usernames, real conversations, device names, credentials, or nonessential image metadata.
 - No unsupported benchmark or completed-HIG-compliance claim.
-- Public pre-alpha/unsigned installation state must be described accurately.
+- Public pre-alpha installation state and app-only signing must be described accurately; the DMG is not separately signed.
 
 ## Review Focus
 

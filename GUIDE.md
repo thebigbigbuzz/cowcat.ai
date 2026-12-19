@@ -28,15 +28,16 @@ and smart model routing on top. This guide explains how to use it.
 
 ## Install
 
-The available public release is **pre-alpha and unsigned**. It is intended for
-evaluation, not important production work.
+The available public release is **pre-alpha**. The app is signed; the DMG is
+not separately signed. It is intended for evaluation, not important production
+work.
 
 1. Download `cowcat.ai-<version>.pkg`, its `.sha256`, and the release notes from
    the [releases page](https://github.com/thebigbigbuzz/cowcat.ai/releases).
 2. Verify the download with
    `shasum -a 256 -c cowcat.ai-<version>.sha256`.
 3. Read the release notes. Only continue if you are comfortable installing
-   unsigned pre-release software.
+   pre-release software.
 4. Double-click the package, or run
    `sudo installer -pkg cowcat.ai-<version>.pkg -target /`, then launch cowcat.ai
    from Applications.
@@ -545,8 +546,8 @@ actions”, each followed by its hint.
 | 43 | 0.70.01 | 2026-12-18 | Menus tidied: model menu nests class → origin → model with plain model names, single-origin classes named in the header, and all dash-joined labels and em-dash descriptions replaced by colons. |
 | 44 | 0.71.0 | 2026-12-18 | "Own the Tier": model taxonomy, strict bounds with local exemption, dispatcher port discovery, peer liveness, JIT llama-swap failover, model-memory pill, tidy menus. Audit: 37/37 gate, 8/8 stress. See docs/release-audit-0.71.0.md. |
 | 45 | 0.71.1 | 2026-12-18 | "Read the Manual": installed skills are readable from the tool sandbox (read-only roots, canonicalised), IPv6 LAN ranges, fail-closed `authorize`, llama-swap classification. Dispatcher 0.11.1. |
-| 46 | 0.71.1 | 2026-12-18 | Packaging fix: the dist app is notarized and stapled after signing (it was re-signed post-staple, so Gatekeeper refused it), and an app `.zip` ships beside the unsigned `.pkg`. |
-| 47 | 0.71.1.1 | 2026-12-18 | Packaging re-release: notarized, stapled app zip is the install path; unsigned pkg kept for when an Installer certificate exists. No app code changed. |
+| 46 | 0.71.1 | 2026-12-18 | Packaging fix: the dist app is notarized and stapled after signing (it was re-signed post-staple, so Gatekeeper refused it), and an app `.zip` ships beside the `.pkg` without an Installer signature. |
+| 47 | 0.71.1.1 | 2026-12-18 | Packaging re-release: notarized, stapled app zip is the install path; pkg without an Installer signature kept for when a certificate exists. No app code changed. |
 | 48 | 0.71.1.1 | 2026-12-18 | Skill marketplace: open-web search for SKILL.md, host allowlist, size/time caps, validation, confirmation with source + hash, provenance file, workspace-scoped install. |
 | 49 | 0.71.1.1 | 2026-12-18 | Skills live in ~/Documents/cowcat.ai/Skills; LM Studio's folders are read-only courtesy with an offered copy; installing a skill that references extra files needs a blocking modal approval. |
 | 50 | 0.71.2 | 2026-12-18 | "Bootstrap": skills marketplace (open-web search, GitHub resolution, allowlist, caps, hash + provenance), cowcat.ai skill library in ~/Documents/cowcat.ai/Skills, LM Studio read-only courtesy with an offered copy, blocking modal for secondary files. |

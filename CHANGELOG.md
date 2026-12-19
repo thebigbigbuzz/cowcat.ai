@@ -34,10 +34,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
   ticket, so the app inside both the pkg and the zip reported "Unnotarized
   Developer ID" and Gatekeeper said *"Apple could not verify"*. The dist script
   now signs, submits, staples and validates the staged app before packaging.
-- **Unsigned installer.** There is no *Developer ID Installer* certificate on
-  this machine, so the `.pkg` cannot be signed and Gatekeeper refuses it. The
-  release now ships `cowcat.ai-0.71.1.1.zip` (notarized, stapled app) as the
-  install path; the pkg stays for when that certificate exists.
+- **Installer signature unavailable.** There is no *Developer ID Installer*
+  certificate on this machine, so the `.pkg` cannot be signed and Gatekeeper
+  refuses it. The release now ships `cowcat.ai-0.71.1.1.zip` (notarized,
+  stapled app) as the install path; the pkg stays for when that certificate exists.
 
 No application code changed: this is the same 0.71.1 build, packaged correctly.
 
@@ -56,10 +56,11 @@ No application code changed: this is the same 0.71.1 build, packaged correctly.
   ticket — so both the pkg and the app inside it reported "Unnotarized Developer
   ID" and Gatekeeper said *"Apple could not verify"*. The dist script now signs,
   submits, and staples the staged app itself, and validates before packaging.
-- **Unsigned installer.** There is no *Developer ID Installer* certificate in the
-  keychain, so the `.pkg` is unsigned and Gatekeeper refuses to open it. Until
-  that certificate exists, `make_dist.sh` also emits `cowcat.ai-<v>.zip` (the
-  notarized, stapled app) and writes install instructions that point at the zip.
+- **Installer signature unavailable.** There is no *Developer ID Installer*
+  certificate in the keychain, so the `.pkg` has no Installer signature and
+  Gatekeeper refuses to open it. Until that certificate exists, `make_dist.sh`
+  also emits `cowcat.ai-<v>.zip` (the notarized, stapled app) and writes install
+  instructions that point at the zip.
 - **IPv6 LAN detection.** `fe80::/10` and `fc00::/7` (and `[::1]`) now count as
   LAN; they were treated as public, which would have refused real material to a
   peer on the LAN for the wrong reason.

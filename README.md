@@ -67,9 +67,10 @@ and manage optional providers from one settings window.
 Visit the [releases page](https://github.com/thebigbigbuzz/cowcat.ai/releases)
 and download the package and checksum for the current release.
 
-**The available public release is pre-alpha and unsigned.** It is for evaluation,
-not important production work. Read its release notes, verify the checksum, and
-only install it if you are comfortable running unsigned pre-release software.
+**The available public release is pre-alpha.** The app is signed; the DMG is
+not separately signed. It is for evaluation, not important production work.
+Read its release notes, verify the checksum, and only install it if you are
+comfortable running pre-release software.
 
 ```sh
 shasum -a 256 -c cowcat.ai-<version>.sha256
