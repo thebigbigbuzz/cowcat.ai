@@ -552,3 +552,4 @@ actions”, each followed by its hint.
 | 47 | 0.71.1.1 | 2026-12-18 | Packaging re-release: notarized, stapled app zip is the install path; unsigned pkg kept for when an Installer certificate exists. No app code changed. |
 | 48 | 0.71.1.1 | 2026-12-18 | Skill marketplace: open-web search for SKILL.md, host allowlist, size/time caps, validation, confirmation with source + hash, provenance file, workspace-scoped install. |
 | 49 | 0.71.1.1 | 2026-12-18 | Skills live in ~/Documents/cowcat.ai/Skills; LM Studio's folders are read-only courtesy with an offered copy; installing a skill that references extra files needs a blocking modal approval. |
+| 50 | 0.71.2 | 2026-12-18 | "Bootstrap": skills marketplace (open-web search, GitHub resolution, allowlist, caps, hash + provenance), cowcat.ai skill library in ~/Documents/cowcat.ai/Skills, LM Studio read-only courtesy with an offered copy, blocking modal for secondary files. |
