@@ -194,6 +194,7 @@ struct StatusStripView: View {
     @ObservedObject var panes: PaneStore
     let onOpenModels: () -> Void
     @StateObject private var connectors = ConnectorStatusStore()
+    @ObservedObject private var routerControl = RouterControlSettings.shared
 
     private var contextColor: Color {
         let ratio = Double(chat.contextEstimate) / Double(max(1, chat.selectedModelContextLength))
@@ -227,6 +228,21 @@ struct StatusStripView: View {
             .help("Context used: \(chat.contextEstimate) of \(chat.selectedModelContextLength) tokens")
             .accessibilityIdentifier("status.context")
             Spacer(minLength: 6)
+            if routerControl.sensitiveMode {
+                HStack(spacing: 3) {
+                    Image(systemName: "lock.shield.fill")
+                        .font(AppTheme.Text.micro)
+                    Text("Sensitive")
+                        .font(AppTheme.Text.microStrong)
+                }
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(AppTheme.accent.opacity(0.18), in: Capsule())
+                .overlay(Capsule().stroke(AppTheme.accent, lineWidth: 1))
+                .foregroundStyle(AppTheme.accent)
+                .help("Sensitive mode is on: dispatcher and primary agent use on-device models only")
+                .accessibilityLabel("Sensitive mode on")
+                .accessibilityIdentifier("status.sensitive")
+            }
             ForEach(connectors.statuses) { status in
                 ConnectorChip(status: status)
             }

@@ -99,9 +99,11 @@ final class ResearchModelDiscovery: ObservableObject {
     /// Untrusted endpoints stay visible in discovery but are never selectable
     /// for any research role (B5), so workspace content can't leak to them.
     func usableCandidates(paidAllowed: Bool) -> [ResearchModelCandidate] {
-        candidates.filter { candidate in
+        let sensitive = RouterControlSettings.sensitiveModeEnabled()
+        return candidates.filter { candidate in
             (paidAllowed || !candidate.isPaid)
                 && ResearchModelDiscovery.isUsable(candidate)
+                && (!sensitive || candidate.source == .local)
         }
     }
 

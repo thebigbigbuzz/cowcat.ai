@@ -230,6 +230,18 @@ enum ClientError: Error, LocalizedError {
             let activity = StreamActivityClock()
             let task = Task {
                 do {
+                    // Sensitive mode is a hard local-only boundary: only the
+                    // on-device model server may receive this request.
+                    if RouterControlSettings.sensitiveModeEnabled() {
+                        guard SensitiveModePolicy.isLoopback(baseURL) else {
+                            throw ClientError.provider(
+                                "Sensitive mode is on - the model server must be on this Mac.")
+                        }
+                        guard !model.hasPrefix("cloud:"), !model.hasPrefix("open:") else {
+                            throw ClientError.provider(
+                                "Sensitive mode is on - cloud models are blocked.")
+                        }
+                    }
                     // Dispatch on => the dispatcher authorizes this turn and its
                     // bounds apply. No lease is issued when a cap is met, and the
                     // stream never opens.
@@ -357,6 +369,11 @@ enum ClientError: Error, LocalizedError {
                       maxOutputTokens: Int? = nil,
                       approvalTopic: String? = nil) -> AsyncThrowingStream<StreamEvent, Error> {
         return AsyncThrowingStream { continuation in
+            if RouterControlSettings.sensitiveModeEnabled() {
+                continuation.finish(throwing: ClientError.provider(
+                    "Sensitive mode is on - Gemini cloud models are blocked."))
+                return
+            }
             guard let router = RouterClient() else {
                 continuation.finish(throwing: RouterClient.Failure(
                     code: 6, kind: "router_unavailable",
@@ -389,6 +406,11 @@ enum ClientError: Error, LocalizedError {
     func streamOpenNetwork(routerModel: String,
                            messages: [ChatMessage]) -> AsyncThrowingStream<StreamEvent, Error> {
         return AsyncThrowingStream { continuation in
+            if RouterControlSettings.sensitiveModeEnabled() {
+                continuation.finish(throwing: ClientError.provider(
+                    "Sensitive mode is on - open-network models are blocked."))
+                return
+            }
             guard let router = RouterClient() else {
                 continuation.finish(throwing: RouterClient.Failure(
                     code: 6, kind: "router_unavailable",

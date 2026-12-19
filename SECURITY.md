@@ -34,6 +34,12 @@ system. The security-relevant surfaces are:
   Bearer token only to a matching configured origin and refuses redirects.
 - **Optional remote workspaces** — LM Link, LAN endpoints, and SSH workspaces
   exchange data with the destination selected by the user.
+- **Sensitive mode** — the top-bar **Sensitive** button forces the primary agent
+  and every dispatcher subprocess to on-device models only. The app exports
+  `COWCAT_AI_SENSITIVE=1`; the dispatcher forces the strict `this-device` privacy
+  domain, refuses cloud/open-network/llama-swap execution, and marks queued jobs
+  sensitive so their workers keep the same boundary. The primary agent restricts
+  its model picker and streaming paths to local loopback models on this Mac.
 
 ## Reporting a Vulnerability
 

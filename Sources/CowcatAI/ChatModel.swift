@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 struct StoredMessage: Codable {
@@ -147,6 +148,11 @@ final class ChatModel: ObservableObject {
     /// dispatcher tools. Selecting an LM Studio model never changes the mode;
     /// selecting a Gemini model always drops Dispatch (they cannot call tools).
     @MainActor func selectModel(_ id: String) {
+        if RouterControlSettings.sensitiveModeEnabled(),
+           !isSensitiveLocalModel(id) {
+            status = "Sensitive mode: only on-device models are allowed"
+            return
+        }
         selectedModel = id
         // Invariant: only LM Studio models can call dispatcher tools on the
         // chat path. A Gemini or open-network primary must never stay in
@@ -156,6 +162,70 @@ final class ChatModel: ObservableObject {
         // invariant whichever UI changed the model.
         if AppModel.parse(id).0 == .gemini || id.hasPrefix("open:") {
             RouterControlSettings.shared.enabled = false
+        }
+    }
+
+    /// Models the picker may offer: in Sensitive mode only on-device models.
+    var selectableModels: [AppModel] {
+        RouterControlSettings.sensitiveModeEnabled()
+            ? models.filter { SensitiveModePolicy.isOnDevice($0) }
+            : models
+    }
+
+    /// Strict Sensitive-mode membership for one model id.
+    func isSensitiveLocalModel(_ id: String) -> Bool {
+        SensitiveModePolicy.allows(modelID: id, models: models,
+                                   workspaceKind: activeWorkspace.kind,
+                                   baseURL: client.baseURL)
+    }
+
+    /// Why the current selection cannot run under Sensitive mode, or nil.
+    func sensitiveModeViolation(modelId: String? = nil) -> String? {
+        guard RouterControlSettings.sensitiveModeEnabled() else { return nil }
+        let id = modelId ?? selectedModel
+        guard SensitiveModePolicy.allowsWorkspace(activeWorkspace.kind) else {
+            return "Sensitive mode is on - switch to This Mac to use on-device models."
+        }
+        guard SensitiveModePolicy.isLoopback(client.baseURL) else {
+            return "Sensitive mode is on - the model server must be on this Mac."
+        }
+        guard SensitiveModePolicy.allows(modelID: id, models: models,
+                                         workspaceKind: activeWorkspace.kind,
+                                         baseURL: client.baseURL) else {
+            return "Sensitive mode is on - only on-device models are allowed."
+        }
+        return nil
+    }
+
+    /// Reconcile this pane with Sensitive mode: force the local workspace and
+    /// an on-device model, and stop any non-local stream in flight.
+    @MainActor func applySensitiveMode() {
+        guard RouterControlSettings.sensitiveModeEnabled() else { return }
+        if activeWorkspace.kind == .remoteHTTP
+            || activeWorkspace.kind == .linkDevice {
+            if isStreaming { stop() }
+            switchWorkspace("local")
+            status = "Sensitive mode: switched to This Mac (on-device only)"
+            return
+        }
+        if isStreaming && !isSensitiveLocalModel(selectedModel) {
+            stop()
+        }
+        if !isSensitiveLocalModel(selectedModel) {
+            let localEndpoint = SensitiveModePolicy.allowsWorkspace(activeWorkspace.kind)
+                && SensitiveModePolicy.isLoopback(client.baseURL)
+            if !localEndpoint {
+                selectedModel = ""
+                status = "Sensitive mode: the model server must be on this Mac"
+            } else if let local = models.first(where: {
+                SensitiveModePolicy.isOnDevice($0)
+            }) {
+                selectedModel = local.id
+                status = "Sensitive mode: on-device model selected"
+            } else {
+                selectedModel = ""
+                status = "Sensitive mode: no on-device model available"
+            }
         }
     }
 
@@ -187,6 +257,7 @@ final class ChatModel: ObservableObject {
     private var approvalContinuation: CheckedContinuation<Bool, Never>?
     private var approvalTimeoutTask: Task<Void, Never>?
     private var saveTask: Task<Void, Never>?
+    private var sensitiveCancellable: AnyCancellable?
 
     @Published private(set) var transcript: NSAttributedString = NSAttributedString()
     /// Right-hand activity panel: streamed thinking + full tool output (green).
@@ -641,6 +712,11 @@ final class ChatModel: ObservableObject {
         if active.kind == .ssh, let config = active.sshConfig {
             tools = ToolRegistry(ssh: config)
         }
+        sensitiveCancellable = NotificationCenter.default.publisher(
+            for: RouterControlSettings.sensitiveModeDidChange)
+            .sink { [weak self] _ in
+                Task { @MainActor in self?.applySensitiveMode() }
+            }
         // One-time move of the old Keychain item into the dispatcher's 0600
         // file. Deferred so the app is fully up before the explanation appears.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
@@ -661,6 +737,11 @@ final class ChatModel: ObservableObject {
             loadAvailableSession()
         } else {
             newSession()
+        }
+        // Persisted Sensitive mode applies from the first moment the pane
+        // exists: never start the primary agent on a non-local workspace/model.
+        if RouterControlSettings.sensitiveModeEnabled() {
+            applySensitiveMode()
         }
     }
 
@@ -770,6 +851,11 @@ final class ChatModel: ObservableObject {
     func switchWorkspace(_ id: String) {
         guard id != activeWorkspaceID,
               let ws = workspaces.first(where: { $0.id == id }) else { return }
+        if RouterControlSettings.sensitiveModeEnabled(),
+           !SensitiveModePolicy.allowsWorkspace(ws.kind) {
+            status = "Sensitive mode: only This Mac workspaces are allowed"
+            return
+        }
         if isStreaming { stop() }   // never append a live stream to another workspace
         saveCurrent()
         activeWorkspaceID = id
@@ -979,16 +1065,18 @@ final class ChatModel: ObservableObject {
                 ? "no models loaded on \(workspace.name) - load one in LM Studio"
                 : "connected")
         guard generation == clientGeneration else { return }
-        catalog += await ModelCatalog.geminiModels(using: RouterClient())
-        // Open LLM models join the picker only when the user enabled the toggle;
-        // the router already hides ones whose endpoint key is missing, so a
-        // key-required model stays out until its key exists.
-        if RouterControlSettings.openNetModelsEnabled(),
-            let router = RouterClient(),
-            let openNet = try? await router.listOpenNetModels() {
-            catalog += openNet.map {
-                AppModel.openNetwork(id: $0.id, endpoint: $0.endpoint,
-                                     name: $0.name)
+        if !RouterControlSettings.sensitiveModeEnabled() {
+            catalog += await ModelCatalog.geminiModels(using: RouterClient())
+            // Open LLM models join the picker only when the user enabled the
+            // toggle; the router already hides ones whose endpoint key is
+            // missing, so a key-required model stays out until its key exists.
+            if RouterControlSettings.openNetModelsEnabled(),
+                let router = RouterClient(),
+                let openNet = try? await router.listOpenNetModels() {
+                catalog += openNet.map {
+                    AppModel.openNetwork(id: $0.id, endpoint: $0.endpoint,
+                                         name: $0.name)
+                }
             }
         }
         models = catalog
@@ -998,7 +1086,9 @@ final class ChatModel: ObservableObject {
         reviewCandidates = catalog
             .filter { $0.provider == .lmstudio && !$0.isLMStudioCloud
                       && !$0.id.hasPrefix("open:")
-                      && !$0.name.lowercased().contains("embedding") }
+                      && !$0.name.lowercased().contains("embedding")
+                      && (!RouterControlSettings.sensitiveModeEnabled()
+                          || SensitiveModePolicy.isOnDevice($0)) }
             .map { model in
                 ToolReviewCandidate(
                     modelID: model.id,
@@ -1008,7 +1098,28 @@ final class ChatModel: ObservableObject {
                     sizeBytes: inventory.first { $0.modelKey == model.name }?
                         .sizeBytes)
             }
-        if selectedModel.isEmpty || !catalog.contains(where: { $0.id == selectedModel }) {
+        if RouterControlSettings.sensitiveModeEnabled() {
+            let localEndpoint = SensitiveModePolicy.allowsWorkspace(workspace.kind)
+                && SensitiveModePolicy.isLoopback(activeClient.baseURL)
+            if !localEndpoint {
+                selectedModel = ""
+                status = "sensitive mode: the model server must be on This Mac"
+            } else if !SensitiveModePolicy.allows(modelID: selectedModel,
+                                                 models: catalog,
+                                                 workspaceKind: workspace.kind,
+                                                 baseURL: activeClient.baseURL) {
+                selectedModel = catalog.first(where: {
+                    SensitiveModePolicy.isOnDevice($0)
+                })?.id ?? ""
+            }
+            if localEndpoint {
+                if selectedModel.isEmpty {
+                    status = "sensitive mode: no on-device model available"
+                } else if status == "connected" {
+                    status = "connected (sensitive: on-device only)"
+                }
+            }
+        } else if selectedModel.isEmpty || !catalog.contains(where: { $0.id == selectedModel }) {
             // On a linked device, prefer that device's own models - never
             // silently fall back to a This-Mac model after a device switch.
             // Never auto-select an open model: those are opt-in and external.
@@ -1094,6 +1205,10 @@ final class ChatModel: ObservableObject {
             status = "pick a model first"
             return
         }
+        if let violation = sensitiveModeViolation() {
+            status = "error: \(violation)"
+            return
+        }
         input = ""
         messages.append(Message(role: .user, text: text))
         refreshTranscript()
@@ -1103,6 +1218,10 @@ final class ChatModel: ObservableObject {
     func regenerate() {
         guard !isStreaming, messages.contains(where: { $0.role == .user }),
               !selectedModel.isEmpty else { return }
+        if let violation = sensitiveModeViolation() {
+            status = "error: \(violation)"
+            return
+        }
         while let last = messages.last, last.role == .assistant || last.role == .tool {
             messages.removeLast()
         }
@@ -1160,6 +1279,10 @@ final class ChatModel: ObservableObject {
     }
 
     private func runAgent() {
+        if let violation = sensitiveModeViolation() {
+            status = "error: \(violation)"
+            return
+        }
         syncDispatcherIdentity()
         thinking = ""
         pendingThinking = ""
@@ -1283,6 +1406,10 @@ final class ChatModel: ObservableObject {
         // The user's chosen model always runs the conversation. Dispatch mode
         // only adds delegation tools; it never swaps the model.
         let effectiveModelId = modelId
+        if let violation = sensitiveModeViolation(modelId: effectiveModelId) {
+            status = "error: \(violation)"
+            return []
+        }
         let (provider, modelName) = AppModel.parse(effectiveModelId)
         guard token == runToken else { return [] }
         messages.append(Message(role: .assistant, text: ""))
@@ -1771,6 +1898,9 @@ final class ChatModel: ObservableObject {
                 self.messages = Self.messages(from: stored)
                 if !stored.model.isEmpty {
                     self.selectedModel = stored.model  // provider-qualified; legacy ids too
+                }
+                if RouterControlSettings.sensitiveModeEnabled() {
+                    self.applySensitiveMode()
                 }
                 self.reasoning = stored.reasoning ?? "auto"
                 self.refreshTranscript()

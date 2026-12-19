@@ -3531,5 +3531,98 @@ class InteractLargePayloadTest(_Harness):
             mod.cmd_interact(self._ns(task=big_task, model=None))
 
 
+class SensitiveModeTest(_Harness):
+    """Sensitive mode (COWCAT_AI_SENSITIVE=1) is a hard local-only boundary:
+    dispatch stays this-device even when a wider privacy flag is passed, and
+    every cloud/open-net execution path refuses with a privacy error."""
+
+    SENSITIVE_ENV = {"COWCAT_AI_SENSITIVE": "1",
+                     "COWCAT_AI_WAKE_LOCAL_MODELS": "0"}
+
+    def _dispatch(self, *extra):
+        p = self.run_router("dispatch", "--task", "summarize a document",
+                            "--json", *extra, env=self.SENSITIVE_ENV)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout)
+
+    def test_sensitive_forces_this_device_even_with_wan_privacy(self):
+        r = self._dispatch("--privacy", "wan-allowed")
+        self.assertTrue(r.get("sensitive"))
+        self.assertEqual(r["primary"]["provider"], "lmstudio-local")
+        self.assertTrue(any("privacy" in v.lower()
+                            for v in r["rejected"].values()))
+        self.assertEqual(r["profile"].get("private_only"), True)
+
+    def test_sensitive_refuses_forced_cloud_model(self):
+        p = self.run_router("interact", "--task", "x",
+                            "--model", "models/gemini-flash-latest",
+                            "--no-start", "--json", env=self.SENSITIVE_ENV)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("privacy", (p.stderr + p.stdout).lower())
+
+    def test_sensitive_blocks_cloud_and_open_net_execution(self):
+        self.set_registry(**{"lmstudio-cloud": {"models": [
+            {"id": "cloud:test/fixture-model",
+             "name": "cloud:test/fixture-model",
+             "privacy": "hosted", "tier": "free",
+             "family": "lmstudio-cloud",
+             "capability_class": "standard"}]}})
+        commands = [
+            ("call", "--model", "models/gemini-flash-latest", "--prompt", "hi", "--json"),
+            ("stream", "--model", "models/gemini-flash-latest", "--prompt", "hi"),
+            ("openai-call", "--model", "cloud:test/fixture-model", "--prompt", "hi", "--json"),
+        ]
+        for args in commands:
+            p = self.run_router(*args, env={"COWCAT_AI_SENSITIVE": "1"})
+            self.assertNotEqual(p.returncode, 0, args)
+            self.assertIn("privacy", (p.stderr + p.stdout).lower(), args)
+
+    def test_sensitive_refuses_network_side_commands(self):
+        env = {"COWCAT_AI_SENSITIVE": "1"}
+        for args in (("refresh", "--probe", "--json"),
+                     ("embed", "--input", "hi", "--json")):
+            p = self.run_router(*args, env=env)
+            self.assertNotEqual(p.returncode, 0, args)
+            self.assertIn("sensitive", (p.stderr + p.stdout).lower(), args)
+
+    def test_sensitive_queue_submit_rejects_cloud(self):
+        p = self.run_router("queue", "submit",
+                            "--model", "models/gemini-flash-latest",
+                            "--prompt", "x", "--no-start", "--json",
+                            env={"COWCAT_AI_SENSITIVE": "1"})
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("privacy", (p.stderr + p.stdout).lower())
+
+    def test_sensitive_queue_submit_marks_local_job(self):
+        local_model = "local:lmstudio-community/Qwen3-14B-MLX-4bit"
+        p = self.run_router("queue", "submit", "--model", local_model,
+                            "--prompt", "x", "--no-start", "--json",
+                            env={"COWCAT_AI_SENSITIVE": "1"})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        job = json.loads(p.stdout)
+        self.assertTrue(job.get("sensitive"))
+        self.assertEqual(job["model"], local_model)
+
+    def test_sensitive_interact_queues_only_local(self):
+        p = self.run_router("interact", "--task", "summarize a document",
+                            "--no-start", "--json", env=self.SENSITIVE_ENV)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        payload = json.loads(p.stdout)
+        self.assertTrue(payload["model"].startswith("local:"), payload)
+        job_p = self.run_router("queue", "get", "--id", payload["job_id"],
+                                "--json")
+        self.assertEqual(job_p.returncode, 0, job_p.stderr)
+        job = json.loads(job_p.stdout)
+        self.assertTrue(job.get("sensitive"))
+        self.assertTrue(job["model"].startswith("local:"))
+
+    def test_sensitive_worker_env_carries_flag(self):
+        mod = load_router_module(self.tmp, "rt_sensitive_" + os.urandom(4).hex())
+        env = mod.worker_env(environment={}, workspace="ws", sensitive=True)
+        self.assertEqual(env.get("COWCAT_AI_SENSITIVE"), "1")
+        normal = mod.worker_env(environment={}, workspace="ws", sensitive=False)
+        self.assertNotIn("COWCAT_AI_SENSITIVE", normal)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

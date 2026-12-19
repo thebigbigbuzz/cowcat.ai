@@ -1761,7 +1761,12 @@ enum SelfTest {
         let box = Box()
         Task { @MainActor in
             let previousEnabled = RouterControlSettings.shared.enabled
-            defer { RouterControlSettings.shared.enabled = previousEnabled }
+            let previousSensitive = RouterControlSettings.shared.sensitiveMode
+            RouterControlSettings.shared.sensitiveMode = false
+            defer {
+                RouterControlSettings.shared.enabled = previousEnabled
+                RouterControlSettings.shared.sensitiveMode = previousSensitive
+            }
             let model = ChatModel()
             RouterControlSettings.shared.enabled = true
             model.selectModel("lmstudio:test-model")
@@ -1779,7 +1784,7 @@ enum SelfTest {
             let jsonBlob = String(repeating: "{\"a\":1},", count: 20_000)
             let jsonWindow = PromptWindow.trim([ChatMessage(role: "user", content: jsonBlob)],
                                                budget: 1_000)
-            let checks: [String: Bool] = [
+            var checks: [String: Bool] = [
                 "selection_applied": model.selectedModel == "lmstudio:test-model",
                 "dispatch_preserved": RouterControlSettings.shared.enabled,
                 "prompt_window_trims": window.messages.count == 1
@@ -1789,6 +1794,66 @@ enum SelfTest {
                     && toolWindow.estimatedTokens <= 1_200,
                 "prompt_window_conservative": jsonWindow.estimatedTokens <= 1_200,
             ]
+
+            // Sensitive mode: one strict on-device policy shared by the UI,
+            // the primary agent, and the dispatcher environment.
+            let localModel = AppModel.lmStudio(name: "local-model", origin: .local)
+            let linkModel = AppModel.lmStudio(name: "link-model",
+                                              origin: .lmLink(deviceName: "peer"))
+            let geminiModel = AppModel(id: "gemini:gemini-flash-latest",
+                                       provider: .gemini, name: "gemini-flash-latest",
+                                       label: "flash")
+            let openModel = AppModel.openNetwork(id: "open:huggingface:foo/bar",
+                                                 endpoint: "huggingface", name: "foo/bar")
+            let cloudModel = AppModel.lmStudio(name: "cloud:vendor/model", origin: .local)
+            let catalog = [localModel, linkModel, geminiModel, openModel, cloudModel]
+            let loopback = URL(string: "http://127.0.0.1:1234/v1")
+            let remote = URL(string: "https://example.invalid/v1")
+            checks["sensitive_local_allowed"] = SensitiveModePolicy.allows(
+                modelID: localModel.id, models: catalog,
+                workspaceKind: .local, baseURL: loopback)
+            checks["sensitive_nonlocal_refused"] = !linkModel.isOnDevice
+                && !geminiModel.isOnDevice && !openModel.isOnDevice
+                && !cloudModel.isOnDevice
+                && !SensitiveModePolicy.allows(modelID: linkModel.id, models: catalog,
+                                               workspaceKind: .local, baseURL: loopback)
+                && !SensitiveModePolicy.allows(modelID: geminiModel.id, models: catalog,
+                                               workspaceKind: .local, baseURL: loopback)
+            checks["sensitive_remote_host_refused"] = !SensitiveModePolicy.allows(
+                modelID: localModel.id, models: catalog,
+                workspaceKind: .local, baseURL: remote)
+            checks["sensitive_link_workspace_refused"] = !SensitiveModePolicy.allows(
+                modelID: localModel.id, models: catalog,
+                workspaceKind: .linkDevice, baseURL: loopback)
+
+            let suiteName = "cowcat.ai-sensitive-test-\(UUID().uuidString)"
+            if let suite = UserDefaults(suiteName: suiteName) {
+                checks["sensitive_defaults_off"] =
+                    !RouterControlSettings.sensitiveModeEnabled(defaults: suite)
+                suite.set(true, forKey: RouterControlSettings.sensitiveModeKey)
+                checks["sensitive_defaults_on"] =
+                    RouterControlSettings.sensitiveModeEnabled(defaults: suite)
+                suite.removePersistentDomain(forName: suiteName)
+            }
+
+            let envSensitive = RouterClient.subprocessEnvironment(
+                primaryModel: nil, wakeLocalValue: "0", mobileMode: false,
+                openNetEnabled: false, sensitiveMode: true)
+            let envNormal = RouterClient.subprocessEnvironment(
+                primaryModel: nil, wakeLocalValue: "0", mobileMode: false,
+                openNetEnabled: false, sensitiveMode: false)
+            checks["sensitive_env_exported"] = envSensitive["COWCAT_AI_SENSITIVE"] == "1"
+            checks["sensitive_env_off_by_default"] = envNormal["COWCAT_AI_SENSITIVE"] == "0"
+
+            model.models = catalog
+            RouterControlSettings.shared.sensitiveMode = true
+            checks["sensitive_picker_hides_nonlocal"] =
+                model.selectableModels.map(\.id) == [localModel.id]
+            model.selectedModel = linkModel.id
+            model.selectModel(geminiModel.id)
+            checks["sensitive_select_refuses_cloud"] = model.selectedModel == linkModel.id
+            RouterControlSettings.shared.sensitiveMode = false
+
             box.payload["checks"] = checks
             box.payload["status"] = checks.values.allSatisfy { $0 } ? "ok" : "error"
             box.done = true

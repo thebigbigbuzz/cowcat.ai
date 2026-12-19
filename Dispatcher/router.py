@@ -258,7 +258,6 @@ CIRCUIT_PATH = os.path.join(STATE_DIR, "circuits.json")
 FITNESS_PATH = os.path.join(STATE_DIR, "fitness.json")
 LOCK_PATH = os.path.join(STATE_DIR, ".lock")
 PACIFIC = ZoneInfo("America/Los_Angeles")
-_migrate_legacy_home()
 API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 RES_STALE_SECONDS = 900  # pending reservations older than this become "unknown"
 IDEM_PENDING_SECONDS = 900
@@ -306,6 +305,12 @@ def load_json(path, default):
             pass
         CORRUPT_PATHS.append(path)
         return default
+
+
+# The import-time home migration reads existing config.json files, so it must
+# run after load_json is defined (calling it at the top of the module raised
+# NameError on machines that still had a retired dot-home to merge).
+_migrate_legacy_home()
 
 
 def _read_text_file(path, label="file"):
@@ -1089,6 +1094,9 @@ def llamaswap_load_model(selector, server_id=None):
 
 
 def cmd_llamaswap_status(args):
+    if sensitive_mode():
+        fail(EXIT_POLICY, "privacy_domain",
+             "sensitive mode is on; remote llama-swap servers are blocked")
     servers = _llamaswap_servers()
     if getattr(args, "server", None):
         servers = [s for s in servers if s.get("id") == args.server]
@@ -1123,6 +1131,9 @@ def cmd_llamaswap_status(args):
 
 
 def cmd_llamaswap_load(args):
+    if sensitive_mode():
+        fail(EXIT_POLICY, "privacy_domain",
+             "sensitive mode is on; remote llama-swap servers are blocked")
     try:
         sid, api, status = llamaswap_load_model(args.model,
                                                 getattr(args, "server", None))
@@ -1159,6 +1170,9 @@ def _llamaswap_servers_hosting(api, servers):
 
 
 def cmd_llamaswap_sync(args):
+    if sensitive_mode():
+        fail(EXIT_POLICY, "privacy_domain",
+             "sensitive mode is on; remote llama-swap servers are blocked")
     result = sync_llamaswap_inventory(force=getattr(args, "force", False))
     if getattr(args, "json", False):
         print(json.dumps(result, indent=2))
@@ -1170,6 +1184,9 @@ def cmd_llamaswap_sync(args):
 
 
 def cmd_llamaswap_list(args):
+    if sensitive_mode():
+        fail(EXIT_POLICY, "privacy_domain",
+             "sensitive mode is on; remote llama-swap servers are blocked")
     sync_llamaswap_inventory()
     reg = load_registry_strict()
     rows = []
@@ -2441,6 +2458,10 @@ def mobile_mode(args=None, environment=None):
 
 
 def cmd_call(args):
+    if sensitive_mode():
+        fail(EXIT_POLICY, "privacy_domain",
+             "sensitive mode is on; cloud models are blocked (use an on-device model)",
+             model=getattr(args, "model", None))
     reg = load_registry_strict()
     model = args.model.replace("models/", "")
     entry = None
@@ -2728,6 +2749,10 @@ def cmd_stream(args):
     Swift never needs the API key: it launches this command and parses the SSE
     `data:` lines. Reservations are settled from the stream's usageMetadata.
     """
+    if sensitive_mode():
+        fail(EXIT_POLICY, "privacy_domain",
+             "sensitive mode is on; cloud models are blocked (use an on-device model)",
+             model=getattr(args, "model", None))
     reg = load_registry_strict()
     model = args.model.replace("models/", "")
     entry = None
@@ -3235,6 +3260,10 @@ def cmd_openai_call(args):
         fail(EXIT_POLICY, "unknown_model",
              "openai-call requires a registry cloud, local, open-net, or llamaswap model",
              model=args.model)
+    if sensitive_mode():
+        detail = sensitive_refusal(provider, entry, args.model)
+        if detail:
+            fail(EXIT_POLICY, "privacy_domain", detail, model=args.model)
     if (entry.get("kind") or "chat") != "chat":
         fail(EXIT_POLICY, "wrong_kind",
              "model '%s' is kind '%s'; use 'embed' for embedding models"
@@ -3449,6 +3478,9 @@ def _select_embedding_model(reg):
 
 
 def cmd_embed(args):
+    if sensitive_mode():
+        fail(EXIT_POLICY, "privacy_domain",
+             "sensitive mode is on; network embedding models are blocked")
     reg = load_registry_strict()
     if getattr(args, "model", None):
         provider, entry = _registry_model(reg, args.model)
@@ -4006,6 +4038,26 @@ def _env_truthy(name, environment=None):
     return bool(value) and value.strip().lower() in _DELIVERY_TRUTHY
 
 
+def sensitive_mode(environment=None):
+    """True when cowcat.ai's Sensitive mode is active for this process.
+
+    The app exports COWCAT_AI_SENSITIVE=1 to every dispatcher subprocess.
+    Sensitive mode forces the strict on-device privacy domain (lmstudio-local
+    with privacy == "local"); no caller flag or explicit model can widen it.
+    """
+    return _env_truthy("COWCAT_AI_SENSITIVE", environment)
+
+
+def sensitive_refusal(provider, entry, model=None):
+    """Failure detail when Sensitive mode forbids a provider/model, else None."""
+    if _privacy_allows(provider, "this-device", entry):
+        return None
+    shown = model or (entry.get("name") or entry.get("id")
+                      if isinstance(entry, dict) else model) or "model"
+    return ("model %s is %s; refused by sensitive mode (on-device only)"
+            % (shown, provider or "unknown"))
+
+
 def available_deliveries(environment=None):
     """Delivery modes the current consumers can honor right now.
 
@@ -4116,9 +4168,13 @@ def cmd_dispatch(args):
     # Local and LM Link models must be visible (and JIT-loadable) before any
     # routing decision is made. Best-effort: a dead server never blocks this.
     local_wake = wake_local()
+    sensitive = sensitive_mode()
     try:
         sync_local_inventory()
-        sync_llamaswap_inventory()
+        # Sensitive mode is on-device only: never contact configured llama-swap
+        # hosts while refreshing inventory.
+        if not sensitive:
+            sync_llamaswap_inventory()
     except Exception:  # noqa: BLE001 - routing must still work
         pass
     reg = load_registry_strict()
@@ -4148,8 +4204,10 @@ def cmd_dispatch(args):
     estimated_tokens = max(1, len(args.task) // 4)
     if estimated_tokens > 100_000:
         needs.add("long-context")
-    private_only = bool(getattr(args, "private_only", False)) or policy_name == "private"
-    privacy_domain = getattr(args, "privacy", None) or "wan-allowed"
+    private_only = (bool(getattr(args, "private_only", False))
+                    or policy_name == "private" or sensitive)
+    privacy_domain = ("this-device" if sensitive
+                      else (getattr(args, "privacy", None) or "wan-allowed"))
     if private_only:
         privacy_domain = "this-device"
     risk = getattr(args, "risk", "normal") or "normal"
@@ -4451,7 +4509,7 @@ def cmd_dispatch(args):
               "task": args.task[:300], "complexity": args.complexity,
               "priority": args.priority, "latency_sensitive": args.latency_sensitive,
               "policy": policy_name, "profile": profile,
-              "mobile": mobile, "warnings": warnings,
+              "mobile": mobile, "sensitive": sensitive, "warnings": warnings,
               "primary": primary, "fallbacks": fallbacks,
               "candidates_considered": len(cands),
               "circuit_open": circuit_skipped,
@@ -5304,6 +5362,9 @@ def cmd_paid(args):
 
 
 def cmd_probe_open_net(args):
+    if sensitive_mode():
+        fail(EXIT_POLICY, "privacy_domain",
+             "sensitive mode is on; open-network probing is blocked")
     reg = load_registry_strict()
     results = {}
     for ep in open_net_endpoints(reg):
@@ -5631,6 +5692,9 @@ def cmd_link(args):
 
 
 def cmd_refresh(args):
+    if sensitive_mode():
+        fail(EXIT_POLICY, "privacy_domain",
+             "sensitive mode is on; network model refresh is blocked")
     key = load_api_key()
     if not key:
         fail(EXIT_FAIL, "api_key", "No Gemini API key.")
@@ -5808,6 +5872,9 @@ def cmd_http(args):
     This keeps the key in Python but deliberately does not reserve quota or
     price the interaction: the managed endpoint has its own provider billing.
     """
+    if sensitive_mode():
+        fail(EXIT_POLICY, "privacy_domain",
+             "sensitive mode is on; managed research network calls are blocked")
     key = load_api_key()
     if not key:
         fail(EXIT_FAIL, "api_key", "No Gemini API key.")
@@ -6048,7 +6115,7 @@ _WORKER_ENV_KEYS = (
 )
 
 
-def worker_env(environment=None, workspace=None):
+def worker_env(environment=None, workspace=None, sensitive=False):
     env = os.environ if environment is None else environment
     out = {k: env[k] for k in _WORKER_ENV_KEYS if k in env}
     # llama-swap servers may authenticate via a per-server env var (key_env);
@@ -6060,6 +6127,10 @@ def worker_env(environment=None, workspace=None):
     except Exception:  # noqa: BLE001 - never break the worker env
         pass
     out["MODEL_ROUTER_WORKSPACE"] = workspace or workspace_label()
+    # Sensitive is a per-job property so a runner started earlier cannot
+    # widen a job submitted while Sensitive mode was on.
+    if sensitive:
+        out["COWCAT_AI_SENSITIVE"] = "1"
     return out
 
 
@@ -6212,7 +6283,8 @@ def _queue_run_job(job):
         proc = subprocess.Popen(
             _queue_job_command(job), stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, text=True,
-            env=worker_env(workspace=job.get("workspace") or workspace_label()))
+            env=worker_env(workspace=job.get("workspace") or workspace_label(),
+                           sensitive=bool(job.get("sensitive"))))
     except Exception as e:  # noqa: BLE001
         _queue_update(job_id, status="failed", error=str(e), finished=now_iso())
         return
@@ -6495,6 +6567,13 @@ def cmd_queue_submit(args):
         if not _registry_model(reg, fb)[1]:
             fail(EXIT_POLICY, "unknown_model",
                  "fallback model '%s' is not in the registry" % fb)
+    sensitive = sensitive_mode()
+    if sensitive:
+        for candidate in [args.model] + fallback_models:
+            cprov, centry = _registry_model(reg, candidate)
+            detail = sensitive_refusal(cprov, centry, candidate)
+            if detail:
+                fail(EXIT_POLICY, "privacy_domain", detail, model=candidate)
     # The UI-selected primary conversation model never takes dispatch work —
     # a subtask would bounce back to the model already waiting on it.
     primary = _primary_model_ident()
@@ -6550,6 +6629,7 @@ def cmd_queue_submit(args):
                "workspace": args.workspace or workspace_label(),
                "provider": provider, "family": fam,
                "model": args.model,
+               "sensitive": sensitive,
                "model_chain": [args.model] + fallback_models,
                "model_index": 0,
                "prompt_file": prompt_path,
@@ -7077,10 +7157,12 @@ def cmd_interact(args):
     """Dispatch and enqueue an external-model interaction asynchronously."""
     local_wake = wake_local()
     mobile = mobile_mode(args)
+    sensitive = sensitive_mode()
     if mobile and args.max_output_tokens is None:
         args.max_output_tokens = MOBILE_OUTPUT_TOKENS
     privacy_domain = getattr(args, "privacy", None) or "wan-allowed"
-    if getattr(args, "private_only", False) or args.policy == "private":
+    if getattr(args, "private_only", False) or args.policy == "private" \
+            or sensitive:
         privacy_domain = "this-device"
     if args.model:
         if privacy_domain != "wan-allowed":
@@ -7105,7 +7187,7 @@ def cmd_interact(args):
             dargs += ["--needs", args.needs]
         if getattr(args, "privacy", None):
             dargs += ["--privacy", args.privacy]
-        if args.private_only:
+        if args.private_only or sensitive:
             dargs.append("--private-only")
         if mobile:
             dargs.append("--mobile")

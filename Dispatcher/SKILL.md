@@ -174,6 +174,13 @@ C1 added explicit data-locality domains instead of ambiguous local/private/remot
 - **On-device routing is strict:** `this-device`/`trusted-LAN` require a model that is actually installed locally — provider `lmstudio-local` **and** a `privacy: local` registry field. A remote/LM-Link member of `lmstudio-local` is no longer admitted.
 - `interact --model` **cannot bypass** a privacy domain; the selected model is validated against the domain and refused (exit 6 `privacy_domain`) otherwise.
 - `--policy private` forces `this-device`.
+- **Sensitive mode (`COWCAT_AI_SENSITIVE=1`)** is a hard local-only boundary set
+  by the app's top-bar Sensitive button. It forces `this-device` for `dispatch`
+  and `interact` regardless of `--privacy`, `--private-only`, or `--model`, and
+  makes `call`, `stream`, `openai-call`, `embed`, `http`, `refresh`,
+  `probe-open-net`, and llama-swap operations refuse non-local work. Queue jobs
+  submitted under Sensitive mode are validated against `this-device`, stamped
+  `sensitive: true`, and run their worker with `COWCAT_AI_SENSITIVE=1`.
 
 ## Priority override
 

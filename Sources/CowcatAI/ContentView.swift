@@ -260,6 +260,43 @@ struct MetalView: NSViewRepresentable {
     }
 }
 
+/// The front-of-window Sensitive control: one click forces the dispatcher
+/// and the primary agent to on-device models only.
+private struct SensitiveModeButton: View {
+    @ObservedObject private var routerControl = RouterControlSettings.shared
+
+    var body: some View {
+        Button {
+            routerControl.sensitiveMode.toggle()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: routerControl.sensitiveMode
+                      ? "lock.shield.fill" : "lock.shield")
+                Text("Sensitive")
+                    .font(AppTheme.Text.label)
+            }
+            .padding(.horizontal, 8)
+            .frame(minHeight: AppTheme.hitTarget)
+            .background(routerControl.sensitiveMode
+                        ? AppTheme.accent.opacity(0.22) : Color.clear,
+                        in: Capsule())
+            .overlay(Capsule().stroke(routerControl.sensitiveMode
+                                      ? AppTheme.accent : AppTheme.controlBorder,
+                                      lineWidth: 1))
+            .foregroundStyle(routerControl.sensitiveMode
+                             ? AppTheme.accent : AppTheme.textPrimary)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(routerControl.sensitiveMode
+              ? "Sensitive mode is ON: dispatcher and primary agent use on-device models only. Click to turn off."
+              : "Sensitive mode: force the dispatcher and primary agent to on-device models only.")
+        .accessibilityLabel("Sensitive mode")
+        .accessibilityValue(routerControl.sensitiveMode ? "On" : "Off")
+        .accessibilityIdentifier("appbar.sensitive")
+    }
+}
+
 private struct AppBarAction: View {
     let icon: String
     var title: String? = nil
@@ -608,6 +645,7 @@ struct ContentView: View {
             Text("cowcat.ai")
                 .font(AppTheme.Text.heading)
             Spacer(minLength: 8)
+            SensitiveModeButton()
             AppBarAction(icon: "binoculars.fill",
                          help: "Data Mining (Shift+Cmd+R)",
                          identifier: "appbar.research") {
@@ -1062,7 +1100,8 @@ struct ChatPaneView: View {
     }
 
     private var paneBar: some View {
-        HStack(spacing: 8) {
+        let selectableModels = chat.selectableModels
+        return HStack(spacing: 8) {
             // Scope flows left → right exactly as it is chosen: machine →
             // workspace → chat → model → dispatch. The machine capsule names
             // where the work runs; the session capsule, immediately to its
@@ -1073,10 +1112,16 @@ struct ChatPaneView: View {
             // The user always picks the primary interaction model; Dispatch
             // mode only changes which tools that model has (delegation).
             Menu {
+                    // Sensitive mode restricts the picker to on-device models.
+                    if selectableModels.isEmpty {
+                        Text(routerControl.sensitiveMode
+                             ? "No on-device models available"
+                             : "No models available")
+                    }
                     // Sections are the four classes from ModelTaxonomy — this
                     // mac, LAN, HF (aggregator), provider — so a row never
                     // mixes a vendor name with a transport name again.
-                    ForEach(ModelTaxonomy.menuGroups(chat.models), id: \.cls) { group in
+                    ForEach(ModelTaxonomy.menuGroups(selectableModels), id: \.cls) { group in
                         Section {
                             if group.origins.count == 1 {
                                 ForEach(group.origins[0].models) { model in
@@ -1157,6 +1202,9 @@ struct ChatPaneView: View {
             .accessibilityLabel("Dispatcher control")
             if noToolsPrimary {
                 Text("Dispatch needs an LM Studio model")
+            }
+            if routerControl.sensitiveMode {
+                Text("Sensitive mode: dispatcher is on-device only")
             }
                 } header: {
                     Text("EXECUTION — who runs the work")
@@ -1589,11 +1637,20 @@ private struct SettingsView: View {
                         Toggle("Open-network models",
                                isOn: $routerControl.openNetModelsEnabled)
                             .toggleStyle(.switch)
+                            .disabled(routerControl.sensitiveMode)
                             .padding(.top, 4)
                         SettingsNote("Show HuggingFace, OpenRouter, NVIDIA, Groq and other "
                                      + "open providers. Off by default — they stay hidden "
                                      + "even when no API key is required until you explicitly "
                                      + "enable them here.")
+                        Toggle("Sensitive mode — on-device only",
+                               isOn: $routerControl.sensitiveMode)
+                            .toggleStyle(.switch)
+                            .padding(.top, 4)
+                        SettingsNote("Forces the dispatcher and the primary agent to use "
+                                     + "LM Studio models on This Mac only. Cloud, "
+                                     + "open-network, LM Studio Cloud, LM Link and remote "
+                                     + "endpoints are blocked while this is on.")
                     }
                     Divider()
                     VStack(alignment: .leading, spacing: 8) {

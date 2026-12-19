@@ -40,6 +40,18 @@ struct ResearchView: View {
 
     private var task: ResearchTask? { store.selectedTask }
 
+    /// Sensitive mode constrains Data Mining to on-device models and workspace
+    /// sources only: no web queries and no managed cloud engines.
+    private func enforceSensitiveDraft() {
+        guard routerControl.sensitiveMode else { return }
+        draft.privateOnly = true
+        draft.webScope = false
+        draft.engine = .native
+        draft.leadModelID = "auto"
+        draft.workerModelID = "auto"
+        draft.verifierModelID = "auto"
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             header
@@ -55,10 +67,14 @@ struct ResearchView: View {
         .preferredColorScheme(.dark)
         .tint(AppTheme.accent)
         .task {
+            enforceSensitiveDraft()
             if discovery.candidates.isEmpty {
                 await discovery.refresh(baseURL: chat.serverURLString,
                                         workspaces: chat.workspaces)
             }
+        }
+        .onChange(of: routerControl.sensitiveMode) { _, _ in
+            enforceSensitiveDraft()
         }
         .sheet(isPresented: $showApproval) {
             RouterApprovalSheet(taskSummary: draft.question) { topic in
@@ -205,6 +221,7 @@ struct ResearchView: View {
                 HStack(spacing: 18) {
                     Toggle("Workspace files", isOn: $draft.workspaceScope)
                     Toggle("Web search", isOn: $draft.webScope)
+                        .disabled(routerControl.sensitiveMode)
                     Spacer()
                 }
                 HStack(spacing: 18) {
@@ -235,9 +252,11 @@ struct ResearchView: View {
                     .pickerStyle(.menu)
                     .frame(width: 150)
                     Toggle("On-device only", isOn: $draft.privateOnly)
-                        .disabled(draft.webScope)
+                        .disabled(draft.webScope || routerControl.sensitiveMode)
                         .onChange(of: draft.webScope) { _, web in
-                            if web { draft.privateOnly = false }
+                            if web && !routerControl.sensitiveMode {
+                                draft.privateOnly = false
+                            }
                         }
                     Spacer()
                 }
@@ -276,6 +295,7 @@ struct ResearchView: View {
                                 Text(engine.label).tag(engine)
                             }
                         }
+                        .disabled(routerControl.sensitiveMode)
                         .onChange(of: draft.engine) { _, value in
                             if value != .native { draft.webScope = true }
                         }
@@ -364,12 +384,13 @@ struct ResearchView: View {
     }
 
     private func createPlan() async {
+        let sensitive = RouterControlSettings.sensitiveModeEnabled()
         var auto = discovery.autoAssignments(paidAllowed: paid.allowPaidModels)
         let scopesNow: [ResearchScope] = [
             draft.workspaceScope ? .workspace : nil,
-            draft.webScope ? .web : nil,
+            (!sensitive && draft.webScope) ? .web : nil,
         ].compactMap { $0 }
-        let onDeviceOnly = ResearchPrivacy.requirePrivate(
+        let onDeviceOnly = sensitive || ResearchPrivacy.requirePrivate(
             scopes: scopesNow, onDeviceOnly: draft.privateOnly)
         if let routed = await discovery.routerAssignment(
             question: draft.question, depth: draft.depth,
@@ -378,17 +399,17 @@ struct ResearchView: View {
             auto = routed
         }
         guard let auto else { return }
-        let leadID = routerControl.enabled ? auto.lead
+        let leadID = (routerControl.enabled || sensitive) ? auto.lead
             : (draft.leadModelID == "auto" ? auto.lead : draft.leadModelID)
-        let workerID = routerControl.enabled ? auto.worker
+        let workerID = (routerControl.enabled || sensitive) ? auto.worker
             : (draft.workerModelID == "auto" ? auto.worker : draft.workerModelID)
-        let verifierID = routerControl.enabled ? auto.verifier
+        let verifierID = (routerControl.enabled || sensitive) ? auto.verifier
             : (draft.verifierModelID == "auto" ? auto.verifier : draft.verifierModelID)
         let allowed = discovery.allowedCandidates(paidAllowed: paid.allowPaidModels)
         guard let lead = allowed.first(where: { $0.id == leadID }) else { return }
         let scopes: [ResearchScope] = [
             draft.workspaceScope ? .workspace : nil,
-            draft.webScope ? .web : nil,
+            (!sensitive && draft.webScope) ? .web : nil,
         ].compactMap { $0 }
         _ = store.createTask(
             question: draft.question, scopes: scopes, depth: draft.depth,

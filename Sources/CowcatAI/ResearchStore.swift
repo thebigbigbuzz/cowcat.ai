@@ -753,6 +753,11 @@ final class ResearchStore: ObservableObject {
             && !TrustedResearchEndpoints.shared.isTrusted(candidate.baseURL) {
             return nil
         }
+        // Sensitive mode: only on-device research models may run.
+        if RouterControlSettings.sensitiveModeEnabled()
+            && candidate.source != .local {
+            return nil
+        }
         let appModel = AppModel(id: candidate.id, provider: candidate.provider,
                                 name: candidate.modelName, label: candidate.label)
         return ModelTarget(candidate: candidate,

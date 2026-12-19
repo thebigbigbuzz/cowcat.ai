@@ -4,7 +4,7 @@ import Foundation
 /// the repository `VERSION` file by `scripts/bump_version.sh` and is surfaced
 /// in the cowcat.ai status strip.
 public enum DispatcherCoreInfo {
-    public static let version = "0.11.1"
+    public static let version = "0.12.0"
 }
 
 /// Thin Swift bridge to the dispatcher (`Dispatcher/router.py`).
@@ -348,7 +348,9 @@ public struct RouterClient: Sendable {
                     "--risk", risk, "--json"]
         if latencySensitive { args.append("--latency-sensitive") }
         if let needs, !needs.isEmpty { args += ["--needs", needs] }
-        if privateOnly { args.append("--private-only") }
+        if privateOnly || RouterControlSettings.sensitiveModeEnabled() {
+            args.append("--private-only")
+        }
         let data = try await run(args)
         guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw Failure(code: 1, kind: "decode", detail: "dispatch output is not an object")
@@ -401,7 +403,8 @@ public struct RouterClient: Sendable {
                 wakeLocalValue: Self.wakeLocalEnvironmentValue(
                     RouterControlSettings.wakeLocalModelsEnabled()),
                 mobileMode: RouterControlSettings.mobileDispatcherEnabled(),
-                openNetEnabled: RouterControlSettings.openNetModelsEnabled())
+                openNetEnabled: RouterControlSettings.openNetModelsEnabled(),
+                sensitiveMode: RouterControlSettings.sensitiveModeEnabled())
             process.environment = env
 
             let outPipe = Pipe()
@@ -561,7 +564,9 @@ public struct RouterClient: Sendable {
         if let prompt { args += ["--prompt", prompt] }
         if let model { args += ["--model", model] }
         if let needs { args += ["--needs", needs] }
-        if privateOnly { args.append("--private-only") }
+        if privateOnly || RouterControlSettings.sensitiveModeEnabled() {
+            args.append("--private-only")
+        }
         if let risk { args += ["--risk", risk] }
         if let maxOutputTokens { args += ["--max-output-tokens", String(maxOutputTokens)] }
         if let maxAttempts { args += ["--max-attempts", String(maxAttempts)] }
@@ -755,7 +760,8 @@ public struct RouterClient: Sendable {
     /// own model. Pure for testability; callers pass live settings.
     static func subprocessEnvironment(primaryModel: String?, wakeLocalValue: String,
                                       mobileMode: Bool,
-                                      openNetEnabled: Bool = true) -> [String: String] {
+                                      openNetEnabled: Bool = true,
+                                      sensitiveMode: Bool = false) -> [String: String] {
         var env = ProcessInfo.processInfo.environment
         env["MODEL_ROUTER_WORKSPACE"] = workspaceID
         env["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -765,6 +771,8 @@ public struct RouterClient: Sendable {
         // Open LLM models are hidden behind the Settings toggle; the router
         // hides the open-net family unless this is 1.
         env["COWCAT_AI_ENABLE_OPEN_NET"] = openNetEnabled ? "1" : "0"
+        // Sensitive mode forces the dispatcher to on-device models only.
+        env["COWCAT_AI_SENSITIVE"] = sensitiveMode ? "1" : "0"
         return env
     }
 
@@ -777,7 +785,8 @@ public struct RouterClient: Sendable {
             wakeLocalValue: Self.wakeLocalEnvironmentValue(
                 RouterControlSettings.wakeLocalModelsEnabled()),
             mobileMode: RouterControlSettings.mobileDispatcherEnabled(),
-            openNetEnabled: RouterControlSettings.openNetModelsEnabled())
+            openNetEnabled: RouterControlSettings.openNetModelsEnabled(),
+            sensitiveMode: RouterControlSettings.sensitiveModeEnabled())
         process.environment = env
 
         let outPipe = Pipe()
