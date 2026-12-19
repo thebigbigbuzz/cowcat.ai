@@ -1061,14 +1061,33 @@ struct ChatPaneView: View {
                     // Sections are the four classes from ModelTaxonomy — this
                     // mac, LAN, HF (aggregator), provider — so a row never
                     // mixes a vendor name with a transport name again.
-                    ForEach(ModelTaxonomy.grouped(chat.models), id: \.cls) { group in
+                    ForEach(ModelTaxonomy.menuGroups(chat.models), id: \.cls) { group in
                         Section {
-                            ForEach(group.models) { model in
-                                Button(model.label) { chat.selectModel(model.id) }
+                            if group.origins.count == 1 {
+                                ForEach(group.origins[0].models) { model in
+                                    Button(ModelTaxonomy.menuTitle(for: model)) {
+                                        chat.selectModel(model.id)
+                                    }
                                     .help(ModelTaxonomy.facts(for: model))
+                                }
+                            } else {
+                                ForEach(group.origins, id: \.name) { origin in
+                                    Menu(origin.name) {
+                                        ForEach(origin.models) { model in
+                                            Button(ModelTaxonomy.menuTitle(for: model)) {
+                                                chat.selectModel(model.id)
+                                            }
+                                            .help(ModelTaxonomy.facts(for: model))
+                                        }
+                                    }
+                                }
                             }
                         } header: {
-                            Text(group.cls.title)
+                            // Name the machine when the class holds exactly one,
+                            // so a single peer is not anonymous and no row needs
+                            // a prefix to say where it lives.
+                            Text(ModelTaxonomy.sectionTitle(cls: group.cls,
+                                                            origins: group.origins.map(\.name)))
                         }
                     }
                 } label: {
@@ -1143,7 +1162,7 @@ struct ChatPaneView: View {
                 }
             } label: {
                 Label {
-                    Text("Thinking · \(effort.shortLabel)")
+                    Text("Thinking: \(effort.shortLabel)")
                 } icon: {
                     Image(nsImage: CatGlyph.menuImage(effort: effort, size: 15))
                 }

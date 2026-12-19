@@ -118,6 +118,72 @@ enum ModelTaxonomy {
             + "\(cls.keyCustody) · \(cls.trust)"
     }
 
+    /// The vendor or machine a row belongs to, written without dashes: menus
+    /// put it in a submenu title so each leaf is just the model's name.
+    static func originGroup(for model: AppModel) -> String {
+        if model.provider == .gemini { return "Google" }
+        if model.name.hasPrefix("cloud:") { return "LM Studio Cloud" }
+        if model.name.hasPrefix("open:") {
+            let parts = model.name.split(separator: ":", maxSplits: 2)
+            let endpoint = parts.count > 1 ? String(parts[1]) : "open"
+            switch endpoint {
+            case "huggingface": return "Hugging Face"
+            case "openrouter": return "OpenRouter"
+            case "groq": return "Groq"
+            case "nvidia": return "NVIDIA"
+            case "cerebras": return "Cerebras"
+            case "together": return "Together"
+            case "mistral": return "Mistral"
+            case "github": return "GitHub Models"
+            default: return endpoint.capitalized
+            }
+        }
+        switch model.origin {
+        case .local: return "This Mac"
+        case .lmLink(let name): return name
+        case .remoteEndpoint(let name): return name
+        case .unknown: return "LM Studio"
+        @unknown default: return "LM Studio"
+        }
+    }
+
+    /// Leaf text: the model alone. Context lives in the section, so no row needs
+    /// a "machine - vendor - model" prefix or the ragged edges that come with it.
+    static func menuTitle(for model: AppModel) -> String {
+        if model.name.hasPrefix("open:") {
+            let parts = model.name.split(separator: ":", maxSplits: 2)
+            if parts.count == 3 { return String(parts[2]) }
+        }
+        if model.name.hasPrefix("cloud:") {
+            return String(model.name.dropFirst("cloud:".count))
+        }
+        return model.name
+    }
+
+    /// Class grouping plus the origins inside it, for a two-level menu.
+    static func menuGroups(_ models: [AppModel])
+        -> [(cls: ModelClass, origins: [(name: String, models: [AppModel])])] {
+        grouped(models).map { group in
+            var order: [String] = []
+            var byOrigin: [String: [AppModel]] = [:]
+            for model in group.models {
+                let name = originGroup(for: model)
+                if byOrigin[name] == nil { order.append(name) }
+                byOrigin[name, default: []].append(model)
+            }
+            return (group.cls, order.map { ($0, byOrigin[$0] ?? []) })
+        }
+    }
+
+    /// Section header: the class, plus the machine or vendor when there is only
+    /// one inside it ("LAN: Benjamins-Mini.lan"). Singular origins would
+    /// otherwise vanish, since no submenu is drawn for them.
+    static func sectionTitle(cls: ModelClass, origins: [String]) -> String {
+        guard origins.count == 1, let only = origins.first,
+              only != cls.title else { return cls.title }
+        return "\(cls.title): \(only)"
+    }
+
     /// Stable grouping order for menus: local first, hosted last.
     static func grouped(_ models: [AppModel]) -> [(cls: ModelClass, models: [AppModel])] {
         ModelClass.allCases.compactMap { cls in
