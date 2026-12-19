@@ -150,6 +150,7 @@ The dispatcher classifies the task as `chat`, `code`, `vision`, `extraction`, `s
 - `--needs vision,tools,json,long-context`
 - `--privacy this-device|trusted-LAN|wan-allowed` (default `wan-allowed`; `--private-only` forces `this-device`)
 - `--private-only` (legacy alias for this-device privacy)
+- `COWCAT_AI_SENSITIVE=1` (hard local-only boundary: forces this-device and refuses cloud/open-net execution; queue jobs are stamped `sensitive: true`)
 - `--risk low|normal|high`
 - `--latency-sensitive`
 - `--priority normal|high` (queue-jump + cost-ladder override; hard gates still apply)

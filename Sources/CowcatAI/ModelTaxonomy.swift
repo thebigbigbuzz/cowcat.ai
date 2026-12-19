@@ -192,3 +192,47 @@ enum ModelTaxonomy {
         }
     }
 }
+
+/// Sensitive-mode policy. One definition of “on-device” shared by the model
+/// picker, the primary agent, and the dispatcher bridge: LM Studio on this Mac
+/// only — no LM Link, LM Studio Cloud, open-network, or remote endpoint.
+enum SensitiveModePolicy {
+    static func isOnDevice(_ model: AppModel) -> Bool {
+        model.provider == .lmstudio
+            && model.origin == .local
+            && !model.isLMStudioCloud
+            && !model.name.hasPrefix("open:")
+    }
+
+    static func isLoopbackHost(_ host: String) -> Bool {
+        let h = host.lowercased()
+        return h == "localhost" || h == "::1" || h.hasPrefix("127.")
+    }
+
+    static func isLoopback(_ url: URL?) -> Bool {
+        guard let host = url?.host else { return false }
+        return isLoopbackHost(host)
+    }
+
+    /// Local and SSH workspaces both talk to the model server on this Mac;
+    /// LM Link and remote HTTP workspaces do not.
+    static func allowsWorkspace(_ kind: WorkspaceKind) -> Bool {
+        kind == .local || kind == .ssh
+    }
+
+    static func allows(modelID: String, models: [AppModel],
+                       workspaceKind: WorkspaceKind, baseURL: URL?) -> Bool {
+        guard allowsWorkspace(workspaceKind), isLoopback(baseURL) else {
+            return false
+        }
+        let (provider, name) = AppModel.parse(modelID)
+        guard provider == .lmstudio,
+              !name.hasPrefix("cloud:"), !name.hasPrefix("open:") else {
+            return false
+        }
+        guard let model = models.first(where: { $0.id == modelID }) else {
+            return false
+        }
+        return isOnDevice(model)
+    }
+}

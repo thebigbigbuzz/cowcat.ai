@@ -3,6 +3,25 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.12.0 — 2026-12-19
+### Added
+- **Sensitive mode (`COWCAT_AI_SENSITIVE=1`).** A hard local-only boundary set by
+  cowcat.ai’s top-bar Sensitive button. `dispatch` and `interact` force the
+  strict `this-device` privacy domain regardless of `--privacy`, `--private-only`,
+  `--policy`, or an explicit `--model`; non-local models fail with
+  `privacy_domain` (exit 6). `call`, `stream`, `openai-call`, `embed`, `http`,
+  `refresh`, `probe-open-net`, and llama-swap load/sync refuse non-local work.
+  `queue submit` validates the model + fallback chain, records `sensitive: true`
+  on the job, and workers receive `COWCAT_AI_SENSITIVE=1` for that job only.
+- `dispatch --json` reports `"sensitive": true|false`.
+### Fixed
+- Import-time legacy home migration runs after `load_json` is defined, so a
+  machine with a legacy dot-home no longer crashes every invocation.
+### Tests
+- `Dispatcher/tests/test_router.py` (`SensitiveModeTest`) covers forced
+  this-device routing, refusal of cloud/open-net execution, queue marking and
+  validation, sensitive `interact`, and worker environment propagation.
+
 ## v0.11.1 — 2026-12-19
 ### Added
 - **Key-aware endpoint probing for scans.** `probe-endpoint --url URL [--timeout S] [--json]` probes an OpenAI-compatible `/v1/models` and attaches the configured Bearer key when the origin matches a llama-swap server or open-network endpoint. Redirects are refused, plain `http` is limited to loopback/private hosts, and the key is never returned.

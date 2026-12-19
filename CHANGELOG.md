@@ -4,6 +4,34 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "BionicMetal"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.71.4 — 2026-12-19 — "Sensitive Mode" (alpha)
+### Added
+- **Sensitive mode.** A **Sensitive** button in the top bar forces both the
+  dispatcher and the primary agent to on-device models only. While it is on,
+  the model picker lists This Mac models only, non-local selections are refused,
+  remote/LM Link workspaces switch to This Mac, and Gemini, LM Studio Cloud,
+  open-network, LM Link, llama-swap, and remote endpoints are blocked. The
+  status strip shows a **Sensitive** chip, Settings has the same toggle, and
+  Data Mining is restricted to on-device models and workspace sources.
+- **Dispatcher 0.12.0 local-only enforcement.** The app exports
+  `COWCAT_AI_SENSITIVE=1` to every dispatcher subprocess. `dispatch` and
+  `interact` force the strict `this-device` domain regardless of `--privacy` or
+  `--model`; `call`, `stream`, `openai-call`, `embed`, `http`, `refresh`,
+  `probe-open-net`, and llama-swap helpers refuse non-local work. Queue submits
+  validate their model chain and record `sensitive: true` so workers keep the
+  boundary even if the runner predates the toggle.
+### Changed
+- Dispatcher core version is now 0.12.0.
+### Fixed
+- Dispatcher import-time home migration now runs after `load_json` is defined,
+  avoiding a `NameError` on machines that still have a legacy dot-home.
+### Tests
+- `Dispatcher/tests/test_router.py` (`SensitiveModeTest`) covers forced
+  this-device dispatch, refusal of forced cloud models, blocked cloud/open-net
+  execution, queue validation/marking, sensitive `interact`, and worker env.
+- `--model-selection-test` covers `SensitiveModePolicy`, persisted Sensitive
+  state, dispatcher environment export, picker filtering, and selection refusal.
+
 ## v0.71.3 — 2026-12-19 — "Models & Keys" (alpha)
 ### Added
 - **Models window — This Mac & LM Link.** A **Models** button in the top bar and

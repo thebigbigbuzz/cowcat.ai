@@ -2,9 +2,9 @@
 
 | | |
 | --- | --- |
-| App version | 0.71.3 (dispatcher 0.11.1) |
+| App version | 0.71.4 (dispatcher 0.12.0) |
 | Latest release | v0.71.3-alpha.1 (alpha) |
-| Guide revision | 35 |
+| Guide revision | 52 |
 | Updated | 2026-12-19 |
 
 ## Welcome
@@ -74,6 +74,15 @@ The model list refreshes automatically when you start the server or load a model
   device, or a remote server. Cloud models get their own sections — Gemini's
   free tier, and LM Studio cloud models when the server offers them. Because
   the machine menu already names the origin, a model's row shows just the model.
+- **Sensitive** is the shield button in the top bar. While it is on, both the
+  primary agent and the dispatcher are forced to on-device models only — LM
+  Studio models on **This Mac**. The model menu lists only on-device models,
+  selecting a cloud, LM Link, or remote model is refused, and a remote/LM Link
+  workspace switches to This Mac. Gemini, LM Studio Cloud, open-network,
+  llama-swap, and remote endpoints are blocked, Data Mining is limited to
+  on-device models and workspace sources, and the dispatcher receives
+  `COWCAT_AI_SENSITIVE=1` so no tool can widen the boundary. The status strip
+  shows a **Sensitive** chip; click the button again to turn it off.
 - **Single / Dispatch** live in the **thinking menu** under the **EXECUTION**
   heading — both answer “how is this reply produced”, so they sit together in
   one explainable place instead of a bare icon.
@@ -417,6 +426,9 @@ Good to know:
   as part of normal use.
 - Cloud models receive the prompts you send. Review prompts before sending
   anything sensitive, and keep backups of important work.
+- Use the top-bar **Sensitive** button for sensitive work: it forces the
+  primary agent and the dispatcher to on-device models on This Mac and blocks
+  cloud, open-network, LM Link, llama-swap, and remote endpoints.
 
 ## Troubleshooting
 
@@ -569,3 +581,4 @@ actions”, each followed by its hint.
 | 49 | 0.71.1.1 | 2026-12-18 | Skills live in ~/Documents/cowcat.ai/Skills; LM Studio's folders are read-only courtesy with an offered copy; installing a skill that references extra files needs a blocking modal approval. |
 | 50 | 0.71.2 | 2026-12-18 | "Bootstrap": skills marketplace (open-web search, GitHub resolution, allowlist, caps, hash + provenance), cowcat.ai skill library in ~/Documents/cowcat.ai/Skills, LM Studio read-only courtesy with an offered copy, blocking modal for secondary files. |
 | 51 | 0.71.3 | 2026-12-19 | "Models & Keys" (alpha): API-key-aware network scans, optional full scan at launch, Models window listing This Mac and LM Link available models, keyed remote-workspace auth, pre-rename key-home migration. |
+| 52 | 0.71.4 | 2026-12-19 | "Sensitive Mode" (alpha): top-bar Sensitive button forces the dispatcher and primary agent to on-device models only; local-only picker, workspace switch, status chip, Settings toggle, and Data Mining restrictions. Dispatcher 0.12.0. |

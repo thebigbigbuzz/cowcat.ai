@@ -17,6 +17,8 @@ struct AppModel: Identifiable, Hashable {
     /// LM Studio-hosted cloud models surfaced by the local server (`cloud:`
     /// ids). Kept distinct from Gemini so the picker can group them honestly.
     var isLMStudioCloud: Bool { provider == .lmstudio && name.hasPrefix("cloud:") }
+    /// Strict on-device model for Sensitive mode: LM Studio on This Mac only.
+    var isOnDevice: Bool { SensitiveModePolicy.isOnDevice(self) }
 
     init(id: String, provider: Provider, name: String, label: String,
          origin: ModelOrigin = .unknown, contextLength: Int? = nil) {

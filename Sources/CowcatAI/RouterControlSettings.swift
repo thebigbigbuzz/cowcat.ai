@@ -12,6 +12,7 @@ final class RouterControlSettings: ObservableObject {
     nonisolated static let mobileDispatcherKey = "CowcatAIMobileDispatcher"
     nonisolated static let openNetModelsKey = "CowcatAIOpenNetModelsEnabled"
     nonisolated static let fullScanOnLaunchKey = "CowcatAIFullScanOnLaunch"
+    nonisolated static let sensitiveModeKey = "CowcatAISensitiveMode"
 
     static let policies = ["balanced", "fastest", "cheapest",
                            "best_quality", "private", "high_stakes"]
@@ -69,6 +70,23 @@ final class RouterControlSettings: ObservableObject {
         }
     }
 
+    /// Post when Sensitive mode changes so every open pane and view can
+    /// reconcile itself immediately.
+    nonisolated static let sensitiveModeDidChange =
+        Notification.Name("CowcatAISensitiveModeDidChange")
+
+    /// Sensitive mode: force the dispatcher and the primary agent to on-device
+    /// models only (LM Studio on This Mac). Cloud, open-network, LM Studio
+    /// Cloud, LM Link and remote endpoints are blocked while this is on.
+    @Published var sensitiveMode: Bool {
+        didSet {
+            UserDefaults.standard.set(sensitiveMode,
+                                      forKey: Self.sensitiveModeKey)
+            NotificationCenter.default.post(name: Self.sensitiveModeDidChange,
+                                            object: nil)
+        }
+    }
+
     /// Non-isolated read for the dispatcher bridge (child process environment).
     nonisolated static func wakeLocalModelsEnabled(
         defaults: UserDefaults = .standard
@@ -100,6 +118,14 @@ final class RouterControlSettings: ObservableObject {
         return defaults.bool(forKey: openNetModelsKey)
     }
 
+    /// Sensitive mode is off until the user presses the button.
+    nonisolated static func sensitiveModeEnabled(
+        defaults: UserDefaults = .standard
+    ) -> Bool {
+        guard defaults.object(forKey: sensitiveModeKey) != nil else { return false }
+        return defaults.bool(forKey: sensitiveModeKey)
+    }
+
     private init(defaults: UserDefaults = .standard) {
         enabled = defaults.bool(forKey: Self.key)
         let stored = defaults.string(forKey: Self.policyKey) ?? "balanced"
@@ -108,5 +134,6 @@ final class RouterControlSettings: ObservableObject {
         mobileDispatcher = Self.mobileDispatcherEnabled(defaults: defaults)
         openNetModelsEnabled = Self.openNetModelsEnabled(defaults: defaults)
         fullScanOnLaunch = Self.fullScanOnLaunchEnabled(defaults: defaults)
+        sensitiveMode = Self.sensitiveModeEnabled(defaults: defaults)
     }
 }
