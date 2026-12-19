@@ -39,7 +39,7 @@ says how to get there; this file says what "there" is and why.
 | SDK | macOS 27.2, Swift 6.4.2 |
 | Deployment target | macOS 14.0 (`Package.swift`, `LSMinimumSystemVersion`) |
 | UI stack | SwiftUI `App` + AppKit bridges; custom Metal transcript; no SwiftPM deps |
-| Current version | 0.62.8 (dispatcher 0.8.1) |
+| Current version | 0.71.2 (dispatcher 0.11.1) |
 | Design language | Liquid Glass, refined in macOS 27 ("Golden Gate"): uniform toolbars, edge-to-edge sidebars, a system Liquid Glass tint slider, more detailed app icons |
 
 **Interpretation of "fully macOS compliant":** every window is a standard
