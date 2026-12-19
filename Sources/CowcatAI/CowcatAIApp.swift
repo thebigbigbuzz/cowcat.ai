@@ -24,6 +24,9 @@ struct CowcatAIApp: App {
         if args.contains("--skills-test") {
             SelfTest.skillsTest()
         }
+        if let i = args.firstIndex(of: "--skills-search"), i + 1 < args.count {
+            SelfTest.skillsSearch(query: args[i + 1])
+        }
         if args.contains("--discovery-test") {
             SelfTest.discoveryTest()
         }

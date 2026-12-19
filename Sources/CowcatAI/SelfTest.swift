@@ -1388,9 +1388,84 @@ enum SelfTest {
                 && parsed.body.contains("Body text.")
         } catch { ok = false }
         try? FileManager.default.removeItem(at: dir)
-        emit(["status": (ok && discoveryOK) ? "ok" : "error",
-              "front_matter_edits": ok, "project_discovery": discoveryOK])
-        exit((ok && discoveryOK) ? 0 : 1)
+        // Skill marketplace: URL mapping, validation, install + provenance.
+        var market = true
+        for (page, expected) in [
+            ("https://github.com/owner/repo",
+             "https://raw.githubusercontent.com/owner/repo/HEAD/SKILL.md"),
+            ("https://github.com/owner/repo/tree/main/skills/demo",
+             "https://raw.githubusercontent.com/owner/repo/main/skills/demo/SKILL.md"),
+            ("https://raw.githubusercontent.com/owner/repo/main/demo/SKILL.md",
+             "https://raw.githubusercontent.com/owner/repo/main/demo/SKILL.md"),
+        ] {
+            let got = URL(string: page).flatMap(SkillMarketplace.rawURL(for:))?
+                .absoluteString
+            if got != expected { market = false }
+        }
+        for page in ["https://evil.example/skill",
+                     "https://github.com/owner/repo/issues/1",
+                     "https://gitlab.com/owner/repo"] {
+            if let url = URL(string: page), SkillMarketplace.rawURL(for: url) != nil {
+                market = false
+            }
+        }
+        for bad in ["", "Demo", "../etc", "demo--skill", "demo skill"] {
+            if SkillMarketplace.validate(name: bad, description: "x",
+                                         text: "---\nname: \(bad)\ndescription: x\n---\nbody").isEmpty {
+                market = false
+            }
+        }
+        let oversizeBody = String(repeating: "a", count: SkillMarketplace.maxBodyBytes + 10)
+        if SkillMarketplace.validate(name: "big", description: "x",
+                                     text: "---\nname: big\ndescription: x\n---\n\(oversizeBody)").isEmpty {
+            market = false
+        }
+        var installOK = false
+        var provenanceOK = false
+        let marketRoot = dir.appendingPathComponent("market")
+        let good = "---\nname: demo-skill\ndescription: Does a demo thing.\n---\nBody text.\n"
+        if let candidate = try? SkillMarketplace.fetchText(
+            good, rawURL: URL(string: "https://raw.githubusercontent.com/o/r/HEAD/SKILL.md")!) {
+            if (try? SkillMarketplace.install(candidate, into: marketRoot)) != nil {
+                installOK = FileManager.default.fileExists(
+                    atPath: marketRoot.appendingPathComponent("demo-skill/SKILL.md").path)
+                let provenance = SkillMarketplace.provenance(at: marketRoot)
+                provenanceOK = provenance["demo-skill"]?["sha256"] == candidate.sha256
+                    && provenance.count == 1
+            }
+        }
+        try? FileManager.default.removeItem(at: marketRoot)
+        let marketOK = market && installOK && provenanceOK
+
+        let allOK = ok && discoveryOK && marketOK
+        emit(["status": allOK ? "ok" : "error",
+              "front_matter_edits": ok, "project_discovery": discoveryOK,
+              "skill_marketplace": marketOK, "marketplace_urls": market,
+              "marketplace_install": installOK, "marketplace_provenance": provenanceOK])
+        exit(allOK ? 0 : 1)
+    }
+
+    /// `--skills-search <query>`: live search through the marketplace, for
+    /// smoke-testing the network path without opening the UI.
+    static func skillsSearch(query: String) -> Never {
+        let sem = DispatchSemaphore(value: 0)
+        final class Box: @unchecked Sendable { var result: [String: Any] = [:] }
+        let box = Box()
+        Task {
+            let found = await SkillMarketplace.search(query)
+            box.result = ["query": query,
+                          "count": found.candidates.count,
+                          "candidates": found.candidates.map {
+                              ["name": $0.name, "description": $0.description,
+                               "url": $0.rawURL.absoluteString,
+                               "sha256": $0.sha256]
+                          },
+                          "notes": found.notes]
+            sem.signal()
+        }
+        sem.wait()
+        emit(box.result)
+        exit(0)
     }
 
     /// `--lmstudio-projects`: lists LmStudio projects discovered on this machine.

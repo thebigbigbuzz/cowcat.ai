@@ -39,9 +39,19 @@ final class SkillEditor: ObservableObject {
 struct SkillsView: View {
     @StateObject private var store: SkillStore
     @StateObject private var editor = SkillEditor()
+    private let workspaceURL: URL?
+    @State private var showFinder = false
 
     init(workspaceURL: URL? = nil) {
         _store = StateObject(wrappedValue: SkillStore(workspaceURL: workspaceURL))
+        self.workspaceURL = workspaceURL
+    }
+
+    /// Online installs land in the workspace's `skills/` so they stay reviewable
+    /// with the project; a global install is a deliberate second step.
+    private var installRoot: URL {
+        (workspaceURL ?? FileManager.default.homeDirectoryForCurrentUser)
+            .appendingPathComponent("skills", isDirectory: true)
     }
 
     @Environment(\.dismiss) private var dismiss
@@ -79,6 +89,9 @@ struct SkillsView: View {
         .onChange(of: store.selection) { _, _ in
             if let skill = selectedSkill { editor.load(skill) }
         }
+        .sheet(isPresented: $showFinder) {
+            SkillFinderSheet(installRoot: installRoot) { store.reload() }
+        }
     }
 
     private var header: some View {
@@ -87,6 +100,13 @@ struct SkillsView: View {
             Text(verbatim: TechnicalFormat.count(store.skills.count) + " installed")
                 .font(AppTheme.Text.body)
                 .opacity(0.7)
+            Button {
+                showFinder = true
+            } label: {
+                Label("Find skills…", systemImage: "globe")
+            }
+            .help("Search the web for SKILL.md files and install one")
+            .accessibilityIdentifier("skills.find")
             if let error = store.errorText {
                 Text(error).font(AppTheme.Text.label).foregroundStyle(.red)
             }
@@ -180,6 +200,126 @@ struct SkillsView: View {
             .padding(.top, 10)
             .padding(.bottom, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+// MARK: - Find skills online
+
+/// Search the web for SKILL.md files and install one, with the source and hash
+/// in front of the user before anything is written.
+struct SkillFinderSheet: View {
+    let installRoot: URL
+    let onInstalled: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    @State private var busy = false
+    @State private var candidates: [SkillMarketplace.Candidate] = []
+    @State private var notes: [String] = []
+    @State private var message = ""
+    @State private var pending: SkillMarketplace.Candidate?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SheetTitle(systemImage: "globe", title: "Find skills")
+            Text("A skill is instructions a model will follow. Read it before installing; nothing here runs automatically.")
+                .font(AppTheme.Text.label)
+                .foregroundStyle(AppTheme.textSecondary)
+
+            HStack(spacing: 8) {
+                TextField("Search, or paste a github.com skill URL", text: $query)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { Task { await search() } }
+                    .accessibilityIdentifier("skills.find.query")
+                Button(busy ? "Searching…" : "Search") { Task { await search() } }
+                    .disabled(busy || query.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+
+            if !message.isEmpty {
+                Text(message).font(AppTheme.Text.label).foregroundStyle(.red)
+            }
+
+            List(candidates) { candidate in
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack {
+                        Text(candidate.name).font(AppTheme.Text.bodyStrong)
+                        Text(candidate.host).font(AppTheme.Text.micro)
+                            .foregroundStyle(AppTheme.textTertiary)
+                        Spacer()
+                        Button("Install…") { pending = candidate }
+                            .accessibilityIdentifier("skills.find.install.\(candidate.name)")
+                    }
+                    Text(candidate.description)
+                        .font(AppTheme.Text.label)
+                        .foregroundStyle(AppTheme.textSecondary)
+                    Text(candidate.rawURL.absoluteString)
+                        .font(AppTheme.Text.micro)
+                        .foregroundStyle(AppTheme.textTertiary)
+                        .lineLimit(1).truncationMode(.middle)
+                }
+                .padding(.vertical, 3)
+            }
+            .frame(minHeight: 220)
+
+            ForEach(Array(notes.prefix(4).enumerated()), id: \.offset) { _, note in
+                Text(note).font(AppTheme.Text.micro).foregroundStyle(AppTheme.textTertiary)
+            }
+
+            HStack {
+                Text(verbatim: "Installs into \(installRoot.lastPathComponent)/")
+                    .font(AppTheme.Text.micro)
+                    .foregroundStyle(AppTheme.textTertiary)
+                Spacer()
+                Button("Close") { dismiss() }
+            }
+        }
+        .padding(16)
+        .frame(minWidth: 640, minHeight: 480)
+        .background(AppTheme.surface)
+        .confirmationDialog(
+            "Install \(pending?.name ?? "skill")?",
+            isPresented: Binding(get: { pending != nil },
+                                 set: { if !$0 { pending = nil } }),
+            presenting: pending) { candidate in
+            Button("Install") { install(candidate) }
+            Button("Cancel", role: .cancel) { pending = nil }
+        } message: { candidate in
+            Text("Source: \(candidate.rawURL.absoluteString)\nSHA-256: \(candidate.sha256.prefix(16))…\n\nOnly install skills you trust: a skill is text a model will follow.")
+        }
+    }
+
+    private func search() async {
+        busy = true
+        message = ""
+        notes = []
+        defer { busy = false }
+        if let url = URL(string: query.trimmingCharacters(in: .whitespaces)),
+           let raw = SkillMarketplace.rawURL(for: url) {
+            do {
+                candidates = [try await SkillMarketplace.fetch(rawURL: raw,
+                                                               sourcePage: url.absoluteString)]
+            } catch {
+                candidates = []
+                message = error.localizedDescription
+            }
+            return
+        }
+        let found = await SkillMarketplace.search(query)
+        candidates = found.candidates
+        notes = found.notes
+    }
+
+    private func install(_ candidate: SkillMarketplace.Candidate) {
+        do {
+            try SkillMarketplace.install(candidate, into: installRoot)
+            pending = nil
+            message = ""
+            onInstalled()
+            dismiss()
+        } catch {
+            message = error.localizedDescription
+            pending = nil
         }
     }
 }
