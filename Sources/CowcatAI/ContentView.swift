@@ -678,29 +678,16 @@ struct ContentView: View {
     /// instead of one flat list.
     private var workspaceMenu: some View {
         Menu {
-            let all = panes.primary.workspaces
-            let local = all.filter { $0.kind == .local }
-            let links = all.filter { $0.kind == .linkDevice }
-            let remotes = all.filter { $0.kind == .remoteHTTP || $0.kind == .ssh }
-            if !local.isEmpty {
-                Section {
-                    ForEach(local) { workspaceRow($0) }
-                } header: {
-                    Label("THIS MAC", systemImage: "desktopcomputer")
-                }
-            }
-            if !links.isEmpty {
-                Section {
-                    ForEach(links) { workspaceRow($0) }
-                } header: {
-                    Label("LM LINK", systemImage: "link")
-                }
-            }
-            if !remotes.isEmpty {
-                Section {
-                    ForEach(remotes) { workspaceRow($0) }
-                } header: {
-                    Label("REMOTE", systemImage: "network")
+            ForEach(machineGroups) { group in
+                Menu(group.name) {
+                    if group.workspaces.count == 1,
+                       group.workspaces[0].name == group.name {
+                        // Single workspace identical to the machine: skip a
+                        // redundant level and list its chats directly.
+                        chatsMenu(group.workspaces[0])
+                    } else {
+                        ForEach(group.workspaces) { workspaceRow($0) }
+                    }
                 }
             }
             Divider()
@@ -728,25 +715,7 @@ struct ContentView: View {
     /// Machine -> workspace -> chat without repeating any name.
     private func workspaceRow(_ ws: Workspace) -> some View {
         Menu {
-            let chats = panes.primary.sessions(forWorkspaceID: ws.id)
-            if chats.isEmpty {
-                Text("No chats yet")
-            }
-            ForEach(chats) { session in
-                Button {
-                    openChat(ws, sessionID: session.id)
-                } label: {
-                    HStack(spacing: 6) {
-                        Text(session.title)
-                        if ws.id == panes.primary.activeWorkspaceID,
-                           session.id == panes.primary.currentSessionId {
-                            Image(systemName: "checkmark")
-                        }
-                    }
-                }
-            }
-            Divider()
-            Button("New chat") { openChat(ws, sessionID: nil) }
+            chatsMenu(ws)
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: ws.systemImage)
@@ -778,6 +747,64 @@ struct ContentView: View {
             return s.title
         }
         return chat.activeWorkspace.name
+    }
+
+    @ViewBuilder
+    private func chatsMenu(_ ws: Workspace) -> some View {
+        let chats = panes.primary.sessions(forWorkspaceID: ws.id)
+        if chats.isEmpty {
+            Text("No chats yet")
+        }
+        ForEach(chats) { session in
+            Button {
+                openChat(ws, sessionID: session.id)
+            } label: {
+                HStack(spacing: 6) {
+                    Text(session.title)
+                    if ws.id == panes.primary.activeWorkspaceID,
+                       session.id == panes.primary.currentSessionId {
+                        Image(systemName: "checkmark")
+                    }
+                }
+            }
+        }
+        Divider()
+        Button("New chat") { openChat(ws, sessionID: nil) }
+    }
+
+    private struct MachineGroup: Identifiable {
+        let id: String
+        let name: String
+        let workspaces: [Workspace]
+    }
+
+    private var machineGroups: [MachineGroup] {
+        var order: [String] = []
+        var names: [String: String] = [:]
+        var groups: [String: [Workspace]] = [:]
+        for ws in panes.primary.workspaces {
+            let key: String, name: String
+            switch ws.kind {
+            case .local:
+                key = "local"; name = "This Mac"
+            case .linkDevice:
+                key = "link:" + (ws.deviceIdentifier ?? ws.id); name = ws.name
+            case .remoteHTTP:
+                key = "http:" + (URL(string: ws.baseURL)?.host ?? ws.id)
+                name = URL(string: ws.baseURL)?.host ?? ws.name
+            case .ssh:
+                key = "ssh:" + (ws.sshHost ?? ws.id); name = ws.sshHost ?? ws.name
+            }
+            if groups[key] == nil {
+                groups[key] = []; names[key] = name; order.append(key)
+            }
+            groups[key]?.append(ws)
+        }
+        if let i = order.firstIndex(of: "local") {
+            order.remove(at: i); order.insert("local", at: 0)
+        }
+        return order.map { MachineGroup(id: $0, name: names[$0] ?? $0,
+                                       workspaces: groups[$0] ?? []) }
     }
 }
 
