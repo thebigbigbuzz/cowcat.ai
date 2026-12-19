@@ -8,14 +8,6 @@ from any OpenAI-compatible server on the network, found through discovery in
 Settings; LM Link peers require the user-installed llmster. LM Link is being
 replaced by the Tailscale + SSH model fabric below.
 
-Ordered queue: **moving the workflow into cowcat.ai is the immediate top priority.**
-That is M2 (import fidelity) first, then M4 (cutover & rollback); M3 (release-
-workflow parity) follows M4. The native macOS UI (U0–U5) and the W1 workspace
-sync plan are deferred behind the move, since they do not gate it. U0 may start
-in parallel only if it does not pull focus from M2; U1–U5 follow the move. The
-GUI half of M0 is verified after U2, once, on the final shell. The Tailscale +
-SSH model fabric (T1–T4) follows M4, **LAN-first**.
-
 ## Working today
 
 Chat (local, LM Link, remote endpoints, Gemini), first-run without LM Studio,
