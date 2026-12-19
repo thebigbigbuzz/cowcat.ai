@@ -20,6 +20,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
   instructions that expect more than the markdown.
 
 ### Changed
+- **Scans check API keys first.** Starting a network scan takes a secret-free
+  snapshot of the keys it can use (Gemini, configured llama-swap servers,
+  open-network providers) and shows it in Settings. An endpoint that answers
+  401/403 is retried by the dispatcher with its configured Bearer key, so keyed
+  servers such as llama-swap are discovered; keyed remote workspaces also send
+  the token for model listing and chat.
+- **Optional full scan at launch.** Settings → Workspaces → **Run a full scan
+  at launch** (off by default) checks API keys, refreshes local models and
+  LM Link peers, and scans the network when the app starts.
 - **cowcat.ai owns its skills.** The library lives in
   `~/Documents/cowcat.ai/Skills` — visible, not hidden in a dot folder.
 - **LM Studio's folders are a read-only courtesy.** Discovery order is

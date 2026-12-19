@@ -11,6 +11,7 @@ final class RouterControlSettings: ObservableObject {
     nonisolated static let wakeLocalKey = "CowcatAIWakeLocalModels"
     nonisolated static let mobileDispatcherKey = "CowcatAIMobileDispatcher"
     nonisolated static let openNetModelsKey = "CowcatAIOpenNetModelsEnabled"
+    nonisolated static let fullScanOnLaunchKey = "CowcatAIFullScanOnLaunch"
 
     static let policies = ["balanced", "fastest", "cheapest",
                            "best_quality", "private", "high_stakes"]
@@ -58,6 +59,16 @@ final class RouterControlSettings: ObservableObject {
         }
     }
 
+    /// Run a full model scan when the app starts: check API keys, refresh
+    /// local models and LM Link peers, and scan the LAN for model servers.
+    /// Off unless the user opts in under Settings.
+    @Published var fullScanOnLaunch: Bool {
+        didSet {
+            UserDefaults.standard.set(fullScanOnLaunch,
+                                      forKey: Self.fullScanOnLaunchKey)
+        }
+    }
+
     /// Non-isolated read for the dispatcher bridge (child process environment).
     nonisolated static func wakeLocalModelsEnabled(
         defaults: UserDefaults = .standard
@@ -71,6 +82,14 @@ final class RouterControlSettings: ObservableObject {
     ) -> Bool {
         guard defaults.object(forKey: mobileDispatcherKey) != nil else { return false }
         return defaults.bool(forKey: mobileDispatcherKey)
+    }
+
+    /// Full scan at launch is off until the user opts in.
+    nonisolated static func fullScanOnLaunchEnabled(
+        defaults: UserDefaults = .standard
+    ) -> Bool {
+        guard defaults.object(forKey: fullScanOnLaunchKey) != nil else { return false }
+        return defaults.bool(forKey: fullScanOnLaunchKey)
     }
 
     /// Open-network models are off until the user opts in.
@@ -88,5 +107,6 @@ final class RouterControlSettings: ObservableObject {
         wakeLocalModels = Self.wakeLocalModelsEnabled(defaults: defaults)
         mobileDispatcher = Self.mobileDispatcherEnabled(defaults: defaults)
         openNetModelsEnabled = Self.openNetModelsEnabled(defaults: defaults)
+        fullScanOnLaunch = Self.fullScanOnLaunchEnabled(defaults: defaults)
     }
 }

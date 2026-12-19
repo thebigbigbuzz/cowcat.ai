@@ -3677,6 +3677,28 @@ else:
         let b = LANEndpoint(baseURL: "http://10.0.0.2:1234/v1/", host: "10.0.0.2", port: 1234, modelIDs: ["m"])
         let c = LANEndpoint(baseURL: "http://10.0.0.3:11434/v1", host: "10.0.0.3", port: 11434, modelIDs: ["n"])
         checks["dedupe_collapses"] = ModelEndpointDiscovery.dedupe([a, b, c]).count == 2
+        checks["key_source_default_nil"] = a.keySource == nil
+        checks["key_label_llamaswap"] = DiscoveryPresentation.keyLabel("llamaswap_keys.gpu-a")
+            == "llama-swap key (gpu-a)"
+        checks["key_label_open_net"] = DiscoveryPresentation.keyLabel("open_net_keys.openrouter")
+            == "open-provider key (openrouter)"
+        checks["key_label_none"] = DiscoveryPresentation.keyLabel("none") == nil
+        let scanKeys = RouterClient.ScanKeys(
+            schema: 1,
+            gemini: .init(configured: true, source: "config"),
+            llamaswap: .init(servers: [
+                .init(id: "gpu-a", urls: ["http://192.0.2.190:8080"], hasKey: true),
+                .init(id: "gpu-b", urls: [], hasKey: false),
+            ]),
+            openNet: .init(enabled: true, endpoints: [
+                .init(id: "openrouter", baseURL: "https://openrouter.ai/api/v1", hasKey: true),
+                .init(id: "groq", baseURL: "https://api.groq.com/openai/v1", hasKey: false),
+            ]))
+        let summary = DiscoveryPresentation.keySummary(scanKeys)
+        checks["key_summary_lists_servers"] = summary.contains("llama-swap key for gpu-a")
+            && summary.contains("no llama-swap key for gpu-b")
+            && summary.contains("1 of 2 open-provider keys")
+            && summary.contains("Gemini key set")
         checks["scan_default_enabled"] = ModelEndpointDiscovery.isScanEnabled(environment: [:])
         checks["scan_disabled_env"] = !ModelEndpointDiscovery.isScanEnabled(
             environment: ["COWCAT_AI_DISABLE_LAN_SCAN": "1"])
@@ -3726,6 +3748,11 @@ else:
         checks["wake_off_persists"] = !RouterControlSettings.wakeLocalModelsEnabled(defaults: wakeSuite)
         checks["mobile_dispatcher_off_by_default"] =
             !RouterControlSettings.mobileDispatcherEnabled(defaults: wakeSuite)
+        checks["full_scan_off_by_default"] =
+            !RouterControlSettings.fullScanOnLaunchEnabled(defaults: wakeSuite)
+        wakeSuite.set(true, forKey: RouterControlSettings.fullScanOnLaunchKey)
+        checks["full_scan_on_persists"] =
+            RouterControlSettings.fullScanOnLaunchEnabled(defaults: wakeSuite)
         checks["wake_env_maps_on"] = RouterClient.wakeLocalEnvironmentValue(true) == "1"
         checks["wake_env_maps_off"] = RouterClient.wakeLocalEnvironmentValue(false) == "0"
         let dispatcherSpecs = ToolRegistry.specs(includeWorkspace: false,

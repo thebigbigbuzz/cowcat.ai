@@ -134,6 +134,11 @@ router.py key status|set|clear [--json]
 router.py paid status|enable|disable [--json]  # shared machine-local paid toggle (off by default)
 router.py probe-open-net [--update-registry] [--timeout S] [--json]
                  # probe registry.open_networks.endpoints' /models; ingest with a key
+router.py scan-keys [--json]   # presence-only API-key snapshot for scans (no secrets)
+router.py probe-endpoint --url URL [--timeout S] [--json]
+                 # probe one endpoint's /models with its configured Bearer key
+router.py endpoint-key --url URL [--json]
+                 # resolve the configured Bearer key for a remote workspace
 router.py queue submit --model M [--prompt P|--prompt-file F|--body-file B]
                   [--fallback-models M1,M2] [--priority normal|high]
                   [--max-attempts 3] [--timeout 600] [--retry-backoff S]
@@ -453,6 +458,10 @@ cowcat.ai must use `RouterClient.swift`, which launches this CLI with `MODEL_ROU
 - Security: open-network endpoints must be https (loopback may use http);
   key-bearing requests never follow redirects, so a token cannot be bounced
   to another host.
+- Scan helpers: `scan-keys` returns which keys exist (never their values);
+  `probe-endpoint` does the free `/models` GET with the matching llama-swap or
+  open-network Bearer key (origin must match, redirects refused); `endpoint-key`
+  deliberately returns a key for the app's keyed remote-workspace client.
 - `probe-open-net [--update-registry]` probes OpenAI-compatible public endpoints
   from `registry.open_networks.endpoints` with a single free `/models` GET (no
   generation, no tokens). Endpoints whose catalog is readable but cannot be used

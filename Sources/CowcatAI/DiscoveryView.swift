@@ -7,16 +7,41 @@ final class DiscoveryStore: ObservableObject {
     @Published private(set) var endpoints: [LANEndpoint] = []
     @Published private(set) var scanning = false
     @Published private(set) var lastScan: Date?
+    /// Presence-only API-key snapshot gathered when a scan starts.
+    @Published private(set) var keyCheck: RouterClient.ScanKeys?
+    @Published private(set) var keyCheckUnavailable = false
 
     private var generation = 0
 
-    func scan() async {
+    /// Full discovery: check which API keys the scan can use, probe this Mac
+    /// and the LAN (retrying 401/403 servers with a configured key through
+    /// the dispatcher), and when `panes` is supplied refresh workspaces so
+    /// LM Link peers and local models are included too.
+    func scan(panes: PaneStore? = nil) async {
         generation += 1
         let current = generation
         scanning = true
-        let found = await ModelEndpointDiscovery.scan()
+        let router = RouterClient()
+        if let router {
+            keyCheck = try? await router.scanKeys()
+            keyCheckUnavailable = keyCheck == nil
+        } else {
+            keyCheck = nil
+            keyCheckUnavailable = true
+        }
+        guard current == generation else { return }
+        var keyed: ModelEndpointDiscovery.KeyedProbe?
+        if let router {
+            keyed = { host, port in
+                await ModelEndpointDiscovery.keyedProbe(host: host, port: port,
+                                                        router: router)
+            }
+        }
+        let found = await ModelEndpointDiscovery.scan(keyedProbe: keyed)
         guard current == generation else { return }
         endpoints = found
+        if let panes { await panes.refreshAll() }
+        guard current == generation else { return }
         scanning = false
         lastScan = Date()
     }
@@ -38,6 +63,45 @@ enum DiscoveryPresentation {
             }
     }
 
+    /// Friendly label for a key source reported by the dispatcher. Never
+    /// includes a key value.
+    static func keyLabel(_ source: String?) -> String? {
+        guard let source, source != "none" else { return nil }
+        if source.hasPrefix("llamaswap_keys.") {
+            return "llama-swap key (\(source.dropFirst("llamaswap_keys.".count)))"
+        }
+        if source.hasPrefix("open_net_keys.") {
+            return "open-provider key (\(source.dropFirst("open_net_keys.".count)))"
+        }
+        return "configured key"
+    }
+
+    /// One-line, secret-free summary of the keys available to a scan.
+    static func keySummary(_ keys: RouterClient.ScanKeys) -> String {
+        var parts: [String] = []
+        parts.append(keys.gemini.configured
+                     ? "Gemini key set (\(keys.gemini.source))"
+                     : "Gemini key missing")
+        let servers = keys.llamaswap.servers
+        if !servers.isEmpty {
+            let keyed = servers.filter(\.hasKey).map(\.id)
+            let missing = servers.filter { !$0.hasKey }.map(\.id)
+            if !keyed.isEmpty {
+                parts.append("llama-swap key for " + keyed.joined(separator: ", "))
+            }
+            if !missing.isEmpty {
+                parts.append("no llama-swap key for " + missing.joined(separator: ", "))
+            }
+        }
+        if keys.openNet.enabled {
+            let count = keys.openNet.endpoints.filter(\.hasKey).count
+            parts.append("\(count) of \(keys.openNet.endpoints.count) open-provider keys")
+        } else {
+            parts.append("open-network models off")
+        }
+        return "API keys: " + parts.joined(separator: " · ")
+    }
+
     /// LM Link peers are only discoverable through `lms`/llmster, which the
     /// app must never bundle. Say so instead of hiding the capability.
     static func lmLinkHint(lmsAvailable: Bool) -> String? {
@@ -49,7 +113,8 @@ enum DiscoveryPresentation {
 
 struct DiscoverySection: View {
     @ObservedObject var panes: PaneStore
-    @StateObject private var discovery = DiscoveryStore()
+    @ObservedObject var discovery: DiscoveryStore
+    @ObservedObject private var routerControl = RouterControlSettings.shared
 
     private var chat: ChatModel { panes.primary }
 
@@ -68,10 +133,24 @@ struct DiscoverySection: View {
                 Text("Find models on the network").font(.subheadline).bold()
                 Spacer()
                 Button(discovery.scanning ? "Scanning..." : "Scan") {
-                    Task { await discovery.scan() }
-                    Task { await panes.refreshAll() }   // LM Link peers
+                    Task { await discovery.scan(panes: panes) }
                 }
                 .disabled(discovery.scanning)
+            }
+            Toggle("Run a full scan at launch",
+                   isOn: $routerControl.fullScanOnLaunch)
+                .toggleStyle(.switch)
+                .accessibilityIdentifier("settings.discovery.fullScanOnLaunch")
+            SettingsNote("At launch: check API keys, refresh local models and LM Link peers, "
+                         + "and scan this Mac and the LAN for model servers.")
+            if let keys = discovery.keyCheck {
+                Text(DiscoveryPresentation.keySummary(keys))
+                    .font(AppTheme.Text.micro)
+                    .foregroundStyle(AppTheme.textTertiary)
+            } else if discovery.keyCheckUnavailable, discovery.lastScan != nil {
+                Text("API keys: dispatcher unavailable - servers needing a key were skipped.")
+                    .font(AppTheme.Text.micro)
+                    .foregroundStyle(AppTheme.textTertiary)
             }
             if discovery.scanning {
                 Text("Looking for OpenAI-compatible servers on this Mac and the LAN...")
@@ -96,7 +175,7 @@ struct DiscoverySection: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(verbatim: "\(ModelEndpointDiscovery.kindLabel(port: endpoint.port)) · \(endpoint.host):\(TechnicalFormat.port(endpoint.port))")
                                 .font(AppTheme.Text.body)
-                            Text(verbatim: "\(TechnicalFormat.count(endpoint.modelIDs.count)) model\(endpoint.modelIDs.count == 1 ? "" : "s")")
+                            Text(verbatim: modelDetail(endpoint))
                                 .font(AppTheme.Text.label)
                                 .foregroundStyle(.secondary)
                         }
@@ -111,6 +190,14 @@ struct DiscoverySection: View {
                     .foregroundStyle(AppTheme.textTertiary)
             }
         }
+    }
+
+    private func modelDetail(_ endpoint: LANEndpoint) -> String {
+        let models = "\(TechnicalFormat.count(endpoint.modelIDs.count)) model\(endpoint.modelIDs.count == 1 ? "" : "s")"
+        if let label = DiscoveryPresentation.keyLabel(endpoint.keySource) {
+            return models + " · " + label
+        }
+        return models
     }
 
     private func use(_ endpoint: LANEndpoint) {

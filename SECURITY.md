@@ -28,7 +28,10 @@ system. The security-relevant surfaces are:
   it and it never appears in process arguments.
 - **Network fetches** (model discovery, deep research, web search) — outbound;
   research fetches block loopback/private/link-local addresses and re-check every
-  redirect hop. Local model discovery is on demand, not a launch-time LAN scan.
+  redirect hop. Local model discovery is on demand by default; the optional
+  **Run a full scan at launch** setting performs the same key check and LAN scan
+  at startup. Keyed probes are delegated to the dispatcher, which attaches the
+  Bearer token only to a matching configured origin and refuses redirects.
 - **Optional remote workspaces** — LM Link, LAN endpoints, and SSH workspaces
   exchange data with the destination selected by the user.
 

@@ -179,6 +179,9 @@ enum ClientError: Error, LocalizedError {
     }
 
     let baseURL: URL  // e.g. http://127.0.0.1:1234/v1
+    /// Optional Bearer token for keyed remote workspaces (llama-swap etc.).
+    /// Resolved through the dispatcher; never persisted on the client.
+    var bearerToken: String? = nil
 
     /// No SSE data for this long means the stream is dead, not slow.
     static let stallSeconds: TimeInterval = 120
@@ -201,6 +204,9 @@ enum ClientError: Error, LocalizedError {
     func listModels() async throws -> [String] {
         var req = URLRequest(url: baseURL.appendingPathComponent("models"))
         req.timeoutInterval = 5
+        if let bearerToken {
+            req.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
+        }
         let (data, resp) = try await URLSession.shared.data(for: req)
         guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
             throw ClientError.http((resp as? HTTPURLResponse)?.statusCode ?? -1)
@@ -236,6 +242,9 @@ enum ClientError: Error, LocalizedError {
                     req.timeoutInterval = 600
                     req.setValue("application/json", forHTTPHeaderField: "Content-Type")
                     req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+                    if let bearerToken {
+                        req.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
+                    }
                     var body: [String: Any] = [
                         "model": model,
                         "messages": messages.map { $0.jsonObject() },

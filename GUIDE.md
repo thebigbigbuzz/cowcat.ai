@@ -4,7 +4,7 @@
 | --- | --- |
 | App version | 0.71.2 (dispatcher 0.11.1) |
 | Latest release | v0.71.2 (pre-alpha) |
-| Guide revision | 33 |
+| Guide revision | 34 |
 | Updated | 2026-12-19 |
 
 ## Welcome
@@ -292,10 +292,17 @@ up.
 LAN for OpenAI-compatible servers on their standard ports — LM Studio (1234),
 Ollama (11434), llama.cpp (8080), vLLM (8000), text-generation-webui (5000),
 KoboldCpp (5001), Jan (1337). A server counts when `/v1/models` answers with at
-least one model.
+least one model, either unauthenticated or with a configured key.
 
-- **Scan** runs on demand; the app never scans at launch.
+- **Scan** starts by checking which API keys it can use (Gemini, configured
+  llama-swap servers, open-network providers) and shows a secret-free summary.
+  A server that answers 401/403 is retried through the dispatcher with its
+  configured Bearer key, so keyed llama-swap hosts appear too.
+- **Run a full scan at launch** (off by default, under the same section) runs
+  that whole pass when the app starts: API-key check, local model refresh,
+  LM Link peer refresh, and the network scan.
 - **Use** turns a result into a trusted remote workspace and switches to it.
+  Keyed remote workspaces authenticate through the dispatcher automatically.
   You can also type an address under **Add remote**; a missing scheme is
   resolved for you (`https` for public hosts, `http` for private ones).
 - LM Link peers appear in the Workspaces list when `lms`/llmster is installed.

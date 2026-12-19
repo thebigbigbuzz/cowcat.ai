@@ -244,11 +244,16 @@ enum WorkspaceStore {
 
     // MARK: - Probing
 
-    /// Async reachability probe for a remote LM Studio endpoint.
-    static func probe(base: String) async -> (online: Bool, models: Int) {
+    /// Async reachability probe for a remote LM Studio endpoint. Pass
+    /// `bearerToken` for keyed servers (llama-swap) resolved via the dispatcher.
+    static func probe(base: String,
+                      bearerToken: String? = nil) async -> (online: Bool, models: Int) {
         guard let url = modelsURL(for: base) else { return (false, 0) }
         var req = URLRequest(url: url)
         req.timeoutInterval = 3
+        if let bearerToken {
+            req.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
+        }
         do {
             let (data, resp) = try await URLSession.shared.data(for: req)
             guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {

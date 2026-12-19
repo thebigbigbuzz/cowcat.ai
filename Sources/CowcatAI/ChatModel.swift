@@ -737,11 +737,15 @@ final class ChatModel: ObservableObject {
         // Fall back to the last known LM Link devices if discovery is briefly
         // unavailable, so remote workspaces never vanish from the switcher.
         all += links.isEmpty ? WorkspaceStore.cachedLinkWorkspaces() : links
-        // Probe remote endpoints in parallel, not serially.
+        // Probe remote endpoints in parallel, not serially. Keyed servers
+        // (llama-swap) get their Bearer token from the dispatcher.
+        let router = RouterClient()
         await withTaskGroup(of: (Int, Bool, Int).self) { group in
             for (index, ws) in all.enumerated() where ws.kind == .remoteHTTP {
                 group.addTask {
-                    let result = await WorkspaceStore.probe(base: ws.baseURL)
+                    let token = await router?.endpointKey(for: ws.baseURL)
+                    let result = await WorkspaceStore.probe(base: ws.baseURL,
+                                                           bearerToken: token)
                     return (index, result.online, result.models)
                 }
             }
@@ -920,8 +924,15 @@ final class ChatModel: ObservableObject {
     func refreshModels() async {
         clientGeneration += 1
         let generation = clientGeneration
-        let activeClient = client
         let workspace = activeWorkspace
+        // Keyed remote workspace: resolve the Bearer token through the
+        // dispatcher so model lists and chat streams authenticate.
+        if workspace.kind == .remoteHTTP, let router = RouterClient() {
+            let token = await router.endpointKey(for: workspace.baseURL)
+            guard generation == clientGeneration else { return }
+            client.bearerToken = token
+        }
+        let activeClient = client
         var inventory: [LMSModelInfo] = []
         var sources = LMSModelSources(link: nil)
         if workspace.kind != .remoteHTTP,
