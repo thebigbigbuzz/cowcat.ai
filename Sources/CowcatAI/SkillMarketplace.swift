@@ -28,6 +28,9 @@ enum SkillMarketplace {
         let description: String
         let text: String        // whole SKILL.md
         let sha256: String
+        /// Files the instructions expect beside SKILL.md (scripts, data). They
+        /// are never fetched; trusting them is the user's explicit decision.
+        var secondary: [String] = []
 
         var host: String { rawURL.host ?? "" }
     }
@@ -184,7 +187,8 @@ enum SkillMarketplace {
                          sourcePage: sourcePage.isEmpty ? rawURL.absoluteString : sourcePage,
                          name: name, description: description, text: normalized,
                          sha256: SHA256.hash(data: Data(normalized.utf8))
-                            .map { String(format: "%02x", $0) }.joined())
+                            .map { String(format: "%02x", $0) }.joined(),
+                         secondary: secondaryReferences(in: normalized))
     }
 
     static func fetch(rawURL: URL, sourcePage: String = "") async throws -> Candidate {
@@ -247,6 +251,30 @@ enum SkillMarketplace {
         return joined.isEmpty ? nil : joined
     }
 
+    /// Relative files a skill's instructions point at (`scripts/x.py`,
+    /// `assets/data.json`). Pure and conservative: only backticked or bare
+    /// relative paths with an extension, deduped, capped.
+    static func secondaryReferences(in text: String, limit: Int = 12) -> [String] {
+        let body = SkillFrontMatter.parse(text).body
+        var found: [String] = []
+        var seen = Set<String>()
+        let tokens = body.split(whereSeparator: { $0.isWhitespace || "`\"'()[]{}<>,".contains($0) })
+        for token in tokens {
+            var path = String(token)
+            while path.hasSuffix(".") || path.hasSuffix(":") || path.hasSuffix(";") {
+                path.removeLast()
+            }
+            guard path.contains("/"), !path.hasPrefix("/"), !path.hasPrefix("http"),
+                  !path.contains("://"), !path.contains("..") else { continue }
+            let ext = (path as NSString).pathExtension.lowercased()
+            guard !ext.isEmpty, ext != "md" else { continue }
+            guard seen.insert(path).inserted else { continue }
+            found.append(path)
+            if found.count >= limit { break }
+        }
+        return found.sorted()
+    }
+
     // MARK: - Validation
 
     /// Pure checks. Deliberately strict: a skill name becomes a directory name.
@@ -288,6 +316,15 @@ enum SkillMarketplace {
                                 description: candidate.description,
                                 text: candidate.text)
         guard problems.isEmpty else { throw Failure.invalid(problems) }
+
+        // LM Studio's folders are read as a courtesy. Nothing is written there,
+        // not even a new skill with a friendly name.
+        let target = skillsRoot.standardizedFileURL.resolvingSymlinksInPath().path
+        let courtesy = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".lmstudio", isDirectory: true).path
+        guard !target.hasPrefix(courtesy + "/"), target != courtesy else {
+            throw Failure.write("refusing to write inside LM Studio's own folders")
+        }
 
         let folder = skillsRoot.appendingPathComponent(candidate.name, isDirectory: true)
         let fileManager = FileManager.default

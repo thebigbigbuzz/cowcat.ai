@@ -306,6 +306,19 @@ least one model.
 
 ## Skills
 
+cowcat.ai keeps its skills in a normal, visible folder:
+
+```
+~/Documents/cowcat.ai/Skills/<skill-name>/SKILL.md
+```
+
+LM Studio's folders (`~/.lmstudio/skills`, and the bundled set) are read as a
+**courtesy** so an existing library keeps working. cowcat.ai never writes to them
+and never removes anything there. Open a skill that came from LM Studio and the
+detail pane offers **Copy to cowcat.ai** when the skill parses cleanly — the copy
+lands in `~/Documents/cowcat.ai/Skills` and the original stays where it is; delete
+it yourself once you are happy.
+
 ### Find skills online
 
 **Skills → Find skills…** searches the open web (DuckDuckGo, no account needed)
@@ -319,6 +332,10 @@ for `SKILL.md` files and installs one into this workspace's `skills/` folder.
 - Every candidate is fetched with a 12 s timeout and a 256 KB cap, parsed, and
   validated (front-matter name, description, body size). Broken candidates are
   listed as skipped notes instead of being silently dropped.
+- A skill whose instructions point at other files (`scripts/x.py`,
+  `assets/data.json`) raises a **blocking modal** listing them. Those files are
+  never downloaded; approving installs the markdown only, and you are told that
+  the extra files are not part of it.
 - Installing shows the source URL and the SHA-256 first. A redirect that leaves
   the allowlist is refused, and the download is size-checked before it is read
   into memory. Nothing runs at install
@@ -534,3 +551,4 @@ actions”, each followed by its hint.
 | 46 | 0.71.1 | 2026-12-18 | Packaging fix: the dist app is notarized and stapled after signing (it was re-signed post-staple, so Gatekeeper refused it), and an app `.zip` ships beside the unsigned `.pkg`. |
 | 47 | 0.71.1.1 | 2026-12-18 | Packaging re-release: notarized, stapled app zip is the install path; unsigned pkg kept for when an Installer certificate exists. No app code changed. |
 | 48 | 0.71.1.1 | 2026-12-18 | Skill marketplace: open-web search for SKILL.md, host allowlist, size/time caps, validation, confirmation with source + hash, provenance file, workspace-scoped install. |
+| 49 | 0.71.1.1 | 2026-12-18 | Skills live in ~/Documents/cowcat.ai/Skills; LM Studio's folders are read-only courtesy with an offered copy; installing a skill that references extra files needs a blocking modal approval. |

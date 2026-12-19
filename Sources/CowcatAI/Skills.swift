@@ -9,7 +9,7 @@ struct SkillConfigFile: Identifiable, Hashable {
 struct SkillInfo: Identifiable, Hashable {
     let id: String          // SKILL.md absolute path
     let folder: URL
-    let source: String      // "global" | "project"
+    let source: String      // "cowcat_ai" | "lmstudio" | "project"
     let name: String
     let displayName: String
     let description: String
@@ -95,15 +95,26 @@ final class SkillStore: ObservableObject {
         }
     }
 
-    /// Skill locations LmStudio itself uses:
-    ///   global  - ~/.lmstudio/skills (installed by the user)
-    ///   bundled - skills shipped inside LM Studio LmStudio
-    ///   project - <workspace folder>/skills and <workspace folder>/.agents/skills
-    /// Read-only roots the tool sandbox may open: the installed libraries only.
-    /// Project skills already live inside the workspace.
+    /// Skill locations, in precedence order.
+    ///
+    ///   cowcat_ai   - ~/Documents/cowcat.ai/Skills — cowcat.ai' own library, visible on
+    ///               purpose: skills are user content, not hidden state
+    ///   lmstudio  - ~/.lmstudio/skills and the bundled folder, read as a
+    ///               **courtesy**: never written, never removed, never migrated
+    ///               without the user asking
+    ///   project   - <workspace>/skills and <workspace>/.agents/skills
+    nonisolated static func cowcatAIRoot() -> URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Documents/cowcat.ai/Skills", isDirectory: true)
+    }
+
+    /// Read-only roots the tool sandbox may open. cowcat.ai' own library first,
+    /// then the LM Studio courtesy copies; project skills already live inside
+    /// the workspace, so the sandbox reaches them without help.
     nonisolated static func globalRoots() -> [URL] {
         let home = FileManager.default.homeDirectoryForCurrentUser
         return [
+            cowcatAIRoot(),
             home.appendingPathComponent(".lmstudio/skills", isDirectory: true),
             home.appendingPathComponent(".lmstudio/apps/lmstudio/.internal/skills",
                                         isDirectory: true),
@@ -113,9 +124,10 @@ final class SkillStore: ObservableObject {
     nonisolated private static func roots(workspaceURL: URL?) -> [(URL, String)] {
         let home = FileManager.default.homeDirectoryForCurrentUser
         var roots: [(URL, String)] = [
-            (home.appendingPathComponent(".lmstudio/skills", isDirectory: true), "global"),
+            (cowcatAIRoot(), "cowcat_ai"),
+            (home.appendingPathComponent(".lmstudio/skills", isDirectory: true), "lmstudio"),
             (home.appendingPathComponent(
-                ".lmstudio/apps/lmstudio/.internal/skills", isDirectory: true), "bundled"),
+                ".lmstudio/apps/lmstudio/.internal/skills", isDirectory: true), "lmstudio"),
         ]
         let workspace = workspaceURL
             ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
