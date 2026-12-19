@@ -1404,7 +1404,11 @@ enum SelfTest {
         }
         for page in ["https://evil.example/skill",
                      "https://github.com/owner/repo/issues/1",
-                     "https://gitlab.com/owner/repo"] {
+                     "https://gitlab.com/owner/repo",
+                     "https://github.com.evil.example/owner/repo",
+                     "http://github.com.evil.example/owner/repo",
+                     "file:///etc/passwd",
+                     "ftp://github.com/owner/repo"] {
             if let url = URL(string: page), SkillMarketplace.rawURL(for: url) != nil {
                 market = false
             }

@@ -50,8 +50,12 @@ struct SkillsView: View {
     /// Online installs land in the workspace's `skills/` so they stay reviewable
     /// with the project; a global install is a deliberate second step.
     private var installRoot: URL {
-        (workspaceURL ?? FileManager.default.homeDirectoryForCurrentUser)
-            .appendingPathComponent("skills", isDirectory: true)
+        if let workspaceURL {
+            return workspaceURL.appendingPathComponent("skills", isDirectory: true)
+        }
+        // No workspace: the installed library is ~/.lmstudio/skills, not ~/skills.
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".lmstudio/skills", isDirectory: true)
     }
 
     @Environment(\.dismiss) private var dismiss
@@ -223,7 +227,9 @@ struct SkillFinderSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             SheetTitle(systemImage: "globe", title: "Find skills")
-            Text("A skill is instructions a model will follow. Read it before installing; nothing here runs automatically.")
+            Text("A skill is instructions a model will follow. Read it before installing; nothing here runs "
+                 + "automatically. Only SKILL.md is installed — a skill that needs bundled scripts or data "
+                 + "files will not have them.")
                 .font(AppTheme.Text.label)
                 .foregroundStyle(AppTheme.textSecondary)
 
@@ -234,6 +240,7 @@ struct SkillFinderSheet: View {
                     .accessibilityIdentifier("skills.find.query")
                 Button(busy ? "Searching…" : "Search") { Task { await search() } }
                     .disabled(busy || query.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .accessibilityIdentifier("skills.find.search")
             }
 
             if !message.isEmpty {
@@ -294,8 +301,14 @@ struct SkillFinderSheet: View {
         message = ""
         notes = []
         defer { busy = false }
-        if let url = URL(string: query.trimmingCharacters(in: .whitespaces)),
-           let raw = SkillMarketplace.rawURL(for: url) {
+        let typed = query.trimmingCharacters(in: .whitespaces)
+        if let url = URL(string: typed), url.scheme != nil {
+            guard let raw = SkillMarketplace.rawURL(for: url) else {
+                candidates = []
+                message = SkillMarketplace.Failure
+                    .unsupportedURL(url.absoluteString).localizedDescription
+                return
+            }
             do {
                 candidates = [try await SkillMarketplace.fetch(rawURL: raw,
                                                                sourcePage: url.absoluteString)]

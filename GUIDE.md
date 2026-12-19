@@ -311,14 +311,17 @@ least one model.
 **Skills → Find skills…** searches the open web (DuckDuckGo, no account needed)
 for `SKILL.md` files and installs one into this workspace's `skills/` folder.
 
-- Only `github.com` and `raw.githubusercontent.com` are accepted; anything else
-  is refused before a request is made.
+- Only `https://github.com` and `https://raw.githubusercontent.com` are accepted;
+  any other host, scheme, suffix look-alike (`github.com.evil…`) or non-`https`
+  URL is refused before a request is made.
 - A repository link is resolved to its real skill files through GitHub's tree
   API, so a repo that keeps skills in `skills/<name>/SKILL.md` works too.
 - Every candidate is fetched with a 12 s timeout and a 256 KB cap, parsed, and
   validated (front-matter name, description, body size). Broken candidates are
   listed as skipped notes instead of being silently dropped.
-- Installing shows the source URL and the SHA-256 first. Nothing runs at install
+- Installing shows the source URL and the SHA-256 first. A redirect that leaves
+  the allowlist is refused, and the download is size-checked before it is read
+  into memory. Nothing runs at install
   time, nothing is overwritten silently, and the name becomes the folder name, so
   it must be lowercase-hyphenated.
 - Where each skill came from is recorded in `skills/.cowcat.ai-skill-sources.json`
