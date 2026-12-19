@@ -762,8 +762,38 @@ def _llamaswap_health(url, timeout=1.2):
         req = urllib.request.Request(url + "/health")
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return 200 <= resp.status < 300
+    except urllib.error.HTTPError as e:
+        # A keyed server is alive even when it wants a key: 401/403 means
+        # reachable, not absent. Treating it as down cost us the fallback.
+        return e.code in (401, 403)
     except Exception:  # noqa: BLE001 - offline is the expected miss
         return False
+
+
+_LLAMASWAP_LAST_GOOD = {}
+_LLAMASWAP_LAST_GOOD_TTL = 120.0
+
+
+def _llamaswap_mark_good(server, base):
+    sid = (server or {}).get("id")
+    if sid and base:
+        _LLAMASWAP_LAST_GOOD[sid] = (base, time.time())
+
+
+def _llamaswap_ordered_urls(server):
+    """Candidates, with the endpoint that last worked promoted for 2 minutes.
+
+    A JIT box that keeps leaving the network answers on the tunnel one minute
+    and the LAN address the next; probing every call is wasted latency, so the
+    winner of the last call goes first until it ages out or fails."""
+    cands = _llamaswap_url_candidates(server)
+    sid = (server or {}).get("id")
+    hit = _LLAMASWAP_LAST_GOOD.get(sid)
+    if hit and time.time() - hit[1] < _LLAMASWAP_LAST_GOOD_TTL:
+        base = hit[0]
+        if base in cands:
+            return [base] + [u for u in cands if u != base]
+    return cands
 
 
 def _llamaswap_pick_url(server, timeout=1.2):
@@ -3176,6 +3206,7 @@ def cmd_openai_call(args):
                                   + MOBILE_INSTRUCTION)
         else:
             msgs.insert(0, {"role": "system", "content": MOBILE_INSTRUCTION})
+    url_candidates = []
     if provider == "open-net":
         endpoint = next((e for e in open_net_endpoints(reg)
                          if e.get("id") == entry.get("endpoint")), None)
@@ -3208,21 +3239,32 @@ def cmd_openai_call(args):
                  "no key for llama-swap server '%s': set %s or llamaswap_keys.%s"
                  % (server.get("id"), server.get("key_env") or "<env var>",
                     server.get("id")), model=args.model)
-        pick = _llamaswap_pick_url(server)
-        if not pick:
-            fail(EXIT_FAIL, "unreachable",
-                 "no URL configured for llama-swap server '%s'" % server.get("id"))
         headers = {"Content-Type": "application/json",
                    "Authorization": "Bearer " + key}
-        if llamaswap_auto():
+        bases = _llamaswap_ordered_urls(server)
+        if not bases:
+            fail(EXIT_FAIL, "unreachable",
+                 "no URL configured for llama-swap server '%s'" % server.get("id"))
+        # JIT box: the model may be unloaded, and the path may drop mid-call.
+        # Walk the candidates until one answers, prewarming on each.
+        failing = []
+        while bases:
+            pick = bases[0]
             try:
-                if _llamaswap_status_map(pick, key).get(api_model) != "loaded":
-                    llamaswap_prewarm(server, api_model, key=key, url=pick)
-            except Exception as e:  # noqa: BLE001 - surface as unreachable
-                fail(EXIT_FAIL, "unreachable",
-                     "llama-swap server '%s' load failed: %s"
-                     % (server.get("id"), e))
-        url = pick + "/v1/chat/completions"
+                if llamaswap_auto():
+                    if _llamaswap_status_map(pick, key).get(api_model) != "loaded":
+                        llamaswap_prewarm(server, api_model, key=key, url=pick)
+                _llamaswap_mark_good(server, pick)
+                break
+            except Exception as e:  # noqa: BLE001 - try the other path
+                failing.append("%s (%s)" % (pick, e))
+                bases.pop(0)
+                if not bases:
+                    fail(EXIT_FAIL, "unreachable",
+                         "llama-swap server '%s' unreachable on every path: %s"
+                         % (server.get("id"), "; ".join(failing)))
+        url_candidates = [b + "/v1/chat/completions" for b in bases]
+        url = url_candidates.pop(0) if url_candidates else (bases[0] + "/v1/chat/completions")
     else:
         url = _lmstudio_base() + "/chat/completions"
         headers = {"Content-Type": "application/json"}
@@ -3247,7 +3289,16 @@ def cmd_openai_call(args):
             detail = e.read().decode("utf-8", errors="replace")[:1200]
             fail(EXIT_FAIL, "http_%d" % e.code, detail)
         except Exception as e:  # noqa: BLE001
+            # The JIT box may have left the network between selection and the
+            # request: try the other path before declaring failure.
+            if provider == "llamaswap" and url_candidates:
+                WARNINGS.append("llama-swap '%s' dropped on %s; retrying on %s"
+                                % (server.get("id"), url, url_candidates[0]))
+                url = url_candidates.pop(0)
+                continue
             fail(EXIT_FAIL, "network", str(e))
+        if provider == "llamaswap":
+            _llamaswap_mark_good(server, url.rsplit("/v1/chat/completions", 1)[0])
         usage = data.get("usage") or {}
         in_tok += int(usage.get("prompt_tokens") or 0)
         out_tok += int(usage.get("completion_tokens") or 0)
