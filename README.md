@@ -4,7 +4,7 @@
 already use, give an agent a job, run cited research, and route background work—
 without an Electron shell or a Chromium runtime getting in the way.
 
-[Download v0.71.2](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.71.2) ·
+[Download v0.71.3-alpha.1](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.71.3-alpha.1) ·
 [User guide](GUIDE.md) · [Build from source](#build-from-source) ·
 [GPL-2.0](LICENSE)
 
@@ -65,19 +65,19 @@ and manage optional providers from one settings window.
 ### Download
 
 The latest published GitHub release is
-[cowcat.ai v0.71.2](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.71.2).
+[cowcat.ai v0.71.3-alpha.1](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.71.3-alpha.1).
 
-- [cowcat.ai-0.71.2.zip](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.71.2/cowcat.ai-0.71.2.zip)
-- [cowcat.ai-0.71.2.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.71.2/cowcat.ai-0.71.2.sha256)
-- [cowcat.ai-0.71.2.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.71.2/cowcat.ai-0.71.2.txt)
+- [cowcat.ai-0.71.3.zip](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.71.3-alpha.1/cowcat.ai-0.71.3.zip)
+- [cowcat.ai-0.71.3.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.71.3-alpha.1/cowcat.ai-0.71.3.sha256)
+- [cowcat.ai-0.71.3.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.71.3-alpha.1/cowcat.ai-0.71.3.txt)
 
-**This release is pre-alpha.** The app is signed and notarized by Apple; the
+**This release is a pre-release alpha.** The app is signed and notarized by Apple; the
 DMG is not separately signed. It is for evaluation, not important production
 work. Read its release notes, verify the checksum, and only install it if you
 are comfortable running pre-release software.
 
 ```sh
-shasum -a 256 -c cowcat.ai-0.71.2.sha256
+shasum -a 256 -c cowcat.ai-0.71.3.sha256
 ```
 
 For the newest development code, build the app yourself instead.

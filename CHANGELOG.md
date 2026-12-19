@@ -4,7 +4,7 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "BionicMetal"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
-## v0.71.2 — 2026-12-18 — "Bootstrap"
+## v0.71.3 — 2026-12-19 — "Models & Keys" (alpha)
 ### Added
 - **Models window — This Mac & LM Link.** A **Models** button in the top bar and
   bottom strip (also `⇧⌘L`) opens a window listing the loaded and downloaded
@@ -12,6 +12,32 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
   (loaded on the peer, plus any inventory or running record for that device).
   Rows offer **Load**, **Unload**, and **Use** (switches the pane to that
   workspace and model).
+- **API-key-aware network scans.** Starting a scan takes a secret-free snapshot
+  of the keys it can use (Gemini, configured llama-swap servers, open-network
+  providers) and shows it in Settings. An endpoint that answers 401/403 is
+  retried by the dispatcher with its configured Bearer key, so keyed servers
+  such as llama-swap are discovered; keyed remote workspaces also send the
+  token for model listing and chat.
+- **Optional full scan at launch.** Settings → Workspaces → **Run a full scan
+  at launch** (off by default) checks API keys, refreshes local models and
+  LM Link peers, and scans the network when the app starts.
+- **Dispatcher 0.11.1 scan helpers.** `scan-keys`, `probe-endpoint`, and
+  `endpoint-key` let the app check which keys exist, probe keyed llama-swap or
+  open-network origins with the Bearer token (refusing redirects), and
+  authenticate keyed remote workspaces. Keyed probes run only for configured
+  origins, so an unrelated LAN 401 cannot fork extra processes.
+### Changed
+- **One-time migration from the pre-rename dot-home.** A keyed config and
+  state left in the retired home are merged into `~/.cowcat.ai/dispatcher`
+  (canonical files win; an empty canonical key yields to a legacy one), and
+  the old folder is removed.
+### Fixed
+- Keyed remote workspaces reset the Bearer token when returning to local or
+  LM Link models; the launch full scan no longer refreshes workspaces twice.
+  Added a redirect-refusal regression test for `probe-endpoint`.
+
+## v0.71.2 — 2026-12-18 — "Bootstrap"
+### Added
 - **Find skills online.** Skills → Find skills… searches the open web for
   `SKILL.md`, resolves GitHub links (repo root via the tree API, `tree/` folders,
   `blob/` files, raw URLs) and installs the one you pick. Only
@@ -26,15 +52,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
   instructions that expect more than the markdown.
 
 ### Changed
-- **Scans check API keys first.** Starting a network scan takes a secret-free
-  snapshot of the keys it can use (Gemini, configured llama-swap servers,
-  open-network providers) and shows it in Settings. An endpoint that answers
-  401/403 is retried by the dispatcher with its configured Bearer key, so keyed
-  servers such as llama-swap are discovered; keyed remote workspaces also send
-  the token for model listing and chat.
-- **Optional full scan at launch.** Settings → Workspaces → **Run a full scan
-  at launch** (off by default) checks API keys, refreshes local models and
-  LM Link peers, and scans the network when the app starts.
 - **cowcat.ai owns its skills.** The library lives in
   `~/Documents/cowcat.ai/Skills` — visible, not hidden in a dot folder.
 - **LM Studio's folders are a read-only courtesy.** Discovery order is
