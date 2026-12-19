@@ -33,7 +33,10 @@ struct MemoryStatusBadge: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 3)) { _ in
             StatusPill {
+                // "RAM 176 MB" and "RAM 1.2 GB" are different lengths; the pill
+                // reserves the wider one so the strip never reflows.
                 Text("RAM " + MemoryFootprint.formatted())
+                    .frame(width: 74, alignment: .leading)
             }
         }
         .allowsHitTesting(false)
