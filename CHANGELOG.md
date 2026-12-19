@@ -4,6 +4,13 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "BionicMetal"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.70.01 — 2026-12-18
+### Fixed
+- **Queue runner shuts down cleanly on SIGTERM/SIGINT.** Signal handlers are now
+  installed before startup work (lock, recovery, `wake_local`), so an early
+  signal exits with status 0 instead of being killed (return code -15); the
+  idle-runner regression test is green.
+
 ## v0.70.0 — 2026-12-18 — "If you build it, they will Buzz"
 ### Added
 - **Dispatcher 0.10.0 — metadata-driven routing + embeddings.** The open-net
