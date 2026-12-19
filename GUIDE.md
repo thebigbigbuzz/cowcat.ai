@@ -53,13 +53,23 @@ The model list refreshes automatically when you start the server or load a model
 
 ## Chatting
 
+- The bar under the title reads left to right in the order you choose:
+  **machine → chat → model → thinking → tools**.
+- The **machine menu** names where the work runs — **This Mac**, a linked
+  device, or a remote server — and lists that machine's workspaces, with
+  **Add workspace on …** at the end of each machine's submenu.
+- The **chat menu**, immediately to its right, shows the open chat's title and
+  lists this workspace's chats with a checkmark on the open one. **New chat…**
+  starts a fresh one and **Add workspace on …** sits at the bottom. A machine
+  with a single workspace skips the middle level instead of making you click
+  through a menu of one.
 - The **model menu** groups models by where they live: this Mac, a linked
   device, or a remote server. Cloud models get their own sections — Gemini's
-  free tier, and LM Studio cloud models when the server offers them.
-- The **chat menu** (left of the model menu) is headed with the machine the
-  chat belongs to, shows the open chat's title in the bar, and opens any past
-  chat with one click; **Delete This Chat…** removes the open one.
-- The **Single / Dispatch** switch in the chat toolbar picks the protocol.
+  free tier, and LM Studio cloud models when the server offers them. Because
+  the machine menu already names the origin, a model's row shows just the model.
+- **Single / Dispatch** live in the **thinking menu** under the **EXECUTION**
+  heading — both answer “how is this reply produced”, so they sit together in
+  one explainable place instead of a bare icon.
   **Single** sends every message to the model you selected. **Dispatch** adds
   delegation: the agent can hand work to the dispatcher — policy-based model
   choice, durable queue, retries — and keep chatting while it runs. The
@@ -70,8 +80,19 @@ The model list refreshes automatically when you start the server or load a model
   `refresh --probe --update-registry` in the dispatcher folder. It adds new
   models, retires ones Google no longer serves, and asks a working free model
   to categorise the additions. Use it occasionally, not every turn.
-- The **thinking-level** menu sets how much the model reasons before answering
-  (Auto, Off, Low, Medium, or High).
+- The **thinking menu** — the cat — sets how much the model reasons before
+  answering, and the cat shows the state without reading the label:
+
+  | State | Cat | Colour |
+  | --- | --- | --- |
+  | Auto | eyes calm | amber (the model or provider decides) |
+  | Off | eyes closed | grey, dimmed (answer immediately) |
+  | Low | one eye winking | green (a quick check) |
+  | Medium | both eyes open | yellow (balanced) |
+  | High | wide eyes, spark | orange (deepest, slowest) |
+
+  The menu is headed **THINKING EFFORT — how long the model reasons**, and each
+  row says what it does, so the control explains itself.
 - **Send** submits your message; **Stop** ends a reply that's still streaming;
   the **↺** button regenerates the last answer.
 - A status badge shows what's happening: Ready, Connecting, Thinking, Tool,
@@ -323,13 +344,14 @@ Good to know:
 cowcat.ai follows the CAST **UDL Guidelines 3.0** and **WCAG 2.2 AA** where those
 apply to a desktop chat app. Nothing here needs a configuration flag.
 
-- **One scope control.** The top bar is the only place to choose
-  Machine → Workspace → Chat. Panes below it no longer repeat those choices, so
-  there is one path to any destination.
+- **One path, in order.** Machine → Chat → Model sits in the bar in the order
+  you choose it, with no second copy of any picker below it.
 - **Labels and hints.** Every button, menu, field, and pane exposes a VoiceOver
-  label, and the main controls add a hint describing the outcome (workspace
-  capsule, model, reasoning, tool execution, more actions). Icon-only buttons
+  label, and the main controls add a hint describing the outcome (machine, chat,
+  model, thinking effort, tool execution, more actions). Icon-only buttons
   announce a name instead of “button”.
+- **State by two channels.** The thinking cat changes shape *and* colour, so the
+  effort level is readable with colour-blindness or with VoiceOver off.
 - **Text size.** **More actions (⋯) → Text size → Larger / Smaller** scales the
   conversation, dispatcher, and activity panes together (WCAG 1.4.4) from 10 to
   30 points. Settings → Appearance keeps separate per-pane sizes if you prefer.
@@ -342,9 +364,9 @@ apply to a desktop chat app. Nothing here needs a configuration flag.
 - **Calmer motion.** The activity panel can be hidden (⇧⌘A) when streaming text
   is distracting.
 
-**Manual check.** With VoiceOver (⌘F5), the top-bar capsule should announce
-“Machine, workspace, and chat”, followed by “Model”, “Reasoning level”, “Tool
-execution settings”, and “More actions” in the pane bar, each with its hint.
+**Manual check.** With VoiceOver (⌘F5), the bar should announce “Machine”,
+“Chat”, “Model”, “Thinking effort”, “Tool execution settings”, and “More
+actions”, each followed by its hint.
 
 ## Revision history
 
@@ -383,3 +405,4 @@ execution settings”, and “More actions” in the pane bar, each with its hin
 | 31 | 0.70.0 | 2026-12-18 | "If you build it, they will Buzz": dispatcher 0.10.0 metadata routing + embeddings, code-specialty and trusted-LAN llama.cpp hosts; Developer ID signing/notarization tooling; AXHelper TCC persistence; migration fixes. |
 | 32 | 0.70.01 | 2026-12-18 | Queue runner graceful SIGTERM/SIGINT shutdown (signal test green); follow-up review fixes (trusted-LAN privacy, migration, metadata refresh, embed cost, pkg signing). |
 | 33 | 0.70.01 | 2026-12-18 | Accessibility pass: single Machine → Workspace → Chat scope control; duplicate pane selectors and font menus removed; VoiceOver labels and hints on the main controls; 24×24 targets; 3:1 control borders; collapsible activity (⇧⌘A); ⌘N and ⌘\ shortcuts; this keyboard/accessibility section. |
+| 34 | 0.70.01 | 2026-12-18 | Bar reorganized as machine → chat → model → thinking → tools: the machine and chat pickers moved out of the title bar onto the working bar, the model row drops the repeated machine name, and the thinking menu is now a labelled cat whose shape and colour change with the effort level. Dispatch/Single are explicit rows instead of a segmented control that a menu collapsed to one line. |

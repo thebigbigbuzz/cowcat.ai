@@ -593,7 +593,6 @@ struct ContentView: View {
             CowcatAIMark(size: 16)
             Text("cowcat.ai")
                 .font(AppTheme.Text.heading)
-            workspaceMenu
             Spacer(minLength: 8)
             AppBarAction(icon: "binoculars.fill",
                          help: "Data Mining (Shift+Cmd+R)",
@@ -667,124 +666,25 @@ struct ContentView: View {
             }
         }
     }
+}
 
-    /// One capsule for everything about *where this chat lives*: the machine
-    /// that runs the models, and the folder it works in. The folder picker
-    /// used to be a second capsule beside this one, which showed the same name
-    /// twice and forced the user to guess which menu held the projects.
-    ///
-    /// Machines group the list: every workspace belongs to the machine that
-    /// runs its models, and the menu says so with a headed section per machine
-    /// instead of one flat list.
-    private var workspaceMenu: some View {
-        Menu {
-            ForEach(machineGroups) { group in
-                Menu(group.name) {
-                    if group.workspaces.count == 1,
-                       group.workspaces[0].name == group.name {
-                        // Single workspace identical to the machine: skip a
-                        // redundant level and list its chats directly.
-                        chatsMenu(group.workspaces[0])
-                    } else {
-                        ForEach(group.workspaces) { workspaceRow($0) }
-                    }
-                }
-            }
-            Divider()
-            Button("Refresh devices") { Task { await panes.refreshAll() } }
-            Button("Manage workspaces…") { ui.showSettings = true }
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: panes.primary.activeWorkspace.systemImage)
-                Text(capsuleTitle)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-            .font(AppTheme.Text.label)
-            .foregroundStyle(.white.opacity(0.88))
-            .padding(.horizontal, 7).padding(.vertical, 3)
-            .background(.white.opacity(0.08), in: Capsule()).overlay(Capsule().stroke(AppTheme.controlBorder, lineWidth: 1))
-        }
-        .menuStyle(.borderlessButton)
-        .frame(maxWidth: 190, alignment: .leading)
-        .help("Machine -> workspace -> chat")
-        .accessibilityLabel("Machine, workspace, and chat")
-        .accessibilityHint("Choose the machine, workspace, and chat.")
-        .accessibilityIdentifier("appbar.workspace")
-    }
+// MARK: - Machines
 
-    /// A machine's workspace opens a submenu of its chats, so the dropdown reads
-    /// Machine -> workspace -> chat without repeating any name.
-    private func workspaceRow(_ ws: Workspace) -> some View {
-        Menu {
-            chatsMenu(ws)
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: ws.systemImage)
-                Text(ws.name)
-                if ws.id == panes.primary.activeWorkspaceID {
-                    Image(systemName: "checkmark")
-                }
-            }
-        }
-    }
+/// A machine and the workspaces it serves. Machines are the top level of the
+/// Machine → Workspace → Chat path, so the machine menu and the session menu
+/// read from this one grouping instead of each inventing its own.
+struct MachineGroup: Identifiable {
+    let id: String
+    let name: String
+    let workspaces: [Workspace]
+}
 
-    /// Switch to a machine/workspace and open a chat (or a new one).
-    private func openChat(_ ws: Workspace, sessionID: String?) {
-        panes.switchWorkspace(ws.id)
-        let pane = panes.activePane == .primary ? panes.primary
-                 : (panes.secondary ?? panes.primary)
-        if let sessionID {
-            pane.selectSession(sessionID)
-        } else {
-            pane.newSession()
-        }
-    }
-
-    /// Capsule label: the current chat's title, else the workspace name.
-    private var capsuleTitle: String {
-        let chat = panes.primary
-        if let s = chat.sessions.first(where: { $0.id == chat.currentSessionId }),
-           !s.title.isEmpty {
-            return s.title
-        }
-        return chat.activeWorkspace.name
-    }
-
-    @ViewBuilder
-    private func chatsMenu(_ ws: Workspace) -> some View {
-        let chats = panes.primary.sessions(forWorkspaceID: ws.id)
-        if chats.isEmpty {
-            Text("No chats yet")
-        }
-        ForEach(chats) { session in
-            Button {
-                openChat(ws, sessionID: session.id)
-            } label: {
-                HStack(spacing: 6) {
-                    Text(session.title)
-                    if ws.id == panes.primary.activeWorkspaceID,
-                       session.id == panes.primary.currentSessionId {
-                        Image(systemName: "checkmark")
-                    }
-                }
-            }
-        }
-        Divider()
-        Button("New chat") { openChat(ws, sessionID: nil) }
-    }
-
-    private struct MachineGroup: Identifiable {
-        let id: String
-        let name: String
-        let workspaces: [Workspace]
-    }
-
-    private var machineGroups: [MachineGroup] {
+extension Array where Element == Workspace {
+    var machineGroups: [MachineGroup] {
         var order: [String] = []
         var names: [String: String] = [:]
         var groups: [String: [Workspace]] = [:]
-        for ws in panes.primary.workspaces {
+        for ws in self {
             let key: String, name: String
             switch ws.kind {
             case .local:
@@ -806,7 +706,7 @@ struct ContentView: View {
             order.remove(at: i); order.insert("local", at: 0)
         }
         return order.map { MachineGroup(id: $0, name: names[$0] ?? $0,
-                                       workspaces: groups[$0] ?? []) }
+                                        workspaces: groups[$0] ?? []) }
     }
 }
 
@@ -1027,12 +927,161 @@ struct ChatPaneView: View {
         chat.activityTextSize = min(30, max(10, chat.activityTextSize + delta))
     }
 
+    // MARK: Machine → workspace → chat
+
+    /// The machine this pane's models run on. A workspace carries the machine
+    /// identity — this Mac, an LM Link device, a remote endpoint, an SSH host —
+    /// so the grouping is derived, never configured twice.
+    private var currentMachine: MachineGroup? {
+        chat.workspaces.machineGroups.first { group in
+            group.workspaces.contains { $0.id == chat.activeWorkspaceID }
+        }
+    }
+
+    /// Top of the path: where the work runs. Picking a workspace here switches
+    /// the pane to it; adding one goes to workspace management.
+    private var machineMenu: some View {
+        Menu {
+            ForEach(chat.workspaces.machineGroups) { group in
+                Menu(group.name) {
+                    ForEach(group.workspaces) { ws in
+                        Button {
+                            panes.switchWorkspace(ws.id)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: ws.systemImage)
+                                Text(ws.name)
+                                if ws.id == chat.activeWorkspaceID {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                    Divider()
+                    Button("Add workspace on \(group.name)…") { onManageWorkspaces() }
+                }
+            }
+            Divider()
+            Button("Refresh devices") { Task { await panes.refreshAll() } }
+            Button("Manage workspaces…") { onManageWorkspaces() }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "desktopcomputer")
+                Text(currentMachine?.name ?? chat.activeWorkspace.name)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .font(AppTheme.Text.label)
+            .foregroundStyle(.white.opacity(0.88))
+        }
+        .menuStyle(.borderlessButton)
+        .frame(width: 130, alignment: .leading)
+        .padding(.horizontal, 7).padding(.vertical, 3)
+        .background(.white.opacity(0.08), in: Capsule())
+        .overlay(Capsule().stroke(AppTheme.controlBorder, lineWidth: 1))
+        .help("Machine that runs this conversation's models")
+        .accessibilityLabel("Machine")
+        .accessibilityHint("Choose the machine, then its workspace.")
+        .accessibilityIdentifier("pane.machine")
+    }
+
+    /// Next step of the path: this machine's workspaces, each opening onto its
+    /// chats, plus "New chat". One machine with one workspace collapses the
+    /// middle level instead of making the user click through a menu of one.
+    private var sessionMenu: some View {
+        Menu {
+            if let machine = currentMachine {
+                if machine.workspaces.count == 1 {
+                    chatRows(machine.workspaces[0])
+                } else {
+                    ForEach(machine.workspaces) { ws in
+                        Menu(ws.name) { chatRows(ws) }
+                    }
+                }
+                Divider()
+                Button("Add workspace on \(machine.name)…") { onManageWorkspaces() }
+            } else {
+                Text("No workspaces on this machine yet")
+                Button("Add workspace…") { onManageWorkspaces() }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "bubble.left.and.bubble.right")
+                Text(currentChatTitle)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .font(AppTheme.Text.label)
+            .foregroundStyle(.white.opacity(0.88))
+        }
+        .menuStyle(.borderlessButton)
+        .frame(width: 170, alignment: .leading)
+        .padding(.horizontal, 7).padding(.vertical, 3)
+        .background(.white.opacity(0.08), in: Capsule())
+        .overlay(Capsule().stroke(AppTheme.controlBorder, lineWidth: 1))
+        .help("Chats in this workspace — open one, or start a new one")
+        .accessibilityLabel("Chat")
+        .accessibilityHint("Choose a chat in this workspace, or start a new chat.")
+        .accessibilityIdentifier("pane.session")
+    }
+
+    @ViewBuilder
+    private func chatRows(_ ws: Workspace) -> some View {
+        let chats = chat.sessions(forWorkspaceID: ws.id)
+        if chats.isEmpty {
+            Text("No chats yet")
+        }
+        ForEach(chats) { session in
+            Button {
+                openSession(ws, sessionID: session.id)
+            } label: {
+                HStack(spacing: 6) {
+                    Text(session.title)
+                    if ws.id == chat.activeWorkspaceID,
+                       session.id == chat.currentSessionId {
+                        Image(systemName: "checkmark")
+                    }
+                }
+            }
+        }
+        Divider()
+        Button("New chat…") { openSession(ws, sessionID: nil) }
+    }
+
+    private func openSession(_ ws: Workspace, sessionID: String?) {
+        if ws.id != chat.activeWorkspaceID { panes.switchWorkspace(ws.id) }
+        if let sessionID {
+            chat.selectSession(sessionID)
+        } else {
+            chat.newSession()
+        }
+    }
+
+    /// The machine capsule already names the origin, so the model capsule drops
+    /// a repeated "This Mac - " / "LM Link - fatboy - " prefix and shows the
+    /// model alone.
+    private var modelTitle: String {
+        guard let model = chat.models.first(where: { $0.id == chat.selectedModel })
+        else { return chat.models.isEmpty ? "Loading models…" : "Choose a model" }
+        let origin = model.origin.label
+        for sep in [" - ", " · "] where model.label.hasPrefix(origin + sep) {
+            return String(model.label.dropFirst((origin + sep).count))
+        }
+        return model.label
+    }
+
+    private var effort: CatGlyph.Effort {
+        CatGlyph.Effort(rawValue: chat.reasoning) ?? .auto
+    }
+
     private var paneBar: some View {
         HStack(spacing: 8) {
-            // Scope flows left → right: workspace → chat → model → dispatch.
-            // Each picker's menu is restricted to that scope's choices.
-            // Machine, workspace, and conversation are chosen in the top
-            // app-bar capsule; the pane bar no longer repeats them.
+            // Scope flows left → right exactly as it is chosen: machine →
+            // workspace → chat → model → dispatch. The machine capsule names
+            // where the work runs; the session capsule, immediately to its
+            // right, opens that machine's workspaces and their chats.
+            machineMenu
+            sessionMenu
 
             // The user always picks the primary interaction model; Dispatch
             // mode only changes which tools that model has (delegation).
@@ -1074,24 +1123,25 @@ struct ChatPaneView: View {
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "cpu")
-                        Text(chat.models.first(where: { $0.id == chat.selectedModel })?.label
-                             ?? (chat.models.isEmpty ? "Loading models…" : "Choose a model"))
+                        Text(modelTitle)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
                     .font(AppTheme.Text.label)
                     .foregroundStyle(.white.opacity(0.88))
-                    .padding(.horizontal, 7).padding(.vertical, 3)
-                    .background(.white.opacity(0.08), in: Capsule()).overlay(Capsule().stroke(AppTheme.controlBorder, lineWidth: 1))
                 }
                 .menuStyle(.borderlessButton)
-                .frame(maxWidth: 280, alignment: .leading)
+                .frame(width: 200, alignment: .leading)
+                .padding(.horizontal, 7).padding(.vertical, 3)
+                .background(.white.opacity(0.08), in: Capsule())
+                .overlay(Capsule().stroke(AppTheme.controlBorder, lineWidth: 1))
                 .help("Model that answers in this pane")
                 .accessibilityLabel("Model")
                 .accessibilityHint("Choose the model for this pane.")
                 .accessibilityIdentifier("pane.model")
 
             Menu {
+                Section {
             // Dispatcher control belongs on the chat page: it decides which
             // model serves the next message, so it must be visible/toggleable
             // where the model is picked. It is disabled for Gemini primaries:
@@ -1103,34 +1153,61 @@ struct ChatPaneView: View {
             // chat path, so Dispatch is disabled for both.
             let noToolsPrimary = chat.selectedModel.hasPrefix("open:")
                 || AppModel.parse(chat.selectedModel).0 == .gemini
-            Picker(selection: Binding(
-                get: { routerControl.enabled },
-                set: { routerControl.enabled = $0 })) {
-                Text("Single").tag(false)
-                Text("Dispatch").tag(true)
-            } label: {
-                EmptyView()
+            // Toggles, not a Picker: any Picker style inside a menu collapses
+            // to its selected row, which made Dispatch unreachable. Two radio
+            // rows each carry their own explanation.
+            Toggle(isOn: Binding(
+                get: { !routerControl.enabled },
+                set: { if $0 { routerControl.enabled = false } })) {
+                Text("Single — this model does everything")
             }
-            .pickerStyle(.segmented)
-            .frame(width: 132)
-            .font(AppTheme.Text.micro)
+            .help("The chosen model executes everything itself.")
+            Toggle(isOn: Binding(
+                get: { routerControl.enabled },
+                set: { if $0 { routerControl.enabled = true } })) {
+                Text("Dispatch — split the work through the dispatcher")
+            }
             .disabled(noToolsPrimary)
-            .opacity(noToolsPrimary ? 0.55 : 1)
             .help(noToolsPrimary
                   ? "Dispatch tools require an LM Studio model; pick one from the model menu."
-                  : "Single: the chosen model executes everything itself. Dispatch: the chosen model stays your conversation partner and can split the task into parallel subtasks through the dispatcher.")
+                  : "The chosen model stays your conversation partner and can split the task into parallel subtasks through the dispatcher.")
             .accessibilityLabel("Dispatcher control")
+            if noToolsPrimary {
+                Text("Dispatch needs an LM Studio model")
+            }
+                } header: {
+                    Text("EXECUTION — who runs the work")
+                }
 
-                ForEach(["auto", "off", "low", "medium", "high"], id: \.self) { level in
-                    Button(level) { chat.reasoning = level }
+                Divider()
+
+                Section {
+                    ForEach(CatGlyph.Effort.allCases) { level in
+                        Toggle(isOn: Binding(
+                            get: { chat.reasoning == level.rawValue },
+                            set: { if $0 { chat.reasoning = level.rawValue } })) {
+                            Text(level.menuTitle)
+                        }
+                    }
+                } header: {
+                    Text("THINKING EFFORT — how long the model reasons")
                 }
             } label: {
-                Image(systemName: "brain")
+                Label {
+                    Text("Thinking · \(effort.shortLabel)")
+                } icon: {
+                    Image(nsImage: CatGlyph.menuImage(effort: effort, size: 15))
+                }
+                .font(AppTheme.Text.label)
+                .foregroundStyle(.white.opacity(0.88))
             }
             .menuStyle(.borderlessButton)
-            .frame(width: 24)
-            .help("Reasoning level")
-            .accessibilityLabel("Reasoning level")
+            .frame(width: 160, alignment: .leading)
+            .padding(.horizontal, 7).padding(.vertical, 3)
+            .background(.white.opacity(0.08), in: Capsule())
+            .overlay(Capsule().stroke(AppTheme.controlBorder, lineWidth: 1))
+            .help("Thinking effort: how long the model reasons before it answers")
+            .accessibilityLabel("Thinking effort")
             .accessibilityHint("Choose how much reasoning the model spends before answering.")
             .accessibilityIdentifier("pane.reasoning")
 
