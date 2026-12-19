@@ -15,6 +15,11 @@ fail() { print -- "release-check: FAIL $*"; FAIL=1; }
 APP_VERSION="$(tr -d '[:space:]' < VERSION)"
 DISP_VERSION="$(tr -d '[:space:]' < Dispatcher/VERSION)"
 
+# 0. The retired identity must not survive in the release tree, paths, or refs.
+if ! python3 scripts/check_project_identity.py; then
+  fail "project identity check failed"
+fi
+
 # 1. Dispatcher constant must match Dispatcher/VERSION.
 CONST=$(grep -oE 'public static let version = "[^"]+"' Sources/CowcatAI/DispatcherClient.swift \
         | head -1 | sed -E 's/.*"([^"]+)"/\1/')
@@ -52,7 +57,7 @@ for flag in ${(f)APP_FLAGS}; do
 done
 # 4. CI must not reference flags that no longer exist.
 for flag in ${(f)CI_FLAGS}; do
-  case "$flag" in --version) continue;; esac
+  case "$flag" in --version|--all-refs) continue;; esac
   printf '%s\n' "$APP_FLAGS" | grep -qx -- "$flag" || fail "CI runs $flag but the app does not register it"
 done
 
