@@ -3175,6 +3175,10 @@ def _openai_message(data):
 
 def cmd_openai_call(args):
     reg = load_registry_strict()
+    # The llamaswap overlay is what `list` and `dispatch` see; without merging it
+    # here, the router could route to a llama-swap model this command then calls
+    # unknown. One registry view for both decisions.
+    reg = registry_with_llamaswap(reg)
     provider, entry = _registry_model(reg, args.model)
     if not entry or provider not in ("lmstudio-cloud", "lmstudio-local",
                                      "open-net", "llamaswap"):
