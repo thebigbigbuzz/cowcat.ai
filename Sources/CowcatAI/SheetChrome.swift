@@ -6,6 +6,8 @@ enum AppTheme {
     static let surface = Color(red: 16 / 255, green: 15 / 255, blue: 13 / 255)
     static let elevated = Color(red: 27 / 255, green: 25 / 255, blue: 21 / 255)
     static let separator = Color(red: 1.0, green: 0.69, blue: 0.0).opacity(0.18)
+    /// WCAG 1.4.11: control boundary >=3:1 vs both the capsule fill and surface.
+    static let controlBorder = Color.white.opacity(0.5)
     static let accent = Color(red: 1.0, green: 0.69, blue: 0.0)          // #FFB000
     static let focus = accent
     /// Selection is shown by highlight, not by marker characters.

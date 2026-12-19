@@ -123,7 +123,7 @@ struct ModelServerView: View {
         }
         .font(AppTheme.Text.label)
         .padding(.horizontal, 7).padding(.vertical, 3)
-        .background(.white.opacity(0.08), in: Capsule())
+        .background(.white.opacity(0.08), in: Capsule()).overlay(Capsule().stroke(AppTheme.controlBorder, lineWidth: 1))
     }
 
     private var statusColor: Color {
