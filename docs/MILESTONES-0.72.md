@@ -1,5 +1,8 @@
 # Milestones after 0.71.0 — adapted plan
 
+**Status: approved 2026-12-18.** M5 is implemented and green; M6.0 (taint gate)
+is next, before M6.
+
 Supersedes the ordering in `docs/ROADMAP.md` where they disagree. Inputs: the
 0.71.0 audit, `docs/migration-assessment.md`, and the two connector research
 docs. Target: **0.72** for M5–M6, **0.73** for M7, **0.74** for M8.
@@ -26,7 +29,7 @@ MCP env allowlist, symlink canonicalisation.
    `scripts/pre_release_test.sh` (and `dispatcher_stress.py` where it touches
    the dispatcher) before it can be called done.
 
-## M5 — Skill parity (0.72) · days
+## M5 — Skill parity (0.72) · **done** 2026-12-18
 
 **Problem:** cowcat.ai indexes `~/.lmstudio/skills` but cannot read the bodies
 (`WorkspaceBackend.resolve` jails paths). Global skills are dead pointers.
@@ -44,8 +47,12 @@ MCP env allowlist, symlink canonicalisation.
 - Surface the skill a turn used in the pane (which SKILL.md was read) so the
   behaviour is explainable.
 
-**Exit:** a global skill's SKILL.md is readable by the model in any workspace;
-sandbox suite covers allow/deny; no copy of the library is required.
+**Exit (met):** `LocalBackend` carries `readOnlyRoots` (default
+`SkillStore.globalRoots()`), canonicalised before comparison; reads and listings
+reach the installed libraries, writes and shell stay workspace-only, and a
+symlink planted inside a skill root cannot reach `/etc`. Selftest checks:
+`skill_root_readable`, `skill_root_read_only`, `skill_root_escape_blocked` — plus
+the pre-existing workspace escape and symlink escape checks, all green.
 
 ## M6.0 — Taint gate (0.72, **before M6**) · days
 

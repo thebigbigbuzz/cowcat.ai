@@ -5,6 +5,14 @@ v0.40.0 shipped as "BionicMetal"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
 ## Unreleased
+### Added
+- **Installed skills are readable (M5).** The file sandbox now carries
+  read-only roots for `~/.lmstudio/skills` and the bundled skills folder, so the
+  skill index is no longer a dead pointer: the model can open a SKILL.md without
+  anyone copying the library into a workspace. Roots are canonicalised before
+  the containment test (a symlink cannot walk out), writes and shell stay
+  workspace-only, and the selftest proves readable / not writable / escape-blocked.
+
 ### Fixed
 - **IPv6 LAN detection.** `fe80::/10` and `fc00::/7` (and `[::1]`) now count as
   LAN; they were treated as public, which would have refused real material to a

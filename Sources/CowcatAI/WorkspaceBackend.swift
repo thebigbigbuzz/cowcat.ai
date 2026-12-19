@@ -12,12 +12,21 @@ protocol WorkspaceBackend: Sendable {
 
 final class LocalBackend: WorkspaceBackend, @unchecked Sendable {
     let workspace: URL
+    /// Absolute roots the model may **read** but never write: the installed
+    /// skill libraries. Without this, the skill index is a dead pointer — the
+    /// model is told to read a SKILL.md it is not allowed to open.
+    let readOnlyRoots: [URL]
 
-    init(workspace: URL) {
+    init(workspace: URL, readOnlyRoots: [URL] = SkillStore.globalRoots()) {
         self.workspace = workspace.standardizedFileURL.resolvingSymlinksInPath()
+        // Canonicalise up front: a prefix test against an unresolved root is
+        // bypassable by a symlink.
+        self.readOnlyRoots = readOnlyRoots.map {
+            $0.standardizedFileURL.resolvingSymlinksInPath()
+        }
     }
 
-    private func resolve(_ relative: String) throws -> URL {
+    private func resolve(_ relative: String, forWrite: Bool = false) throws -> URL {
         let trimmed = relative.isEmpty ? "." : relative
         let url = URL(fileURLWithPath: trimmed, relativeTo: workspace).standardizedFileURL
         var existing = url
@@ -29,12 +38,20 @@ final class LocalBackend: WorkspaceBackend, @unchecked Sendable {
         }
         var resolved = existing.resolvingSymlinksInPath()
         for component in tail { resolved.appendPathComponent(component) }
-        let rootPath = workspace.path.hasSuffix("/") ? workspace.path : workspace.path + "/"
-        guard resolved.path == workspace.path || resolved.path.hasPrefix(rootPath) else {
-            throw NSError(domain: "cowcat.ai", code: 2, userInfo:
-                [NSLocalizedDescriptionKey: "path escapes workspace sandbox: \(relative)"])
+        if Self.isInside(resolved, root: workspace) { return resolved }
+        if !forWrite, readOnlyRoots.contains(where: { Self.isInside(resolved, root: $0) }) {
+            return resolved
         }
-        return resolved
+        throw NSError(domain: "cowcat.ai", code: 2, userInfo:
+            [NSLocalizedDescriptionKey: "path escapes workspace sandbox: \(relative)"])
+    }
+
+    /// Containment on canonical paths, with the separator guard so
+    /// `/skill-extra` cannot pass as a child of `/skill`.
+    private static func isInside(_ url: URL, root: URL) -> Bool {
+        if url.path == root.path { return true }
+        let prefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
+        return url.path.hasPrefix(prefix)
     }
 
     func list(path: String) -> ToolResult {
@@ -73,7 +90,8 @@ final class LocalBackend: WorkspaceBackend, @unchecked Sendable {
 
     func write(path: String, content: String) -> ToolResult {
         do {
-            let url = try resolve(path)
+            // forWrite: skill roots are readable, never writable.
+            let url = try resolve(path, forWrite: true)
             try FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try content.write(to: url, atomically: true, encoding: .utf8)

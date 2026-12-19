@@ -225,6 +225,30 @@ enum SelfTest {
         try? FileManager.default.createSymbolicLink(at: link, withDestinationURL: outside)
         let sym = tools.execute(name: "read_file", argumentsJSON: "{\"path\":\"link\"}")
 
+        // Skill parity (M5): a read-only root outside the workspace is readable,
+        // is never writable, and a symlink inside it cannot escape to /etc.
+        let skillRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mb-skills-\(UUID().uuidString.prefix(6))", isDirectory: true)
+        let skillDir = skillRoot.appendingPathComponent("demo", isDirectory: true)
+        try? FileManager.default.createDirectory(at: skillDir, withIntermediateDirectories: true)
+        try? "---\nname: demo\n---\nSkill body".write(
+            to: skillDir.appendingPathComponent("SKILL.md"), atomically: true, encoding: .utf8)
+        let skillTools = ToolRegistry(backend: LocalBackend(workspace: sandbox,
+                                                            readOnlyRoots: [skillRoot]))
+        let skillPath = skillDir.appendingPathComponent("SKILL.md").path
+        let skillRead = skillTools.execute(name: "read_file",
+                                           argumentsJSON: "{\"path\":\"\(skillPath)\"}")
+        let skillWrite = skillTools.execute(
+            name: "write_file",
+            argumentsJSON: "{\"path\":\"\(skillPath)\",\"content\":\"x\"}")
+        let escapeLink = skillDir.appendingPathComponent("etc-link")
+        try? FileManager.default.createSymbolicLink(at: escapeLink,
+                                                    withDestinationURL: URL(fileURLWithPath: "/etc"))
+        let skillEscape = skillTools.execute(
+            name: "read_file",
+            argumentsJSON: "{\"path\":\"\(escapeLink.path)/hosts\"}")
+        try? FileManager.default.removeItem(at: skillRoot)
+
         var toolsOK = false
         var escapeBlocked = false
         var shellOK = false
@@ -237,6 +261,12 @@ enum SelfTest {
         if case .ok(let s) = shell { shellOK = s.contains("shell-ok") && s.contains("exit 0") }
         if case .ok(let s) = bigShell { shellPipeOK = s.count > 60_000 && s.contains("exit 0") }
         if case .error = sym { symlinkBlocked = true }
+        var skillReadable = false
+        var skillReadOnly = false
+        var skillEscapeBlocked = false
+        if case .ok(let s) = skillRead { skillReadable = s.contains("Skill body") }
+        if case .error = skillWrite { skillReadOnly = true }
+        if case .error = skillEscape { skillEscapeBlocked = true }
         try? FileManager.default.removeItem(at: outside)
         try? FileManager.default.removeItem(at: sandbox)
 
@@ -497,6 +527,9 @@ enum SelfTest {
                                   "streaming_publish": streamingPublishOK,
                                   "font_cache": fontCacheOK],
                     "tools": ["sandbox_io": toolsOK, "escape_blocked": escapeBlocked,
+                              "skill_root_readable": skillReadable,
+                              "skill_root_read_only": skillReadOnly,
+                              "skill_root_escape_blocked": skillEscapeBlocked,
                               "tool_stream_parse": toolParseOK,
                               "run_shell": shellOK, "shell_pipe_overflow": shellPipeOK,
                               "bounded_read": boundedReadOK,
