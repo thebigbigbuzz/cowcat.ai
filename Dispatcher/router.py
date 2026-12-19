@@ -1821,7 +1821,10 @@ def cmd_list(args):
             rows.append((provider, m, fam, head))
     if args.json:
         print(json.dumps([{"provider": p, "model": m, "family": f, "quota_today": h,
-                           "class": model_class(p, m)}
+                           "class": model_class(
+                               p, m,
+                               _llamaswap_server_by_id(m.get("server"))
+                               if p == "llamaswap" else None)}
                           for p, m, f, h in rows], indent=2))
         return 0
     for provider, m, fam, head in rows:
@@ -1999,8 +2002,13 @@ def _is_private_host(host):
     h = (host or "").strip().lower()
     if not h:
         return False
-    if h in ("localhost", "::1") or h.startswith("127."):
+    if h in ("localhost", "::1", "[::1]") or h.startswith("127."):
         return True
+    if ":" in h:
+        # IPv6: link-local (fe80::/10) and unique-local (fc00::/7) are LAN;
+        # everything else with a colon is a global address.
+        bare = h.strip("[]")
+        return bare.startswith(("fe8", "fe9", "fea", "feb", "fc", "fd"))
     if h.endswith(".local") or h.endswith(".lan"):
         return True
     try:
@@ -2117,7 +2125,13 @@ def _model_manifest_entry(reg, state, rt, provider, m, excluded):
             reasons.append("daily_quota_exhausted")
     price = price_for(reg, ident, fam) or {}
     return {
-        "id": ident, "provider": provider, "class": model_class(provider, m),
+        "id": ident, "provider": provider,
+        # llama-swap needs its server to know whether the box is on the LAN;
+        # without it a private host was classified as a provider (WAN), which
+        # also made the privacy rule refuse material that was actually local.
+        "class": model_class(provider, m,
+                             _llamaswap_server_by_id(m.get("server"))
+                             if provider == "llamaswap" else None),
         "family": fam, "tier": tier,
         "kind": m.get("kind", "chat"),
         "context": m.get("context"),
@@ -7196,6 +7210,12 @@ def cmd_authorize(args):
         if any(matches(n) for n in names):
             klass = model_class(provider, m)
             break
+    if not klass:
+        # Fail closed: a lease for a model we cannot identify is a lease to call
+        # anything at all.
+        fail(EXIT_POLICY, "unknown_model",
+             "authorize refuses a model it cannot resolve to a registry or live "
+             "entry: %r" % model, model=model)
     snap = enforce_bounds(family, args.tokens or 0, klass=klass)
     limits = (reg.get("quota_limits") or {}).get(family)
     if limits:

@@ -4,6 +4,17 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "BionicMetal"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## Unreleased
+### Fixed
+- **IPv6 LAN detection.** `fe80::/10` and `fc00::/7` (and `[::1]`) now count as
+  LAN; they were treated as public, which would have refused real material to a
+  peer on the LAN for the wrong reason.
+- **`authorize` fails closed on unknown models.** A lease is only minted for a
+  model resolvable to a registry or live entry; previously an unrecognised name
+  could obtain a lease.
+- **llama-swap classification.** Follows its server's address, so a private box
+  reports `lan` instead of `provider`.
+
 ## v0.71.0 — 2026-12-18 — "Own the Tier"
 ### Added
 - **One model taxonomy: This Mac · LAN · HF · Provider.** Placement is a single

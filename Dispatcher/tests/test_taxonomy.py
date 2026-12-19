@@ -15,11 +15,13 @@ class PrivateHostTest(unittest.TestCase):
     def test_private(self):
         for host in ("127.0.0.1", "localhost", "10.1.2.3", "192.168.1.9",
                      "172.16.0.4", "172.31.255.1", "169.254.3.3",
-                     "mac.local", "box.lan", "::1"):
+                     "mac.local", "box.lan", "::1", "[::1]", "fe80::1",
+                     "fd12:3456::1", "fc00::abcd"):
             self.assertTrue(router._is_private_host(host), host)
 
     def test_public(self):
-        for host in ("8.8.8.8", "172.32.0.1", "example.com", "203.0.113.5", ""):
+        for host in ("8.8.8.8", "172.32.0.1", "example.com", "203.0.113.5", "",
+                     "2001:4860:4860::8888"):
             self.assertFalse(router._is_private_host(host), host)
 
 

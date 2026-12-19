@@ -1,0 +1,151 @@
+# Milestones after 0.71.0 — adapted plan
+
+Supersedes the ordering in `docs/ROADMAP.md` where they disagree. Inputs: the
+0.71.0 audit, `docs/migration-assessment.md`, and the two connector research
+docs. Target: **0.72** for M5–M6, **0.73** for M7, **0.74** for M8.
+
+## Review inputs
+
+This plan was reviewed by five code-flagged models on 2026-12-18: the LAN
+llama-swap Qwen3-Coder-30B and the local Qwen3-14B saw the plan **and** the
+critical code (they are on this machine / the LAN); Qwen3-Coder-30B,
+Qwen2.5-Coder-32B and Qwen3.8-27B (hosted) saw the plan **only**, because private
+source does not leave the device for a WAN model. Findings applied below:
+IPv6 LAN detection, fail-closed `authorize`, taint-gate ordering, sticky taint,
+MCP env allowlist, symlink canonicalisation.
+
+## Guiding constraints (unchanged, they decide the order)
+
+1. **Local is its own tier** and is exempt from bounds; nothing here may change
+   that or pool it with hosted tiers.
+2. **No sensitive material to WAN models** — the taint gate is a *prerequisite*
+   for any connector work, not a follow-up.
+3. **One source of truth per feature** — no parallel skill copies, no second
+   routing table, no write paths into connectors this cycle.
+4. **Ship small, gate hard**: every milestone must extend
+   `scripts/pre_release_test.sh` (and `dispatcher_stress.py` where it touches
+   the dispatcher) before it can be called done.
+
+## M5 — Skill parity (0.72) · days
+
+**Problem:** cowcat.ai indexes `~/.lmstudio/skills` but cannot read the bodies
+(`WorkspaceBackend.resolve` jails paths). Global skills are dead pointers.
+
+- Allow **read-only** access to the global skill roots (`~/.lmstudio/skills`,
+  the bundled skills dir) through the tool backend, with a strict allowlist.
+- **Canonicalise before comparing**: resolve symlinks and `..` first, then test
+  containment against the canonical root. A string-prefix check on an unresolved
+  path is bypassable by a symlink pointing at `/etc`.
+- Escape tests: `../`, symlinks out of the root, absolute paths elsewhere — all
+  still refused with the same message.
+- M5 ships with M6 in 0.72: a skill that references an MCP tool must not look
+  broken because the tool surface is missing.
+- Skill body reads are `automatic` policy (they are instructions, not actions).
+- Surface the skill a turn used in the pane (which SKILL.md was read) so the
+  behaviour is explainable.
+
+**Exit:** a global skill's SKILL.md is readable by the model in any workspace;
+sandbox suite covers allow/deny; no copy of the library is required.
+
+## M6.0 — Taint gate (0.72, **before M6**) · days
+
+Promoted from "prerequisite for connectors" to "prerequisite for anything that
+brings outside text into a prompt", because MCP is such a thing.
+
+- Tools and MCP results carry `sensitive: true`; a tool must declare
+  `sensitive: false` explicitly to be trusted (default-deny).
+- Taint is **sticky for the conversation**: once a sensitive block enters the
+  context, every later turn in that session routes `this-device`/`trusted-LAN`
+  until the user starts a new chat or clears it. Per-message taint is bypassable
+  by mixing clean and sensitive turns.
+- Hosted models are refused with a plain reason, and the pane shows a "local
+  only" badge while the session is tainted.
+
+**Exit:** tests for sticky taint, refusal, and clear; UI badge; no connector or
+MCP tool can be enabled without the gate present.
+
+## M6 — MCP client (0.72) · ~1 week
+
+**Problem:** Bionic runs MCP servers; cowcat.ai has none, so half a workflow cannot
+move.
+
+- Stdio + streamable-HTTP transports; server list in Settings (command, args,
+  env, enable).
+- **Environment is an allowlist**: a server gets only the variables its entry
+  names. Inheriting the host environment would hand every MCP server the
+  dispatcher's API keys.
+- Every MCP tool is registered through the existing `ToolPolicy` and
+  `ToolReviewer` path — no second permission model.
+- MCP calls count against **nothing** quota-wise (they are not model calls), but
+  their *results entering a prompt* obey the taint gate once M7 lands.
+- Failure isolation: a dead server greys its tools; it never blocks chat.
+
+**Exit:** one reference server (filesystem or fetch) usable end-to-end; a dead
+server degrades cleanly; tool policy honoured; gate extended.
+
+## M7 — Connectors, read-only (0.73)
+
+**M7.0 — taint gate (prerequisite, must land first).** Tool results carry
+`sensitive: true`; when a prompt contains sensitive blocks, routing is forced to
+`this-device`/`trusted-LAN` and hosted models are refused with a plain reason.
+Ship with tests and a UI badge before any connector exists.
+
+**M7.1 — WebDAV / Nextcloud.** No OAuth; URL + app password; PROPFIND + GET.
+**M7.2 — OneDrive** (`Files.Read`). OAuth PKCE + Keychain.
+**M7.3 — Dropbox** (`files.content.read`, `files.metadata.read`).
+
+- Read-only enforced three ways: scopes requested, HTTP verbs allowed
+  (GET/PROPFIND), tool surface (no write verbs exist).
+- One tool vocabulary for every provider: `files.list`, `files.read`,
+  `files.attach`. No `files.search` this cycle (that needs broad scopes and
+  reviews).
+- Caps: 512 KB per read, MIME allowlist, archives refused, filenames sanitised.
+
+**Exit:** three providers behind one interface; tokens only in Keychain; taint
+gate proven by test; disconnect revokes.
+
+## M8 — Subagents (0.74) · 1–2 weeks
+
+- Fan-out through the dispatcher queue (retries/leases already exist), results
+  collected per pane; local models preferred, bounds respected.
+- Each subagent is a bounded task with its own token ceiling; the parent never
+  silently spends the whole budget.
+- UI: one row per worker with state, model, tokens, cancel.
+
+**Exit:** N workers on one task; cancellation reclaims capacity; ledger shows the
+split; no increase in unaccounted calls.
+
+## Folded-in quick wins (ride with whichever milestone touches the file)
+
+| Item | Where | Effort |
+| --- | --- | --- |
+| Split-pane squeeze at minimum width | U-series / M5 | days |
+| Provider 503 → plain "busy, retrying" with fallback | dispatcher | hours |
+| Local tok/s in the MDL tooltip | status strip | hours |
+| First-run wizard (detect LM Studio → load a starter model) | onboarding | days |
+| Drive upload of each release (process, needs connector) | release | minutes |
+
+## Explicitly not this cycle
+
+- Connector **writes**, deletes, sharing changes.
+- Whole-drive **search** (needs `drive.readonly` / `Files.Read.All` / Full
+  Dropbox, i.e. reviews; also the biggest prompt-injection surface).
+- Gmail read (restricted scope + CASA) — send-only stays the option.
+- Native UI rewrite (U0–U5) — parallel track, unchanged.
+- Windows/Intel targets.
+
+## Risk register
+
+| Risk | Mitigation |
+| --- | --- |
+| MCP server is a new code-execution surface | same approval path as `run_shell`; per-server enable; no auto-install |
+| Connector scopes creep to "read all" for convenience | phase gate: no search until M7 ships and users ask |
+| Taint gate bypassed by a tool that forgets the flag | default-deny: tools must declare `sensitive: false` explicitly to be trusted |
+| Provider review delays (Drive/Box) | none of M5–M7 needs a review |
+| Subagents multiply cost | per-worker ceilings + bounds already enforced |
+
+## Gate changes required by this plan
+
+- `pre_release_test.sh`: add `dispatcher_stress.py`, add sandbox escape tests,
+  add taint-gate tests once M7.0 lands.
+- `release_check.sh`: fail if a connector ships without a taint-gate test.
