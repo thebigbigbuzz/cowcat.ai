@@ -80,7 +80,9 @@ def object_listing():
 
 def scan_object_database(findings):
     objects = object_listing()
-    wanted = [(oid, kind) for oid, kind, _ in objects if kind != b"tree"]
+    # Tree entries carry path components. Scan them too: rev-list names a
+    # duplicate blob only once and can therefore conceal an older path.
+    wanted = [(oid, kind) for oid, kind, _ in objects]
     if not wanted:
         return
 
