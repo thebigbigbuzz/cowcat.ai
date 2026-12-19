@@ -4,6 +4,29 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "BionicMetal"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.71.2 — 2026-12-18 — "Bootstrap"
+### Added
+- **Find skills online.** Skills → Find skills… searches the open web for
+  `SKILL.md`, resolves GitHub links (repo root via the tree API, `tree/` folders,
+  `blob/` files, raw URLs) and installs the one you pick. Only
+  `https://github.com` and `https://raw.githubusercontent.com` are accepted; a
+  redirect that leaves the allowlist is refused; downloads are size- and
+  time-capped. Install shows the source URL and SHA-256, never executes
+  anything, never overwrites, and records provenance in
+  `skills/.cowcat.ai-skill-sources.json`.
+- **Blocking approval for secondary files.** A skill whose instructions point at
+  other files (`scripts/x.py`, `assets/data.json`) opens a modal listing them
+  before install. Those files are not downloaded; the approval is about trusting
+  instructions that expect more than the markdown.
+
+### Changed
+- **cowcat.ai owns its skills.** The library lives in
+  `~/Documents/cowcat.ai/Skills` — visible, not hidden in a dot folder.
+- **LM Studio's folders are a read-only courtesy.** Discovery order is
+  cowcat_ai → lmstudio → project; nothing under `~/.lmstudio` is ever written or
+  removed, and a courtesy skill that parses cleanly offers **Copy to cowcat.ai**
+  while the original stays untouched.
+
 ## v0.71.1.1 — 2026-12-18 — packaging re-release
 ### Fixed
 - **The shipped app was not actually notarized.** `make_dist.sh` re-signed the
