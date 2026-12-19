@@ -28,26 +28,23 @@ and smart model routing on top. This guide explains how to use it.
 
 ## Install
 
-**Download the `.zip` and drag `cowcat.ai.app` to Applications** — the app is
-signed with a Developer ID and notarized, so macOS opens it without a warning.
-The `.pkg` in the same folder is only usable once this Mac has a *Developer ID
-Installer* certificate: without it the installer is unsigned and macOS says
-*"Apple could not verify"*. Verify either download with the `.sha256` beside it.
+The available public release is **pre-alpha and unsigned**. It is intended for
+evaluation, not important production work.
 
-## Install (legacy pkg)
-
-1. Download the three files from the
-   [releases page](https://github.com/maintainer/cowcat.ai/releases):
-   `cowcat.ai-<version>.pkg`, `.sha256`, and `.txt`.
-2. Optional: verify the download with
+1. Download `cowcat.ai-<version>.pkg`, its `.sha256`, and the release notes from
+   the [releases page](https://github.com/thebigbigbuzz/cowcat.ai/releases).
+2. Verify the download with
    `shasum -a 256 -c cowcat.ai-<version>.sha256`.
-3. Double-click the pkg (or run
-   `sudo installer -pkg cowcat.ai-<version>.pkg -target /`) and launch cowcat.ai
+3. Read the release notes. Only continue if you are comfortable installing
+   unsigned pre-release software.
+4. Double-click the package, or run
+   `sudo installer -pkg cowcat.ai-<version>.pkg -target /`, then launch cowcat.ai
    from Applications.
 
-Release builds are signed ad-hoc rather than notarized. If macOS blocks the
-first launch, right-click the app, choose **Open**, and confirm — or allow it
-under **System Settings → Privacy & Security**.
+If macOS blocks the first launch, follow the current release notes. You can
+right-click the app and choose **Open**, or review it under **System Settings →
+Privacy & Security**. For the newest development code, build from source using
+[docs/DEVELOPING.md](docs/DEVELOPING.md).
 
 ## Your first conversation
 

@@ -145,7 +145,7 @@ Expected: no retired identity remains in any returned field.
 - Rename: local checkout and identity-bearing generated/ignored project files
 
 **Interfaces:**
-- Produces: the verified repository at `/Users/dev/cowcat.ai` with its origin pointing to the renamed GitHub repository.
+- Produces: the verified repository at the selected local checkout path with its origin pointing to the renamed GitHub repository.
 
 - [ ] **Step 1: Move the verified checkout into place**
 Retain a recovery copy until the final audit; remove the empty old parent directory and set the new origin URL.

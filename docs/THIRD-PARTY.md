@@ -52,7 +52,7 @@ directed). Verification performed for this release:
 
 - GPL-2.0 obliges anyone distributing binaries to make the corresponding source
   available. The complete source for every release is the public repository at
-  https://github.com/maintainer/cowcat.ai at the matching tag.
+  https://github.com/thebigbigbuzz/cowcat.ai at the matching tag.
 - Shipped with every build (in `Contents/Resources/legal/`): the full
   `GPL-2.0.txt`, this notice file, and the full Python Software Foundation
   License 2.0 text (`PYTHON-PSF-2.0.txt`). The same texts live in the
