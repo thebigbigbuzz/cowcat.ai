@@ -556,11 +556,13 @@ def sync_local_inventory(force=False, environment=None):
     retired = sorted(old_ids - new_ids)
     new_hash = _inventory_hash(entries)
     changed = new_hash != previous.get("hash") or bool(retired)
-    if changed:
-        save_json(LOCAL_INVENTORY_PATH, {
-            "schema": 1, "generated": now_iso(), "hash": new_hash,
-            "entries": entries, "retired": retired,
-        })
+    # Always rewrite: `generated` stamps the last *verification*, not the last
+    # change. A write-on-change overlay made every reader treat a healthy,
+    # unchanged inventory as stale after ten minutes.
+    save_json(LOCAL_INVENTORY_PATH, {
+        "schema": 1, "generated": now_iso(), "hash": new_hash,
+        "entries": entries, "retired": retired,
+    })
     return {"changed": bool(changed), "count": len(entries), "retired": retired}
 
 
@@ -1732,6 +1734,7 @@ def cmd_list(args):
     blacklisted = {b.get("model") for b in rt.get("blacklist", [])}
     excluded = excluded_devices(reg)
     rows = []
+    live_local = _live_local_models()
     for provider in ("gemini", "lmstudio-cloud", "lmstudio-local", "open-net",
                      "llamaswap"):
         for m in (reg.get(provider) or {}).get("models", []):
@@ -1749,6 +1752,8 @@ def cmd_list(args):
                 continue
             if provider == "lmstudio-local" and not getattr(args, "all", False):
                 if model_excluded(m, excluded):
+                    continue
+                if not _local_model_live(m, live_local):
                     continue
             if args.provider and provider != args.provider:
                 continue
@@ -1985,6 +1990,42 @@ def model_class(provider, m, server=None):
         host = url.split("//")[-1].split("/")[0].split(":")[0]
         return "lan" if _is_private_host(host) else "provider"
     return "provider"
+
+
+
+def _live_local_models():
+    """api_model names this Mac can actually serve right now.
+
+    The registry also carries models from LM Link peers that were connected
+    when it was written. A disconnected peer cannot serve one, and the server
+    answers with a bare 400 "Invalid model identifier" — which reads like a
+    broken model rather than an absent device. The overlay `lms ls` just wrote
+    is the live truth; None means "no fresh truth, do not prune"."""
+    inv = load_json(os.path.join(STATE_DIR, "local_inventory.json"), {})
+    gen = inv.get("generated")
+    if not gen:
+        return None
+    try:
+        stamped = datetime.fromisoformat(gen)
+        age = (datetime.now(stamped.tzinfo) - stamped).total_seconds()
+    except (TypeError, ValueError):
+        return None
+    if age > 600:
+        return None
+    names = {str(e.get("api_model") or "").strip()
+             for e in (inv.get("entries") or []) if e.get("api_model")}
+    return names or None
+
+
+def _local_model_live(entry, live):
+    """False when a local entry names a model no connected device serves."""
+    if live is None:
+        return True
+    api = str(entry.get("api_model") or "").strip()
+    if not api:
+        ident = str(entry.get("id") or entry.get("name") or "")
+        api = ident.split(":", 1)[-1]
+    return api in live
 
 
 def _model_manifest_entry(reg, state, rt, provider, m, excluded):
@@ -2874,12 +2915,53 @@ def _lmstudio_reachable(timeout=1.2):
     return ok
 
 
+_LMSTUDIO_PROBE = {"at": 0.0, "base": None}
+
+
+def _lmstudio_port():
+    """The port LM Studio is actually serving on.
+
+    The default 1234 is only a default: another app can already hold it, in
+    which case LM Studio starts on 1235 and every hard-coded 1234 dial fails as
+    'connection refused' — which looked like dead LAN peers when the peers were
+    healthy and loaded. Ask `lms server status`, then confirm by probing.
+    """
+    try:
+        lms = _lms_path(os.environ)
+        out = subprocess.run([lms, "server", "status"], capture_output=True,
+                             text=True, timeout=8)
+        blob = (out.stdout or "") + (out.stderr or "")
+        m = re.search(r"running on port\s+(\d+)", blob, re.IGNORECASE)
+        if m:
+            return int(m.group(1))
+    except Exception:  # noqa: BLE001 - detection is best effort
+        pass
+    return None
+
+
 def _lmstudio_base():
     env = os.environ.get("LMSTUDIO_BASE_URL")
     if env:
         return env.rstrip("/")
     cfg = load_json(os.path.join(SKILL_DIR, "config.json"), {})
-    return (cfg.get("lmstudio_base_url") or LMSTUDIO_DEFAULT_BASE).rstrip("/")
+    if cfg.get("lmstudio_base_url"):
+        return str(cfg["lmstudio_base_url"]).rstrip("/")
+    now = time.time()
+    cached = _LMSTUDIO_PROBE
+    if cached["base"] and now - cached["at"] < 60:
+        return cached["base"]
+    port = _lmstudio_port()
+    candidates = ([port] if port else []) + [1234, 1235, 1236]
+    for candidate in candidates:
+        base = "http://127.0.0.1:%d/v1" % candidate
+        try:
+            with urllib.request.urlopen(base + "/models", timeout=0.6) as r:
+                if r.status == 200:
+                    _LMSTUDIO_PROBE.update(at=now, base=base)
+                    return base
+        except Exception:  # noqa: BLE001 - try the next candidate
+            continue
+    return (port and "http://127.0.0.1:%d/v1" % port) or LMSTUDIO_DEFAULT_BASE
 
 
 _WAKE_CACHE = {"at": 0.0, "status": None}
@@ -3032,6 +3114,11 @@ def cmd_openai_call(args):
     fam = entry.get("family") or provider
     api_model = entry.get("api_model") or args.model.split(":", 1)[-1]
     enforce_bounds(fam)
+    if provider == "lmstudio-local" and not _local_model_live(entry, _live_local_models()):
+        fail(EXIT_POLICY, "device_disconnected",
+             "model '%s' belongs to an LM Link peer that is not connected; "
+             "reconnect the device or pick a model this Mac can serve"
+             % api_model, model=args.model, api_model=api_model)
     if args.body_file:
         try:
             with open(args.body_file, encoding="utf-8") as f:
