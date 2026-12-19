@@ -395,12 +395,15 @@ public struct RouterClient: Sendable {
     }
 
         public static func logArguments(model: String, tokensIn: Int, tokensOut: Int,
-                             duration: Double?, family: String?) -> [String] {
+                             duration: Double?, family: String?,
+                             countRequest: Bool = true) -> [String] {
         var args = ["log", "--model", model,
                     "--tokens-in", String(tokensIn),
                     "--tokens-out", String(tokensOut), "--json"]
         if let duration { args += ["--duration-s", String(duration)] }
         if let family { args += ["--family", family] }
+        // authorize already booked the request slot: never count it twice.
+        if !countRequest { args.append("--tokens-only") }
         return args
     }
 
@@ -621,6 +624,34 @@ public struct RouterClient: Sendable {
         return obj
     }
 
+    // MARK: - Strict bounds gate
+
+    /// Ask for one authorization lease before a session-managed turn.
+    /// Returns the lease payload; throws the dispatcher's refusal when a bound
+    /// or quota is met (exit 2 arrives as a Failure with the reason inside).
+    public func authorize(family: String, model: String,
+                          tokens: Int) async throws -> [String: Any] {
+        var args = ["authorize", "--family", family, "--json"]
+        if !model.isEmpty { args += ["--model", model] }
+        if tokens > 0 { args += ["--tokens", String(tokens)] }
+        let data = try await run(args)
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw Failure(code: 1, kind: "decode", detail: "authorize output is not an object")
+        }
+        return obj
+    }
+
+    /// Report what a session-managed turn actually spent, so the next
+    /// authorization sees it.
+    public func recordUsage(family: String, model: String,
+                            tokensIn: Int, tokensOut: Int) async throws {
+        var args = ["log", "--family", family,
+                    "--tokens-in", String(max(0, tokensIn)),
+                    "--tokens-out", String(max(0, tokensOut)), "--json"]
+        if !model.isEmpty { args += ["--model", model] }
+        _ = try await run(args)
+    }
+
     // MARK: - Process plumbing
 
     private func run(_ args: [String]) async throws -> Data {
@@ -694,10 +725,12 @@ public struct RouterClient: Sendable {
     /// Blocking variant used at the end of a stream so usage is never lost when
     /// the app is terminating or the streaming task is cancelled.
     public func logUsageSync(model: String, tokensIn: Int, tokensOut: Int,
-                      duration: Double? = nil, family: String? = nil) {
+                      duration: Double? = nil, family: String? = nil,
+                      countRequest: Bool = true) {
         _ = try? runBlocking(Self.logArguments(model: model, tokensIn: tokensIn,
                                                tokensOut: tokensOut,
-                                               duration: duration, family: family))
+                                               duration: duration, family: family,
+                                               countRequest: countRequest))
     }
 
     private func commandArguments(_ args: [String]) -> [String] {

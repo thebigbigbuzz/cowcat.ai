@@ -122,6 +122,28 @@ device**, or **Remote endpoint · workspace**. Models on linked devices can be
 loaded and unloaded through the same panel; models on other remote servers are
 shown read-only and must be managed on their own machine.
 
+## Strict bounds (Dispatch on)
+
+Turning **Dispatch** on makes the dispatcher the only way out to a model. No
+setting, retry, or fallback calls a provider directly; every call is authorized
+first and its cost is booked.
+
+- **Hard caps** live in `~/.cowcat.ai/dispatcher/config.json` under `bounds`:
+  `daily_requests` (400), `hourly_requests` (80), `daily_tokens` (400000),
+  `monthly_spend_usd` (2.00), plus optional per-family overrides under
+  `families`. A cap of `0` means zero — it never means unlimited. Any cap is
+  enforced on the attempt, before a request is sent, and there is no switch to
+  disable enforcement.
+- **What you see when a cap is hit:** the reply fails immediately with the
+  dispatcher's own words, e.g. *"Dispatcher refused this call: daily request cap
+  reached (12 of 400)"*. Nothing is sent to the model, and no tokens are spent.
+- **Check headroom** with `router.py bounds` (or Settings → Dispatcher
+  dashboard); it prints today's family and global usage against each cap.
+- **Every call is accounted:** hosted models are executed by the dispatcher;
+  LM Studio models are session-managed, so the app asks the dispatcher for a
+  short lease first and reports the completion afterwards
+  (`log --tokens-only`). An unaccounted call cannot happen.
+
 ## Dispatcher dashboard (⇧⌘D)
 
 The dashboard opens with the dispatcher's **role and live mode**: whether chat
@@ -413,3 +435,4 @@ actions”, each followed by its hint.
 | 33 | 0.70.01 | 2026-12-18 | Accessibility pass: single Machine → Workspace → Chat scope control; duplicate pane selectors and font menus removed; VoiceOver labels and hints on the main controls; 24×24 targets; 3:1 control borders; collapsible activity (⇧⌘A); ⌘N and ⌘\ shortcuts; this keyboard/accessibility section. |
 | 34 | 0.70.01 | 2026-12-18 | Bar reorganized as machine → chat → model → thinking → tools: the machine and chat pickers moved out of the title bar onto the working bar, the model row drops the repeated machine name, and the thinking menu is now a labelled cat whose shape and colour change with the effort level. Dispatch/Single are explicit rows instead of a segmented control that a menu collapsed to one line. |
 | 35 | 0.70.01 | 2026-12-18 | Interface normalization: one six-step type scale and one two-step corner scale across every view; one capsule treatment (and one 28 pt icon-button target) reused by the bar and sheets; three-tone text hierarchy; search fields carry the same 3:1 border as other controls; the empty dispatcher and thinking panes no longer print "no dispatcher traffic yet" or a lone end-of-output marker. |
+| 36 | 0.70.01 | 2026-12-18 | Strict bounds: Dispatch on makes the dispatcher the only egress. Hard caps (requests/day, requests/hour, tokens/day, spend/month, per-family) with no disable switch; `authorize` leases gate the session-managed LM Studio path and book the request at admission; `log --tokens-only` closes the accounting. This section. |
