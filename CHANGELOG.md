@@ -4,6 +4,20 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "BionicMetal"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.71.1.1 — 2026-12-18 — packaging re-release
+### Fixed
+- **The shipped app was not actually notarized.** `make_dist.sh` re-signed the
+  staged copy after `sign_notarize.sh` had stapled it, which invalidates the
+  ticket, so the app inside both the pkg and the zip reported "Unnotarized
+  Developer ID" and Gatekeeper said *"Apple could not verify"*. The dist script
+  now signs, submits, staples and validates the staged app before packaging.
+- **Unsigned installer.** There is no *Developer ID Installer* certificate on
+  this machine, so the `.pkg` cannot be signed and Gatekeeper refuses it. The
+  release now ships `cowcat.ai-0.71.1.1.zip` (notarized, stapled app) as the
+  install path; the pkg stays for when that certificate exists.
+
+No application code changed: this is the same 0.71.1 build, packaged correctly.
+
 ## v0.71.1 — 2026-12-18 — "Read the Manual" (dispatcher 0.11.1)
 ### Added
 - **Installed skills are readable (M5).** The file sandbox now carries

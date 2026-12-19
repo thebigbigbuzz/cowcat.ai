@@ -505,3 +505,4 @@ actions”, each followed by its hint.
 | 44 | 0.71.0 | 2026-12-18 | "Own the Tier": model taxonomy, strict bounds with local exemption, dispatcher port discovery, peer liveness, JIT llama-swap failover, model-memory pill, tidy menus. Audit: 37/37 gate, 8/8 stress. See docs/release-audit-0.71.0.md. |
 | 45 | 0.71.1 | 2026-12-18 | "Read the Manual": installed skills are readable from the tool sandbox (read-only roots, canonicalised), IPv6 LAN ranges, fail-closed `authorize`, llama-swap classification. Dispatcher 0.11.1. |
 | 46 | 0.71.1 | 2026-12-18 | Packaging fix: the dist app is notarized and stapled after signing (it was re-signed post-staple, so Gatekeeper refused it), and an app `.zip` ships beside the unsigned `.pkg`. |
+| 47 | 0.71.1.1 | 2026-12-18 | Packaging re-release: notarized, stapled app zip is the install path; unsigned pkg kept for when an Installer certificate exists. No app code changed. |
