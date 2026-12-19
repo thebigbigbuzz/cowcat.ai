@@ -133,7 +133,14 @@ Every model belongs to exactly one class — whose hardware, whose bill:
 | **HF** | an aggregator: one wallet of credits, upstream provider chosen per request | credits | no | the aggregator **and** its provider |
 | **Provider** | a first-party API called with your own key (Gemini, LM Studio Cloud, Groq, …) | metered | no | that vendor |
 
-The model menu is grouped by class, the status strip has one chip per class, and
+The model menu nests as **class → machine/vendor → model**: a section per class,
+a submenu only when that class holds more than one origin, and leaves that are
+the model's own name — no `machine - vendor - model` prefixes, so no ragged left
+edges. A class with a single origin names it in the section header instead
+("LAN: dev-mini.lan"). Menu copy uses colons, never em dashes: "High:
+deepest, slowest", "Thinking: Auto".
+
+The status strip has one chip per class, and
 the tooltip on a model row answers the three questions people actually ask:
 *will it cost me, does it work offline, is my data safe*. The words “Cloud” and
 “Remote” are gone: they described hosting and transport, not ownership, which is
@@ -486,3 +493,4 @@ actions”, each followed by its hint.
 | 40 | 0.70.01 | 2026-12-18 | Local tier made explicit: This Mac models are exempt from strict bounds and excluded from shared request/token/spend aggregates; usage is recorded per class so LAN (same quota family) stays bounded and auditable. Fixture seam for inventory tests. |
 | 41 | 0.70.01 | 2026-12-18 | Status strip shows model memory (`MDL`, from `lms ps --json`): local load, linked-device load, and a per-model hover breakdown, with decimal units that match the CLI. Shared compact size formatter keeps MDL and RAM inside fixed widths. |
 | 42 | 0.70.01 | 2026-12-18 | JIT + flapping llama-swap: health treats 401/403 as alive, last-good endpoint promoted for 120 s, mid-call failover between LAN and tunnel with prewarm on the new path. |
+| 43 | 0.70.01 | 2026-12-18 | Menus tidied: model menu nests class → origin → model with plain model names, single-origin classes named in the header, and all dash-joined labels and em-dash descriptions replaced by colons. |

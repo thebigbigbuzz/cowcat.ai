@@ -28,11 +28,11 @@ struct CatGlyph: View {
         /// Menu row: the level plus what picking it does.
         var menuTitle: String {
             switch self {
-            case .auto: return "Auto — the model decides"
-            case .off: return "Off — answer immediately"
-            case .low: return "Low — a quick check"
-            case .medium: return "Medium — balanced"
-            case .high: return "High — deepest, slowest"
+            case .auto: return "Auto: the model decides"
+            case .off: return "Off: answer immediately"
+            case .low: return "Low: a quick check"
+            case .medium: return "Medium: balanced"
+            case .high: return "High: deepest, slowest"
             }
         }
 
