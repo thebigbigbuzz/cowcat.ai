@@ -2,9 +2,9 @@
 
 | | |
 | --- | --- |
-| App version | 0.71.2 (dispatcher 0.11.1) |
-| Latest release | v0.71.2 (pre-alpha) |
-| Guide revision | 34 |
+| App version | 0.71.3 (dispatcher 0.11.1) |
+| Latest release | v0.71.3-alpha.1 (alpha) |
+| Guide revision | 35 |
 | Updated | 2026-12-19 |
 
 ## Welcome
@@ -30,15 +30,15 @@ and smart model routing on top. This guide explains how to use it.
 ## Install
 
 The latest published release is
-[cowcat.ai v0.71.2](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.71.2).
-It is **pre-alpha**. The app is signed and notarized by Apple; the DMG is not
+[cowcat.ai v0.71.3-alpha.1](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.71.3-alpha.1).
+It is an **alpha pre-release**. The app is signed and notarized by Apple; the DMG is not
 separately signed. It is intended for evaluation, not important production work.
 
-1. Download [cowcat.ai-0.71.2.zip](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.71.2/cowcat.ai-0.71.2.zip),
-   [cowcat.ai-0.71.2.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.71.2/cowcat.ai-0.71.2.sha256),
-   and [cowcat.ai-0.71.2.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.71.2/cowcat.ai-0.71.2.txt).
+1. Download [cowcat.ai-0.71.3.zip](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.71.3-alpha.1/cowcat.ai-0.71.3.zip),
+   [cowcat.ai-0.71.3.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.71.3-alpha.1/cowcat.ai-0.71.3.sha256),
+   and [cowcat.ai-0.71.3.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.71.3-alpha.1/cowcat.ai-0.71.3.txt).
 2. Verify the download with
-   `shasum -a 256 -c cowcat.ai-0.71.2.sha256`.
+   `shasum -a 256 -c cowcat.ai-0.71.3.sha256`.
 3. Read the release notes. Only continue if you are comfortable installing
    pre-release software.
 4. Extract the ZIP, drag `cowcat.ai.app` to Applications, then launch cowcat.ai.
@@ -568,3 +568,4 @@ actions”, each followed by its hint.
 | 48 | 0.71.1.1 | 2026-12-18 | Skill marketplace: open-web search for SKILL.md, host allowlist, size/time caps, validation, confirmation with source + hash, provenance file, workspace-scoped install. |
 | 49 | 0.71.1.1 | 2026-12-18 | Skills live in ~/Documents/cowcat.ai/Skills; LM Studio's folders are read-only courtesy with an offered copy; installing a skill that references extra files needs a blocking modal approval. |
 | 50 | 0.71.2 | 2026-12-18 | "Bootstrap": skills marketplace (open-web search, GitHub resolution, allowlist, caps, hash + provenance), cowcat.ai skill library in ~/Documents/cowcat.ai/Skills, LM Studio read-only courtesy with an offered copy, blocking modal for secondary files. |
+| 51 | 0.71.3 | 2026-12-19 | "Models & Keys" (alpha): API-key-aware network scans, optional full scan at launch, Models window listing This Mac and LM Link available models, keyed remote-workspace auth, pre-rename key-home migration. |
