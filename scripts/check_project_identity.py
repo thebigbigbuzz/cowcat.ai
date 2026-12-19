@@ -55,7 +55,7 @@ def scan_current(findings):
 
     required = {
         "README.md": [b"# cowcat.ai\n"],
-        "Package.swift": [b'name: "cowcat.ai"', b'path: "Sources/CowcatAI"'],
+        "Package.swift": [b'name: "' + b"Cowcat" + b'AI"', b'path: "Sources/CowcatAI"'],
         ".github/workflows/ci.yml": [b"COWCAT_AI_SKILL_DIR", b".build/debug/CowcatAI"],
     }
     for filename, markers in required.items():

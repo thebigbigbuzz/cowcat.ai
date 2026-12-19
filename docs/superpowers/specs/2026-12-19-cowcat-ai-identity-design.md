@@ -7,7 +7,7 @@ Replace the retired project identity with **cowcat.ai** across the complete repo
 ## Goals
 
 - Use `cowcat.ai` for product, display, documentation, application-bundle, archive, and repository naming.
-- Use `cowcat.ai` for Swift modules and upper-camel identifiers, `cowcatAI` for lower-camel identifiers, `cowcat_ai` for lowercase code identifiers, and `COWCAT_AI` for environment keys.
+- Use `CowcatAI` for Swift modules and upper-camel identifiers, `cowcatAI` for lower-camel identifiers, `cowcat_ai` for lowercase code identifiers, and `COWCAT_AI` for environment keys.
 - Use `ai.cowcat` for bundle identifiers.
 - Rewrite all local branches, remote branches, tags, file paths, reachable blob contents, commit messages, and annotated-tag messages.
 - Rename the GitHub repository to `thebigbigbuzz/cowcat.ai` and update its metadata and default-branch references.
@@ -31,8 +31,8 @@ Replace the retired project identity with **cowcat.ai** across the complete repo
 
 ## Implementation decisions
 
-- Keep the SwiftPM executable target and module as `cowcat.ai`; name the application bundle `cowcat.ai.app` and distribution assets `cowcat.ai-<version>.*`.
-- Rename `Sources` to `Sources/CowcatAI` and rename identity-bearing Swift types/files with the `cowcat.ai` prefix.
+- Keep the SwiftPM executable target and module as `CowcatAI`; name the application bundle `cowcat.ai.app` and distribution assets `cowcat.ai-<version>.*`.
+- Rename `Sources` to `Sources/CowcatAI` and rename identity-bearing Swift types/files with the `CowcatAI` prefix.
 - Use `~/Documents/cowcat.ai`, `~/.cowcat.ai`, and `Application Support/cowcat.ai` in new paths and documentation.
 - Replace the former hand-tool artwork with a drawn cat mark in both the SwiftUI view and exported application icon on every rewritten ref.
 - Rewrite binary blobs only when their buildable source changes; do not perform byte replacement inside signed binaries or compressed images.

@@ -4,7 +4,7 @@
 
 **Goal:** Eliminate the retired identity from every reachable repository object and the live GitHub project while shipping a tested cowcat.ai tree.
 
-**Architecture:** Work in an isolated clone with a ref bundle and binary WIP patch as recovery points. Use a filename-aware `git filter-repo` callback for all refs, then rebuild artifacts and publish the verified result with destructive Git updates and the GitHub API.
+**Architecture:** Work in an isolated clone with a ref bundle and binary WIP patch as recovery points. Use compatible `git filter-repo` filename and blob callbacks for all refs, then rebuild artifacts and publish the verified result with destructive Git updates and the GitHub API.
 
 **Tech Stack:** Swift 5.10/SwiftUI, Python 3 stdlib, shell, Git/git-filter-repo, GitHub CLI/API.
 
@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Product/display/repository name is exactly `cowcat.ai`; code prefixes are `cowcat.ai`, `cowcatAI`, `cowcat_ai`, and `COWCAT_AI` as context requires.
+- Product/display/repository name is exactly `cowcat.ai`; code prefixes are `CowcatAI`, `cowcatAI`, `cowcat_ai`, and `COWCAT_AI` as context requires.
 - Bundle identifiers use `ai.cowcat`.
 - No compatibility aliases or fallback names.
 - Never run history rewriting in the original checkout.
@@ -67,9 +67,9 @@ Construct the retired spelling at runtime so the guard itself does not violate t
 Run `python3 scripts/check_project_identity.py --all-refs`.
 Expected: nonzero exit with current-tree historical identity findings.
 - [ ] **Step 3: Test context-sensitive transformation fixtures**
-Verify Swift identifiers become `cowcat.ai`, prose becomes `cowcat.ai`, environment keys become `COWCAT_AI`, and bundle identifiers become `ai.cowcat` before running the rewrite.
+Verify Swift identifiers become `CowcatAI`, prose becomes `cowcat.ai`, environment keys become `COWCAT_AI`, and bundle identifiers become `ai.cowcat` before running the rewrite.
 - [ ] **Step 4: Rewrite every branch/tag in the isolated clone**
-Use `git filter-repo --force --file-info-callback <callback> --message-callback <callback>`; never run it in the original checkout.
+Use `git filter-repo --force --filename-callback <callback> --blob-callback <callback> --message-callback <callback>`; never run it in the original checkout.
 Expected: command exits 0 and all original local branches/tags remain present with rewritten object IDs.
 - [ ] **Step 5: Watch the guard pass**
 Run `python3 scripts/check_project_identity.py --all-refs`.
@@ -83,14 +83,14 @@ Add the current-tree guard to release consistency and the all-ref guard to CI. C
 - Modify: only files shown broken by Task 2 verification
 
 **Interfaces:**
-- Consumes: the rewritten `cowcat.ai` Swift target and cowcat.ai product paths.
+- Consumes: the rewritten `CowcatAI` Swift target and cowcat.ai product paths.
 
 - [ ] **Step 1: Run focused Python and release checks**
 Run dispatcher/mobile suites and `scripts/release_check.sh` with an isolated skill directory.
 Expected: all exit 0.
 - [ ] **Step 2: Build debug and release**
 Run both configurations with the documented Xcode `DEVELOPER_DIR`.
-Expected: both exit 0 and produce the `cowcat.ai` executable.
+Expected: both exit 0 and produce the `CowcatAI` executable.
 - [ ] **Step 3: Run every CI self-test**
 Execute each project self-test listed in `.github/workflows/ci.yml` against `.build/debug/CowcatAI`.
 Expected: all exit 0.
