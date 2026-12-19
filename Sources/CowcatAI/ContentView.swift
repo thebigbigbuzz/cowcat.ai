@@ -708,6 +708,8 @@ struct ContentView: View {
         .menuStyle(.borderlessButton)
         .frame(maxWidth: 190, alignment: .leading)
         .help("Machine -> workspace -> chat")
+        .accessibilityLabel("Machine, workspace, and chat")
+        .accessibilityHint("Choose the machine, workspace, and chat.")
         .accessibilityIdentifier("appbar.workspace")
     }
 
@@ -1086,6 +1088,7 @@ struct ChatPaneView: View {
                 .frame(maxWidth: 280, alignment: .leading)
                 .help("Model that answers in this pane")
                 .accessibilityLabel("Model")
+                .accessibilityHint("Choose the model for this pane.")
                 .accessibilityIdentifier("pane.model")
 
             Menu {
@@ -1128,6 +1131,8 @@ struct ChatPaneView: View {
             .frame(width: 24)
             .help("Reasoning level")
             .accessibilityLabel("Reasoning level")
+            .accessibilityHint("Choose how much reasoning the model spends before answering.")
+            .accessibilityIdentifier("pane.reasoning")
 
             // Per-pane text sizes live in Settings > Appearance: they are a
             // once-in-a-while adjustment and were crowding the working bar.
@@ -1168,6 +1173,7 @@ struct ChatPaneView: View {
             .frame(width: 24, height: 24)
             .help("More actions")
             .accessibilityLabel("More actions")
+            .accessibilityHint("New or delete a chat, change text size, split the pane, or show activity.")
             .accessibilityIdentifier("pane.more")
             .confirmationDialog(
                 "Delete \u{201C}\(sessionPendingDelete?.title ?? "session")\u{201D}?",
@@ -1199,71 +1205,6 @@ struct ChatPaneView: View {
         .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10)
             .stroke(AppTheme.separator, lineWidth: 1))
-    }
-
-    /// The leftmost picker in the pane bar: the scope that everything else on
-    /// the bar hangs under. Chat menu is restricted to this workspace, and the
-    /// model menu to what that workspace's machine can serve.
-    private var workspaceChooser: some View {
-        Menu {
-            let all = panes.primary.workspaces
-            let local = all.filter { $0.kind == .local }
-            let links = all.filter { $0.kind == .linkDevice }
-            let remotes = all.filter { $0.kind == .remoteHTTP || $0.kind == .ssh }
-            if !local.isEmpty {
-                Section {
-                    ForEach(local) { self.paneWorkspaceRow($0) }
-                } header: {
-                    Label("THIS MAC", systemImage: "desktopcomputer")
-                }
-            }
-            if !links.isEmpty {
-                Section {
-                    ForEach(links) { self.paneWorkspaceRow($0) }
-                } header: {
-                    Label("LM LINK", systemImage: "link")
-                }
-            }
-            if !remotes.isEmpty {
-                Section {
-                    ForEach(remotes) { self.paneWorkspaceRow($0) }
-                } header: {
-                    Label("REMOTE", systemImage: "network")
-                }
-            }
-            Divider()
-            Button("New workspace…") { onManageWorkspaces() }
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: chat.activeWorkspace.systemImage)
-                Text(chat.activeWorkspace.name)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-            .font(AppTheme.Text.label)
-            .foregroundStyle(.white.opacity(0.88))
-            .padding(.horizontal, 7).padding(.vertical, 3)
-            .background(.white.opacity(0.08), in: Capsule()).overlay(Capsule().stroke(AppTheme.controlBorder, lineWidth: 1))
-        }
-        .menuStyle(.borderlessButton)
-        .frame(maxWidth: 150, alignment: .leading)
-        .help("Machine that runs this conversation\'s models")
-        .accessibilityLabel("Workspace")
-        .accessibilityIdentifier("pane.workspace")
-    }
-
-    private func paneWorkspaceRow(_ ws: Workspace) -> some View {
-        Button {
-            panes.switchWorkspace(ws.id)
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: ws.systemImage)
-                Text(ws.name)
-                if ws.id == chat.activeWorkspaceID {
-                    Image(systemName: "checkmark")
-                }
-            }
-        }
     }
 
     private var toolModeMenu: some View {
@@ -1304,6 +1245,8 @@ struct ChatPaneView: View {
         .frame(width: 24)
         .help("Tool execution: \(toolPrefs.executionPolicy.label)")
         .accessibilityLabel("Tool execution settings")
+        .accessibilityHint("Choose whether tools run automatically or ask first.")
+        .accessibilityIdentifier("pane.tools")
     }
 
     private var statusBadge: some View {

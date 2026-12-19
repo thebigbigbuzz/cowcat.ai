@@ -314,6 +314,37 @@ Good to know:
 | `⇧⌘/` | Keyboard shortcuts |
 | `⌘↩` | Send message |
 | `Esc` | Close a window or decline an approval |
+| `⌘N` | New chat |
+| `⌘\` | Split or unsplit the pane |
+| `⇧⌘A` | Show or hide the activity panel |
+
+## Keyboard and accessibility
+
+cowcat.ai follows the CAST **UDL Guidelines 3.0** and **WCAG 2.2 AA** where those
+apply to a desktop chat app. Nothing here needs a configuration flag.
+
+- **One scope control.** The top bar is the only place to choose
+  Machine → Workspace → Chat. Panes below it no longer repeat those choices, so
+  there is one path to any destination.
+- **Labels and hints.** Every button, menu, field, and pane exposes a VoiceOver
+  label, and the main controls add a hint describing the outcome (workspace
+  capsule, model, reasoning, tool execution, more actions). Icon-only buttons
+  announce a name instead of “button”.
+- **Text size.** **More actions (⋯) → Text size → Larger / Smaller** scales the
+  conversation, dispatcher, and activity panes together (WCAG 1.4.4) from 10 to
+  30 points. Settings → Appearance keeps separate per-pane sizes if you prefer.
+- **Target size.** Icon controls are at least 24×24 points (WCAG 2.5.8).
+- **Contrast.** Theme text is at least 7.3:1 on its background and control
+  borders are at least 3:1, so controls stay visible without relying on colour
+  alone (WCAG 1.4.3, 1.4.11). The separator line is decorative.
+- **Status by two channels.** Idle, thinking, waiting for approval, and error
+  states differ in icon and wording, not only in colour.
+- **Calmer motion.** The activity panel can be hidden (⇧⌘A) when streaming text
+  is distracting.
+
+**Manual check.** With VoiceOver (⌘F5), the top-bar capsule should announce
+“Machine, workspace, and chat”, followed by “Model”, “Reasoning level”, “Tool
+execution settings”, and “More actions” in the pane bar, each with its hint.
 
 ## Revision history
 
@@ -351,3 +382,4 @@ Good to know:
 | 30 | 0.62.1 | 2026-12-18 | Data Mining (formerly Deep Research): panel renamed; role prompts inherit workspace standing rules and skills via AgentContext; Priority picker and On-device-only toggle route through the dispatcher's privacy/priority controls. |
 | 31 | 0.70.0 | 2026-12-18 | "If you build it, they will Buzz": dispatcher 0.10.0 metadata routing + embeddings, code-specialty and trusted-LAN llama.cpp hosts; Developer ID signing/notarization tooling; AXHelper TCC persistence; migration fixes. |
 | 32 | 0.70.01 | 2026-12-18 | Queue runner graceful SIGTERM/SIGINT shutdown (signal test green); follow-up review fixes (trusted-LAN privacy, migration, metadata refresh, embed cost, pkg signing). |
+| 33 | 0.70.01 | 2026-12-18 | Accessibility pass: single Machine → Workspace → Chat scope control; duplicate pane selectors and font menus removed; VoiceOver labels and hints on the main controls; 24×24 targets; 3:1 control borders; collapsible activity (⇧⌘A); ⌘N and ⌘\ shortcuts; this keyboard/accessibility section. |
