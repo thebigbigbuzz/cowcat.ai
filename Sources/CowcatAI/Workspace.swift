@@ -209,6 +209,11 @@ enum WorkspaceStore {
 
     // MARK: - LM Link discovery
 
+    /// Single source of truth for a link workspace's stable id.
+    static func linkWorkspaceID(_ deviceIdentifier: String) -> String {
+        "link-" + String(deviceIdentifier.prefix(12))
+    }
+
     static func workspaces(fromLinkStatusJSON data: Data) -> [Workspace] {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let peers = obj["peers"] as? [[String: Any]] else { return [] }
@@ -219,7 +224,7 @@ enum WorkspaceStore {
             // Device exclusions are user/deployment configuration, not code.
             if isExcluded(deviceName: name, identifier: ident) { return nil }
             return Workspace(
-                id: "link-" + String(ident.prefix(12)),
+                id: linkWorkspaceID(ident),
                 name: name, kind: .linkDevice, baseURL: "",
                 deviceIdentifier: ident,
                 loadedModels: peer["loadedModels"] as? [String] ?? [],

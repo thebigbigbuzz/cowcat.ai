@@ -931,6 +931,9 @@ final class ChatModel: ObservableObject {
             let token = await router.endpointKey(for: workspace.baseURL)
             guard generation == clientGeneration else { return }
             client.bearerToken = token
+        } else {
+            // Never carry a keyed workspace's token onto a local/LM Link client.
+            client.bearerToken = nil
         }
         let activeClient = client
         var inventory: [LMSModelInfo] = []

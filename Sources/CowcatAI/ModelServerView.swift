@@ -613,7 +613,7 @@ struct ModelServerView: View {
             }) {
                 targetID = ws.id
             } else {
-                targetID = "link-" + String(device.identifier.prefix(12))
+                targetID = WorkspaceStore.linkWorkspaceID(device.identifier)
                 if !chat.workspaces.contains(where: { $0.id == targetID }) {
                     unavailableMessage = "\(device.name) is not connected as a workspace yet. "
                         + "Connect LM Link on the device, then Refresh."

@@ -3726,6 +3726,10 @@ else:
             && summary.contains("no llama-swap key for gpu-b")
             && summary.contains("1 of 2 open-provider keys")
             && summary.contains("Gemini key set")
+        let keyedOrigins = DiscoveryPresentation.keyedOrigins(scanKeys)
+        checks["keyed_origins_only_keyed_http"] = keyedOrigins
+            == ["192.0.2.190:8080"]
+
         checks["scan_default_enabled"] = ModelEndpointDiscovery.isScanEnabled(environment: [:])
         checks["scan_disabled_env"] = !ModelEndpointDiscovery.isScanEnabled(
             environment: ["COWCAT_AI_DISABLE_LAN_SCAN": "1"])

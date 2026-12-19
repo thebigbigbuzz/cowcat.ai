@@ -31,10 +31,14 @@ final class DiscoveryStore: ObservableObject {
         }
         guard current == generation else { return }
         var keyed: ModelEndpointDiscovery.KeyedProbe?
-        if let router {
+        let keyedOrigins = DiscoveryPresentation.keyedOrigins(keyCheck)
+        if let router, !keyedOrigins.isEmpty {
             keyed = { host, port in
-                await ModelEndpointDiscovery.keyedProbe(host: host, port: port,
-                                                        router: router)
+                // Only configured keyed origins may spawn a dispatcher probe;
+                // an unrelated 401 on the LAN must not fork a subprocess.
+                guard keyedOrigins.contains("\(host.lowercased()):\(port)") else { return nil }
+                return await ModelEndpointDiscovery.keyedProbe(host: host, port: port,
+                                                               router: router)
             }
         }
         let found = await ModelEndpointDiscovery.scan(keyedProbe: keyed)
@@ -74,6 +78,21 @@ enum DiscoveryPresentation {
             return "open-provider key (\(source.dropFirst("open_net_keys.".count)))"
         }
         return "configured key"
+    }
+
+    /// host:port origins the keyed probe may run for: configured, keyed
+    /// llama-swap servers using plain http (the LAN scan probes http only).
+    static func keyedOrigins(_ keys: RouterClient.ScanKeys?) -> Set<String> {
+        var out = Set<String>()
+        for server in keys?.llamaswap.servers ?? [] where server.hasKey {
+            for raw in server.urls {
+                guard let parts = URLComponents(string: raw),
+                      let host = parts.host?.lowercased(), !host.isEmpty else { continue }
+                if let scheme = parts.scheme?.lowercased(), scheme != "http" { continue }
+                out.insert("\(host):\(parts.port ?? 80)")
+            }
+        }
+        return out
     }
 
     /// One-line, secret-free summary of the keys available to a scan.
