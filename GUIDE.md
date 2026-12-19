@@ -3,8 +3,9 @@
 | | |
 | --- | --- |
 | App version | 0.71.2 (dispatcher 0.11.1) |
-| Guide revision | 32 |
-| Updated | 2026-12-18 |
+| Latest release | v0.71.2 (pre-alpha) |
+| Guide revision | 33 |
+| Updated | 2026-12-19 |
 
 ## Welcome
 
@@ -28,19 +29,19 @@ and smart model routing on top. This guide explains how to use it.
 
 ## Install
 
-The available public release is **pre-alpha**. The app is signed; the DMG is
-not separately signed. It is intended for evaluation, not important production
-work.
+The latest published release is
+[cowcat.ai v0.71.2](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.71.2).
+It is **pre-alpha**. The app is signed; the DMG is not separately signed. It is
+intended for evaluation, not important production work.
 
-1. Download `cowcat.ai-<version>.pkg`, its `.sha256`, and the release notes from
-   the [releases page](https://github.com/thebigbigbuzz/cowcat.ai/releases).
+1. Download [cowcat.ai-0.71.2.zip](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.71.2/cowcat.ai-0.71.2.zip),
+   [cowcat.ai-0.71.2.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.71.2/cowcat.ai-0.71.2.sha256),
+   and [cowcat.ai-0.71.2.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.71.2/cowcat.ai-0.71.2.txt).
 2. Verify the download with
-   `shasum -a 256 -c cowcat.ai-<version>.sha256`.
+   `shasum -a 256 -c cowcat.ai-0.71.2.sha256`.
 3. Read the release notes. Only continue if you are comfortable installing
    pre-release software.
-4. Double-click the package, or run
-   `sudo installer -pkg cowcat.ai-<version>.pkg -target /`, then launch cowcat.ai
-   from Applications.
+4. Extract the ZIP, drag `cowcat.ai.app` to Applications, then launch cowcat.ai.
 
 If macOS blocks the first launch, follow the current release notes. You can
 right-click the app and choose **Open**, or review it under **System Settings →

@@ -4,7 +4,7 @@
 already use, give an agent a job, run cited research, and route background work—
 without an Electron shell or a Chromium runtime getting in the way.
 
-[Download a release](https://github.com/thebigbigbuzz/cowcat.ai/releases) ·
+[Download v0.71.2](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.71.2) ·
 [User guide](GUIDE.md) · [Build from source](#build-from-source) ·
 [GPL-2.0](LICENSE)
 
@@ -64,16 +64,20 @@ and manage optional providers from one settings window.
 
 ### Download
 
-Visit the [releases page](https://github.com/thebigbigbuzz/cowcat.ai/releases)
-and download the package and checksum for the current release.
+The latest published GitHub release is
+[cowcat.ai v0.71.2](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.71.2).
 
-**The available public release is pre-alpha.** The app is signed; the DMG is
-not separately signed. It is for evaluation, not important production work.
-Read its release notes, verify the checksum, and only install it if you are
-comfortable running pre-release software.
+- [cowcat.ai-0.71.2.zip](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.71.2/cowcat.ai-0.71.2.zip)
+- [cowcat.ai-0.71.2.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.71.2/cowcat.ai-0.71.2.sha256)
+- [cowcat.ai-0.71.2.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.71.2/cowcat.ai-0.71.2.txt)
+
+**This release is pre-alpha.** The app is signed; the DMG is not separately
+signed. It is for evaluation, not important production work. Read its release
+notes, verify the checksum, and only install it if you are comfortable running
+pre-release software.
 
 ```sh
-shasum -a 256 -c cowcat.ai-<version>.sha256
+shasum -a 256 -c cowcat.ai-0.71.2.sha256
 ```
 
 For the newest development code, build the app yourself instead.
