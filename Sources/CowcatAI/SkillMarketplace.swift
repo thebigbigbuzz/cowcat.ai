@@ -99,7 +99,8 @@ enum SkillMarketplace {
     /// Map a page URL to the raw SKILL.md it names. Supports a repository root,
     /// a `tree/<ref>/<path>` folder, and a raw URL that already points at a file.
     static func rawURL(for url: URL) -> URL? {
-        guard let host = url.host?.lowercased(), allowedHosts.contains(host) else { return nil }
+        guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
+              let host = url.host?.lowercased(), allowedHosts.contains(host) else { return nil }
         let parts = url.path.split(separator: "/").map(String.init)
         if host == "raw.githubusercontent.com" {
             guard parts.last?.lowercased() == "skill.md" else { return nil }
@@ -135,7 +136,11 @@ enum SkillMarketplace {
         guard let host = page.host?.lowercased(), host == "github.com" else { return [] }
         let parts = page.path.split(separator: "/").map(String.init)
         guard parts.count == 2 else { return [] }        // owner/repo only
-        let api = URL(string: "https://api.github.com/repos/\(parts[0])/\(parts[1])/git/trees/HEAD?recursive=1")!
+        let owner = parts[0].addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? parts[0]
+        let repo = parts[1].addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? parts[1]
+        guard let api = URL(string: "https://api.github.com/repos/\(owner)/\(repo)/git/trees/HEAD?recursive=1") else {
+            return []
+        }
         var request = URLRequest(url: api)
         request.timeoutInterval = 12
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
@@ -161,11 +166,15 @@ enum SkillMarketplace {
         guard let host = rawURL.host?.lowercased(), allowedHosts.contains(host) else {
             throw Failure.unsupportedURL(rawURL.absoluteString)
         }
-        var normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
+        // Reject rather than repair: a skill whose bytes we altered is no longer
+        // the skill we hashed, and the installer must not rewrite what it fetched.
+        guard !text.contains("\u{0}") else {
+            throw Failure.invalid(["file contains NUL bytes"])
+        }
+        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
         guard normalized.utf8.count <= maxSkillBytes else {
             throw Failure.fetch("file is larger than \(maxSkillBytes / 1024) KB")
         }
-        normalized = normalized.replacingOccurrences(of: "\u{0}", with: "")
         let fields = SkillFrontMatter.parse(normalized).fields
         let name = fields["name"] ?? ""
         let description = descriptionValue(in: normalized) ?? fields["description"] ?? ""
@@ -179,7 +188,10 @@ enum SkillMarketplace {
     }
 
     static func fetch(rawURL: URL, sourcePage: String = "") async throws -> Candidate {
-        guard let host = rawURL.host?.lowercased(), allowedHosts.contains(host) else {
+        // https only on the wire: a skill is instructions, so nothing about
+        // fetching it should be readable or tamperable in transit.
+        guard rawURL.scheme?.lowercased() == "https",
+              let host = rawURL.host?.lowercased(), allowedHosts.contains(host) else {
             throw Failure.unsupportedURL(rawURL.absoluteString)
         }
         var request = URLRequest(url: rawURL)
@@ -188,6 +200,14 @@ enum SkillMarketplace {
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw Failure.fetch("HTTP \((response as? HTTPURLResponse)?.statusCode ?? -1)")
+        }
+        // A redirect can leave the allowlist (raw.githubusercontent.com hands off
+        // to storage hosts). The bytes are just text, but the rule is the rule.
+        if let finalHost = http.url?.host?.lowercased(), !allowedHosts.contains(finalHost) {
+            throw Failure.unsupportedURL(http.url?.absoluteString ?? rawURL.absoluteString)
+        }
+        if http.expectedContentLength > 0, http.expectedContentLength > Int64(maxSkillBytes) {
+            throw Failure.fetch("file is larger than \(maxSkillBytes / 1024) KB")
         }
         guard data.count <= maxSkillBytes else {
             throw Failure.fetch("file is larger than \(maxSkillBytes / 1024) KB")
