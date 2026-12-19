@@ -67,6 +67,40 @@ class AuthStub:
         self.close()
 
 
+class RedirectStub:
+    """Answers every GET with a 302 to another server."""
+
+    def __init__(self, target_base):
+        self.port = None
+        target = target_base
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                self.send_response(302)
+                self.send_header("Location", target + self.path)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        self._srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.port = self._srv.server_address[1]
+        threading.Thread(target=self._srv.serve_forever, daemon=True).start()
+
+    def base(self):
+        return "http://127.0.0.1:%d" % self.port
+
+    def close(self):
+        self._srv.shutdown()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        self.close()
+
+
 def make_home(servers=None, llamaswap_keys=None, open_net_keys=None,
               api_key="dummy-gemini"):
     tmp = tempfile.mkdtemp(prefix="discovery-key-test-")
@@ -159,6 +193,19 @@ class DiscoveryKeyTest(unittest.TestCase):
             self.assertEqual(res["status"], 401)
             self.assertEqual(res["auth"], "none")
             self.assertEqual(res["key_source"], "llamaswap_keys.jaspurr")
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_probe_refuses_redirects_and_never_forwards_key(self):
+        with AuthStub() as target, RedirectStub(target.base()) as redir:
+            tmp = make_home(
+                servers=[{"id": "jaspurr", "base_url": redir.base()}],
+                llamaswap_keys={"jaspurr": SECRET})
+            mod = load_router(tmp)
+            res = mod.probe_endpoint_with_key(redir.base() + "/v1")
+            self.assertEqual(res["kind"], "redirect")
+            self.assertEqual(res["status"], 302)
+            self.assertEqual(target.auth_seen, [], "redirect must not forward the key")
+            self.assertNotIn(SECRET, json.dumps(res))
             shutil.rmtree(tmp, ignore_errors=True)
 
     def test_probe_rejects_public_http_and_invalid_urls(self):

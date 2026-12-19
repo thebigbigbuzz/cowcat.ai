@@ -527,7 +527,8 @@ struct ContentView: View {
             await panes.refreshAll()
             await serverRefresh.value
             if RouterControlSettings.fullScanOnLaunchEnabled() {
-                await discovery.scan(panes: panes)
+                // Workspaces were just refreshed above; scan keys + network.
+                await discovery.scan()
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .showSettingsSheet)) { _ in
