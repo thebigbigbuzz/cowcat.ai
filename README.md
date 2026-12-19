@@ -32,7 +32,11 @@ cowcat.ai is a fast, focused front end for models you already have running:
   the standard ports of the common local servers and turns a result into a
   trusted workspace in one click. Each workspace keeps its own conversation
   history. LM Link peers need llmster installed; it is detected, never bundled.
-- **Skills**: reusable abilities from `~/.lmstudio/skills`, `skills/`, or
+- **Skills**: reusable abilities from `~/Documents/cowcat.ai/Skills` (cowcat.ai' own
+  library, visible), read-only courtesy copies in `~/.lmstudio/skills`, and
+  `skills/` or `.agents/skills` inside a workspace. **Skills → Find skills…**
+  searches GitHub for a `SKILL.md`, validates it, shows its hash, and records
+  where it came from; skills that reference extra files need explicit approval.
   `.agents/skills` in the project.
 - **Gemini**: cloud models through the dispatcher, with the key held in a
   0600 file outside the app bundle.
@@ -94,17 +98,24 @@ developer tools to run it.
 
 ## Install
 
-Download the latest `.pkg` from the
-[releases page](https://github.com/maintainer/cowcat.ai/releases), then:
+Download the latest `cowcat.ai-<version>.zip` from the
+[releases page](https://github.com/thebigbigbuzz/cowcat.ai/releases), then:
+
+1. Unzip it.
+2. Drag **cowcat.ai.app** into **Applications** (or `ditto cowcat.ai.app /Applications/`).
+
+The app is signed with a Developer ID and notarized, with the ticket stapled, so
+macOS opens it without a warning. A `.pkg` ships beside the zip, but it is
+**unsigned** on this machine (there is no Developer ID Installer certificate), so
+macOS refuses it with *"Apple could not verify"*. Use the zip.
+
+Verify what you downloaded with the checksum beside it:
 
 ```sh
-shasum -a 256 -c cowcat.ai-<version>.sha256   # verify the download
-sudo installer -pkg cowcat.ai-<version>.pkg -target /
+shasum -a 256 -c cowcat.ai-<version>.sha256
 ```
 
-Or double-click the pkg. Release builds are ad-hoc signed, not notarized; on
-first launch, if Gatekeeper blocks the app, right-click it, choose **Open**,
-and confirm (or allow it under **System Settings → Privacy & Security**).
+Apple silicon and macOS 14 or later are required; LM Studio is optional.
 
 ## Please read this first
 
@@ -129,7 +140,7 @@ carefully, keep backups, and cross-check its answers before acting on them.
 ## Known limitations
 
 - Apple silicon only; Intel and Windows builds are out of scope.
-- Not notarized yet (ad-hoc signing; right-click **Open** on first launch).
+- Notarized and stapled, but the `.pkg` installer is unsigned until a Developer ID Installer certificate exists — ship the zip.
 - Large local models need enough unified memory; memory use is shown in the
   app.
 - The transcript renderer emulates ANSI colour, not a full terminal.
