@@ -1,22 +1,22 @@
 import SwiftUI
 
 enum ConnectorID: String, CaseIterable, Identifiable {
-    case gemini, local, cloud, link, openNet, remote, ssh
+    // One chip per ModelClass: this mac, LAN, HF (aggregator), provider. The
+    // old seven mixed vendors (Gemini), transports (SSH, Remote) and mechanisms
+    // (Link, Open) in one row — see ModelTaxonomy for the review behind this.
+    case thisMac, lan, hf, provider
     var id: String { rawValue }
 
-    /// Label shown in the bottom strip. It lives on the id so the chip, the
-    /// preview renderer and any future test read the same string.
-    var shortLabel: String {
+    var modelClass: ModelClass {
         switch self {
-        case .gemini: return "Gemini"
-        case .local: return "Local"
-        case .cloud: return "Cloud"
-        case .link: return "Link"
-        case .openNet: return "Open"
-        case .remote: return "Remote"
-        case .ssh: return "SSH"
+        case .thisMac: return .thisMac
+        case .lan: return .lan
+        case .hf: return .hf
+        case .provider: return .provider
         }
     }
+
+    var shortLabel: String { modelClass.title }
 }
 
 struct ConnectorStatus: Identifiable {
@@ -64,16 +64,16 @@ final class ConnectorStatusStore: ObservableObject {
         let activeChat = panes.activePane == .secondary
             ? (panes.secondary ?? panes.primary) : panes.primary
         let (provider, name) = AppModel.parse(activeChat.selectedModel)
-        let origin = activeChat.models.first { $0.id == activeChat.selectedModel }?.origin
-        var active: ConnectorID = provider == .gemini ? .gemini : .local
-        if provider == .lmstudio {
-            if name.hasPrefix("cloud:") { active = .cloud }
-            else if case .some(.lmLink(_)) = origin { active = .link }
-            else if case .some(.remoteEndpoint(_)) = origin { active = .remote }
-            else { active = .local }
+        let selected = activeChat.models.first { $0.id == activeChat.selectedModel }
+        let cls = ModelTaxonomy.classify(provider: provider, name: name,
+                                         origin: selected?.origin)
+        let active: ConnectorID
+        switch cls {
+        case .thisMac: active = .thisMac
+        case .lan: active = .lan
+        case .hf: active = .hf
+        case .provider: active = .provider
         }
-        if activeChat.activeWorkspace.kind == .ssh { active = .ssh }
-        if activeChat.activeWorkspace.kind == .remoteHTTP { active = .remote }
 
         let peers = modelServer.link?.peers ?? []
         let connectedPeers = peers.filter {
@@ -97,58 +97,59 @@ final class ConnectorStatusStore: ObservableObject {
         // default — so the chip reflects the switch, not just reachability.
         let openNetOn = RouterControlSettings.shared.openNetModelsEnabled
 
+        let remotePrivate = activeChat.workspaces.filter {
+            $0.kind == .remoteHTTP && ModelTaxonomy.isPrivateHost(
+                URL(string: $0.baseURL)?.host ?? "")
+        }.count
+        let lanWorkspaces = sshCount + remotePrivate
+        let connectedPeerCount = connectedPeers.count
+        let hfReachable = openOK.contains("huggingface")
+        let hfCount = hfReachable
+            ? (openOther["huggingface"] as? Int ?? 0) : 0
+        let providerEndpoints = openOK.filter { $0 != "huggingface" }
+        let providerCount = providerEndpoints.count + (gemKey ? 1 : 0)
+            + (cloudModels > 0 ? 1 : 0)
+        // Computed before interpolation: a multi-line ternary inside one breaks
+        // the string parser.
+        let providerEndpointList = providerEndpoints.isEmpty
+            ? "no other endpoint reachable"
+            : providerEndpoints.joined(separator: ", ")
+
         statuses = [
-            ConnectorStatus(id: .gemini, label: "Gemini API", short: ConnectorID.gemini.shortLabel,
-                            available: gemKey && gemModels > 0, active: active == .gemini,
-                            detail: gemKey ? "\(gemModels) models" : "no key",
-                            report: "Key \(gemKey ? "configured" : "missing") · "
-                                + "\(gemModels) models · billing \(billing ? "active" : "inactive")",
-                            error: !gemKey ? "No Gemini API key configured."
-                                 : (gemModels == 0 ? "No Gemini models in the catalog." : nil),
-                            checkedAt: checked),
-            ConnectorStatus(id: .local, label: "LM Studio local", short: ConnectorID.local.shortLabel,
-                            available: modelServer.isRunning, active: active == .local,
+            ConnectorStatus(id: .thisMac, label: "This Mac", short: ConnectorID.thisMac.shortLabel,
+                            available: modelServer.isRunning, active: active == .thisMac,
                             detail: modelServer.isRunning ? "\(localModels) models" : "server off",
                             report: "Server \(modelServer.isRunning ? "running" : "off") · "
-                                + "\(localModels) models · \(loaded) loaded",
+                                + "\(localModels) models · \(loaded) loaded · free · works offline",
                             error: modelServer.errorText
                                 ?? (modelServer.isRunning ? nil : "LM Studio server is not running."),
                             checkedAt: checked),
-            ConnectorStatus(id: .cloud, label: "LM Studio cloud", short: ConnectorID.cloud.shortLabel,
-                            available: cloudModels > 0, active: active == .cloud,
-                            detail: "\(cloudModels) models",
-                            report: "\(cloudModels) cloud models in the registry",
-                            error: cloudModels == 0 ? "No LM Studio cloud models in the registry." : nil,
+            ConnectorStatus(id: .lan, label: "LAN — your hardware", short: ConnectorID.lan.shortLabel,
+                            available: connectedPeerCount > 0 || lanWorkspaces > 0,
+                            active: active == .lan,
+                            detail: "\(connectedPeerCount) peer(s) · \(lanWorkspaces) workspace(s)",
+                            report: "Trusted network · \(peerReport) · "
+                                + "\(lanWorkspaces) private-address workspace(s) · free · works offline",
+                            error: (connectedPeerCount > 0 || lanWorkspaces > 0) ? nil
+                                : "No linked peer or private-address workspace is reachable.",
                             checkedAt: checked),
-            ConnectorStatus(id: .link, label: "LM Link", short: ConnectorID.link.shortLabel,
-                            available: !connectedPeers.isEmpty, active: active == .link,
-                            detail: "\(connectedPeers.count) connected",
-                            report: "\(connectedPeers.count) connected of \(peers.count) peers · \(peerReport)",
-                            error: connectedPeers.isEmpty ? "No LM Link peers are connected." : nil,
-                            checkedAt: checked),
-            ConnectorStatus(id: .openNet, label: "Open networks", short: ConnectorID.openNet.shortLabel,
-                            available: openNetOn && !openOK.isEmpty, active: false,
-                            detail: openNetOn ? "\(openOK.count) ok · \(openAuth.count) auth" : "hidden",
-                            report: openNetOn
-                                ? openReport
-                                : "Disabled in Settings · open LLM models are off until you enable them.",
-                            error: openNetOn
-                                ? (openOK.isEmpty ? "No open-network endpoint is reachable." : nil)
+            ConnectorStatus(id: .hf, label: "HF — aggregator wallet", short: ConnectorID.hf.shortLabel,
+                            available: hfReachable && openNetOn, active: active == .hf,
+                            detail: hfReachable ? "\(hfCount) models" : "unreachable",
+                            report: "Pays from your HF credits · upstream provider chosen per request "
+                                + "· a third party sees every prompt · needs internet",
+                            error: openNetOn ? nil
                                 : "Open-network models are hidden; enable them in Settings > Dispatcher behaviour.",
                             checkedAt: checked),
-            ConnectorStatus(id: .remote, label: "Remote HTTP workspace", short: ConnectorID.remote.shortLabel,
-                            available: remoteCount > 0, active: active == .remote,
-                            detail: "\(remoteCount) configured",
-                            report: "\(remoteCount) remote HTTP workspaces · active: "
-                                + activeChat.activeWorkspace.name,
-                            error: remoteCount == 0 ? "No remote HTTP workspace configured." : nil,
-                            checkedAt: checked),
-            ConnectorStatus(id: .ssh, label: "SSH workspace", short: ConnectorID.ssh.shortLabel,
-                            available: sshCount > 0, active: active == .ssh,
-                            detail: "\(sshCount) configured",
-                            report: "\(sshCount) SSH workspaces · active: "
-                                + activeChat.activeWorkspace.name,
-                            error: sshCount == 0 ? "No SSH workspace configured." : nil,
+            ConnectorStatus(id: .provider, label: "Provider — first-party APIs",
+                            short: ConnectorID.provider.shortLabel,
+                            available: providerCount > 0, active: active == .provider,
+                            detail: "\(providerCount) endpoint(s)",
+                            report: "\(gemKey ? "Gemini key set" : "Gemini key missing") · "
+                                + "\(cloudModels) LM Studio cloud models · "
+                                + providerEndpointList
+                                + " · your key · metered · needs internet",
+                            error: providerCount == 0 ? "No provider endpoint is configured." : nil,
                             checkedAt: checked),
         ]
     }

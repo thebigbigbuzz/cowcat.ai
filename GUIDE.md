@@ -122,6 +122,26 @@ device**, or **Remote endpoint · workspace**. Models on linked devices can be
 loaded and unloaded through the same panel; models on other remote servers are
 shown read-only and must be managed on their own machine.
 
+## Where a model runs
+
+Every model belongs to exactly one class — whose hardware, whose bill:
+
+| Class | What it is | Cost | Works offline | Who sees your prompt |
+| --- | --- | --- | --- | --- |
+| **This Mac** | runs in this process | free | yes | nobody else |
+| **LAN** | your hardware on a private network: linked peers, self-hosted inference servers, SSH boxes | free | yes | nobody else |
+| **HF** | an aggregator: one wallet of credits, upstream provider chosen per request | credits | no | the aggregator **and** its provider |
+| **Provider** | a first-party API called with your own key (Gemini, LM Studio Cloud, Groq, …) | metered | no | that vendor |
+
+The model menu is grouped by class, the status strip has one chip per class, and
+the tooltip on a model row answers the three questions people actually ask:
+*will it cost me, does it work offline, is my data safe*. The words “Cloud” and
+“Remote” are gone: they described hosting and transport, not ownership, which is
+why the same model could be called both.
+
+Only **This Mac** and **LAN** may carry real material — see the priority rule on
+hosted models.
+
 ## Strict bounds (Dispatch on)
 
 Turning **Dispatch** on makes the dispatcher the only way out to a model. No
@@ -437,3 +457,4 @@ actions”, each followed by its hint.
 | 35 | 0.70.01 | 2026-12-18 | Interface normalization: one six-step type scale and one two-step corner scale across every view; one capsule treatment (and one 28 pt icon-button target) reused by the bar and sheets; three-tone text hierarchy; search fields carry the same 3:1 border as other controls; the empty dispatcher and thinking panes no longer print "no dispatcher traffic yet" or a lone end-of-output marker. |
 | 36 | 0.70.01 | 2026-12-18 | Strict bounds: Dispatch on makes the dispatcher the only egress. Hard caps (requests/day, requests/hour, tokens/day, spend/month, per-family) with no disable switch; `authorize` leases gate the session-managed LM Studio path and book the request at admission; `log --tokens-only` closes the accounting. This section. |
 | 37 | 0.70.01 | 2026-12-18 | Numeric readouts are fixed-column: the context meter, RAM pill and every Routing-today row reserve their digit widths and the quota bar has a fixed track, so a value moving from 9 to 10 (or `1.4k` to `14.3k`) changes the number, never the layout. |
+| 38 | 0.70.01 | 2026-12-18 | Model placement is one axis — This Mac / LAN / HF / Provider — after a three-model design review. Menu grouped by class, four status chips, LAN vs Endpoint origin labels, per-model facts tooltip, and a `class` field on every dispatcher model row. "Cloud" and "Remote" retired. |

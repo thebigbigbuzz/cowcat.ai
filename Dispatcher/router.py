@@ -1766,7 +1766,8 @@ def cmd_list(args):
                 head = "paid-only"
             rows.append((provider, m, fam, head))
     if args.json:
-        print(json.dumps([{"provider": p, "model": m, "family": f, "quota_today": h}
+        print(json.dumps([{"provider": p, "model": m, "family": f, "quota_today": h,
+                           "class": model_class(p, m)}
                           for p, m, f, h in rows], indent=2))
         return 0
     for provider, m, fam, head in rows:
@@ -1938,6 +1939,54 @@ def _dispatcher_version():
         return "unknown"
 
 
+
+def _is_private_host(host):
+    """Loopback, RFC1918, link-local, and Bonjour names count as LAN."""
+    h = (host or "").strip().lower()
+    if not h:
+        return False
+    if h in ("localhost", "::1") or h.startswith("127."):
+        return True
+    if h.endswith(".local") or h.endswith(".lan"):
+        return True
+    try:
+        parts = [int(x) for x in h.split(".")]
+    except ValueError:
+        return False
+    if len(parts) != 4:
+        return False
+    if parts[0] == 10 or (parts[0] == 192 and parts[1] == 168):
+        return True
+    if parts[0] == 172 and 16 <= parts[1] <= 31:
+        return True
+    return parts[0] == 169 and parts[1] == 254
+
+
+def model_class(provider, m, server=None):
+    """One taxonomy for every surface: this-mac | lan | hf | provider.
+
+    Ownership is the axis (whose hardware, whose bill); aggregators stand apart
+    because they own the wallet and see every prompt. Host privacy decides LAN
+    vs Endpoint, so a public-IP box is honestly not LAN.
+    """
+    if provider in ("gemini", "lmstudio-cloud"):
+        return "provider"
+    if provider == "lmstudio-local":
+        device = (m.get("device") or "").strip()
+        if device and device.lower() != "local":
+            return "lan"
+        return "lan" if (m.get("privacy") or "").lower() == "remote" else "this-mac"
+    if provider == "open-net":
+        return "hf" if (m.get("endpoint") or "") == "huggingface" else "provider"
+    if provider == "llamaswap":
+        url = ""
+        if server:
+            url = server.get("url") or server.get("base_url") or ""
+        host = url.split("//")[-1].split("/")[0].split(":")[0]
+        return "lan" if _is_private_host(host) else "provider"
+    return "provider"
+
+
 def _model_manifest_entry(reg, state, rt, provider, m, excluded):
     ident = m.get("name") or m.get("id")
     fam = m.get("family") or family_of(ident)
@@ -1966,7 +2015,8 @@ def _model_manifest_entry(reg, state, rt, provider, m, excluded):
             reasons.append("daily_quota_exhausted")
     price = price_for(reg, ident, fam) or {}
     return {
-        "id": ident, "provider": provider, "family": fam, "tier": tier,
+        "id": ident, "provider": provider, "class": model_class(provider, m),
+        "family": fam, "tier": tier,
         "kind": m.get("kind", "chat"),
         "context": m.get("context"),
         "capabilities": caps,
