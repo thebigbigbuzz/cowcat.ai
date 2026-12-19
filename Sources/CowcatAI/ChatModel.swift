@@ -683,6 +683,12 @@ final class ChatModel: ObservableObject {
         status = "workspace folder: \(target.path)"
     }
 
+    /// Chats for any workspace id, without switching to it (used by the
+    /// Machine -> workspace -> chat dropdown menu).
+    func sessions(forWorkspaceID id: String) -> [SessionIndexEntry] {
+        sessionEntries(workspaceID: id)
+    }
+
     private func sessionEntries(workspaceID: String) -> [SessionIndexEntry] {
         let idx = stateDir(workspaceID: workspaceID).appendingPathComponent("index.json")
         guard let data = try? Data(contentsOf: idx),

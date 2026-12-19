@@ -704,35 +704,12 @@ struct ContentView: View {
                 }
             }
             Divider()
-            Menu("Folder: \(panes.primary.workspaceName)") {
-                Section("LmStudio projects") {
-                    if panes.lmstudioProjects.isEmpty {
-                        Text("No LmStudio projects found")
-                    }
-                    ForEach(panes.lmstudioProjects) { project in
-                        Button {
-                            panes.changeWorkspaceFolder(project.workingDirectory)
-                        } label: {
-                            Label(project.name,
-                                  systemImage: project.workingDirectory.standardizedFileURL.path
-                                     == panes.primary.workspaceURL.standardizedFileURL.path
-                                     ? "checkmark.circle.fill" : "folder")
-                        }
-                    }
-                }
-                Divider()
-                Button("Refresh project list") { panes.refreshLmStudioProjects() }
-                // Import / network discovery / folder picking live in Settings;
-                // this submenu is for switching projects.
-                Button("Import from LmStudio…") { ui.showLmStudioImport = true }
-            }
-            Divider()
             Button("Refresh devices") { Task { await panes.refreshAll() } }
             Button("Manage workspaces…") { ui.showSettings = true }
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: panes.primary.activeWorkspace.systemImage)
-                Text(panes.primary.activeWorkspace.name)
+                Text(capsuleTitle)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
@@ -743,26 +720,64 @@ struct ContentView: View {
         }
         .menuStyle(.borderlessButton)
         .frame(maxWidth: 190, alignment: .leading)
-        .help("Machine and folder for this conversation")
+        .help("Machine -> workspace -> chat")
         .accessibilityIdentifier("appbar.workspace")
     }
 
+    /// A machine's workspace opens a submenu of its chats, so the dropdown reads
+    /// Machine -> workspace -> chat without repeating any name.
     private func workspaceRow(_ ws: Workspace) -> some View {
-        Button {
-            panes.switchWorkspace(ws.id)
+        Menu {
+            let chats = panes.primary.sessions(forWorkspaceID: ws.id)
+            if chats.isEmpty {
+                Text("No chats yet")
+            }
+            ForEach(chats) { session in
+                Button {
+                    openChat(ws, sessionID: session.id)
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(session.title)
+                        if ws.id == panes.primary.activeWorkspaceID,
+                           session.id == panes.primary.currentSessionId {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
+            }
+            Divider()
+            Button("New chat") { openChat(ws, sessionID: nil) }
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: ws.systemImage)
                 Text(ws.name)
-                if !ws.menuDetail.isEmpty {
-                    Text(verbatim: " - " + ws.menuDetail)
-                        .foregroundStyle(.secondary)
-                }
                 if ws.id == panes.primary.activeWorkspaceID {
                     Image(systemName: "checkmark")
                 }
             }
         }
+    }
+
+    /// Switch to a machine/workspace and open a chat (or a new one).
+    private func openChat(_ ws: Workspace, sessionID: String?) {
+        panes.switchWorkspace(ws.id)
+        let pane = panes.activePane == .primary ? panes.primary
+                 : (panes.secondary ?? panes.primary)
+        if let sessionID {
+            pane.selectSession(sessionID)
+        } else {
+            pane.newSession()
+        }
+    }
+
+    /// Capsule label: the current chat's title, else the workspace name.
+    private var capsuleTitle: String {
+        let chat = panes.primary
+        if let s = chat.sessions.first(where: { $0.id == chat.currentSessionId }),
+           !s.title.isEmpty {
+            return s.title
+        }
+        return chat.activeWorkspace.name
     }
 }
 
@@ -987,7 +1002,7 @@ struct ChatPaneView: View {
             Menu {
                 // Chats belong to the machine/workspace above them; the header
                 // names it so a pane's history is never ambiguous.
-                Section("Chats in \(chat.activeWorkspace.name)") {
+                Section("Chats") {
                     if chat.sessions.isEmpty {
                         Text("No chats yet")
                     }
