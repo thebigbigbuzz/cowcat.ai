@@ -354,6 +354,118 @@ enum LMSInventory {
     }
 }
 
+// MARK: - Available model grouping
+
+/// Grouping for the Models window: what can run on This Mac and what each
+/// LM Link device currently exposes. Pure so it can be checked offline.
+enum ModelAvailability {
+    struct Item: Identifiable, Equatable {
+        let key: String
+        let title: String
+        let loaded: Bool
+        let info: LMSModelInfo?
+        let running: LMSRunningModel?
+        var id: String { key }
+    }
+
+    struct LinkDevice: Identifiable, Equatable {
+        let identifier: String
+        let name: String
+        let connected: Bool
+        let models: [Item]
+        var id: String { identifier }
+    }
+
+    /// Local models: running ones first, then the rest of the local inventory.
+    static func localItems(models: [LMSModelInfo],
+                           running: [LMSRunningModel],
+                           sources: LMSModelSources) -> [Item] {
+        let inventory = models.filter {
+            sources.origin(forDeviceIdentifier: $0.deviceIdentifier) == .local
+        }
+        let runs = running.filter {
+            sources.origin(forDeviceIdentifier: $0.deviceIdentifier) == .local
+        }
+        var byKey: [String: LMSModelInfo] = [:]
+        for info in inventory where byKey[info.modelKey] == nil {
+            byKey[info.modelKey] = info
+        }
+        var seen = Set<String>()
+        var items: [Item] = []
+        for run in runs {
+            guard let key = run.modelKey, seen.insert(key).inserted else { continue }
+            items.append(Item(key: key, title: run.title, loaded: true,
+                              info: byKey[key], running: run))
+        }
+        for info in inventory where seen.insert(info.modelKey).inserted {
+            items.append(Item(key: info.modelKey, title: info.title, loaded: false,
+                              info: info, running: nil))
+        }
+        return items.sorted { lhs, rhs in
+            if lhs.loaded != rhs.loaded { return lhs.loaded }
+            return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
+        }
+    }
+
+    /// One entry per LM Link device with the models available through it:
+    /// models the peer reports as loaded plus any inventory or running record
+    /// tagged with that device. Connected devices come first.
+    static func linkDevices(link: LMSLinkStatus?,
+                            models: [LMSModelInfo],
+                            running: [LMSRunningModel]) -> [LinkDevice] {
+        guard let link else { return [] }
+        let inventoryByDevice = Dictionary(grouping: models.filter {
+            !($0.deviceIdentifier ?? "").isEmpty
+        }, by: { $0.deviceIdentifier ?? "" })
+        let runningByDevice = Dictionary(grouping: running.filter {
+            !($0.deviceIdentifier ?? "").isEmpty
+        }, by: { $0.deviceIdentifier ?? "" })
+        var seenDevices = Set<String>()
+        var devices: [LinkDevice] = []
+        for peer in link.peers where seenDevices.insert(peer.deviceIdentifier).inserted {
+            let connected = (peer.status ?? "").lowercased() == "connected"
+            let inventory = inventoryByDevice[peer.deviceIdentifier] ?? []
+            let runs = runningByDevice[peer.deviceIdentifier] ?? []
+            var infoByKey: [String: LMSModelInfo] = [:]
+            for info in inventory where infoByKey[info.modelKey] == nil {
+                infoByKey[info.modelKey] = info
+            }
+            var runByKey: [String: LMSRunningModel] = [:]
+            for run in runs {
+                if let key = run.modelKey, runByKey[key] == nil { runByKey[key] = run }
+            }
+            let loadedKeys = peer.loadedModels ?? []
+            var keys: [String] = []
+            var seenKeys = Set<String>()
+            for key in loadedKeys where seenKeys.insert(key).inserted { keys.append(key) }
+            for info in inventory where seenKeys.insert(info.modelKey).inserted {
+                keys.append(info.modelKey)
+            }
+            for run in runs {
+                if let key = run.modelKey, seenKeys.insert(key).inserted { keys.append(key) }
+            }
+            let items = keys.map { key -> Item in
+                let info = infoByKey[key]
+                let run = runByKey[key]
+                let loaded = run != nil || loadedKeys.contains(key)
+                let title = info?.title ?? run?.title ?? key
+                return Item(key: key, title: title, loaded: loaded,
+                            info: info, running: run)
+            }.sorted { lhs, rhs in
+                if lhs.loaded != rhs.loaded { return lhs.loaded }
+                return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
+            }
+            devices.append(LinkDevice(identifier: peer.deviceIdentifier,
+                                      name: peer.deviceName, connected: connected,
+                                      models: items))
+        }
+        return devices.sorted { lhs, rhs in
+            if lhs.connected != rhs.connected { return lhs.connected }
+            return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+        }
+    }
+}
+
 // MARK: - Observable model-server state
 
 @MainActor
@@ -388,6 +500,18 @@ final class LMSServerStore: ObservableObject {
 
     func origin(for model: LMSRunningModel) -> ModelOrigin {
         sources.origin(forDeviceIdentifier: model.deviceIdentifier)
+    }
+
+    /// Local (This Mac) models for the Models window: loaded first, then the
+    /// rest of the downloaded local inventory.
+    var localItems: [ModelAvailability.Item] {
+        ModelAvailability.localItems(models: models, running: loaded,
+                                     sources: sources)
+    }
+
+    /// LM Link devices with the models available through each one.
+    var linkDevices: [ModelAvailability.LinkDevice] {
+        ModelAvailability.linkDevices(link: link, models: models, running: loaded)
     }
 
     /// HTTP reachability of the configured server: authoritative for chat,
@@ -463,7 +587,9 @@ final class LMSServerStore: ObservableObject {
         do {
             async let statusResult = runner.run(.serverStatus, timeout: 15)
             async let loadedResult = runner.run(.listRunning, timeout: 15)
-            let (statusData, loadedData) = try await (statusResult, loadedResult)
+            async let linkResult = runner.run(.linkStatus, timeout: 15)
+            let (statusData, loadedData, linkData) =
+                try await (statusResult, loadedResult, linkResult)
             guard let status = LMSServerStatus.parse(statusData.stdout),
                   let loaded = LMSRunningModel.parseList(loadedData.stdout) else {
                 throw NSError(domain: "cowcat.ai", code: 7, userInfo: [
@@ -472,6 +598,12 @@ final class LMSServerStore: ObservableObject {
             }
             server = status.reachableOverride(await Self.httpServerReachable())
             self.loaded = loaded
+            // Keep LM Link device status and loaded models fresh while the
+            // Models window is open.
+            if let link = LMSLinkStatus.parse(linkData.stdout) {
+                self.link = link
+                sources = LMSModelSources(link: link)
+            }
         } catch {
             errorText = error.localizedDescription
         }

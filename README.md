@@ -102,8 +102,8 @@ separate requirement when running that package.
 ## Your first conversation
 
 1. Choose a folder to use as your workspace.
-2. Open **Local Model Server** and start LM Studio, or add an OpenAI-compatible
-   endpoint in Settings.
+2. Open **Models** (top bar or bottom strip) to see local and LM Link models
+   and start LM Studio, or add an OpenAI-compatible endpoint in Settings.
 3. Load and select a model.
 4. Type a message and press **⌘Return**.
 

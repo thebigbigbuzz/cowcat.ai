@@ -262,6 +262,7 @@ struct MetalView: NSViewRepresentable {
 
 private struct AppBarAction: View {
     let icon: String
+    var title: String? = nil
     let help: String
     var badge: Color? = nil
     var identifier: String? = nil
@@ -270,9 +271,16 @@ private struct AppBarAction: View {
     var body: some View {
         Button(action: action) {
             ZStack(alignment: .topTrailing) {
-                Image(systemName: icon)
-                    .frame(width: AppTheme.hitTarget, height: AppTheme.hitTarget)
-                    .contentShape(Rectangle())
+                HStack(spacing: 4) {
+                    Image(systemName: icon)
+                    if let title {
+                        Text(title)
+                            .font(AppTheme.Text.label)
+                    }
+                }
+                .padding(.horizontal, title == nil ? 0 : 8)
+                .frame(minWidth: AppTheme.hitTarget, minHeight: AppTheme.hitTarget)
+                .contentShape(Rectangle())
                 if let badge {
                     Circle()
                         .fill(badge)
@@ -490,7 +498,7 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: $ui.showModelServer) {
-            ModelServerView(chat: panes.primary, store: modelServer)
+            ModelServerView(chat: panes.primary, store: modelServer, panes: panes)
         }
         .sheet(isPresented: $ui.showMobile) {
             MobileView(workspace: panes.primary.workspaceURL,
@@ -553,7 +561,8 @@ struct ContentView: View {
     }
 
     private var statusStrip: some View {
-        StatusStripView(chat: activeChat, modelServer: modelServer, panes: panes)
+        StatusStripView(chat: activeChat, modelServer: modelServer, panes: panes,
+                        onOpenModels: { ui.showModelServer = true })
     }
 
     /// First-launch environment check. LM Studio is optional (models can come
@@ -615,8 +624,9 @@ struct ContentView: View {
                 panes.toggleSplit()
             }
             AppBarAction(
-                icon: "server.rack",
-                help: "Local model server (Shift+Cmd+L)",
+                icon: "square.stack.3d.up",
+                title: "Models",
+                help: "Models — This Mac & LM Link (Shift+Cmd+L)",
                 badge: modelServer.server == nil
                     ? .gray : (modelServer.isRunning ? .green : .red),
                 identifier: "appbar.models"

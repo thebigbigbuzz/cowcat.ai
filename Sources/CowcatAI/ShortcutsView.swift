@@ -13,7 +13,7 @@ struct ShortcutsView: View {
         ("Workspace tools", [
             ("Shift+Cmd+M", "Open Markdown viewer"),
             ("Shift+Cmd+K", "Open Skills manager"),
-            ("Shift+Cmd+L", "Open Local Model Server"),
+            ("Shift+Cmd+L", "Open Models — This Mac & LM Link"),
             ("Shift+Cmd+R", "Open Data Mining"),
             ("Shift+Cmd+D", "Open Dispatcher dashboard"),
             ("Shift+Cmd+/", "Show keyboard shortcuts"),

@@ -192,6 +192,7 @@ struct StatusStripView: View {
     @ObservedObject var chat: ChatModel
     @ObservedObject var modelServer: LMSServerStore
     @ObservedObject var panes: PaneStore
+    let onOpenModels: () -> Void
     @StateObject private var connectors = ConnectorStatusStore()
 
     private var contextColor: Color {
@@ -229,6 +230,21 @@ struct StatusStripView: View {
             ForEach(connectors.statuses) { status in
                 ConnectorChip(status: status)
             }
+            Button(action: onOpenModels) {
+                HStack(spacing: 4) {
+                    Image(systemName: "square.stack.3d.up")
+                        .font(AppTheme.Text.micro)
+                    Text("Models")
+                        .font(AppTheme.Text.microStrong)
+                }
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(.white.opacity(0.06), in: Capsule())
+                .overlay(Capsule().stroke(AppTheme.controlBorder, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .help("Available models — This Mac & LM Link (Shift+Cmd+L)")
+            .accessibilityLabel("Available models on This Mac and LM Link")
+            .accessibilityIdentifier("status.models")
             ModelMemoryBadge(server: modelServer)
             MemoryStatusBadge()
         }

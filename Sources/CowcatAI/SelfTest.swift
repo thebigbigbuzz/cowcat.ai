@@ -1229,6 +1229,33 @@ enum SelfTest {
                 == [.local, .lmLink(deviceName: "Studio")]
         checks["models_malformed"] = LMSModelInfo.parseList(Data("{}".utf8)) == nil
 
+        // Models window grouping: This Mac plus per-device LM Link lists.
+        let availabilityRunning = LMSRunningModel.parseList(Data("""
+        [{"identifier":"local-run","modelKey":"local-model","displayName":"Local Model",
+          "status":"idle","contextLength":4096,"deviceIdentifier":null}]
+        """.utf8)) ?? []
+        let linkWithModels = LMSLinkStatus.parse(Data("""
+        {"status":"online","deviceIdentifier":"self-id","deviceName":"ThisMac",
+         "peers":[
+           {"deviceIdentifier":"peer-a","deviceName":"Studio","status":"connected",
+            "loadedModels":["peer-loaded"]},
+           {"deviceIdentifier":"peer-b","deviceName":"Laptop","status":"disconnected",
+            "loadedModels":[]}
+         ]}
+        """.utf8))
+        let localItems = ModelAvailability.localItems(models: models ?? [],
+                                                       running: availabilityRunning,
+                                                       sources: sources)
+        checks["availability_local_loaded_first"] = localItems.map(\.key)
+            == ["local-model"] && localItems.first?.loaded == true
+        let devices = ModelAvailability.linkDevices(link: linkWithModels,
+                                                     models: models ?? [],
+                                                     running: availabilityRunning)
+        checks["availability_link_devices"] = devices.map(\.name) == ["Studio", "Laptop"]
+            && devices.first?.connected == true
+            && devices.first?.models.map(\.key) == ["peer-loaded", "peer-model"]
+        checks["availability_link_disconnected_empty"] = devices.last?.models.isEmpty == true
+
         let runningJSON = """
         [{"identifier":"local-model","modelKey":"local-model","displayName":"Local Model",
           "status":"idle","contextLength":4096,"deviceIdentifier":"self-id"}]
