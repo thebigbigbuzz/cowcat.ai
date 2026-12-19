@@ -51,11 +51,19 @@ func walk(_ el: AXUIElement, depth: Int, out: inout [[String: Any]]) {
     d["identifier"] = str(attr(el, kAXIdentifierAttribute)) ?? ""
     d["value"] = str(attr(el, kAXValueAttribute)) ?? ""
     d["enabled"] = bool(attr(el, kAXEnabledAttribute)) ?? true
+    // A split pane can report an infinite frame; JSONSerialization throws on
+    // that and the whole tree is lost. Record what is finite, never crash.
+    func finite(_ v: CGFloat) -> Double? {
+        let d = Double(v)
+        return d.isFinite ? d : nil
+    }
     if let p = pointAttr(attr(el, kAXPositionAttribute)) {
-        d["x"] = Double(p.x); d["y"] = Double(p.y)
+        if let x = finite(p.x) { d["x"] = x }
+        if let y = finite(p.y) { d["y"] = y }
     }
     if let s = sizeAttr(attr(el, kAXSizeAttribute)) {
-        d["w"] = Double(s.width); d["h"] = Double(s.height)
+        if let w = finite(s.width) { d["w"] = w }
+        if let h = finite(s.height) { d["h"] = h }
     }
     let actions = actionNames(el)
     if !actions.isEmpty { d["actions"] = actions }

@@ -672,12 +672,15 @@ enum SelfTest {
             chip(id, available: index.isMultiple(of: 2), active: index == 1,
                  error: index == 0 ? "No key configured." : nil)
         }
-        checks["connector_all_cases"] = ConnectorID.allCases.count == 7
+        // Four class chips, one per ModelClass — the old seven mixed vendors,
+        // transports and mechanisms in a single row.
+        checks["connector_all_cases"] = ConnectorID.allCases.count == 4
         let shortLabels = ConnectorID.allCases.map(\.shortLabel)
         checks["connector_short_labels_unique"] = Set(shortLabels).count == shortLabels.count
         checks["connector_short_labels_nonempty"] = shortLabels.allSatisfy { !$0.isEmpty }
-        // Acronyms stay acronyms: "SSH", not "Ssh".
-        checks["connector_short_label_acronyms"] = shortLabels.contains("SSH")
+        // Acronyms stay acronyms: "HF" and "LAN", not "Hf"/"Lan".
+        checks["connector_short_label_acronyms"] = shortLabels.contains("HF")
+            && shortLabels.contains("LAN")
         checks["connector_tooltip_present"] = chips.allSatisfy {
             $0.tooltip.split(separator: "\n").count >= 4
         }
@@ -1287,9 +1290,10 @@ enum SelfTest {
         let remoteLabel = AppModel.lmStudio(name: "remote-model",
                                             origin: .remoteEndpoint(name: "Mac")).label
         let unknownLabel = AppModel.lmStudio(name: "mystery", origin: .unknown).label
+        // Ownership vocabulary: a peer is LAN, a public host is an Endpoint.
         checks["model_labels"] = localLabel.contains("This Mac")
-            && linkLabel.contains("LM Link - Studio")
-            && remoteLabel.contains("Remote endpoint - Mac")
+            && linkLabel.contains("LAN: Studio")
+            && remoteLabel.contains("Endpoint: Mac")
             && !unknownLabel.contains("This Mac")
         checks["port_format"] = TechnicalFormat.port(1234) == "1234"
             && !TechnicalFormat.port(1234).contains(",")

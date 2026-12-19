@@ -4,6 +4,53 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "BionicMetal"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.71.0 — 2026-12-18 — "Own the Tier"
+### Added
+- **One model taxonomy: This Mac · LAN · HF · Provider.** Placement is a single
+  axis — whose hardware, whose bill — carried by `ModelClass` in the app and by
+  a `class` field on every dispatcher model row. The words "Cloud" and "Remote"
+  are retired: they described hosting and transport, not ownership.
+- **Strict bounds, fail closed.** `router.py bounds` enforces hard caps
+  (daily/hourly requests, daily tokens, monthly spend, per-family overrides)
+  before any request is issued; there is no disable switch, and a cap of 0 means
+  zero. `router.py authorize` issues one lease per session-managed turn and books
+  the request at admission, so the app cannot open a stream without it.
+- **Local is its own tier.** This Mac models are exempt from quota, bounds and
+  spend, and their usage is excluded from shared aggregates — LAN models share
+  the same quota family, so usage is recorded per class to keep LAN bounded.
+- **JIT llama-swap resilience.** Health treats a keyed 401 as alive, the endpoint
+  that last answered is promoted for 120 s, and a call that drops mid-flight
+  retries on the other path (LAN ⇄ tunnel), prewarming there.
+- **Model memory in the status strip** (`MDL`), from `lms ps --json`, local load
+  and linked-device load shown separately, with a per-model hover breakdown.
+- **Thinking cat.** The reasoning menu is a drawn cat whose ears, eyes and colour
+  track the effort level; the menu explains itself with EXECUTION and THINKING
+  EFFORT sections.
+
+### Fixed
+- **LM Studio's port is discovered, not assumed.** 1234 can be taken; the
+  dispatcher now asks `lms server status` and probes, so local and link models
+  stop failing with a misleading "connection refused".
+- **Models on a disconnected peer are no longer advertised.** `list` hides them
+  and `openai-call` reports `device_disconnected` instead of a provider 400. The
+  inventory overlay stamps "last verified", so a healthy inventory is never
+  mistaken for a stale one.
+- **Numeric readouts no longer reflow.** Context meter, RAM/MDL pills and every
+  Routing-today row reserve their digit widths; the quota bar has a fixed track.
+- **Empty panes stay empty** — no "no dispatcher traffic yet" or orphan
+  end-of-output marker.
+
+### Changed
+- **Menus nest class → origin → model.** Leaves are the model's own name, a
+  submenu appears only when a class holds several origins, and a lone origin is
+  named in the header ("LAN: dev-mini.lan"). No dash-joined labels.
+- **One type scale and one corner scale** across every view; one capsule
+  treatment and one 28 pt icon target; three text tones.
+- **Dispatcher 0.11.0** — `bounds`, `authorize`, `log --tokens-only`,
+  `list --class`, model taxonomy, port discovery, peer liveness, llama-swap
+  failover.
+
+
 ## v0.70.01 — 2026-12-18
 ### Fixed
 - **Queue runner shuts down cleanly on SIGTERM/SIGINT.** Signal handlers are now
