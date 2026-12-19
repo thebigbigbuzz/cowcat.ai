@@ -122,6 +122,10 @@ struct LMSRunningModel: Decodable, Identifiable, Equatable {
     let queued: Int?
     let parallel: Int?
     let deviceIdentifier: String?
+    /// Weight footprint of the load, as `lms ps` reports it. On Apple silicon
+    /// this is unified memory, so it is both the RAM and the VRAM the model
+    /// occupies; on a linked device it is that peer's memory.
+    let sizeBytes: Int64?
 
     var id: String { identifier }
     var title: String { displayName ?? modelKey ?? identifier }
