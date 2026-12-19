@@ -495,3 +495,4 @@ actions”, each followed by its hint.
 | 42 | 0.70.01 | 2026-12-18 | JIT + flapping llama-swap: health treats 401/403 as alive, last-good endpoint promoted for 120 s, mid-call failover between LAN and tunnel with prewarm on the new path. |
 | 43 | 0.70.01 | 2026-12-18 | Menus tidied: model menu nests class → origin → model with plain model names, single-origin classes named in the header, and all dash-joined labels and em-dash descriptions replaced by colons. |
 | 44 | 0.71.0 | 2026-12-18 | "Own the Tier": model taxonomy, strict bounds with local exemption, dispatcher port discovery, peer liveness, JIT llama-swap failover, model-memory pill, tidy menus. Audit: 37/37 gate, 8/8 stress. See docs/release-audit-0.71.0.md. |
+| 45 | 0.71.1 | 2026-12-18 | "Read the Manual": installed skills are readable from the tool sandbox (read-only roots, canonicalised), IPv6 LAN ranges, fail-closed `authorize`, llama-swap classification. Dispatcher 0.11.1. |

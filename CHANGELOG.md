@@ -4,7 +4,7 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "BionicMetal"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
-## Unreleased
+## v0.71.1 — 2026-12-18 — "Read the Manual" (dispatcher 0.11.1)
 ### Added
 - **Installed skills are readable (M5).** The file sandbox now carries
   read-only roots for `~/.lmstudio/skills` and the bundled skills folder, so the
