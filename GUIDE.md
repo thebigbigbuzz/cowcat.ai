@@ -28,6 +28,14 @@ and smart model routing on top. This guide explains how to use it.
 
 ## Install
 
+**Download the `.zip` and drag `cowcat.ai.app` to Applications** — the app is
+signed with a Developer ID and notarized, so macOS opens it without a warning.
+The `.pkg` in the same folder is only usable once this Mac has a *Developer ID
+Installer* certificate: without it the installer is unsigned and macOS says
+*"Apple could not verify"*. Verify either download with the `.sha256` beside it.
+
+## Install (legacy pkg)
+
 1. Download the three files from the
    [releases page](https://github.com/maintainer/cowcat.ai/releases):
    `cowcat.ai-<version>.pkg`, `.sha256`, and `.txt`.
@@ -496,3 +504,4 @@ actions”, each followed by its hint.
 | 43 | 0.70.01 | 2026-12-18 | Menus tidied: model menu nests class → origin → model with plain model names, single-origin classes named in the header, and all dash-joined labels and em-dash descriptions replaced by colons. |
 | 44 | 0.71.0 | 2026-12-18 | "Own the Tier": model taxonomy, strict bounds with local exemption, dispatcher port discovery, peer liveness, JIT llama-swap failover, model-memory pill, tidy menus. Audit: 37/37 gate, 8/8 stress. See docs/release-audit-0.71.0.md. |
 | 45 | 0.71.1 | 2026-12-18 | "Read the Manual": installed skills are readable from the tool sandbox (read-only roots, canonicalised), IPv6 LAN ranges, fail-closed `authorize`, llama-swap classification. Dispatcher 0.11.1. |
+| 46 | 0.71.1 | 2026-12-18 | Packaging fix: the dist app is notarized and stapled after signing (it was re-signed post-staple, so Gatekeeper refused it), and an app `.zip` ships beside the unsigned `.pkg`. |

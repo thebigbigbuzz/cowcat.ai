@@ -49,15 +49,33 @@ if [ "$SIGNED" = "1" ]; then
   fi
   echo "make_dist: signing staged app with Developer ID '$DIST_IDENT'"
   ./scripts/sign_nested.sh "$STAGE/Applications/cowcat.ai.app" "$DIST_IDENT"
+  # Signing changes the code identity, so a ticket stapled earlier no longer
+  # matches. Notarize THIS copy and staple it, or the shipped app is
+  # "Unnotarized Developer ID" and Gatekeeper refuses to verify it.
+  NOTARY="${NOTARY_PROFILE:-cowcat.ai-Notary}"
+  TMPZIP="$(mktemp -t cowcat.ai-notarize).zip"
+  ditto -c -k --sequesterRsrc --keepParent \
+        "$STAGE/Applications/cowcat.ai.app" "$TMPZIP"
+  echo "make_dist: notarizing staged app via profile '$NOTARY'..."
+  xcrun notarytool submit "$TMPZIP" --keychain-profile "$NOTARY" --wait
+  xcrun stapler staple "$STAGE/Applications/cowcat.ai.app"
+  xcrun stapler validate "$STAGE/Applications/cowcat.ai.app"
+  rm -f "$TMPZIP"
 fi
 
 PKG_SIGN_ARGS=()
+PKG_SIGNED=0
 if [ "${COWCAT_AI_NOTARIZE:-0}" = "1" ]; then
   INSTALLER_ID="$(security find-identity -v 2>/dev/null | awk -F'"' '/Developer ID Installer/{print $2; exit}')"
   if [ -n "$INSTALLER_ID" ]; then
     PKG_SIGN_ARGS=(--sign "$INSTALLER_ID")
+    PKG_SIGNED=1
   else
-    echo "make_dist: WARN no 'Developer ID Installer' identity; the .pkg will be unsigned (notarize/stapling won't add an installer signature)." >&2
+    # An unsigned pkg fails Gatekeeper with "Apple could not verify". The app
+    # inside is still notarized and stapled, so ship a zip beside it and point
+    # people there instead of handing them a package that cannot open.
+    echo "make_dist: WARN no 'Developer ID Installer' identity; the .pkg will be unsigned." >&2
+    echo "make_dist: WARN shipping cowcat.ai-$VERSION.zip as the install path (the app itself is notarized+stapled)." >&2
   fi
 fi
 pkgbuild --root "$STAGE" \
@@ -68,18 +86,28 @@ pkgbuild --root "$STAGE" \
          "${PKG_SIGN_ARGS[@]}" \
          "$DIST/cowcat.ai-$VERSION.pkg"
 
-if [ "$SIGNED" = "1" ]; then
+if [ "$SIGNED" = "1" ] && [ "$PKG_SIGNED" = "1" ]; then
   NOTARY="${NOTARY_PROFILE:-cowcat.ai-Notary}"
   echo "make_dist: notarizing pkg via profile '$NOTARY'..."
   xcrun notarytool submit "$DIST/cowcat.ai-$VERSION.pkg" \
     --keychain-profile "$NOTARY" --wait
   xcrun stapler staple "$DIST/cowcat.ai-$VERSION.pkg"
   echo "make_dist: signed + notarized + stapled."
+elif [ "$SIGNED" = "1" ]; then
+  # Notarizing an unsigned pkg is rejected by Apple ("The binary is not
+  # signed"), so do not pretend: the zip carries the notarized app instead.
+  echo "make_dist: pkg not notarized (unsigned); shipping the notarized app as a zip." >&2
+fi
+
+if [ "$PKG_SIGNED" = "0" ]; then
+  ditto -c -k --sequesterRsrc --keepParent "$STAGE/Applications/cowcat.ai.app" \
+        "$DIST/cowcat.ai-$VERSION.zip"
 fi
 
 (
   cd "$DIST"
   shasum -a 256 "cowcat.ai-$VERSION.pkg" > "cowcat.ai-$VERSION.sha256"
+  [ -f "cowcat.ai-$VERSION.zip" ] && shasum -a 256 "cowcat.ai-$VERSION.zip" >> "cowcat.ai-$VERSION.sha256"
 )
 
 {
@@ -87,8 +115,13 @@ fi
   echo "dispatcher $(cat Dispatcher/VERSION)"
   echo "built $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo
-  echo "Install: sudo installer -pkg cowcat.ai-$VERSION.pkg -target /"
-  echo "  or double-click the pkg (signed+notarized with COWCAT_AI_NOTARIZE=1; otherwise right-click, Open to bypass Gatekeeper)"
+  if [ "$PKG_SIGNED" = "1" ]; then
+    echo "Install: double-click cowcat.ai-$VERSION.pkg (signed + notarized installer)"
+  else
+    echo "Install: unzip cowcat.ai-$VERSION.zip, drag cowcat.ai.app to /Applications (app is notarized + stapled)"
+    echo "  The .pkg beside it is UNSIGNED (no Developer ID Installer certificate): Gatekeeper"
+    echo "  will say 'Apple could not verify'. Use the zip, or create the installer certificate and rebuild."
+  fi
   echo
   echo "Requirements: Apple silicon, macOS 14+, LM Studio for local/LM Link models."
   echo "Verify: shasum -a 256 -c cowcat.ai-$VERSION.sha256"
