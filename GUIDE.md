@@ -115,19 +115,27 @@ The model list refreshes automatically when you start the server or load a model
 - ANSI colours from tool and shell output are rendered; other escape sequences
   are stripped. This is a rich text view, not a terminal.
 
-## The model server panel
+## The Models window
 
-Open it with the server icon in the top bar. It lets you:
+Open it from the **Models** button in the top bar, the **Models** button in the
+bottom strip, or `⇧⌘L`. It lists every model available to the app:
 
-- **Start** and **Stop** the LM Studio server on this Mac.
-- See which models are currently **loaded**.
-- **Load** a downloaded model — with context length, GPU offload, and TTL
-  options — or **unload** one.
+- **This Mac — available models** — loaded local models first, then the rest of
+  the downloaded local LLMs. **Load** a model (with context length, GPU offload,
+  and TTL options), **Unload** a loaded one, or **Use** it in this pane.
+- **LM Link devices** — each LM Link peer with its **Connected** or
+  **Disconnected** state and the models available through it: the models the
+  device reports as loaded plus any inventory or running record for that device.
+  **Use** switches to that device's workspace and picks the model; **Load** and
+  **Unload** go through the LM Link bridge. A peer with nothing loaded shows
+  what to do instead of an empty list.
+- **Remote endpoints** — configured HTTP workspaces, read-only, managed on
+  their own machine.
+- A server card with **Start** / **Stop** for the LM Studio server on this Mac,
+  plus a filter and a refresh button.
 
 Models are labelled by where they come from: **This Mac**, **LM Link ·
-device**, or **Remote endpoint · workspace**. Models on linked devices can be
-loaded and unloaded through the same panel; models on other remote servers are
-shown read-only and must be managed on their own machine.
+device**, or **Remote endpoint · workspace**.
 
 ## Where a model runs
 
@@ -453,7 +461,7 @@ Good to know:
 | `⌘,` | Settings |
 | `⇧⌘M` | Markdown viewer |
 | `⇧⌘K` | Skills manager |
-| `⇧⌘L` | Model server panel |
+| `⇧⌘L` | Models window (This Mac & LM Link) |
 | `⇧⌘B` | Mobile chat |
 | `⇧⌘R` | Data Mining |
 | `⇧⌘D` | Usage & routing dashboard |
@@ -465,7 +473,8 @@ Good to know:
 | `⇧⌘A` | Show or hide the activity panel |
 
 The bottom strip reads left to right: version, context meter, the four model
-classes, **MDL** (memory the loaded models occupy, from `lms ps`: this Mac first,
+classes, **Models** (opens the Models window), **MDL** (memory the loaded
+models occupy, from `lms ps`: this Mac first,
 then `+N GB LAN` for a load on a linked device — hover for a per-model
 breakdown), and **RAM** (cowcat.ai' own footprint). On Apple silicon a local load's
 RAM and VRAM are the same unified memory, so one number covers both.

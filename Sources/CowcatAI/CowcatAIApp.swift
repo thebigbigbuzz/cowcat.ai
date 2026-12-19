@@ -187,7 +187,7 @@ struct CowcatAIApp: App {
                     NotificationCenter.default.post(name: .showSkillsViewer, object: nil)
                 }
                 .keyboardShortcut("k", modifiers: [.command, .shift])
-                Button("Local Model Server...") {
+                Button("Models — This Mac & LM Link...") {
                     NotificationCenter.default.post(name: .showModelServer, object: nil)
                 }
                 .keyboardShortcut("l", modifiers: [.command, .shift])

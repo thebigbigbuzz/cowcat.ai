@@ -5,14 +5,19 @@ private final class ModelServerFilter: ObservableObject {
     @Published var query = ""
 }
 
+/// Models window: lists what is available on This Mac and through each LM Link
+/// device, with Load / Unload / Use actions and the local server controls.
 struct ModelServerView: View {
     @ObservedObject var chat: ChatModel
     @ObservedObject var store: LMSServerStore
+    @ObservedObject var panes: PaneStore
     @Environment(\.dismiss) private var dismiss
     @StateObject private var filter = ModelServerFilter()
     @State private var loadContext = ""
     @State private var loadGPU = "auto"     // auto | max | off | 0-1 ratio
     @State private var loadTTL = ""
+    @State private var note: String?
+    @State private var useInFlight: String?
 
     /// Per-load model settings from the options row, mapped to lms flags.
     private var loadOptions: LMSLoadOptions {
@@ -33,15 +38,47 @@ struct ModelServerView: View {
         return store.sources.deviceNames[id] ?? String(id.prefix(8))
     }
 
-    private var filteredModels: [LMSModelInfo] {
-        let term = filter.query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !term.isEmpty else { return store.models }
-        return store.models.filter { model in
-            let origin = store.origin(for: model)
-            return model.title.localizedCaseInsensitiveContains(term)
-                || model.modelKey.localizedCaseInsensitiveContains(term)
-                || (model.publisher?.localizedCaseInsensitiveContains(term) ?? false)
-                || origin.label.localizedCaseInsensitiveContains(term)
+    private var term: String {
+        filter.query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func matches(_ text: String) -> Bool {
+        term.isEmpty || text.localizedCaseInsensitiveContains(term)
+    }
+
+    private var localItems: [ModelAvailability.Item] {
+        let items = store.localItems
+        guard !term.isEmpty else { return items }
+        return items.filter { matches($0.title) || matches($0.key) }
+    }
+
+    /// LM Link devices: live `lms link status` when available, otherwise the
+    /// app's known link workspaces so a missing lms never hides known peers.
+    private var linkDevices: [ModelAvailability.LinkDevice] {
+        let devices: [ModelAvailability.LinkDevice]
+        if store.link != nil {
+            devices = store.linkDevices
+        } else {
+            devices = chat.workspaces.filter { $0.kind == .linkDevice }.map { ws in
+                ModelAvailability.LinkDevice(
+                    identifier: ws.deviceIdentifier ?? ws.id,
+                    name: ws.name,
+                    connected: ws.online == true,
+                    models: ws.loadedModels.map {
+                        ModelAvailability.Item(key: $0, title: $0, loaded: true,
+                                               info: nil, running: nil)
+                    })
+            }
+        }
+        guard !term.isEmpty else { return devices }
+        return devices.compactMap { device in
+            if matches(device.name) { return device }
+            let models = device.models.filter { matches($0.title) || matches($0.key) }
+            guard !models.isEmpty else { return nil }
+            return ModelAvailability.LinkDevice(identifier: device.identifier,
+                                                name: device.name,
+                                                connected: device.connected,
+                                                models: models)
         }
     }
 
@@ -53,6 +90,8 @@ struct ModelServerView: View {
         chat.activeWorkspace.kind != .remoteHTTP
     }
 
+    private var lmsAvailable: Bool { store.executablePath != nil }
+
     var body: some View {
         VStack(spacing: 0) {
             header
@@ -62,12 +101,16 @@ struct ModelServerView: View {
                 .padding(.top, 16)
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    loadedSection
-                    availableSection
+                    filterField
+                    thisMacSection
+                    linkSection
                     remoteSection
                 }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 16)
+            }
+            if let note {
+                noteBanner(note)
             }
             if let error = store.errorText {
                 errorBanner(error)
@@ -94,7 +137,8 @@ struct ModelServerView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            SheetTitle(systemImage: "server.rack", title: "Local Model Server")
+            SheetTitle(systemImage: "square.stack.3d.up",
+                       title: "Models — This Mac & LM Link")
             statusPill
             Spacer()
             if let action = store.action {
@@ -159,133 +203,183 @@ struct ModelServerView: View {
                     Image(systemName: "arrow.clockwise")
                 }
                 .disabled(store.isBusy)
-                .help("Refresh server and model state")
-                .accessibilityLabel("Refresh server and model state")
+                .help("Refresh server, local models, and LM Link devices")
+                .accessibilityLabel("Refresh server, local models, and LM Link devices")
             }
         }
     }
 
-    private var loadedSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            sectionTitle("Loaded models", count: store.loaded.count)
-            if store.loaded.isEmpty && !store.hasLoadedInventory && store.isRefreshing {
-                loadingRow("Reading loaded models...")
-            } else if store.loaded.isEmpty {
-                emptyRow("No models are currently resident.")
-            } else {
-                ForEach(store.loaded) { model in
-                    let origin = store.origin(for: model)
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(model.title)
-                                .font(AppTheme.Text.bodyStrong)
-                            Text(runningDetails(model))
-                                .font(AppTheme.Text.micro)
-                                .foregroundStyle(AppTheme.textTertiary)
-                        }
-                        Spacer()
-                        originBadge(origin)
-                        if origin.canManage {
-                            Button("Unload") {
-                                mutate { await store.unload(model) }
-                            }
-                            .disabled(store.isBusy)
-                        } else {
-                            Text("Remote - read-only")
-                                .font(AppTheme.Text.micro)
-                                .foregroundStyle(AppTheme.textTertiary)
-                        }
-                    }
-                    .padding(.horizontal, 12).padding(.vertical, 9)
-                    .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip))
-                }
-            }
-        }
-    }
-
-    private var availableSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                sectionTitle("Available LLMs", count: store.models.count)
-                Spacer()
-                HStack(spacing: 5) {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(AppTheme.textTertiary)
-                    TextField("Filter by name or source", text: $filter.query)
-                        .textFieldStyle(.plain)
-                        .font(AppTheme.Text.body)
-                        .frame(width: 210)
-                }
-                .padding(.horizontal, 8).padding(.vertical, 5)
-                .background(.white.opacity(0.08), in: Capsule())
-                .overlay(Capsule().stroke(AppTheme.controlBorder, lineWidth: 1))
-            }
-            // Per-load model settings (lms load flags). Apply to This Mac and
-            // LM Link loads alike; empty fields mean "LM Studio default".
-            HStack(spacing: 8) {
-                Text("LOAD OPTIONS")
-                    .font(AppTheme.Text.microStrong)
+    private var filterField: some View {
+        HStack {
+            Spacer()
+            HStack(spacing: 5) {
+                Image(systemName: "magnifyingglass")
                     .foregroundStyle(AppTheme.textTertiary)
-                TextField("context tokens", text: $loadContext)
+                TextField("Filter models or devices", text: $filter.query)
                     .textFieldStyle(.plain)
-                    .frame(width: 110)
-                    .padding(.horizontal, 7).padding(.vertical, 4)
-                    .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip))
-                Picker("", selection: $loadGPU) {
-                    Text("GPU auto").tag("auto")
-                    Text("GPU max").tag("max")
-                    Text("GPU off").tag("off")
-                    Text("GPU 50%").tag("0.5")
-                }
-                .labelsHidden()
-                .frame(width: 100)
-                TextField("ttl seconds", text: $loadTTL)
-                    .textFieldStyle(.plain)
-                    .frame(width: 100)
-                    .padding(.horizontal, 7).padding(.vertical, 4)
-                    .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip))
-                Spacer()
+                    .font(AppTheme.Text.body)
+                    .frame(width: 230)
+                    .accessibilityLabel("Filter models or devices")
             }
-            .font(AppTheme.Text.label)
-            if !store.hasLoadedInventory && store.isRefreshing {
-                loadingRow("Reading downloaded models...")
-            } else if filteredModels.isEmpty {
-                emptyRow(filter.query.isEmpty
-                         ? "No downloaded LLMs found."
-                         : "No models match '\(filter.query)'.")
+            .padding(.horizontal, 8).padding(.vertical, 5)
+            .background(.white.opacity(0.08), in: Capsule())
+            .overlay(Capsule().stroke(AppTheme.controlBorder, lineWidth: 1))
+        }
+    }
+
+    private var thisMacSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionTitle("This Mac — available models", count: localItems.count)
+            loadOptionsRow
+            if store.localItems.isEmpty && !store.hasLoadedInventory && store.isRefreshing {
+                loadingRow("Reading local models...")
+            } else if localItems.isEmpty {
+                emptyRow(term.isEmpty
+                         ? "No local LLMs found. Download a model in LM Studio, or start its server."
+                         : "No local models match '\(filter.query)'.")
             } else {
-                ForEach(filteredModels) { model in
-                    let origin = store.origin(for: model)
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(model.title)
-                                .font(AppTheme.Text.bodyStrong)
-                            Text(modelDetails(model))
-                                .font(AppTheme.Text.micro)
-                                .foregroundStyle(AppTheme.textTertiary)
-                                .lineLimit(1)
-                        }
-                        Spacer()
-                        originBadge(origin)
-                        if origin.canManage {
-                            Button(isLoaded(model) ? "Loaded" : "Load") {
-                                mutate { await store.load(model, options: loadOptions) }
-                            }
-                            .disabled(store.isBusy || isLoaded(model))
-                            .help(origin.isLink
-                                  ? "Loads on \(origin.label) via the preferred-device resolution"
-                                  : "Loads on this Mac")
-                        } else {
-                            Text("Remote - read-only")
-                                .font(AppTheme.Text.micro)
-                                .foregroundStyle(AppTheme.textTertiary)
-                        }
-                    }
-                    .padding(.horizontal, 12).padding(.vertical, 9)
-                    .background(.white.opacity(0.035), in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip))
+                ForEach(localItems) { item in
+                    itemRow(item, device: nil)
                 }
             }
         }
+    }
+
+    private var loadOptionsRow: some View {
+        // Per-load model settings (lms load flags). Apply to This Mac and
+        // LM Link loads alike; empty fields mean "LM Studio default".
+        HStack(spacing: 8) {
+            Text("LOAD OPTIONS")
+                .font(AppTheme.Text.microStrong)
+                .foregroundStyle(AppTheme.textTertiary)
+            TextField("context tokens", text: $loadContext)
+                .textFieldStyle(.plain)
+                .frame(width: 110)
+                .padding(.horizontal, 7).padding(.vertical, 4)
+                .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip))
+                .accessibilityLabel("Load context length")
+            Picker("", selection: $loadGPU) {
+                Text("GPU auto").tag("auto")
+                Text("GPU max").tag("max")
+                Text("GPU off").tag("off")
+                Text("GPU 50%").tag("0.5")
+            }
+            .labelsHidden()
+            .frame(width: 100)
+            .accessibilityLabel("Load GPU offload")
+            TextField("ttl seconds", text: $loadTTL)
+                .textFieldStyle(.plain)
+                .frame(width: 100)
+                .padding(.horizontal, 7).padding(.vertical, 4)
+                .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip))
+                .accessibilityLabel("Load time to live")
+            Spacer()
+        }
+        .font(AppTheme.Text.label)
+    }
+
+    private var linkSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionTitle("LM Link devices", count: linkDevices.count)
+            if !lmsAvailable {
+                emptyRow("LM Link needs llmster (lms): install LM Studio or llmster, then run "
+                         + "`lms login` and `lms link enable`.")
+            } else if linkDevices.isEmpty {
+                emptyRow(term.isEmpty
+                         ? "No LM Link devices reported. Enable LM Link in LM Studio on both Macs, then Refresh."
+                         : "No LM Link devices match '\(filter.query)'.")
+            } else {
+                ForEach(linkDevices) { device in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) {
+                            Image(systemName: device.connected ? "link.circle.fill" : "link")
+                                .foregroundStyle(device.connected ? .green : .secondary)
+                            Text(device.name)
+                                .font(AppTheme.Text.bodyStrong)
+                            Text(device.connected ? "Connected" : "Disconnected")
+                                .font(AppTheme.Text.microStrong)
+                                .foregroundStyle(device.connected ? .green : .secondary)
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background((device.connected ? Color.green : Color.gray).opacity(0.14),
+                                            in: Capsule())
+                            Spacer()
+                            Text(verbatim: "\(device.models.count) model\(device.models.count == 1 ? "" : "s")")
+                                .font(AppTheme.Text.micro)
+                                .foregroundStyle(AppTheme.textTertiary)
+                        }
+                        if device.models.isEmpty {
+                            Text(device.connected
+                                 ? "No models loaded on this device yet. Load one in LM Studio to use it here."
+                                 : "Disconnected — connect LM Link on this device to share its models.")
+                                .font(AppTheme.Text.label)
+                                .foregroundStyle(AppTheme.textTertiary)
+                                .padding(.vertical, 2)
+                        } else {
+                            ForEach(device.models) { item in
+                                itemRow(item, device: device)
+                            }
+                        }
+                    }
+                    .padding(12)
+                    .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: AppTheme.Radius.card))
+                    .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.card)
+                        .stroke(.white.opacity(0.10), lineWidth: 1))
+                }
+            }
+            if lmsAvailable {
+                Text("Each device lists the models it reports as loaded, plus any inventory or running "
+                     + "record for that device. Load and unload over the LM Link bridge; downloads and "
+                     + "deletes still happen in LM Studio on the device.")
+                    .font(AppTheme.Text.micro)
+                    .foregroundStyle(AppTheme.textTertiary)
+            }
+        }
+    }
+
+    private func itemRow(_ item: ModelAvailability.Item,
+                         device: ModelAvailability.LinkDevice?) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(item.title)
+                        .font(AppTheme.Text.bodyStrong)
+                    if item.loaded {
+                        Text("LOADED")
+                            .font(AppTheme.Text.microStrong)
+                            .foregroundStyle(.green)
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(.green.opacity(0.12), in: Capsule())
+                    }
+                }
+                Text(itemDetails(item))
+                    .font(AppTheme.Text.micro)
+                    .foregroundStyle(AppTheme.textTertiary)
+                    .lineLimit(1)
+            }
+            Spacer()
+            if let device {
+                originBadge(.lmLink(deviceName: device.name))
+            }
+            if let running = item.running, store.origin(for: running).canManage {
+                Button("Unload") {
+                    mutate { await store.unload(running) }
+                }
+                .disabled(store.isBusy)
+            } else if let info = item.info, !item.loaded {
+                Button("Load") {
+                    mutate { await store.load(info, options: loadOptions) }
+                }
+                .disabled(store.isBusy)
+                .help(device.map { "Loads on \($0.name)" } ?? "Loads on this Mac")
+            }
+            Button(useInFlight == item.key ? "Using..." : "Use") {
+                use(item, device: device)
+            }
+            .disabled(useInFlight != nil || store.isBusy)
+            .help("Switch this pane to this model")
+        }
+        .padding(.horizontal, 12).padding(.vertical, 9)
+        .background(.white.opacity(0.035), in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip))
     }
 
     private var remoteSection: some View {
@@ -398,9 +492,28 @@ struct ModelServerView: View {
         Text(text)
             .font(AppTheme.Text.label)
             .foregroundStyle(AppTheme.textTertiary)
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 12).padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(.white.opacity(0.025), in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip))
+    }
+
+    private func noteBanner(_ text: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "info.circle.fill")
+                .foregroundStyle(.yellow)
+            Text(text)
+                .font(AppTheme.Text.label)
+                .foregroundStyle(AppTheme.textPrimary)
+                .textSelection(.enabled)
+            Spacer()
+            Button("Dismiss") { note = nil }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 8)
+        .background(Color.yellow.opacity(0.10))
+        .overlay(alignment: .top) {
+            Rectangle().fill(Color.yellow.opacity(0.5)).frame(height: 1)
+        }
     }
 
     private func errorBanner(_ text: String) -> some View {
@@ -459,27 +572,20 @@ struct ModelServerView: View {
         }
     }
 
-    private func isLoaded(_ model: LMSModelInfo) -> Bool {
-        store.loaded.contains {
-            $0.modelKey == model.modelKey && store.origin(for: $0).isLocal
-        }
-    }
-
-    private func modelDetails(_ model: LMSModelInfo) -> String {
-        var parts = [model.modelKey]
-        if let publisher = model.publisher, !publisher.isEmpty { parts.append(publisher) }
-        if let params = model.paramsString { parts.append(params) }
-        if let size = model.sizeBytes { parts.append(byteString(size)) }
-        if let context = model.maxContextLength { parts.append(contextString(context)) }
-        return parts.joined(separator: " - ")
-    }
-
-    private func runningDetails(_ model: LMSRunningModel) -> String {
+    private func itemDetails(_ item: ModelAvailability.Item) -> String {
         var parts: [String] = []
-        if let status = model.status { parts.append(status) }
-        if let context = model.contextLength { parts.append(contextString(context)) }
-        if let queue = model.queued { parts.append("queued \(queue)") }
-        if let parallel = model.parallel { parts.append("parallel \(parallel)") }
+        if !item.key.isEmpty { parts.append(item.key) }
+        if let info = item.info {
+            if let publisher = info.publisher, !publisher.isEmpty { parts.append(publisher) }
+            if let params = info.paramsString { parts.append(params) }
+            if let size = info.sizeBytes { parts.append(byteString(size)) }
+            if let context = info.maxContextLength { parts.append(contextString(context)) }
+        }
+        if let running = item.running {
+            if let status = running.status { parts.append(status) }
+            if let context = running.contextLength { parts.append(contextString(context)) }
+            if let queued = running.queued { parts.append("queued \(queued)") }
+        }
         return parts.joined(separator: " - ")
     }
 
@@ -492,6 +598,50 @@ struct ModelServerView: View {
             return "\(tokens / 1_000)k ctx"
         }
         return "\(tokens) ctx"
+    }
+
+    /// Switch the primary pane to this model's workspace and select it.
+    private func use(_ item: ModelAvailability.Item,
+                     device: ModelAvailability.LinkDevice?) {
+        guard useInFlight == nil else { return }
+        let modelID = AppModel.qualify(provider: .lmstudio, name: item.key)
+        let targetID: String
+        var unavailableMessage: String?
+        if let device {
+            if let ws = chat.workspaces.first(where: {
+                $0.kind == .linkDevice && $0.deviceIdentifier == device.identifier
+            }) {
+                targetID = ws.id
+            } else {
+                targetID = "link-" + String(device.identifier.prefix(12))
+                if !chat.workspaces.contains(where: { $0.id == targetID }) {
+                    unavailableMessage = "\(device.name) is not connected as a workspace yet. "
+                        + "Connect LM Link on the device, then Refresh."
+                }
+            }
+        } else {
+            targetID = "local"
+        }
+        if let unavailableMessage {
+            note = unavailableMessage
+            return
+        }
+        useInFlight = item.key
+        Task {
+            if chat.activeWorkspaceID != targetID {
+                panes.switchWorkspace(targetID)
+            }
+            await panes.refreshAll()
+            if chat.models.contains(where: { $0.id == modelID }) {
+                chat.selectModel(modelID)
+                dismiss()
+            } else {
+                let where_ = device?.name ?? "This Mac"
+                note = "Switched to \(where_), but \(item.key) is not in its model list yet. "
+                    + "Start the local server or load it first."
+            }
+            useInFlight = nil
+        }
     }
 
     private func mutate(_ operation: @escaping () async -> Bool) {

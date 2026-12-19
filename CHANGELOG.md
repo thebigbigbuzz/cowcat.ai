@@ -6,6 +6,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
 ## v0.71.2 — 2026-12-18 — "Bootstrap"
 ### Added
+- **Models window — This Mac & LM Link.** A **Models** button in the top bar and
+  bottom strip (also `⇧⌘L`) opens a window listing the loaded and downloaded
+  local LLMs plus every LM Link device's connection state and available models
+  (loaded on the peer, plus any inventory or running record for that device).
+  Rows offer **Load**, **Unload**, and **Use** (switches the pane to that
+  workspace and model).
 - **Find skills online.** Skills → Find skills… searches the open web for
   `SKILL.md`, resolves GitHub links (repo root via the tree API, `tree/` folders,
   `blob/` files, raw URLs) and installs the one you pick. Only
