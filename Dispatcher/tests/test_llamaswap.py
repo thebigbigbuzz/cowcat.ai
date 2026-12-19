@@ -218,6 +218,39 @@ class ReachTest(unittest.TestCase):
     def tearDown(self):
         os.environ.pop("MODEL_ROUTER_HOME", None)
 
+    def test_health_accepts_keyed_server(self):
+        """401/403 means the server is alive and wants a key, not that it is down."""
+        import http.server, threading
+        mod, tmp = fresh_router({"servers": []})
+        class Keyed(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(401); self.end_headers()
+            def log_message(self, *a):
+                pass
+        srv = http.server.HTTPServer(("127.0.0.1", 0), Keyed)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            url = "http://127.0.0.1:%d" % srv.server_port
+            self.assertTrue(mod._llamaswap_health(url))
+        finally:
+            srv.shutdown()
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_last_good_url_is_promoted(self):
+        """A flapping box should not pay a probe on every call."""
+        with Stub() as tunnel, Stub() as lan:
+            mod, tmp = fresh_router({"servers": [{
+                "id": "gpu-a", "base_url": lan.base(),
+                "tunnel_base_url": tunnel.base()}]})
+            server = mod._llamaswap_server_by_id("gpu-a")
+            order = mod._llamaswap_ordered_urls(server)
+            self.assertEqual(order[0], tunnel.base().rstrip("/"))
+            mod._llamaswap_mark_good(server, lan.base().rstrip("/"))
+            order = mod._llamaswap_ordered_urls(server)
+            self.assertEqual(order[0], lan.base().rstrip("/"))
+            self.assertEqual(order[1], tunnel.base().rstrip("/"))
+            shutil.rmtree(tmp, ignore_errors=True)
+
     def test_pick_url_prefers_tunnel_when_reachable(self):
         with Stub() as tunnel, Stub() as lan:
             mod, tmp = fresh_router({

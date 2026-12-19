@@ -364,6 +364,12 @@ Good to know:
   the right pane shows the last exchanges.
 - **"Gatekeeper will not open the pkg"** — right-click the pkg and choose
   **Open**, or approve it under **System Settings → Privacy & Security**.
+- **A llama-swap box (gpu-a) disappears or times out** — it is JIT: models
+  load on demand, and the box may drop off the LAN. cowcat.ai now checks
+  reachability accepting a keyed 401 as "alive", promotes the endpoint that last
+  worked for two minutes, and if a call drops mid-flight it retries on the other
+  path (LAN ⇄ SSH tunnel) and prewarms there. Unloaded is normal, not an error —
+  the first call loads the model.
 - **A model on a linked device fails, or the dispatcher says "connection
   refused"** — two causes, neither of which is a dead peer. LM Studio may not be
   on the default port 1234 (another app can hold it; cowcat.ai now asks `lms
@@ -479,3 +485,4 @@ actions”, each followed by its hint.
 | 39 | 0.70.01 | 2026-12-18 | LAN fixes: the dispatcher discovers LM Studio's live port (1234 can be taken; 1235 was serving), and local models whose LM Link peer is disconnected are hidden from the list and refused with `device_disconnected` instead of a provider 400. New taxonomy/liveness tests. |
 | 40 | 0.70.01 | 2026-12-18 | Local tier made explicit: This Mac models are exempt from strict bounds and excluded from shared request/token/spend aggregates; usage is recorded per class so LAN (same quota family) stays bounded and auditable. Fixture seam for inventory tests. |
 | 41 | 0.70.01 | 2026-12-18 | Status strip shows model memory (`MDL`, from `lms ps --json`): local load, linked-device load, and a per-model hover breakdown, with decimal units that match the CLI. Shared compact size formatter keeps MDL and RAM inside fixed widths. |
+| 42 | 0.70.01 | 2026-12-18 | JIT + flapping llama-swap: health treats 401/403 as alive, last-good endpoint promoted for 120 s, mid-call failover between LAN and tunnel with prewarm on the new path. |
