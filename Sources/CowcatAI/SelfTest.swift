@@ -2738,7 +2738,7 @@ enum SelfTest {
                 .font(AppTheme.Text.label)
                 .foregroundStyle(.white.opacity(0.88))
                 .padding(.horizontal, 7).padding(.vertical, 3)
-                .background(.white.opacity(0.08), in: Capsule())
+                .background(.white.opacity(0.08), in: Capsule()).overlay(Capsule().stroke(AppTheme.controlBorder, lineWidth: 1))
                 Spacer()
                 Image(systemName: "binoculars.fill")
                 Image(systemName: "rectangle.split.2x1")

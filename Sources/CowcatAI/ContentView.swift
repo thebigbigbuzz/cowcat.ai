@@ -703,7 +703,7 @@ struct ContentView: View {
             .font(AppTheme.Text.label)
             .foregroundStyle(.white.opacity(0.88))
             .padding(.horizontal, 7).padding(.vertical, 3)
-            .background(.white.opacity(0.08), in: Capsule())
+            .background(.white.opacity(0.08), in: Capsule()).overlay(Capsule().stroke(AppTheme.controlBorder, lineWidth: 1))
         }
         .menuStyle(.borderlessButton)
         .frame(maxWidth: 190, alignment: .leading)
@@ -819,6 +819,7 @@ struct ChatPaneView: View {
     @State private var dropActive = false
     /// Width of the right-hand activity panel; drag the divider to resize.
     @State private var activityWidth: CGFloat = 420
+    @State private var showActivity = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let isFocused: Bool
     /// Opens Settings (owned by the sheet host, not the pane) for workspace
@@ -917,6 +918,7 @@ struct ChatPaneView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if showActivity {
                 SplitHandleView(onDrag: { dx in
                     activityWidth = min(max(240, activityWidth - dx), 900)
                 }, onEnd: {}, onReset: { activityWidth = 420 })
@@ -963,6 +965,7 @@ struct ChatPaneView: View {
                 }
                 .frame(width: activityWidth)
                 .frame(maxHeight: .infinity)
+                }
             }
             .frame(maxHeight: .infinity)
         }
@@ -1077,7 +1080,7 @@ struct ChatPaneView: View {
                     .font(AppTheme.Text.label)
                     .foregroundStyle(.white.opacity(0.88))
                     .padding(.horizontal, 7).padding(.vertical, 3)
-                    .background(.white.opacity(0.08), in: Capsule())
+                    .background(.white.opacity(0.08), in: Capsule()).overlay(Capsule().stroke(AppTheme.controlBorder, lineWidth: 1))
                 }
                 .menuStyle(.borderlessButton)
                 .frame(maxWidth: 280, alignment: .leading)
@@ -1154,6 +1157,10 @@ struct ChatPaneView: View {
                     panes.toggleSplit()
                 }
                 .keyboardShortcut("\\", modifiers: .command)
+                Button(showActivity ? "Hide activity" : "Show activity") {
+                    showActivity.toggle()
+                }
+                .keyboardShortcut("a", modifiers: [.command, .shift])
             } label: {
                 Image(systemName: "ellipsis")
             }
@@ -1236,7 +1243,7 @@ struct ChatPaneView: View {
             .font(AppTheme.Text.label)
             .foregroundStyle(.white.opacity(0.88))
             .padding(.horizontal, 7).padding(.vertical, 3)
-            .background(.white.opacity(0.08), in: Capsule())
+            .background(.white.opacity(0.08), in: Capsule()).overlay(Capsule().stroke(AppTheme.controlBorder, lineWidth: 1))
         }
         .menuStyle(.borderlessButton)
         .frame(maxWidth: 150, alignment: .leading)
