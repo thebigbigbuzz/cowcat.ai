@@ -271,7 +271,7 @@ private struct AppBarAction: View {
         Button(action: action) {
             ZStack(alignment: .topTrailing) {
                 Image(systemName: icon)
-                    .frame(minWidth: AppTheme.hitTarget, minHeight: 20)
+                    .frame(width: AppTheme.hitTarget, height: AppTheme.hitTarget)
                     .contentShape(Rectangle())
                 if let badge {
                     Circle()
@@ -388,7 +388,7 @@ private struct PaneBanner<Trailing: View>: View {
             Text(title)
                 .font(AppTheme.Text.micro)
                 .fontWeight(.semibold)
-                .foregroundStyle(.white.opacity(0.85))
+                .foregroundStyle(AppTheme.textPrimary)
             if !detail.isEmpty {
                 Text(detail)
                     .font(AppTheme.Text.micro)
@@ -563,11 +563,11 @@ struct ContentView: View {
             Color.black.opacity(0.72).ignoresSafeArea()
             VStack(alignment: .leading, spacing: 12) {
                 Text("cowcat.ai needs one more step")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(AppTheme.Text.heading)
                 ForEach(setupIssues, id: \.self) { issue in
                     Text("- " + issue)
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.85))
+                        .font(AppTheme.Text.body)
+                        .foregroundStyle(AppTheme.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 HStack {
@@ -579,8 +579,8 @@ struct ContentView: View {
             }
             .padding(16)
             .frame(maxWidth: 460)
-            .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12)
+            .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: AppTheme.Radius.card))
+            .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.card)
                 .stroke(.white.opacity(0.15), lineWidth: 1))
         }
         .transition(.opacity)
@@ -730,12 +730,6 @@ struct ChatPaneView: View {
 
     /// The badge already says "Connecting"; printing "connecting..." next to it
     /// is noise. Suppress the text when it only restates the badge.
-    private var repeatsBadge: Bool {
-        let status = chat.status.lowercased()
-        let badge = activity.label.lowercased()
-        return !badge.isEmpty && status.hasPrefix(badge)
-    }
-
     private var activity: ChatActivity {
         ChatStatusClassifier.activity(
             isStreaming: chat.isStreaming,
@@ -751,24 +745,6 @@ struct ChatPaneView: View {
             parts.append(tool)
         }
         return parts.joined(separator: " · ")
-    }
-
-    private func fontMenu(_ identifier: String,
-                          _ size: Binding<CGFloat>) -> some View {
-        Menu {
-            ForEach(ChatModel.textSizes, id: \.self) { value in
-                Button("\(value) pt") { size.wrappedValue = CGFloat(value) }
-            }
-        } label: {
-            Text("\(Int(size.wrappedValue)) pt")
-                .font(AppTheme.Text.micro)
-                .foregroundStyle(.white.opacity(0.62))
-                .monospacedDigit()
-        }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
-        .help("Text size for this pane")
-        .accessibilityIdentifier(identifier)
     }
 
     private var latestAction: (() -> Void)? {
@@ -879,7 +855,7 @@ struct ChatPaneView: View {
         .padding(.bottom, AppTheme.charWidth)
         .background(AppTheme.surface)
         .overlay(
-            RoundedRectangle(cornerRadius: 12)
+            RoundedRectangle(cornerRadius: AppTheme.Radius.card)
                 .stroke(isFocused ? AppTheme.focus.opacity(0.65) : .clear,
                         lineWidth: 1.5)
         )
@@ -972,13 +948,11 @@ struct ChatPaneView: View {
                     .truncationMode(.middle)
             }
             .font(AppTheme.Text.label)
-            .foregroundStyle(.white.opacity(0.88))
+            .foregroundStyle(AppTheme.textPrimary)
         }
         .menuStyle(.borderlessButton)
         .frame(width: 130, alignment: .leading)
-        .padding(.horizontal, 7).padding(.vertical, 3)
-        .background(.white.opacity(0.08), in: Capsule())
-        .overlay(Capsule().stroke(AppTheme.controlBorder, lineWidth: 1))
+        .capsuleChrome()
         .help("Machine that runs this conversation's models")
         .accessibilityLabel("Machine")
         .accessibilityHint("Choose the machine, then its workspace.")
@@ -1012,13 +986,11 @@ struct ChatPaneView: View {
                     .truncationMode(.middle)
             }
             .font(AppTheme.Text.label)
-            .foregroundStyle(.white.opacity(0.88))
+            .foregroundStyle(AppTheme.textPrimary)
         }
         .menuStyle(.borderlessButton)
         .frame(width: 170, alignment: .leading)
-        .padding(.horizontal, 7).padding(.vertical, 3)
-        .background(.white.opacity(0.08), in: Capsule())
-        .overlay(Capsule().stroke(AppTheme.controlBorder, lineWidth: 1))
+        .capsuleChrome()
         .help("Chats in this workspace — open one, or start a new one")
         .accessibilityLabel("Chat")
         .accessibilityHint("Choose a chat in this workspace, or start a new chat.")
@@ -1128,13 +1100,11 @@ struct ChatPaneView: View {
                             .truncationMode(.middle)
                     }
                     .font(AppTheme.Text.label)
-                    .foregroundStyle(.white.opacity(0.88))
+                    .foregroundStyle(AppTheme.textPrimary)
                 }
                 .menuStyle(.borderlessButton)
                 .frame(width: 200, alignment: .leading)
-                .padding(.horizontal, 7).padding(.vertical, 3)
-                .background(.white.opacity(0.08), in: Capsule())
-                .overlay(Capsule().stroke(AppTheme.controlBorder, lineWidth: 1))
+                .capsuleChrome()
                 .help("Model that answers in this pane")
                 .accessibilityLabel("Model")
                 .accessibilityHint("Choose the model for this pane.")
@@ -1199,13 +1169,11 @@ struct ChatPaneView: View {
                     Image(nsImage: CatGlyph.menuImage(effort: effort, size: 15))
                 }
                 .font(AppTheme.Text.label)
-                .foregroundStyle(.white.opacity(0.88))
+                .foregroundStyle(AppTheme.textPrimary)
             }
             .menuStyle(.borderlessButton)
             .frame(width: 160, alignment: .leading)
-            .padding(.horizontal, 7).padding(.vertical, 3)
-            .background(.white.opacity(0.08), in: Capsule())
-            .overlay(Capsule().stroke(AppTheme.controlBorder, lineWidth: 1))
+            .capsuleChrome()
             .help("Thinking effort: how long the model reasons before it answers")
             .accessibilityLabel("Thinking effort")
             .accessibilityHint("Choose how much reasoning the model spends before answering.")
@@ -1247,7 +1215,7 @@ struct ChatPaneView: View {
                 Image(systemName: "ellipsis")
             }
             .menuStyle(.borderlessButton)
-            .frame(width: 24, height: 24)
+            .frame(width: AppTheme.hitTarget, height: AppTheme.hitTarget)
             .help("More actions")
             .accessibilityLabel("More actions")
             .accessibilityHint("New or delete a chat, change text size, split the pane, or show activity.")
@@ -1279,8 +1247,8 @@ struct ChatPaneView: View {
             }
         }
         .padding(8)
-        .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10)
+        .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: AppTheme.Radius.card))
+        .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.card)
             .stroke(AppTheme.separator, lineWidth: 1))
     }
 
@@ -1319,7 +1287,7 @@ struct ChatPaneView: View {
                 .foregroundStyle(toolPrefs.executionPolicy == .automatic ? .orange : .cyan)
         }
         .menuStyle(.borderlessButton)
-        .frame(width: 24)
+        .frame(width: AppTheme.hitTarget, height: AppTheme.hitTarget)
         .help("Tool execution: \(toolPrefs.executionPolicy.label)")
         .accessibilityLabel("Tool execution settings")
         .accessibilityHint("Choose whether tools run automatically or ask first.")
@@ -1347,7 +1315,7 @@ struct ChatPaneView: View {
             HStack {
                 Image(systemName: "lock.shield")
                 Text("Approval required - \(pending.call.name)")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(AppTheme.Text.heading)
             }
             if let reason = pending.reviewReason {
                 Text(reason)
@@ -1374,8 +1342,8 @@ struct ChatPaneView: View {
             }
         }
         .padding(12)
-        .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12)
+        .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: AppTheme.Radius.card))
+        .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.card)
             .stroke(Color.yellow.opacity(0.85), lineWidth: 1))
         .frame(maxWidth: 560)
     }
@@ -1389,7 +1357,7 @@ struct ChatPaneView: View {
         var body: some View {
             TextField("Message…", text: $composer.text)
                 .textFieldStyle(.plain)
-                .font(.system(size: 14))
+                .font(AppTheme.Text.bodyLarge)
                 .accessibilityIdentifier("composer")
                 .onSubmit(onSubmit)
         }
@@ -1406,8 +1374,8 @@ struct ChatPaneView: View {
                 .accessibilityIdentifier("send")
         }
         .padding(10)
-        .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10)
+        .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: AppTheme.Radius.card))
+        .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.card)
             .stroke(dropActive ? AppTheme.focus.opacity(0.8) : AppTheme.separator,
                     lineWidth: dropActive ? 2 : 1))
         // Files dropped on the input are added to the prompt as workspace

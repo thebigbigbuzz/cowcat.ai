@@ -2736,7 +2736,7 @@ enum SelfTest {
                     Text("cowcat.ai").lineLimit(1)
                 }
                 .font(AppTheme.Text.label)
-                .foregroundStyle(.white.opacity(0.88))
+                .foregroundStyle(AppTheme.textPrimary)
                 .padding(.horizontal, 7).padding(.vertical, 3)
                 .background(.white.opacity(0.08), in: Capsule()).overlay(Capsule().stroke(AppTheme.controlBorder, lineWidth: 1))
                 Spacer()
@@ -2771,14 +2771,14 @@ enum SelfTest {
             save(HStack(spacing: 8) {
                 VersionStatusBadge()
                 Text("1.2k/32.0k").font(AppTheme.Text.micro)
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(AppTheme.textSecondary)
                 Spacer()
                 ForEach(ConnectorID.allCases) { id in
                     HStack(spacing: 3) {
                         Circle().fill(Color.green).frame(width: 5, height: 5)
                         Text(id.shortLabel)
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.72))
+                            .font(AppTheme.Text.micro)
+                            .foregroundStyle(AppTheme.textTertiary)
                     }
                     .padding(.horizontal, 5).padding(.vertical, 2)
                     .background(.white.opacity(0.04), in: Capsule())

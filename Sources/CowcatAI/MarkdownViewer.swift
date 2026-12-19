@@ -134,7 +134,7 @@ struct MarkdownViewerView: View {
                 List(selection: $library.selection) {
                     ForEach(library.files) { file in
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(file.name).font(.system(size: 12, weight: .semibold))
+                            Text(file.name).font(AppTheme.Text.bodyStrong)
                             Text(file.url.deletingLastPathComponent().lastPathComponent)
                                 .font(AppTheme.Text.label)
                                 .foregroundStyle(.secondary)

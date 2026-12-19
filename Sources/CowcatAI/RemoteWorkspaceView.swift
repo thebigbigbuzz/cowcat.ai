@@ -156,7 +156,7 @@ struct RemoteWorkspaceView: View {
                     ForEach(browser.entries) { entry in
                         Label(entry.name,
                               systemImage: entry.isDir ? "folder" : "doc.text")
-                            .font(.system(size: 12))
+                            .font(AppTheme.Text.body)
                             .tag(entry.path)
                     }
                 }
@@ -180,7 +180,7 @@ struct RemoteWorkspaceView: View {
             SheetTitle(systemImage: "folder.badge.gearshape",
                        title: "Remote Workspace")
             Text(browser.status)
-                .font(.system(size: 11, design: .monospaced))
+                .font(AppTheme.Text.label)
                 .opacity(0.75)
                 .lineLimit(1)
             if browser.busy { ProgressView().controlSize(.small).tint(AppTheme.accent) }
@@ -200,7 +200,7 @@ struct RemoteWorkspaceView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 Text(browser.currentFile ?? "Select a file to view or edit")
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(AppTheme.Text.label)
                     .opacity(0.75)
                     .lineLimit(1)
                 Spacer()
@@ -211,12 +211,12 @@ struct RemoteWorkspaceView: View {
             }
             if let error = browser.errorText {
                 Text(error)
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(AppTheme.Text.label)
                     .foregroundStyle(.red)
             }
             EditableTextView(text: $browser.fileText)
                 .background(Color.black)
-                .overlay(RoundedRectangle(cornerRadius: 6)
+                .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.chip)
                     .stroke(Color.white.opacity(0.2), lineWidth: 1))
         }
         .padding(10)
@@ -236,13 +236,13 @@ struct RemoteWorkspaceView: View {
             }
             ScrollView {
                 Text(browser.commandOutput.isEmpty ? " " : browser.commandOutput)
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(AppTheme.Text.label)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
             }
             .frame(height: 110)
-            .background(Color.black, in: RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6)
+            .background(Color.black, in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip))
+            .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.chip)
                 .stroke(Color.white.opacity(0.15), lineWidth: 1))
         }
         .padding(10)

@@ -130,7 +130,7 @@ struct LmStudioImportView: View {
                 .font(AppTheme.Text.body)
                 .opacity(0.7)
             if let error = model.errorText {
-                Text(error).font(.system(size: 11)).foregroundStyle(.red)
+                Text(error).font(AppTheme.Text.label).foregroundStyle(.red)
                     .lineLimit(2)
             }
             Spacer()
@@ -161,7 +161,7 @@ struct LmStudioImportView: View {
                                 Toggle(isOn: binding(for: candidate.id)) {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(candidate.title)
-                                            .font(.system(size: 12, weight: .semibold))
+                                            .font(AppTheme.Text.bodyStrong)
                                         Text("\(candidate.updated.formatted(date: .abbreviated, time: .shortened))"
                                              + " - \(candidate.messageCount) messages"
                                              + (candidate.model.isEmpty ? "" : " - \(candidate.model)"))
@@ -174,7 +174,7 @@ struct LmStudioImportView: View {
                             HStack(spacing: 8) {
                                 Toggle(isOn: groupBinding(for: group.candidates)) {
                                     Text(group.project)
-                                        .font(.system(size: 12, weight: .semibold))
+                                        .font(AppTheme.Text.bodyStrong)
                                 }
                                 .toggleStyle(.checkbox)
                                 Spacer()
@@ -197,7 +197,7 @@ struct LmStudioImportView: View {
             Text("Reads LmStudio's databases read-only and writes only into "
                  + "<workspace>/.cowcat.ai. Existing imported sessions are skipped; "
                  + "nothing is deleted.")
-                .font(.system(size: 10))
+                .font(AppTheme.Text.micro)
                 .foregroundStyle(.secondary)
             if !model.reportText.isEmpty {
                 Text(model.reportText)

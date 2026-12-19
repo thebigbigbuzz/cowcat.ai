@@ -24,17 +24,39 @@ enum AppTheme {
     /// desktop UI: micro is metadata, label is controls, body is reading,
     /// heading is section titles.
     enum Text {
+        /// Metadata, badges, counts.
         static let micro = Font.system(size: 10, weight: .regular,
                                        design: .monospaced)
+        /// Badges and all-caps section labels.
+        static let microStrong = Font.system(size: 10, weight: .semibold,
+                                             design: .monospaced)
+        /// Control labels and menu rows.
         static let label = Font.system(size: 11, weight: .regular,
                                        design: .monospaced)
         static let labelStrong = Font.system(size: 11, weight: .semibold,
                                              design: .monospaced)
+        /// Reading text and prose in sheets.
         static let body = Font.system(size: 12, weight: .regular,
                                       design: .monospaced)
+        static let bodyStrong = Font.system(size: 12, weight: .semibold,
+                                            design: .monospaced)
+        /// Writing surfaces (the composer) and lead paragraphs.
+        static let bodyLarge = Font.system(size: 14, weight: .regular,
+                                           design: .monospaced)
+        /// Section titles inside a sheet.
         static let heading = Font.system(size: 13, weight: .semibold,
                                          design: .monospaced)
-        static let title = Font.system(size: 16, weight: .bold)
+        /// Sheet and panel titles.
+        static let title = Font.system(size: 16, weight: .bold,
+                                       design: .monospaced)
+    }
+
+    /// One corner scale: chips and rows, then cards and panels. Numeric radii
+    /// scattered through the views (5, 6, 7, 8, 10, 12) read as six different
+    /// languages; these two keep every surface in the same dialect.
+    enum Radius {
+        static let chip: CGFloat = 6
+        static let card: CGFloat = 10
     }
 
     /// Minimum hit target for icon-only controls (Apple guidance is 44 pt for
@@ -58,8 +80,21 @@ struct SheetTitle: View {
             Image(systemName: systemImage)
                 .foregroundStyle(AppTheme.accent)
             Text(title)
-                .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                .font(AppTheme.Text.title)
         }
+    }
+}
+
+/// The one capsule treatment for bar controls: 7×3 padding, 8% white fill and
+/// the 3:1 border. Every picker in the working bar uses it, so they share one
+/// height and one hit shape instead of four near-copies.
+extension View {
+    func capsuleChrome() -> some View {
+        self
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(.white.opacity(0.08), in: Capsule())
+            .overlay(Capsule().stroke(AppTheme.controlBorder, lineWidth: 1))
     }
 }
 
@@ -118,13 +153,13 @@ struct StatusPill<Content: View>: View {
 
     var body: some View {
         content
-            .font(.system(size: 10, weight: .medium, design: .monospaced))
-            .foregroundStyle(.white.opacity(0.78))
+            .font(AppTheme.Text.micro)
+            .foregroundStyle(AppTheme.textSecondary)
             .lineLimit(1)
             .padding(.horizontal, 8)
             .padding(.vertical, 2)
-            .background(Color.black.opacity(0.9), in: Capsule())
-            .overlay(Capsule().stroke(Color.white.opacity(0.20), lineWidth: 1))
+            .background(AppTheme.canvas, in: Capsule())
+            .overlay(Capsule().stroke(AppTheme.controlBorder, lineWidth: 1))
             // A pill is a fixed readout: it must never be squeezed into
             // "v0.0.0 -…" on a narrow window. Let the chip row give way.
             .fixedSize()
