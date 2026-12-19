@@ -1608,8 +1608,13 @@ class HomePathTest(unittest.TestCase):
         mod = self.load_router()
         # Credentials/state live in the secure home (~/.cowcat.ai), never Documents.
         self.assertTrue(mod.APP_HOME.endswith(".cowcat.ai/dispatcher"), mod.APP_HOME)
-        self.assertTrue(mod.PRE_RENAME_HOME.endswith(
+        self.assertTrue(mod.PRE_MOVE_HOME.endswith(
             "Library/Application Support/cowcat.ai/dispatcher"),
+            mod.PRE_MOVE_HOME)
+        # Pre-rename legacy data lives under the old product name; it must still
+        # be migrated (the de-bionic rename must not collapse this to cowcat.ai).
+        self.assertTrue(mod.PRE_RENAME_HOME.endswith(
+            "Library/Application Support/BionicMetal/dispatcher"),
             mod.PRE_RENAME_HOME)
         self.assertTrue(mod.DEVICE_POLICY_PATH.endswith(
             ".cowcat.ai/device-policy.json"), mod.DEVICE_POLICY_PATH)

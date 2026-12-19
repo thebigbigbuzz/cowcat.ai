@@ -51,11 +51,21 @@ if [ "$SIGNED" = "1" ]; then
   ./scripts/sign_nested.sh "$STAGE/Applications/cowcat.ai.app" "$DIST_IDENT"
 fi
 
+PKG_SIGN_ARGS=()
+if [ "${COWCAT_AI_NOTARIZE:-0}" = "1" ]; then
+  INSTALLER_ID="$(security find-identity -v 2>/dev/null | awk -F'"' '/Developer ID Installer/{print $2; exit}')"
+  if [ -n "$INSTALLER_ID" ]; then
+    PKG_SIGN_ARGS=(--sign "$INSTALLER_ID")
+  else
+    echo "make_dist: WARN no 'Developer ID Installer' identity; the .pkg will be unsigned (notarize/stapling won't add an installer signature)." >&2
+  fi
+fi
 pkgbuild --root "$STAGE" \
          --identifier "ai.cowcat.pkg" \
          --version "$VERSION" \
          --install-location "/" \
          --ownership recommended \
+         "${PKG_SIGN_ARGS[@]}" \
          "$DIST/cowcat.ai-$VERSION.pkg"
 
 if [ "$SIGNED" = "1" ]; then

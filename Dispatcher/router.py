@@ -54,7 +54,7 @@ APP_HOME = os.path.join(COWCAT_AI_HOME, "dispatcher")
 # folder used before the relocate-to-home change, and its pre-rename form.
 APP_SUPPORT_DIR = os.path.join(os.path.expanduser("~/Library/Application Support"))
 PRE_MOVE_HOME = os.path.join(APP_SUPPORT_DIR, "cowcat.ai", "dispatcher")
-PRE_RENAME_HOME = os.path.join(APP_SUPPORT_DIR, "cowcat.ai", "dispatcher")
+PRE_RENAME_HOME = os.path.join(APP_SUPPORT_DIR, "BionicMetal", "dispatcher")
 
 
 def _home_dir():
@@ -169,6 +169,7 @@ def _merge_legacy_app_home(old=None, new=None):
 # tests; production uses the same canonical folder as the app.
 DEVICE_POLICY_PATH = (
     os.environ.get("COWCAT_AI_DEVICE_POLICY")
+    or os.environ.get("BIONICMETAL_DEVICE_POLICY")
     or os.path.join(COWCAT_AI_HOME, "device-policy.json")
 )
 
@@ -176,10 +177,10 @@ DEVICE_POLICY_PATH = (
 def _migrate_device_policy():
     """Adopt the old device policy (pre-rename / pre-relocate) so exclusions
     survive the move into ~/.cowcat.ai."""
-    if os.environ.get("COWCAT_AI_DEVICE_POLICY"):
+    if os.environ.get("COWCAT_AI_DEVICE_POLICY") or os.environ.get("BIONICMETAL_DEVICE_POLICY"):
         return
     for old in (os.path.join(APP_SUPPORT_DIR, "cowcat.ai", "device-policy.json"),
-               os.path.join(APP_SUPPORT_DIR, "cowcat.ai", "device-policy.json")):
+               os.path.join(APP_SUPPORT_DIR, "BionicMetal", "device-policy.json")):
         if os.path.exists(old) and not os.path.exists(DEVICE_POLICY_PATH):
             try:
                 os.makedirs(os.path.dirname(DEVICE_POLICY_PATH), exist_ok=True)
@@ -770,15 +771,22 @@ def _llamaswap_pick_url(server, timeout=1.2):
 
 
 def _llamaswap_server_is_lan(server):
-    """True if any configured URL is loopback or a private LAN address."""
+    """True only if EVERY configured URL is loopback/private. A public tunnel
+    must not let a server qualify for trusted-LAN just because its other URL is
+    a LAN address, since the tunnel is the one actually used."""
     if not isinstance(server, dict):
         return False
-    for url in _llamaswap_url_candidates(server):
-        host = (urllib.parse.urlparse(url).hostname or "").lower()
-        if host in ("localhost", "127.0.0.1", "::1") or host.startswith(("192.168.", "10.")) \
-                or re.match(r"^172\.(1[6-9]|2[0-9]|3[01])\.", host):
-            return True
-    return False
+    cands = _llamaswap_url_candidates(server)
+    if not cands:
+        return False
+
+    def _private(u):
+        host = (urllib.parse.urlparse(u).hostname or "").lower()
+        return (host in ("localhost", "127.0.0.1", "::1")
+                or host.startswith(("192.168.", "10."))
+                or bool(re.match(r"^172\.(1[6-9]|2[0-9]|3[01])\.", host)))
+
+    return all(_private(u) for u in cands)
 
 
 def _llamaswap_catalog(url, key, timeout=5):
@@ -1095,16 +1103,19 @@ def cmd_llamaswap_list(args):
 
 
 def _keychain_api_key():
-    """Read the Gemini key from the login Keychain (written by the app)."""
-    try:
-        proc = subprocess.run(
-            ["/usr/bin/security", "find-generic-password",
-             "-s", "CowcatAIGeminiKey", "-w"],
-            capture_output=True, text=True, timeout=5)
-        if proc.returncode == 0:
-            return (proc.stdout or "").strip() or None
-    except Exception:  # noqa: BLE001 - keychain absent is normal on CI
-        pass
+    """Read the Gemini key from the login Keychain (written by the app).
+    Falls back to the pre-rename service name so upgrades keep working."""
+    for service in ("CowcatAIGeminiKey", "BionicMetalGeminiKey"):
+        try:
+            proc = subprocess.run(
+                ["/usr/bin/security", "find-generic-password", "-s", service, "-w"],
+                capture_output=True, text=True, timeout=5)
+            if proc.returncode == 0:
+                val = (proc.stdout or "").strip()
+                if val:
+                    return val
+        except Exception:  # noqa: BLE001 - keychain absent is normal on CI
+            pass
     return None
 
 
@@ -2680,7 +2691,7 @@ def cmd_stream(args):
 
 
 BIONIC_PROJECTS_DIR = os.environ.get("BIONIC_PROJECTS_DIR") or os.path.join(
-    os.path.expanduser("~"), ".lmstudio", "apps", "lmstudio", "projects")
+    os.path.expanduser("~"), ".lmstudio", "apps", "bionic", "projects")
 SESSION_USAGE_PATH = os.path.join(STATE_DIR, "session_usage.json")
 
 
@@ -3215,10 +3226,15 @@ def cmd_embed(args):
     usage = (data.get("usage") or {}) if isinstance(data, dict) else {}
     in_tok = int(usage.get("prompt_tokens") or usage.get("total_tokens") or 0)
     ws = getattr(args, "workspace", None) or workspace_label()
+    pin = (entry.get("pricing") or {}).get("in_per_mtok")
+    try:
+        notional = round(in_tok * float(pin) / 1e6, 6) if pin else 0.0
+    except (TypeError, ValueError):
+        notional = 0.0
     with state_lock():
         state = load_state()
         record_call(state, "open-net", in_tok, 0, duration_s=duration,
-                    cost_actual=0.0, cost_notional=0.0, ws=ws)
+                    cost_actual=0.0, cost_notional=notional, ws=ws)
         save_json(STATE_PATH, state)
     dims = len(vectors[0]) if vectors and isinstance(vectors[0], list) else 0
     if getattr(args, "json", False):
@@ -4819,18 +4835,15 @@ def merge_open_networks(reg, results, limit_per_endpoint=12):
         for mid in res.get("models", []):
             meta = meta_map.get(mid) or {}
             kind = _open_model_kind(mid, meta)
-            if kind not in counts or counts[kind] >= limit_per_endpoint:
+            if kind not in counts:
                 continue
             ident = "open:%s:%s" % (ep["id"], mid)
-            if ident in existing or (ep["id"], mid) in seen:
-                continue
             inputs = {str(x).lower() for x in (meta.get("input_modalities") or [])}
             params = {str(x).lower() for x in (meta.get("supported_parameters") or [])}
             price = meta.get("pricing") or {}
             specialty = _open_model_specialty(mid)
-            models.append({
-                "id": ident, "api_model": mid, "endpoint": ep["id"],
-                "tier": "free", "family": "open-net", "kind": kind,
+            fields = {
+                "api_model": mid, "endpoint": ep["id"], "kind": kind,
                 "context": int(meta.get("context_length") or meta.get("n_ctx") or 0) or None,
                 "capabilities": {
                     "text": True,
@@ -4847,7 +4860,23 @@ def merge_open_networks(reg, results, limit_per_endpoint=12):
                 "pricing": {"in_per_mtok": _per_mtok(price.get("prompt")),
                             "out_per_mtok": _per_mtok(price.get("completion"))},
                 "note": "open network %s (%s); metadata from /models" % (ep["id"], kind),
-            })
+            }
+            existing_entry = next((m for m in models
+                                   if isinstance(m, dict) and m.get("id") == ident), None)
+            if existing_entry is not None:
+                # Refresh metadata on an existing entry instead of skipping it,
+                # but keep a prior higher capability_class unless it's a coder.
+                for k, v in fields.items():
+                    if k == "capability_class" and existing_entry.get(k) \
+                            and specialty != "code":
+                        continue
+                    existing_entry[k] = v
+                continue
+            if counts[kind] >= limit_per_endpoint or (ep["id"], mid) in seen:
+                continue
+            entry = {"id": ident, "tier": "free", "family": "open-net"}
+            entry.update(fields)
+            models.append(entry)
             existing.add(ident)
             seen.add((ep["id"], mid))
             added.append(ident)

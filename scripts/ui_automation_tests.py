@@ -76,6 +76,10 @@ def _sign_helper():
         if '"cowcat.ai Dev"' in (p.stdout or ""):
             ident = "cowcat.ai Dev"
     if not ident:
+        # No certificate: sign ad-hoc so the helper is at least signed/launchable
+        # (its identity still changes per rebuild, so TCC may still re-prompt).
+        subprocess.run(["codesign", "--force", "--deep", "--sign", "-", HELPER_APP],
+                       capture_output=True, text=True)
         return None
     r = subprocess.run(["codesign", "--force", "--deep", "--sign", ident, HELPER_APP],
                        capture_output=True, text=True)
