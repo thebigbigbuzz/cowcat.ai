@@ -14,6 +14,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
   workspace-only, and the selftest proves readable / not writable / escape-blocked.
 
 ### Fixed
+- **The shipped app was not actually notarized.** `make_dist.sh` re-signed the
+  staged copy after `sign_notarize.sh` had stapled it, which invalidates the
+  ticket — so both the pkg and the app inside it reported "Unnotarized Developer
+  ID" and Gatekeeper said *"Apple could not verify"*. The dist script now signs,
+  submits, and staples the staged app itself, and validates before packaging.
+- **Unsigned installer.** There is no *Developer ID Installer* certificate in the
+  keychain, so the `.pkg` is unsigned and Gatekeeper refuses to open it. Until
+  that certificate exists, `make_dist.sh` also emits `cowcat.ai-<v>.zip` (the
+  notarized, stapled app) and writes install instructions that point at the zip.
 - **IPv6 LAN detection.** `fe80::/10` and `fc00::/7` (and `[::1]`) now count as
   LAN; they were treated as public, which would have refused real material to a
   peer on the LAN for the wrong reason.
