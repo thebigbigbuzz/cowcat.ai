@@ -356,6 +356,12 @@ apply to a desktop chat app. Nothing here needs a configuration flag.
   conversation, dispatcher, and activity panes together (WCAG 1.4.4) from 10 to
   30 points. Settings → Appearance keeps separate per-pane sizes if you prefer.
 - **Target size.** Icon controls are at least 24×24 points (WCAG 2.5.8).
+- **One type scale, one corner scale.** Every label picks from the same
+  six-step monospaced scale (micro, label, body, heading, title) and every
+  surface uses one of two radii (chips 6, cards 10), so sheets and the chat
+  window read as one product instead of a dozen near-misses.
+- **Quiet empty states.** A pane with nothing in it stays empty; the banner
+  above it already says what it is, so no "nothing here yet" lines.
 - **Contrast.** Theme text is at least 7.3:1 on its background and control
   borders are at least 3:1, so controls stay visible without relying on colour
   alone (WCAG 1.4.3, 1.4.11). The separator line is decorative.
@@ -406,3 +412,4 @@ actions”, each followed by its hint.
 | 32 | 0.70.01 | 2026-12-18 | Queue runner graceful SIGTERM/SIGINT shutdown (signal test green); follow-up review fixes (trusted-LAN privacy, migration, metadata refresh, embed cost, pkg signing). |
 | 33 | 0.70.01 | 2026-12-18 | Accessibility pass: single Machine → Workspace → Chat scope control; duplicate pane selectors and font menus removed; VoiceOver labels and hints on the main controls; 24×24 targets; 3:1 control borders; collapsible activity (⇧⌘A); ⌘N and ⌘\ shortcuts; this keyboard/accessibility section. |
 | 34 | 0.70.01 | 2026-12-18 | Bar reorganized as machine → chat → model → thinking → tools: the machine and chat pickers moved out of the title bar onto the working bar, the model row drops the repeated machine name, and the thinking menu is now a labelled cat whose shape and colour change with the effort level. Dispatch/Single are explicit rows instead of a segmented control that a menu collapsed to one line. |
+| 35 | 0.70.01 | 2026-12-18 | Interface normalization: one six-step type scale and one two-step corner scale across every view; one capsule treatment (and one 28 pt icon-button target) reused by the bar and sheets; three-tone text hierarchy; search fields carry the same 3:1 border as other controls; the empty dispatcher and thinking panes no longer print "no dispatcher traffic yet" or a lone end-of-output marker. |

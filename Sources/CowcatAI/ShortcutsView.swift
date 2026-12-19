@@ -44,24 +44,23 @@ struct ShortcutsView: View {
                             ForEach(group.1, id: \.0) { shortcut in
                                 HStack(spacing: 12) {
                                     Text(shortcut.0)
-                                        .font(.system(size: 11, weight: .semibold,
-                                                      design: .monospaced))
+                                        .font(AppTheme.Text.labelStrong)
                                         .foregroundStyle(.white)
                                         .frame(width: 72, alignment: .leading)
                                     Text(shortcut.1)
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(.white.opacity(0.82))
+                                        .font(AppTheme.Text.body)
+                                        .foregroundStyle(AppTheme.textSecondary)
                                     Spacer()
                                 }
                                 .padding(.horizontal, 12).padding(.vertical, 8)
                                 .background(AppTheme.elevated,
-                                            in: RoundedRectangle(cornerRadius: 7))
+                                            in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip))
                             }
                         }
                     }
                     Text("Shortcuts are also available from the menu bar and the Tools menu.")
                         .font(AppTheme.Text.label)
-                        .foregroundStyle(.white.opacity(0.62))
+                        .foregroundStyle(AppTheme.textTertiary)
                 }
                 .padding(18)
             }

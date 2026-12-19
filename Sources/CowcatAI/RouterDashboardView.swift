@@ -128,7 +128,7 @@ struct RouterDashboardView: View {
                 Label(routerControl.enabled ? "Dispatch mode" : "Single-model mode",
                       systemImage: routerControl.enabled
                         ? "arrow.triangle.branch" : "circle.dashed")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(AppTheme.Text.bodyStrong)
                     .foregroundStyle(routerControl.enabled ? AppTheme.accent
                                                           : .white.opacity(0.62))
                 if routerControl.enabled {
@@ -150,7 +150,7 @@ struct RouterDashboardView: View {
                 Spacer(minLength: 8)
                 if let date = model.status["date"] as? String {
                     Text(date).font(AppTheme.Text.micro)
-                        .foregroundStyle(.white.opacity(0.62))
+                        .foregroundStyle(AppTheme.textTertiary)
                 }
                 Button(model.loading ? "Refreshing..." : "Refresh") {
                     Task { await model.refresh() }
@@ -165,7 +165,7 @@ struct RouterDashboardView: View {
                  : "The chosen model executes everything itself. Turn on Dispatch "
                    + "to let it split independent work across the model fleet.")
                 .font(AppTheme.Text.label)
-                .foregroundStyle(.white.opacity(0.7))
+                .foregroundStyle(AppTheme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: 14) {
@@ -211,8 +211,8 @@ struct RouterDashboardView: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         .padding(12)
-        .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8)
+        .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip))
+        .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.chip)
             .stroke(AppTheme.separator, lineWidth: 1))
     }
 
@@ -256,7 +256,7 @@ struct RouterDashboardView: View {
             } else {
                 ForEach(families, id: \.0) { name, info in
                     HStack(spacing: 12) {
-                        Text(name).font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        Text(name).font(AppTheme.Text.labelStrong)
                             .frame(width: 170, alignment: .leading)
                         let requests = info["requests"] as? Int ?? 0
                         let rpd = info["rpd"] as? Int
@@ -265,7 +265,7 @@ struct RouterDashboardView: View {
                             .frame(width: 70, alignment: .leading)
                         if let rpd {
                             Text(verbatim: "/ \(TechnicalFormat.count(rpd))").font(AppTheme.Text.label)
-                                .foregroundStyle(.white.opacity(0.65))
+                                .foregroundStyle(AppTheme.textTertiary)
                             GeometryReader { geo in
                                 ZStack(alignment: .leading) {
                                     Capsule().fill(.white.opacity(0.1))
@@ -280,20 +280,20 @@ struct RouterDashboardView: View {
                                 .frame(width: 35, alignment: .trailing)
                         } else {
                             Text("credit-based").font(AppTheme.Text.micro)
-                                .foregroundStyle(.white.opacity(0.62))
+                                .foregroundStyle(AppTheme.textTertiary)
                         }
                         Spacer()
                         let inTok = info["input_tokens"] as? Int ?? 0
                         let outTok = info["output_tokens"] as? Int ?? 0
                         Text(verbatim: "tok \(TechnicalFormat.count(inTok))/\(TechnicalFormat.count(outTok))").font(AppTheme.Text.micro)
-                            .foregroundStyle(.white.opacity(0.65))
+                            .foregroundStyle(AppTheme.textTertiary)
                         if let hits = info["cache_hits"] as? Int, hits > 0 {
                             Text(verbatim: "cache \(TechnicalFormat.count(hits))").font(AppTheme.Text.micro)
                                 .foregroundStyle(AppTheme.accent)
                         }
                     }
                     .padding(.horizontal, 10).padding(.vertical, 7)
-                    .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: 6))
+                    .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip))
                 }
             }
         }
@@ -314,7 +314,7 @@ struct RouterDashboardView: View {
                         Spacer()
                     }
                     .font(AppTheme.Text.label)
-                    .foregroundStyle(.white.opacity(0.75))
+                    .foregroundStyle(AppTheme.textSecondary)
                 }
             }
         }
@@ -329,31 +329,31 @@ struct RouterDashboardView: View {
                 ForEach(Array(tasks.enumerated()), id: \.offset) { _, task in
                     HStack(spacing: 10) {
                         Text(task["ws"] as? String ?? "?")
-                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .font(AppTheme.Text.microStrong)
                             .frame(width: 140, alignment: .leading)
                         Text(showTaskText
                              ? String((task["task"] as? String ?? "").prefix(120))
                              : "#\(task["id"] as? String ?? "?")")
-                            .font(.system(size: 10))
-                            .foregroundStyle(.white.opacity(0.8))
+                            .font(AppTheme.Text.micro)
+                            .foregroundStyle(AppTheme.textSecondary)
                             .lineLimit(1)
                         Spacer()
                         Text(task["model"] as? String ?? "-")
                             .font(AppTheme.Text.micro)
-                            .foregroundStyle(.white.opacity(0.62))
+                            .foregroundStyle(AppTheme.textTertiary)
                         Text("since \(String((task["started"] as? String ?? "").prefix(19)))")
                             .font(AppTheme.Text.micro)
-                            .foregroundStyle(.white.opacity(0.62))
+                            .foregroundStyle(AppTheme.textTertiary)
                     }
                     .padding(.horizontal, 10).padding(.vertical, 7)
-                    .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: 6))
+                    .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip))
                 }
             }
             if let reservations = model.status["reservations"] as? [String: Any] {
                 Text(verbatim: "Reservations: \(TechnicalFormat.count(reservations["pending"] as? Int ?? 0)) pending - "
                      + "\(TechnicalFormat.count(reservations["unknown"] as? Int ?? 0)) unknown")
                     .font(AppTheme.Text.micro)
-                    .foregroundStyle(.white.opacity(0.62))
+                    .foregroundStyle(AppTheme.textTertiary)
             }
         }
     }
@@ -368,7 +368,7 @@ struct RouterDashboardView: View {
                 Text(verbatim: "q=\(TechnicalFormat.count(counts["queued"] as? Int ?? 0)) r=\(TechnicalFormat.count(counts["running"] as? Int ?? 0)) "
                      + "done=\(TechnicalFormat.count(counts["succeeded"] as? Int ?? 0)) fail=\(TechnicalFormat.count(counts["failed"] as? Int ?? 0))")
                     .font(AppTheme.Text.micro)
-                    .foregroundStyle(.white.opacity(0.65))
+                    .foregroundStyle(AppTheme.textTertiary)
             }
             if jobs.isEmpty {
                 Text("No queued or completed jobs.").muted()
@@ -379,7 +379,7 @@ struct RouterDashboardView: View {
                             .font(AppTheme.Text.micro)
                             .frame(width: 100, alignment: .leading)
                         Text(job["status"] as? String ?? "?")
-                            .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                            .font(AppTheme.Text.microStrong)
                             .foregroundStyle(queueColor(job["status"] as? String ?? ""))
                             .frame(width: 80, alignment: .leading)
                         Text(job["model"] as? String ?? "?")
@@ -388,7 +388,7 @@ struct RouterDashboardView: View {
                         Spacer()
                         Text(verbatim: "try \(TechnicalFormat.count(job["attempts"] as? Int ?? 0))/\(TechnicalFormat.count(job["max_attempts"] as? Int ?? 3))")
                             .font(AppTheme.Text.micro)
-                            .foregroundStyle(.white.opacity(0.62))
+                            .foregroundStyle(AppTheme.textTertiary)
                         if let id = job["id"] as? String {
                             let state = job["status"] as? String ?? ""
                             if state == "queued" || state == "running" {
@@ -409,7 +409,7 @@ struct RouterDashboardView: View {
                         }
                     }
                     .padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: 6))
+                    .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip))
                 }
             }
         }
@@ -439,10 +439,10 @@ struct RouterDashboardView: View {
                             .lineLimit(1)
                         Text(row["workspace"] as? String ?? "")
                             .font(AppTheme.Text.micro)
-                            .foregroundStyle(.white.opacity(0.62))
+                            .foregroundStyle(AppTheme.textTertiary)
                         Text(row["reason"] as? String ?? "")
                             .font(AppTheme.Text.micro)
-                            .foregroundStyle(.white.opacity(0.62))
+                            .foregroundStyle(AppTheme.textTertiary)
                         Spacer()
                         Button("Unblock") {
                             Task {
@@ -455,7 +455,7 @@ struct RouterDashboardView: View {
                         .font(AppTheme.Text.micro)
                     }
                     .padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: 6))
+                    .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip))
                 }
             }
         }
@@ -468,7 +468,7 @@ struct RouterDashboardView: View {
                 let actual = totals["actual_usd"] as? Double ?? 0
                 let notional = totals["notional_usd"] as? Double ?? 0
                 Text(String(format: "actual $%.4f - notional $%.4f", actual, notional))
-                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                    .font(AppTheme.Text.heading)
             }
             ForEach(costFamilies, id: \.0) { name, info in
                 HStack {
@@ -479,7 +479,7 @@ struct RouterDashboardView: View {
                     Spacer()
                     Text(String(format: "actual $%.4f", info["cost"] as? Double ?? 0))
                     Text(String(format: "notional $%.4f", info["notional"] as? Double ?? 0))
-                        .foregroundStyle(.white.opacity(0.65))
+                        .foregroundStyle(AppTheme.textTertiary)
                 }
                 .font(AppTheme.Text.label)
             }
@@ -535,6 +535,6 @@ private extension Text {
 
     func muted() -> some View {
         self.font(AppTheme.Text.label)
-            .foregroundStyle(.white.opacity(0.62))
+            .foregroundStyle(AppTheme.textTertiary)
     }
 }

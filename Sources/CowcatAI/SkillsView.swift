@@ -59,7 +59,7 @@ struct SkillsView: View {
                     ForEach(store.skills) { skill in
                         VStack(alignment: .leading, spacing: 1) {
                             Text(skill.displayName)
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(AppTheme.Text.bodyStrong)
                             Text(skill.name + " - " + skill.source)
                                 .font(AppTheme.Text.micro)
                                 .foregroundStyle(.secondary)
@@ -88,7 +88,7 @@ struct SkillsView: View {
                 .font(AppTheme.Text.body)
                 .opacity(0.7)
             if let error = store.errorText {
-                Text(error).font(.system(size: 11)).foregroundStyle(.red)
+                Text(error).font(AppTheme.Text.label).foregroundStyle(.red)
             }
             Spacer()
             Button("Refresh") { store.reload() }
@@ -108,14 +108,14 @@ struct SkillsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if let skill = selectedSkill {
-                    Text(skill.displayName).font(.system(size: 16, weight: .bold))
+                    Text(skill.displayName).font(AppTheme.Text.title)
                     Text(shortPath(skill.id))
                         .font(AppTheme.Text.label)
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
 
                     Text(skill.description)
-                        .font(.system(size: 12))
+                        .font(AppTheme.Text.body)
                         .fixedSize(horizontal: false, vertical: true)
 
                     Divider().overlay(Color.white.opacity(0.15))
@@ -124,12 +124,12 @@ struct SkillsView: View {
                         get: { !skill.disableModelInvocation },
                         set: { store.setModelInvocation(skill, enabled: $0) }))
                     Text("When off, agents only use this skill when explicitly triggered.")
-                        .font(.system(size: 10)).foregroundStyle(.secondary)
+                        .font(AppTheme.Text.micro).foregroundStyle(.secondary)
                     Toggle("User-invocable (@name)", isOn: Binding(
                         get: { skill.userInvocable },
                         set: { store.setUserInvocable(skill, enabled: $0) }))
                     Text("Controls whether the skill can be triggered manually with @.")
-                        .font(.system(size: 10)).foregroundStyle(.secondary)
+                        .font(AppTheme.Text.micro).foregroundStyle(.secondary)
 
                     Divider().overlay(Color.white.opacity(0.15))
 
@@ -139,7 +139,7 @@ struct SkillsView: View {
                             .foregroundStyle(.secondary)
                     } else {
                         HStack {
-                            Text("Settings file").font(.system(size: 11, weight: .semibold))
+                            Text("Settings file").font(AppTheme.Text.labelStrong)
                             Picker("", selection: Binding(
                                 get: { editor.selectedFile ?? skill.configFiles[0] },
                                 set: { editor.select($0) })) {
@@ -167,10 +167,10 @@ struct SkillsView: View {
                         }
                         EditableTextView(text: $editor.text)
                             .frame(minHeight: 260)
-                            .overlay(RoundedRectangle(cornerRadius: 6)
+                            .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.chip)
                                 .stroke(Color.white.opacity(0.2), lineWidth: 1))
                         Text("JSON is validated before writing; invalid edits are rejected.")
-                            .font(.system(size: 10)).foregroundStyle(.secondary)
+                            .font(AppTheme.Text.micro).foregroundStyle(.secondary)
                     }
                 } else {
                     Text("Select a skill").foregroundStyle(.secondary)

@@ -122,8 +122,7 @@ struct ModelServerView: View {
             }
         }
         .font(AppTheme.Text.label)
-        .padding(.horizontal, 7).padding(.vertical, 3)
-        .background(.white.opacity(0.08), in: Capsule()).overlay(Capsule().stroke(AppTheme.controlBorder, lineWidth: 1))
+        .capsuleChrome()
     }
 
     private var statusColor: Color {
@@ -136,12 +135,12 @@ struct ModelServerView: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(store.isRunning ? "Serving on this Mac" : "Server is stopped")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(AppTheme.Text.heading)
                     Text(store.isRunning
                          ? "OpenAI-compatible requests are available on the configured port."
                          : "Loaded models can remain in memory while the HTTP server is off.")
                         .font(AppTheme.Text.label)
-                        .foregroundStyle(.white.opacity(0.65))
+                        .foregroundStyle(AppTheme.textTertiary)
                 }
                 Spacer()
                 Button {
@@ -179,7 +178,7 @@ struct ModelServerView: View {
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(model.title)
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(AppTheme.Text.bodyStrong)
                             Text(runningDetails(model))
                                 .font(AppTheme.Text.micro)
                                 .foregroundStyle(AppTheme.textTertiary)
@@ -194,11 +193,11 @@ struct ModelServerView: View {
                         } else {
                             Text("Remote - read-only")
                                 .font(AppTheme.Text.micro)
-                                .foregroundStyle(.white.opacity(0.62))
+                                .foregroundStyle(AppTheme.textTertiary)
                         }
                     }
                     .padding(.horizontal, 12).padding(.vertical, 9)
-                    .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
+                    .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip))
                 }
             }
         }
@@ -211,26 +210,27 @@ struct ModelServerView: View {
                 Spacer()
                 HStack(spacing: 5) {
                     Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.white.opacity(0.62))
+                        .foregroundStyle(AppTheme.textTertiary)
                     TextField("Filter by name or source", text: $filter.query)
                         .textFieldStyle(.plain)
                         .font(AppTheme.Text.body)
                         .frame(width: 210)
                 }
                 .padding(.horizontal, 8).padding(.vertical, 5)
-                .background(.white.opacity(0.07), in: Capsule())
+                .background(.white.opacity(0.08), in: Capsule())
+                .overlay(Capsule().stroke(AppTheme.controlBorder, lineWidth: 1))
             }
             // Per-load model settings (lms load flags). Apply to This Mac and
             // LM Link loads alike; empty fields mean "LM Studio default".
             HStack(spacing: 8) {
                 Text("LOAD OPTIONS")
-                    .font(.system(size: 9, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.62))
+                    .font(AppTheme.Text.microStrong)
+                    .foregroundStyle(AppTheme.textTertiary)
                 TextField("context tokens", text: $loadContext)
                     .textFieldStyle(.plain)
                     .frame(width: 110)
                     .padding(.horizontal, 7).padding(.vertical, 4)
-                    .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
+                    .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip))
                 Picker("", selection: $loadGPU) {
                     Text("GPU auto").tag("auto")
                     Text("GPU max").tag("max")
@@ -243,7 +243,7 @@ struct ModelServerView: View {
                     .textFieldStyle(.plain)
                     .frame(width: 100)
                     .padding(.horizontal, 7).padding(.vertical, 4)
-                    .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
+                    .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip))
                 Spacer()
             }
             .font(AppTheme.Text.label)
@@ -259,7 +259,7 @@ struct ModelServerView: View {
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(model.title)
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(AppTheme.Text.bodyStrong)
                             Text(modelDetails(model))
                                 .font(AppTheme.Text.micro)
                                 .foregroundStyle(AppTheme.textTertiary)
@@ -278,11 +278,11 @@ struct ModelServerView: View {
                         } else {
                             Text("Remote - read-only")
                                 .font(AppTheme.Text.micro)
-                                .foregroundStyle(.white.opacity(0.62))
+                                .foregroundStyle(AppTheme.textTertiary)
                         }
                     }
                     .padding(.horizontal, 12).padding(.vertical, 9)
-                    .background(.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 8))
+                    .background(.white.opacity(0.035), in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip))
                 }
             }
         }
@@ -300,7 +300,7 @@ struct ModelServerView: View {
                             .foregroundStyle(.orange)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(workspace.name)
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(AppTheme.Text.bodyStrong)
                             Text(workspace.baseURL)
                                 .font(AppTheme.Text.micro)
                                 .foregroundStyle(AppTheme.textTertiary)
@@ -317,7 +317,7 @@ struct ModelServerView: View {
                         }
                     }
                     .padding(.horizontal, 12).padding(.vertical, 9)
-                    .background(.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 8))
+                    .background(.white.opacity(0.035), in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip))
                 }
             }
         }
@@ -326,7 +326,7 @@ struct ModelServerView: View {
     private var footer: some View {
         HStack(spacing: 6) {
             Text("Backend")
-                .foregroundStyle(.white.opacity(0.62))
+                .foregroundStyle(AppTheme.textTertiary)
             // Show only the binary name; the full path lives in the tooltip so
             // home directories never appear on screen (or in screenshots).
             Text(store.executablePath.map { ($0 as NSString).lastPathComponent }
@@ -353,7 +353,7 @@ struct ModelServerView: View {
             .fixedSize()
             .help("Preferred LM Link device for model resolution (lms link set-preferred-device)")
             Text("- downloads/deletes run in LM Studio on the device")
-                .foregroundStyle(.white.opacity(0.62))
+                .foregroundStyle(AppTheme.textTertiary)
         }
         .font(AppTheme.Text.micro)
         .padding(.horizontal, 16).padding(.vertical, 8)
@@ -370,15 +370,15 @@ struct ModelServerView: View {
                 .foregroundStyle(AppTheme.accent)
             Text(verbatim: TechnicalFormat.count(count))
                 .font(AppTheme.Text.micro)
-                .foregroundStyle(.white.opacity(0.62))
+                .foregroundStyle(AppTheme.textTertiary)
         }
     }
 
     private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         content()
             .padding(12)
-            .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10)
+            .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: AppTheme.Radius.card))
+            .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.card)
                 .stroke(.white.opacity(0.16), lineWidth: 1))
     }
 
@@ -391,16 +391,16 @@ struct ModelServerView: View {
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.white.opacity(0.025), in: RoundedRectangle(cornerRadius: 8))
+        .background(.white.opacity(0.025), in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip))
     }
 
     private func emptyRow(_ text: String) -> some View {
         Text(text)
             .font(AppTheme.Text.label)
-            .foregroundStyle(.white.opacity(0.62))
+            .foregroundStyle(AppTheme.textTertiary)
             .padding(.horizontal, 12).padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.white.opacity(0.025), in: RoundedRectangle(cornerRadius: 8))
+            .background(.white.opacity(0.025), in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip))
     }
 
     private func errorBanner(_ text: String) -> some View {
@@ -409,7 +409,7 @@ struct ModelServerView: View {
                 .foregroundStyle(.red)
             Text(text)
                 .font(AppTheme.Text.label)
-                .foregroundStyle(.white.opacity(0.9))
+                .foregroundStyle(AppTheme.textPrimary)
                 .textSelection(.enabled)
             Spacer()
             Button("Copy") {
@@ -434,7 +434,7 @@ struct ModelServerView: View {
             Image(systemName: originIcon(origin))
             Text(origin.label)
         }
-        .font(.system(size: 8, weight: .semibold, design: .monospaced))
+        .font(AppTheme.Text.microStrong)
         .foregroundStyle(originColor(origin))
         .padding(.horizontal, 6).padding(.vertical, 3)
         .background(originColor(origin).opacity(0.10), in: Capsule())

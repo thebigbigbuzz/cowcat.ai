@@ -475,8 +475,12 @@ final class ChatModel: ObservableObject {
             rebuildDispatcherTranscript()
         }
         if let section = cachedToolSection { out.append(section) }
-        out.append(Self.endMarker(size: activityTextSize,
-                                  color: Self.activityTheme.dim))
+        // An idle thinking pane stays blank: a lone "end of output" marker made
+        // the panel look like a failed render instead of an empty one.
+        if !out.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            out.append(Self.endMarker(size: activityTextSize,
+                                      color: Self.activityTheme.dim))
+        }
         activityTranscript = out
     }
 
@@ -549,13 +553,10 @@ final class ChatModel: ObservableObject {
         }
         let out = NSMutableAttributedString()
         if exchanges.isEmpty {
-            out.append(NSAttributedString(
-                string: "no dispatcher traffic yet\n",
-                attributes: [.font: MarkdownRenderer.mono(dispatcherTextSize),
-                             .foregroundColor: Self.activityTheme.dim]))
-            out.append(Self.endMarker(size: dispatcherTextSize,
-                                      color: Self.activityTheme.dim))
-            dispatcherTranscript = out
+            // An empty trace pane is the honest picture: the banner above it
+            // already names the pane, so a "nothing here yet" line only adds
+            // noise before the first delegation.
+            dispatcherTranscript = NSAttributedString()
             return
         }
         // Bound the trace: the last 60 exchanges are plenty to see flow.

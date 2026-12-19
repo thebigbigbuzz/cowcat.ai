@@ -169,8 +169,8 @@ private struct ConnectorChip: View {
                       : Color.red.opacity(0.7))
                 .frame(width: 5, height: 5)
             Text(status.short)
-                .font(.system(size: 10, weight: status.active ? .semibold : .regular,
-                              design: .monospaced))
+                .font(status.active ? AppTheme.Text.microStrong
+                                    : AppTheme.Text.micro)
                 .foregroundStyle(status.active
                                  ? AppTheme.accent
                                  : .white.opacity(status.available ? 0.72 : 0.42))
@@ -201,7 +201,7 @@ struct StatusStripView: View {
         HStack(spacing: 8) {
             VersionStatusBadge()
             HStack(spacing: 4) {
-                Image(systemName: "text.alignleft").font(.system(size: 9))
+                Image(systemName: "text.alignleft").font(AppTheme.Text.micro)
                 Text("\(tokenLabel(chat.contextEstimate))/\(tokenLabel(chat.selectedModelContextLength))")
                     .font(AppTheme.Text.micro)
                     .monospacedDigit()

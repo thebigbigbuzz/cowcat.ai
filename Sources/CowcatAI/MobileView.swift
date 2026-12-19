@@ -95,7 +95,7 @@ struct MobileView: View {
                     .foregroundStyle(AppTheme.textTertiary)
                 HStack(spacing: 8) {
                     Text(verbatim: session.state.ssh ?? "ssh <user>@<host> -t screen -r wsk-mobile")
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(AppTheme.Text.label)
                         .textSelection(.enabled)
                         .lineLimit(2)
                         .truncationMode(.middle)
@@ -109,7 +109,7 @@ struct MobileView: View {
                 }
                 .padding(8)
                 .background(AppTheme.elevated)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.chip))
             }
         }
     }

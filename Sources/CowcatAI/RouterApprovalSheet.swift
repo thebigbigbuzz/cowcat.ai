@@ -25,42 +25,42 @@ struct RouterApprovalSheet: View {
             SheetTitle(systemImage: "checkmark.shield.fill",
                        title: "Paid-model approval")
             Text("Free reviewers must approve paid Gemini usage before the router will admit it. The poll is recorded under a separate approval workspace.")
-                .font(.system(size: 11))
-                .foregroundStyle(.white.opacity(0.7))
+                .font(AppTheme.Text.label)
+                .foregroundStyle(AppTheme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("Approval topic").font(.system(size: 9, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.65))
+                Text("Approval topic").font(AppTheme.Text.microStrong)
+                    .foregroundStyle(AppTheme.textTertiary)
                 TextField("topic", text: $topic)
                     .textFieldStyle(.roundedBorder)
                     .font(AppTheme.Text.body)
             }
 
             VStack(alignment: .leading, spacing: 4) {
-                Text("Task summary").font(.system(size: 9, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.65))
+                Text("Task summary").font(AppTheme.Text.microStrong)
+                    .foregroundStyle(AppTheme.textTertiary)
                 Text(taskSummary.isEmpty ? "(no question yet)" : String(taskSummary.prefix(600)))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.8))
+                    .font(AppTheme.Text.label)
+                    .foregroundStyle(AppTheme.textSecondary)
                     .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: 6))
+                    .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip))
             }
 
             Text("Reviewers: \(reviewers.joined(separator: ", "))")
                 .font(AppTheme.Text.micro)
-                .foregroundStyle(.white.opacity(0.62))
+                .foregroundStyle(AppTheme.textTertiary)
 
             if billingActive == false {
                 Text("The router reports billing_active=false. You can record a poll, but paid calls will still be refused until billing is verified in registry.json.")
-                    .font(.system(size: 10))
+                    .font(AppTheme.Text.micro)
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if proDisabled {
                 Text("Gemini Pro is currently disabled by router policy (quota rpd=0 and blacklisted). Approval will not make pro calls succeed until the registry directive is lifted.")
-                    .font(.system(size: 10))
+                    .font(AppTheme.Text.micro)
                     .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -83,13 +83,13 @@ struct RouterApprovalSheet: View {
             }
 
             Text(status)
-                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .font(AppTheme.Text.labelStrong)
                 .foregroundStyle(approvals >= 2 && approvals > denials ? .green : .white.opacity(0.75))
             if !details.isEmpty {
                 ScrollView {
                     Text(details)
                         .font(AppTheme.Text.label)
-                        .foregroundStyle(.white.opacity(0.65))
+                        .foregroundStyle(AppTheme.textTertiary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxHeight: 160)
