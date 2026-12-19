@@ -30,7 +30,7 @@ Present cowcat.ai clearly to Apple silicon users who want a native, responsive A
 - Use a concise product-led README with a hero image, five additional feature images, installation, privacy, safety, and contact sections.
 - Keep technical architecture detail available through the developer guide rather than crowding the introduction.
 - Describe speed through the implementation: native SwiftUI, Metal, CoreText, viewport-windowed background rasterisation, and no Electron/Chromium runtime.
-- Describe the published GitHub release v0.71.2 as pre-alpha and distinguish the signed app from the DMG, which is not separately signed.
+- Describe the published GitHub release v0.71.2 as pre-alpha and distinguish the signed and notarized app from the DMG, which is not separately signed.
 - Capture `main`, `settings`, `modelserver`, `router`, `skills`, and `research` from the real app, then visually inspect and OCR-scan every image.
 
 ## Verification

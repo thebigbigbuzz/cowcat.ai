@@ -71,10 +71,10 @@ The latest published GitHub release is
 - [cowcat.ai-0.71.2.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.71.2/cowcat.ai-0.71.2.sha256)
 - [cowcat.ai-0.71.2.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.71.2/cowcat.ai-0.71.2.txt)
 
-**This release is pre-alpha.** The app is signed; the DMG is not separately
-signed. It is for evaluation, not important production work. Read its release
-notes, verify the checksum, and only install it if you are comfortable running
-pre-release software.
+**This release is pre-alpha.** The app is signed and notarized by Apple; the
+DMG is not separately signed. It is for evaluation, not important production
+work. Read its release notes, verify the checksum, and only install it if you
+are comfortable running pre-release software.
 
 ```sh
 shasum -a 256 -c cowcat.ai-0.71.2.sha256

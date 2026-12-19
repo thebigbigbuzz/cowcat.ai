@@ -31,8 +31,8 @@ and smart model routing on top. This guide explains how to use it.
 
 The latest published release is
 [cowcat.ai v0.71.2](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.71.2).
-It is **pre-alpha**. The app is signed; the DMG is not separately signed. It is
-intended for evaluation, not important production work.
+It is **pre-alpha**. The app is signed and notarized by Apple; the DMG is not
+separately signed. It is intended for evaluation, not important production work.
 
 1. Download [cowcat.ai-0.71.2.zip](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.71.2/cowcat.ai-0.71.2.zip),
    [cowcat.ai-0.71.2.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.71.2/cowcat.ai-0.71.2.sha256),

@@ -2,11 +2,11 @@
 
 Current version: **0.71.2** (dispatcher **0.11.1**); latest published release is
 **v0.71.2** (app 0.71.2, dispatcher 0.11.1; pre-alpha). The release contains the
-Developer ID-signed app archive; no DMG is published. The app is self-contained
-— it bundles its own Python runtime. LM Studio is optional — models can come
-from any OpenAI-compatible server on the network, found through discovery in
-Settings; LM Link peers require the user-installed llmster. LM Link is being
-replaced by the Tailscale + SSH model fabric below.
+Developer ID-signed and notarized app archive; no DMG is published. The app is
+self-contained — it bundles its own Python runtime. LM Studio is optional —
+models can come from any OpenAI-compatible server on the network, found
+through discovery in Settings; LM Link peers require the user-installed
+llmster. LM Link is being replaced by the Tailscale + SSH model fabric below.
 
 ## Working today
 
