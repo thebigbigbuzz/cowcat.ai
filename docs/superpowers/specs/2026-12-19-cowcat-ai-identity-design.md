@@ -34,8 +34,9 @@ Replace the retired project identity with **cowcat.ai** across the complete repo
 - Keep the SwiftPM executable target and module as `cowcat.ai`; name the application bundle `cowcat.ai.app` and distribution assets `cowcat.ai-<version>.*`.
 - Rename `Sources` to `Sources/CowcatAI` and rename identity-bearing Swift types/files with the `cowcat.ai` prefix.
 - Use `~/Documents/cowcat.ai`, `~/.cowcat.ai`, and `Application Support/cowcat.ai` in new paths and documentation.
+- Replace the former hand-tool artwork with a drawn cat mark in both the SwiftUI view and exported application icon on every rewritten ref.
 - Rewrite binary blobs only when their buildable source changes; do not perform byte replacement inside signed binaries or compressed images.
-- Regenerate tracked screenshots from the renamed application so visible chrome and copy use cowcat.ai.
+- Regenerate tracked screenshots from the renamed application so visible chrome, artwork, and copy use cowcat.ai.
 - Keep release version numbers and tag names unchanged; their identities and contents change, their versions do not.
 - Publish only after a clean isolated verification. Preserve the original checkout and ref bundle until remote and local verification both pass.
 
