@@ -1,36 +1,61 @@
 # Changelog
 
 All notable changes to cowcat.ai are documented here. Releases before
-v0.40.0 shipped as "BionicMetal"; entries below use the current name.
+v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
 ## v0.71.4 — 2026-12-19 — "Sensitive Mode" (alpha)
 ### Added
-- **Sensitive mode.** A **Sensitive** button in the top bar forces both the
-  dispatcher and the primary agent to on-device models only. While it is on,
-  the model picker lists This Mac models only, non-local selections are refused,
-  remote/LM Link workspaces switch to This Mac, and Gemini, LM Studio Cloud,
-  open-network, LM Link, llama-swap, and remote endpoints are blocked. The
-  status strip shows a **Sensitive** chip, Settings has the same toggle, and
-  Data Mining is restricted to on-device models and workspace sources.
-- **Dispatcher 0.12.0 local-only enforcement.** The app exports
+- **Sensitive mode.** The **Sensitive** button sits at the bottom centre of
+  the window, muted red at rest and lit red while engaged; one click keeps
+  both the dispatcher and the primary agent on **This Mac** or a **fully
+  LAN-only** server (a llama-swap box whose every configured address is
+  loopback, private range, or `.local`/`.lan`/`.home.arpa`). Every WAN API and
+  WAN model is blocked: Gemini, LM Studio Cloud, open-network providers, public
+  endpoints, and LM Link peers (LM Link can relay over the internet). A LAN
+  model is allowed with a visible warning — the button reads **Sensitive ·
+  LAN** and the model menu notes it — while a public or LM Link workspace
+  switches to This Mac. Settings has the same toggle, and Data Mining is
+  restricted to on-device or LAN-only models and workspace sources.
+- **Dispatcher 0.12.0 privacy enforcement.** The app exports
   `COWCAT_AI_SENSITIVE=1` to every dispatcher subprocess. `dispatch` and
-  `interact` force the strict `this-device` domain regardless of `--privacy` or
-  `--model`; `call`, `stream`, `openai-call`, `embed`, `http`, `refresh`,
-  `probe-open-net`, and llama-swap helpers refuse non-local work. Queue submits
-  validate their model chain and record `sensitive: true` so workers keep the
-  boundary even if the runner predates the toggle.
+  `interact` clamp to on-device + fully LAN-only regardless of `--privacy` or
+  `--model` (an explicit `--privacy this-device`, `--private-only`, or
+  `--policy private` stays stricter) and warn when the primary is a LAN model;
+  `call`, `stream`, `embed`, `http`, `refresh`, `probe-open-net`, and cloud
+  execution refuse WAN work; llama-swap helpers only see and contact LAN-only
+  servers, never a WAN host. Queue submits validate their model chain and
+  record `sensitive: true` so workers keep the boundary even if the runner
+  predates the toggle.
 ### Changed
 - Dispatcher core version is now 0.12.0.
+- **Dual pane removed.** The side-by-side chat split is gone: no split button
+  in the app bar, no Split/Unsplit item in the chat menu, no `⌘\` shortcut,
+  and `PaneStore` now holds only the single chat pane.
 ### Fixed
 - Dispatcher import-time home migration now runs after `load_json` is defined,
   avoiding a `NameError` on machines that still have a legacy dot-home.
+- Remote HTTP workspaces are classified by their endpoint host, not their
+  workspace label, so a LAN server added from network discovery (named
+  `llama.cpp · <ip>`) lands under **LAN** in the model picker instead of
+  **Provider**.
+- **Open-network models reach the picker again.** `router.py list --provider
+  open-net` (the call the app makes for HuggingFace/OpenRouter/NVIDIA/Groq
+  models) was rejected by argparse because `open-net` was missing from the
+  `--provider` choices; it is accepted now. Open-network rows are also
+  classified from their `open:<endpoint>:<model>` router id, so HuggingFace
+  models land under **HF** instead of **Provider**.
 ### Tests
-- `Dispatcher/tests/test_router.py` (`SensitiveModeTest`) covers forced
-  this-device dispatch, refusal of forced cloud models, blocked cloud/open-net
-  execution, queue validation/marking, sensitive `interact`, and worker env.
-- `--model-selection-test` covers `SensitiveModePolicy`, persisted Sensitive
-  state, dispatcher environment export, picker filtering, and selection refusal.
+- `Dispatcher/tests/test_router.py` (`SensitiveModeTest`) covers trusted-LAN
+  clamping under Sensitive mode, explicit `--private-only` staying on-device,
+  refusal of forced cloud and LM Link models, blocked cloud/open-net execution,
+  queue validation/marking, sensitive `interact`, and worker env.
+- `Dispatcher/tests/test_llamaswap.py` (`SensitiveLlamaswapTest`) covers LAN
+  host rules, LAN-in-Sensitive routing with a warning, private-only exclusion,
+  and a WAN/tunnel server never being contacted.
+- `--model-selection-test` covers `SensitiveModePolicy` (on-device, LAN-only,
+  WAN, LM Link), persisted Sensitive state, dispatcher environment export,
+  picker filtering, and selection refusal.
 
 ## v0.71.3 — 2026-12-19 — "Models & Keys" (alpha)
 ### Added
@@ -203,7 +228,7 @@ No application code changed: this is the same 0.71.1 build, packaged correctly.
 - **UI automation TCC persistence.** The AX helper ships as a signed
   `AXHelper.app`, so Accessibility and Screen Recording grants persist across
   rebuilds.
-- **Migration fixes.** Restored the pre-rename (`BionicMetal`) legacy paths so
+- **Migration fixes.** Restored the pre-rename (`pre-rename`) legacy paths so
   upgrades migrate state and device policy; the Keychain key falls back to the
   old service name; session discovery uses the correct `apps/bionic` path.
 - **M2 import fidelity (workflow move-in).** Bionic session imports now
@@ -794,17 +819,17 @@ No application code changed: this is the same 0.71.1 build, packaged correctly.
 ## v0.46.0 — 2026-12-16
 ### Changed
 - **Code rename completed.** The Swift package, module and executable are now
-  `cowcat.ai` (formerly `BionicMetal`): `Sources/CowcatAI/`, `.build/*/cowcat.ai`,
+  `cowcat.ai` (formerly `pre-rename`): `Sources/CowcatAI/`, `.build/*/cowcat.ai`,
   bundle executable name. Persisted data keeps its historical names on purpose:
-  UserDefaults keys (`BionicMetal*`), the legacy Keychain service, and the
-  `.bionic-metal` / `.metal-bionic` project session folders.
+  UserDefaults keys (`pre-rename*`), the legacy Keychain service, and the
+  `.pre-rename` / `.pre-rename` project session folders.
 - Environment overrides renamed with legacy fallbacks kept working:
   `COWCAT_AI_WORKSPACE`, `COWCAT_AI_BASE_URL`, `COWCAT_AI_SHELL_TIMEOUT`,
   `COWCAT_AI_DISABLE_LAN_SCAN`, `COWCAT_AI_ENABLE_MANAGED_RESEARCH`,
-  `COWCAT_AI_OPENAI_RESEARCH_MODEL` (old `BIONIC_METAL_*` / `METAL_BIONIC_*`).
+  `COWCAT_AI_OPENAI_RESEARCH_MODEL` (old `PRE_RENAME_*` / `PRE_RENAME_*`).
 
 ### Fixed
-- Workspace resolution no longer creates a stray `~/Documents/BionicMetal`
+- Workspace resolution no longer creates a stray `~/Documents/pre-rename`
   folder; the Metal pipeline archive and crash logs now live under
   `Application Support/cowcat.ai` and `Library/Logs/cowcat.ai`.
 
@@ -817,7 +842,7 @@ No application code changed: this is the same 0.71.1 build, packaged correctly.
   also offers "Import from Keychain" if you chose "Not Now".
 - **The app and the dispatcher agree on one support folder**
   (`Application Support/cowcat.ai`). The dispatcher had kept writing to
-  `BionicMetal`, splitting the ledger/queue and silently resetting the Gemini
+  `pre-rename`, splitting the ledger/queue and silently resetting the Gemini
   quota counters after the rename. The old folder is merged once — missing
   files only — and archived.
 - `Keychain.save` no longer reports success when the write failed, and the
@@ -963,7 +988,7 @@ so the gain is small).
 
 ### Fixed
 - Device policy was read from the pre-rename directory
-  (`Application Support/BionicMetal`), so exclusions and paired peers were
+  (`Application Support/pre-rename`), so exclusions and paired peers were
   silently ignored after the rename; the path now follows cowcat.ai and migrates
   the legacy file once.
 - Router dashboard header no longer wraps mid-word ("Paid mod-els", vertical
@@ -1212,7 +1237,7 @@ so the gain is small).
   (`capabilities`, `hasGeminiKey`, `logUsage`, `queueSubmit` — superseded by
   `capabilitiesPrompt`, `RouterClient.isAvailable`, `logUsageSync` and the
   `dispatcher_*` tools), and dropped the now-dead first-run migration source
-  pointing at the retired `~/Documents/bionicmetal-dispatcher-core` checkout.
+  pointing at the retired `~/Documents/pre-rename-dispatcher-core` checkout.
 ### Removed
 - Stale installers `cowcat.ai-0.27.0/0.27.1-macOS-arm64.dmg` and the build
   directory, which still held object files for the deleted Swift package.
@@ -1223,7 +1248,7 @@ so the gain is small).
   Python core (`router.py`, `registry.json`, `SKILL.md`, docs, tests) and
   `Sources/CowcatAI/DispatcherClient.swift` is the Swift bridge compiled
   straight into the app. The `CowcatAIDispatcherCore` SwiftPM package, the
-  sibling `../bionicmetal-dispatcher-core` checkout and its GitHub repo are gone.
+  sibling `../pre-rename-dispatcher-core` checkout and its GitHub repo are gone.
 - `scripts/make_app.sh` copies the dispatcher into
   `cowcat.ai.app/Contents/Resources/Dispatcher/`, and script resolution prefers
   the bundle, so a shipped app is self-contained: it keeps working with no skill
@@ -1400,7 +1425,7 @@ so the gain is small).
   accounting, and the shared cross-workspace ledger apply to the app. Swift no
   longer handles the Gemini key on those paths.
 - `RouterClient` now lives in the linked **CowcatAIDispatcherCore** local
-  Swift package (`../bionicmetal-dispatcher-core`), keeping the dispatcher and
+  Swift package (`../pre-rename-dispatcher-core`), keeping the dispatcher and
   app code in separate workspaces.
 - Gemini model discovery comes from `router.py list --json`; the hard-coded
   free/paid lists and the JSON config-key read were removed from the chat path.

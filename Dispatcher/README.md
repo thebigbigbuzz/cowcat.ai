@@ -50,7 +50,7 @@ Runtime state and the API key live *outside* the bundle. Inside an app bundle th
 home is `~/Library/Application Support/cowcat.ai/dispatcher/` (`config.json`,
 `state/`); from a checkout it is this directory. `MODEL_ROUTER_HOME` overrides
 both. Existing state and keys are adopted from a legacy skill copy or the old
-standalone checkout on first run. The pre-rename `BionicMetal/dispatcher` folder
+standalone checkout on first run. The pre-rename `pre-rename/dispatcher` folder
 is merged once — missing files only, the canonical ledger always wins — and then
 archived. The key lives in `config.json` mode 0600 and is written from stdin by
 `router.py key set`, so it never appears in argv.

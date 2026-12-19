@@ -230,16 +230,17 @@ enum ClientError: Error, LocalizedError {
             let activity = StreamActivityClock()
             let task = Task {
                 do {
-                    // Sensitive mode is a hard local-only boundary: only the
-                    // on-device model server may receive this request.
+                    // Sensitive mode is a hard boundary: only This Mac or a
+                    // LAN-only model server may receive this request. Any WAN
+                    // host, cloud or open-network model is refused here too.
                     if RouterControlSettings.sensitiveModeEnabled() {
-                        guard SensitiveModePolicy.isLoopback(baseURL) else {
+                        guard SensitiveModePolicy.isLANOnly(baseURL) else {
                             throw ClientError.provider(
-                                "Sensitive mode is on - the model server must be on this Mac.")
+                                "Sensitive mode is on - WAN servers are blocked; use This Mac or a LAN-only server.")
                         }
                         guard !model.hasPrefix("cloud:"), !model.hasPrefix("open:") else {
                             throw ClientError.provider(
-                                "Sensitive mode is on - cloud models are blocked.")
+                                "Sensitive mode is on - cloud and open-network models are blocked.")
                         }
                     }
                     // Dispatch on => the dispatcher authorizes this turn and its

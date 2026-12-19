@@ -27,7 +27,7 @@ HELPER_BUNDLE_ID = "ai.cowcat.axhelper"
 FLAG = "--rebuild-helper"
 OUT = os.path.join(ROOT, "dist", "ui_automation.json")
 CORE_IDS = [
-    "appbar.research", "appbar.dispatcher", "appbar.split", "appbar.models",
+    "appbar.research", "appbar.dispatcher", "appbar.models",
     "appbar.settings", "composer", "send", "banner.conversation",
     "banner.dispatcher", "banner.activity", "pane.model", "pane.reasoning",
     "pane.more",
@@ -224,22 +224,6 @@ def main():
         checks[f"has_{name}"] = name in found
     if not all(checks.values()):
         warnings.append("core controls missing; UI may still be loading")
-
-    # Split panes on/off. The run may start split or unsplit, so toggle twice
-    # and accept a two-pane tree at either sample.
-    def pane_count():
-        el = tree(pid).get("elements", [])
-        return max(sum(1 for e in el if e.get("identifier") == i)
-                   for i in ("banner.conversation", "composer", "send"))
-
-    start_panes = pane_count()
-    press(pid, "appbar.split"); time.sleep(0.8)
-    t2 = tree(pid)
-    mid_panes = pane_count()
-    press(pid, "appbar.split"); time.sleep(0.6)
-    end_panes = pane_count()
-    # Two panes means two conversations, two composers and two send buttons.
-    checks["split_adds_pane"] = max(start_panes, mid_panes, end_panes) >= 2
 
     # Sheets.
     for control, label in (("appbar.settings", "settings"),

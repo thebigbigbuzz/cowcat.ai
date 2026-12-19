@@ -124,7 +124,7 @@ plus release gate enforce that each Swift constant matches its version file.
 | `COWCAT_AI_WAKE_LOCAL_MODELS` | Start the LM Studio server and query local/LM Link models before dispatch (default on; `0` disables) |
 | `MODEL_ROUTER_SCRIPT` / `_PYTHON` / `_HOME` / `_WORKSPACE` | Dispatcher resolution and state |
 
-The legacy `BIONIC_METAL_*` / `METAL_BIONIC_*` and `BIONICMETAL_*` env names
+The legacy `PRE_RENAME_*` / `PRE_RENAME_*` and `PRE_RENAME_*` env names
 have been removed; `COWCAT_AI_*` is authoritative. Persisted contracts that still
 carry historical names are migrated once via `DefaultsMigration`.
 

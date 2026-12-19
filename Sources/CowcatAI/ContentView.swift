@@ -107,7 +107,7 @@ final class ScrollableMTKView: MTKView {
     }
 
     /// SwiftUI can resize this view without the drawable-size delegate firing
-    /// first (window restore, split changes): re-lay out and clip so a stale
+    /// first (window restore, panel resize): re-lay out and clip so a stale
     /// texture can never bleed outside the pane.
     override func layout() {
         super.layout()
@@ -260,40 +260,48 @@ struct MetalView: NSViewRepresentable {
     }
 }
 
-/// The front-of-window Sensitive control: one click forces the dispatcher
-/// and the primary agent to on-device models only.
-private struct SensitiveModeButton: View {
+/// The bottom-centre Sensitive control: muted red at rest, lit red while
+/// engaged. One click forces the dispatcher and the primary agent to on-device
+/// or LAN-only models and blocks all WAN APIs.
+struct SensitiveModeButton: View {
     @ObservedObject private var routerControl = RouterControlSettings.shared
+    /// True when the selected model runs on a LAN-only workspace in Sensitive mode.
+    var lan: Bool = false
+
+    /// Muted red at rest; lit red with a glow while engaged.
+    private static let muteRed = Color(red: 0.66, green: 0.30, blue: 0.30)
+    private static let litRed = Color(red: 1.0, green: 0.19, blue: 0.19)
 
     var body: some View {
+        let on = routerControl.sensitiveMode
+        let tint = on ? Self.litRed : Self.muteRed
         Button {
             routerControl.sensitiveMode.toggle()
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: routerControl.sensitiveMode
-                      ? "lock.shield.fill" : "lock.shield")
-                Text("Sensitive")
-                    .font(AppTheme.Text.label)
+                Image(systemName: on ? "lock.shield.fill" : "lock.shield")
+                Text(on && lan ? "Sensitive · LAN" : "Sensitive")
+                    .font(AppTheme.Text.microStrong)
             }
-            .padding(.horizontal, 8)
-            .frame(minHeight: AppTheme.hitTarget)
-            .background(routerControl.sensitiveMode
-                        ? AppTheme.accent.opacity(0.22) : Color.clear,
-                        in: Capsule())
-            .overlay(Capsule().stroke(routerControl.sensitiveMode
-                                      ? AppTheme.accent : AppTheme.controlBorder,
-                                      lineWidth: 1))
-            .foregroundStyle(routerControl.sensitiveMode
-                             ? AppTheme.accent : AppTheme.textPrimary)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 3)
+            .background(tint.opacity(on ? 0.26 : 0.10), in: Capsule())
+            .overlay(Capsule().stroke(tint, lineWidth: on ? 1.25 : 1))
+            .foregroundStyle(tint)
+            .shadow(color: on ? Self.litRed.opacity(0.6) : .clear,
+                    radius: on ? 7 : 0)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(routerControl.sensitiveMode
-              ? "Sensitive mode is ON: dispatcher and primary agent use on-device models only. Click to turn off."
-              : "Sensitive mode: force the dispatcher and primary agent to on-device models only.")
-        .accessibilityLabel("Sensitive mode")
-        .accessibilityValue(routerControl.sensitiveMode ? "On" : "Off")
-        .accessibilityIdentifier("appbar.sensitive")
+        .animation(.easeOut(duration: 0.15), value: on)
+        .help(on
+              ? (lan
+                 ? "Sensitive mode is ON: the selected model runs on your LAN, not on this Mac. WAN APIs and WAN models are blocked. Click to turn off."
+                 : "Sensitive mode is ON: dispatcher and primary agent use on-device or LAN-only models; WAN APIs and WAN models are blocked. Click to turn off.")
+              : "Sensitive mode: force the dispatcher and primary agent to on-device or LAN-only models and block all WAN APIs.")
+        .accessibilityLabel(on && lan ? "Sensitive mode, LAN model" : "Sensitive mode")
+        .accessibilityValue(on ? "On" : "Off")
+        .accessibilityIdentifier("status.sensitive")
     }
 }
 
@@ -333,7 +341,7 @@ private struct AppBarAction: View {
     }
 }
 
-private struct SplitHandleView: View {
+private struct ResizeHandleView: View {
     let onDrag: (CGFloat) -> Void
     let onEnd: () -> Void
     let onReset: () -> Void
@@ -377,7 +385,7 @@ private struct SplitHandleView: View {
         )
         .onTapGesture(count: 2) { onReset() }
         .help("Drag to resize; double-click to reset")
-        .accessibilityLabel("Resize split panes")
+        .accessibilityLabel("Resize activity panel")
     }
 }
 
@@ -478,22 +486,11 @@ struct ContentView: View {
     @ObservedObject private var fontPrefs = FontPreferences.shared
     @State private var setupIssues: [String] = []
 
-    private var activeChat: ChatModel {
-        if panes.activePane == .secondary, let secondary = panes.secondary {
-            return secondary
-        }
-        return panes.primary
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             appBar
-            if let secondary = panes.secondary {
-                splitPanes(secondary)
-            } else {
-                ChatPaneView(chat: panes.primary, panes: panes,
-                             isFocused: false, onManageWorkspaces: { ui.showSettings = true })
-            }
+            ChatPaneView(chat: panes.primary, panes: panes,
+                         onManageWorkspaces: { ui.showSettings = true })
             statusStrip
         }
         .background(AppTheme.surface.ignoresSafeArea())
@@ -531,7 +528,6 @@ struct ContentView: View {
         .sheet(isPresented: $ui.showLmStudioImport) {
             LmStudioImportView(workspaceURL: panes.primary.workspaceURL) {
                 panes.primary.loadIndex()
-                if let secondary = panes.secondary { secondary.loadIndex() }
             }
         }
         .sheet(isPresented: $ui.showModelServer) {
@@ -599,7 +595,7 @@ struct ContentView: View {
     }
 
     private var statusStrip: some View {
-        StatusStripView(chat: activeChat, modelServer: modelServer, panes: panes,
+        StatusStripView(chat: panes.primary, modelServer: modelServer, panes: panes,
                         onOpenModels: { ui.showModelServer = true })
     }
 
@@ -645,7 +641,6 @@ struct ContentView: View {
             Text("cowcat.ai")
                 .font(AppTheme.Text.heading)
             Spacer(minLength: 8)
-            SensitiveModeButton()
             AppBarAction(icon: "binoculars.fill",
                          help: "Data Mining (Shift+Cmd+R)",
                          identifier: "appbar.research") {
@@ -655,12 +650,6 @@ struct ContentView: View {
                          help: "Dispatcher dashboard (Shift+Cmd+D)",
                          identifier: "appbar.dispatcher") {
                 ui.showRouter = true
-            }
-            AppBarAction(icon: panes.isSplit
-                         ? "rectangle.split.2x1.fill" : "rectangle.split.2x1",
-                         help: "Toggle side-by-side panes",
-                         identifier: "appbar.split") {
-                panes.toggleSplit()
             }
             AppBarAction(
                 icon: "square.stack.3d.up",
@@ -682,41 +671,6 @@ struct ContentView: View {
         .background(AppTheme.surface)
         .overlay(alignment: .bottom) {
             Rectangle().fill(AppTheme.separator).frame(height: 1)
-        }
-    }
-
-    private func splitPanes(_ secondary: ChatModel) -> some View {
-        GeometryReader { geometry in
-            // Total divider footprint: 26pt handle + one character of gutter on
-            // each side (see SplitHandleView). Must match so the two panes
-            // don't overflow the shared width.
-            let dividerWidth = AppTheme.charWidth * 2 + 26
-            let available = max(1, geometry.size.width - dividerWidth)
-            let primaryWidth = available * CGFloat(panes.splitFraction)
-            HStack(spacing: 0) {
-                ChatPaneView(chat: panes.primary, panes: panes,
-                             isFocused: panes.activePane == .primary,
-                             onManageWorkspaces: { ui.showSettings = true })
-                    .frame(width: primaryWidth)
-                    .simultaneousGesture(TapGesture().onEnded {
-                        panes.activate(.primary)
-                    })
-                SplitHandleView(
-                    onDrag: { translation in
-                        panes.updateSplitDrag(translation: translation,
-                                              totalWidth: available)
-                    },
-                    onEnd: panes.endSplitDrag,
-                    onReset: panes.resetSplit
-                )
-                ChatPaneView(chat: secondary, panes: panes,
-                             isFocused: panes.activePane == .secondary,
-                             onManageWorkspaces: { ui.showSettings = true })
-                    .frame(width: available - primaryWidth)
-                    .simultaneousGesture(TapGesture().onEnded {
-                        panes.activate(.secondary)
-                    })
-            }
         }
     }
 }
@@ -776,7 +730,6 @@ struct ChatPaneView: View {
     @State private var activityWidth: CGFloat = 420
     @State private var showActivity = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let isFocused: Bool
     /// Opens Settings (owned by the sheet host, not the pane) for workspace
     /// management from the pane bar's workspace chooser.
     let onManageWorkspaces: () -> Void
@@ -850,7 +803,7 @@ struct ChatPaneView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if showActivity {
-                SplitHandleView(onDrag: { dx in
+                ResizeHandleView(onDrag: { dx in
                     activityWidth = min(max(240, activityWidth - dx), 900)
                 }, onEnd: {}, onReset: { activityWidth = 420 })
                     .frame(width: 18)
@@ -907,11 +860,6 @@ struct ChatPaneView: View {
         .padding(.top, AppTheme.charWidth)
         .padding(.bottom, AppTheme.charWidth)
         .background(AppTheme.surface)
-        .overlay(
-            RoundedRectangle(cornerRadius: AppTheme.Radius.card)
-                .stroke(isFocused ? AppTheme.focus.opacity(0.65) : .clear,
-                        lineWidth: 1.5)
-        )
         // Approval is a modal overlay: no layout shift, no lost input focus.
         .overlay {
             if let pending = chat.pendingApproval {
@@ -927,7 +875,6 @@ struct ChatPaneView: View {
             }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: chat.pendingApproval != nil)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isFocused)
         .onAppear { chat.setShowToolCalls(toolPrefs.showToolCalls) }
         .onChange(of: toolPrefs.showToolCalls) { _, value in
             chat.setShowToolCalls(value)
@@ -1112,11 +1059,15 @@ struct ChatPaneView: View {
             // The user always picks the primary interaction model; Dispatch
             // mode only changes which tools that model has (delegation).
             Menu {
-                    // Sensitive mode restricts the picker to on-device models.
+                    // Sensitive mode restricts the picker to on-device and
+                    // LAN-only models (WAN is blocked).
                     if selectableModels.isEmpty {
                         Text(routerControl.sensitiveMode
-                             ? "No on-device models available"
+                             ? "No on-device or LAN-only models available"
                              : "No models available")
+                    }
+                    if routerControl.sensitiveMode && chat.sensitiveLANSelected {
+                        Text("Sensitive · LAN model — stays on your local network")
                     }
                     // Sections are the four classes from ModelTaxonomy — this
                     // mac, LAN, HF (aggregator), provider — so a row never
@@ -1204,7 +1155,7 @@ struct ChatPaneView: View {
                 Text("Dispatch needs an LM Studio model")
             }
             if routerControl.sensitiveMode {
-                Text("Sensitive mode: dispatcher is on-device only")
+                Text("Sensitive mode: dispatcher uses on-device and LAN-only models (WAN blocked)")
             }
                 } header: {
                     Text("EXECUTION — who runs the work")
@@ -1264,10 +1215,6 @@ struct ChatPaneView: View {
                     Button("Larger") { bumpTextSize(2) }
                     Button("Smaller") { bumpTextSize(-2) }
                 }
-                Button(panes.isSplit ? "Unsplit pane" : "Split pane") {
-                    panes.toggleSplit()
-                }
-                .keyboardShortcut("\\", modifiers: .command)
                 Button(showActivity ? "Hide activity" : "Show activity") {
                     showActivity.toggle()
                 }
@@ -1279,7 +1226,7 @@ struct ChatPaneView: View {
             .frame(width: AppTheme.hitTarget, height: AppTheme.hitTarget)
             .help("More actions")
             .accessibilityLabel("More actions")
-            .accessibilityHint("New or delete a chat, change text size, split the pane, or show activity.")
+            .accessibilityHint("New or delete a chat, change text size, or show activity.")
             .accessibilityIdentifier("pane.more")
             .confirmationDialog(
                 "Delete \u{201C}\(sessionPendingDelete?.title ?? "session")\u{201D}?",
@@ -1643,14 +1590,17 @@ private struct SettingsView: View {
                                      + "open providers. Off by default — they stay hidden "
                                      + "even when no API key is required until you explicitly "
                                      + "enable them here.")
-                        Toggle("Sensitive mode — on-device only",
+                        Toggle("Sensitive mode — on-device and LAN-only",
                                isOn: $routerControl.sensitiveMode)
                             .toggleStyle(.switch)
                             .padding(.top, 4)
                         SettingsNote("Forces the dispatcher and the primary agent to use "
-                                     + "LM Studio models on This Mac only. Cloud, "
-                                     + "open-network, LM Studio Cloud, LM Link and remote "
-                                     + "endpoints are blocked while this is on.")
+                                     + "LM Studio models on This Mac or a fully LAN-only "
+                                     + "llama-swap server. LAN models are flagged with a "
+                                     + "warning. Every WAN API and WAN model — Gemini, "
+                                     + "cloud, open-network, public endpoints, and "
+                                     + "LM Link (which can relay over the internet) — "
+                                     + "is blocked while this is on.")
                     }
                     Divider()
                     VStack(alignment: .leading, spacing: 8) {

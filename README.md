@@ -19,9 +19,12 @@ without an Electron shell or a Chromium runtime getting in the way.
 - **Your models, your choice.** Connect to LM Studio on your Mac, LM Link devices,
   an OpenAI-compatible server, or optional Gemini cloud models. You can start or
   stop the local server and load or unload models without switching apps.
-- **Sensitive mode when it matters.** One click on the top-bar **Sensitive**
-  button forces both the primary agent and the dispatcher to on-device models
-  only, blocking cloud, LM Link, llama-swap, open-network, and remote endpoints.
+- **Sensitive mode when it matters.** One click on the bottom-centre
+  **Sensitive** button (muted red at rest, lit red while engaged) keeps both
+  the primary agent and the dispatcher on this Mac or a
+  fully LAN-only server, and blocks every WAN API and WAN model — Gemini,
+  cloud, open-network, public endpoints, and LM Link. A LAN model is flagged
+  with a warning so you always know where the prompt runs.
 - **An agent that works where you choose.** Ask it to read files, draft changes,
   or run commands inside a project workspace. Writes and commands require
   approval under the default policy, and workspace boundaries block file escapes.
@@ -120,7 +123,9 @@ require llmster; cowcat.ai detects it but does not bundle it.
   network. Cloud providers receive prompts when you choose or route to them.
   Web research and web search also send requests to external services.
 - For sensitive work, turn on **Sensitive** mode: the primary agent and the
-  dispatcher are restricted to LM Studio models on This Mac.
+  dispatcher are restricted to LM Studio models on This Mac or a fully
+  LAN-only server (with a warning when the model is on your LAN); every WAN
+  API and WAN model is blocked.
 - The optional Gemini key is stored by the dispatcher in an owner-only file,
   outside the app bundle and process arguments.
 - There is no telemetry and no cowcat.ai account system.

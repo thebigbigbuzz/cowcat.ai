@@ -348,7 +348,9 @@ public struct RouterClient: Sendable {
                     "--risk", risk, "--json"]
         if latencySensitive { args.append("--latency-sensitive") }
         if let needs, !needs.isEmpty { args += ["--needs", needs] }
-        if privateOnly || RouterControlSettings.sensitiveModeEnabled() {
+        // Sensitive mode is carried by COWCAT_AI_SENSITIVE (on-device + LAN-only);
+        // only an explicit private-only request narrows to This Mac alone.
+        if privateOnly {
             args.append("--private-only")
         }
         let data = try await run(args)
@@ -564,7 +566,9 @@ public struct RouterClient: Sendable {
         if let prompt { args += ["--prompt", prompt] }
         if let model { args += ["--model", model] }
         if let needs { args += ["--needs", needs] }
-        if privateOnly || RouterControlSettings.sensitiveModeEnabled() {
+        // Sensitive mode is carried by COWCAT_AI_SENSITIVE (on-device + LAN-only);
+        // only an explicit private-only request narrows to This Mac alone.
+        if privateOnly {
             args.append("--private-only")
         }
         if let risk { args += ["--risk", risk] }

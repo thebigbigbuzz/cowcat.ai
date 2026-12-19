@@ -171,16 +171,25 @@ router.py queue ack --id JOB --token T [--via MODE]
 C1 added explicit data-locality domains instead of ambiguous local/private/remote words:
 
 - `--privacy this-device|trusted-LAN|wan-allowed` on `dispatch` and `interact` (default `wan-allowed`). `--private-only` is a legacy alias that forces `this-device`.
-- **On-device routing is strict:** `this-device`/`trusted-LAN` require a model that is actually installed locally — provider `lmstudio-local` **and** a `privacy: local` registry field. A remote/LM-Link member of `lmstudio-local` is no longer admitted.
+- **On-device routing is strict:** `this-device` (and `--private-only`) require a model actually installed locally — provider `lmstudio-local` **and** a `privacy: local` registry field. `trusted-LAN` additionally admits LM Link peers (`lmstudio-local`, `privacy: remote`) and llama-swap servers whose every configured URL is a loopback, private-range, or LAN-only (`.local`/`.lan`/`.home.arpa`) address.
 - `interact --model` **cannot bypass** a privacy domain; the selected model is validated against the domain and refused (exit 6 `privacy_domain`) otherwise.
 - `--policy private` forces `this-device`.
-- **Sensitive mode (`COWCAT_AI_SENSITIVE=1`)** is a hard local-only boundary set
-  by the app's top-bar Sensitive button. It forces `this-device` for `dispatch`
-  and `interact` regardless of `--privacy`, `--private-only`, or `--model`, and
-  makes `call`, `stream`, `openai-call`, `embed`, `http`, `refresh`,
-  `probe-open-net`, and llama-swap operations refuse non-local work. Queue jobs
-  submitted under Sensitive mode are validated against `this-device`, stamped
-  `sensitive: true`, and run their worker with `COWCAT_AI_SENSITIVE=1`.
+- **Sensitive mode (`COWCAT_AI_SENSITIVE=1`)** is a hard privacy boundary set
+  by the app's top-bar Sensitive button. It admits exactly two things: an
+  on-device LM Studio model (`lmstudio-local`, `privacy: local`) and a fully
+  LAN-only model (llama-swap server whose EVERY configured URL is loopback,
+  private-range or `.local`/`.lan`/`.home.arpa`). `dispatch` clamps to an
+  on-device + LAN-only policy regardless of `--privacy` (an explicit
+  `--privacy this-device` / `--private-only` / `--policy private` stays
+  stricter), reports `"sensitive": true`, and adds a warning when the chosen
+  primary runs on the LAN rather than This Mac. WAN is never admitted: Gemini
+  (`call`, `stream`), LM Studio Cloud, open-network providers, public endpoints,
+  LM Link peers (they can relay over the internet), and llama-swap servers with
+  any tunnel or public URL fail with `privacy_domain` (exit 6) and are never
+  contacted. `interact --model` and `queue submit` validate the model and
+  fallback chain the same way; queued jobs are stamped `sensitive: true` and
+  run their worker with `COWCAT_AI_SENSITIVE=1`. `llamaswap status|sync|list`
+  only see LAN-only servers under Sensitive mode.
 
 ## Priority override
 

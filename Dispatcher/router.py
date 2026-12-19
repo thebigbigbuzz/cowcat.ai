@@ -24,6 +24,7 @@ import concurrent.futures
 import tempfile
 import fcntl
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -862,23 +863,54 @@ def _llamaswap_pick_url(server, timeout=1.2):
     return cands[-1]
 
 
+# Literal loopback / RFC1918 / link-local / IPv6 ULA ranges only. Hostnames are
+# NOT resolved: a DNS name could point at a WAN host, and a tunnel or overlay
+# (ngrok, Cloudflare, Tailscale 100.64/10, ...) is WAN egress even when the
+# peer is yours.
+_LAN_NETWORKS = tuple(ipaddress.ip_network(n) for n in (
+    "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+    "169.254.0.0/16", "::1/128", "fc00::/7", "fe80::/10"))
+_LAN_NAME_SUFFIXES = (".local", ".lan", ".home.arpa")
+
+
+def _host_is_lan(host):
+    """True only for a loopback/private address or a LAN-only mDNS/RFC8375
+    name (`.local`, `.lan`, `.home.arpa`). Everything else is WAN."""
+    host = (host or "").strip().lower().strip("[]")
+    if not host:
+        return False
+    if host == "localhost" or host.endswith(_LAN_NAME_SUFFIXES):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    if getattr(ip, "ipv4_mapped", None):
+        ip = ip.ipv4_mapped
+    return any(ip in net for net in _LAN_NETWORKS if net.version == ip.version)
+
+
 def _llamaswap_server_is_lan(server):
-    """True only if EVERY configured URL is loopback/private. A public tunnel
-    must not let a server qualify for trusted-LAN just because its other URL is
+    """True only if EVERY configured URL is loopback/private/LAN-only. A
+    public tunnel must not let a server qualify just because its other URL is
     a LAN address, since the tunnel is the one actually used."""
     if not isinstance(server, dict):
         return False
     cands = _llamaswap_url_candidates(server)
     if not cands:
         return False
+    return all(_host_is_lan(urllib.parse.urlparse(u).hostname) for u in cands)
 
-    def _private(u):
-        host = (urllib.parse.urlparse(u).hostname or "").lower()
-        return (host in ("localhost", "127.0.0.1", "::1")
-                or host.startswith(("192.168.", "10."))
-                or bool(re.match(r"^172\.(1[6-9]|2[0-9]|3[01])\.", host)))
 
-    return all(_private(u) for u in cands)
+def _llamaswap_allowed_servers(servers=None):
+    """Configured llama-swap servers this process may contact or list.
+
+    Sensitive mode never touches a WAN host: any server that is not verifiably
+    LAN-only is dropped before a single request is made."""
+    rows = list(_llamaswap_servers() if servers is None else servers)
+    if sensitive_mode():
+        return [s for s in rows if _llamaswap_server_is_lan(s)]
+    return rows
 
 
 def _llamaswap_catalog(url, key, timeout=5):
@@ -921,9 +953,9 @@ def llswap_meta(api_model):
 
 
 def llamaswap_inventory_entries(servers=None):
-    """Registry-shaped overlay entries from configured servers. Never raises."""
+    """Registry-shaped overlay entries from allowed servers. Never raises."""
     entries = []
-    for server in (list(servers if servers is not None else _llamaswap_servers())):
+    for server in _llamaswap_allowed_servers(servers):
         sid = (server.get("id") or "").strip()
         key = _llamaswap_key(server)
         if not sid or not key:
@@ -977,7 +1009,9 @@ def llamaswap_inventory_overlay():
 def sync_llamaswap_inventory(force=False):
     """Refresh the llamaswap overlay from configured servers. Never raises."""
     now = time.time()
-    if not force and _LLAMASWAP_SYNC_AT["at"] \
+    # Sensitive mode always re-filters: a cached overlay may still hold entries
+    # from servers that are not LAN-only.
+    if not force and not sensitive_mode() and _LLAMASWAP_SYNC_AT["at"] \
             and now - _LLAMASWAP_SYNC_AT["at"] < 30:
         return {"changed": False, "skipped": True, "count": 0}
     if not llamaswap_enabled():
@@ -1066,8 +1100,22 @@ def llamaswap_load_model(selector, server_id=None):
         if not api:
             fail(EXIT_POLICY, "bad_model", "malformed llamaswap model id: %s" % selector)
     api = api or selector
+    allowed = _llamaswap_allowed_servers()
+    if sensitive_mode():
+        # Fail closed before any request: sensitive mode only reaches servers
+        # whose every configured URL is LAN-only.
+        if sid:
+            target = _llamaswap_server_by_id(sid)
+            if not target or not _llamaswap_server_is_lan(target):
+                fail(EXIT_POLICY, "privacy_domain",
+                     "sensitive mode is on; llama-swap server '%s' is not "
+                     "LAN-only (WAN blocked)" % sid)
+        elif not allowed:
+            fail(EXIT_POLICY, "privacy_domain",
+                 "sensitive mode is on; no LAN-only llama-swap server is "
+                 "configured (WAN blocked)")
     if not sid:
-        hosts = _llamaswap_servers_hosting(api, _llamaswap_servers())
+        hosts = _llamaswap_servers_hosting(api, allowed)
         if len(hosts) == 1:
             sid = hosts[0]
         elif len(hosts) > 1:
@@ -1094,10 +1142,7 @@ def llamaswap_load_model(selector, server_id=None):
 
 
 def cmd_llamaswap_status(args):
-    if sensitive_mode():
-        fail(EXIT_POLICY, "privacy_domain",
-             "sensitive mode is on; remote llama-swap servers are blocked")
-    servers = _llamaswap_servers()
+    servers = _llamaswap_allowed_servers()
     if getattr(args, "server", None):
         servers = [s for s in servers if s.get("id") == args.server]
     rows = []
@@ -1131,9 +1176,6 @@ def cmd_llamaswap_status(args):
 
 
 def cmd_llamaswap_load(args):
-    if sensitive_mode():
-        fail(EXIT_POLICY, "privacy_domain",
-             "sensitive mode is on; remote llama-swap servers are blocked")
     try:
         sid, api, status = llamaswap_load_model(args.model,
                                                 getattr(args, "server", None))
@@ -1170,9 +1212,6 @@ def _llamaswap_servers_hosting(api, servers):
 
 
 def cmd_llamaswap_sync(args):
-    if sensitive_mode():
-        fail(EXIT_POLICY, "privacy_domain",
-             "sensitive mode is on; remote llama-swap servers are blocked")
     result = sync_llamaswap_inventory(force=getattr(args, "force", False))
     if getattr(args, "json", False):
         print(json.dumps(result, indent=2))
@@ -1184,14 +1223,14 @@ def cmd_llamaswap_sync(args):
 
 
 def cmd_llamaswap_list(args):
-    if sensitive_mode():
-        fail(EXIT_POLICY, "privacy_domain",
-             "sensitive mode is on; remote llama-swap servers are blocked")
     sync_llamaswap_inventory()
     reg = load_registry_strict()
+    allowed_ids = {s.get("id") for s in _llamaswap_allowed_servers()}
     rows = []
     for m in (reg.get("llamaswap") or {}).get("models", []):
         if not llamaswap_selectable(reg, m):
+            continue
+        if m.get("server") not in allowed_ids:
             continue
         rows.append({"id": m.get("id"), "api_model": m.get("api_model"),
                      "server": m.get("server"), "context": m.get("context"),
@@ -1871,6 +1910,10 @@ def cmd_list(args):
                     continue
                 if not _local_model_live(m, live_local):
                     continue
+            # Sensitive mode never advertises a WAN model (explicit requests
+            # are refused with a privacy error instead of a silent omission).
+            if sensitive_mode() and not _sensitive_allows(provider, m):
+                continue
             if args.provider and provider != args.provider:
                 continue
             if args.tier and m.get("tier") != args.tier:
@@ -4042,19 +4085,40 @@ def sensitive_mode(environment=None):
     """True when cowcat.ai's Sensitive mode is active for this process.
 
     The app exports COWCAT_AI_SENSITIVE=1 to every dispatcher subprocess.
-    Sensitive mode forces the strict on-device privacy domain (lmstudio-local
-    with privacy == "local"); no caller flag or explicit model can widen it.
+    Sensitive mode permits only on-device models and models on a fully
+    LAN-only server; WAN APIs and WAN models are refused, and no caller flag
+    or explicit model can widen it.
     """
     return _env_truthy("COWCAT_AI_SENSITIVE", environment)
 
 
+def _sensitive_allows(provider, entry):
+    """Sensitive mode predicate: on-device or fully LAN-only — never WAN.
+
+    - On-device: lmstudio-local with privacy == "local" (LM Studio on this Mac).
+    - LAN-only: a llama-swap server whose EVERY configured URL is a loopback,
+      private-range or LAN-only (.local/.lan/.home.arpa) address.
+
+    Everything else is WAN and refused: Gemini, LM Studio Cloud, open-network
+    providers, public endpoints, llama-swap servers with any tunnel/public URL,
+    and LM Link peers (LM Link can relay over the internet, so a peer cannot be
+    proven LAN-only from here).
+    """
+    if provider == "llamaswap" and isinstance(entry, dict):
+        sid = entry.get("server") or ""
+        server = _llamaswap_server_by_id(sid)
+        return bool(server and _llamaswap_server_is_lan(server))
+    return _privacy_allows(provider, "this-device", entry)
+
+
 def sensitive_refusal(provider, entry, model=None):
     """Failure detail when Sensitive mode forbids a provider/model, else None."""
-    if _privacy_allows(provider, "this-device", entry):
+    if _sensitive_allows(provider, entry):
         return None
     shown = model or (entry.get("name") or entry.get("id")
                       if isinstance(entry, dict) else model) or "model"
-    return ("model %s is %s; refused by sensitive mode (on-device only)"
+    return ("model %s is %s; refused by sensitive mode "
+            "(on-device or LAN-only only; WAN blocked)"
             % (shown, provider or "unknown"))
 
 
@@ -4171,10 +4235,9 @@ def cmd_dispatch(args):
     sensitive = sensitive_mode()
     try:
         sync_local_inventory()
-        # Sensitive mode is on-device only: never contact configured llama-swap
-        # hosts while refreshing inventory.
-        if not sensitive:
-            sync_llamaswap_inventory()
+        # Sensitive mode filters llama-swap to LAN-only servers inside the
+        # sync; a WAN server is never contacted.
+        sync_llamaswap_inventory()
     except Exception:  # noqa: BLE001 - routing must still work
         pass
     reg = load_registry_strict()
@@ -4205,9 +4268,13 @@ def cmd_dispatch(args):
     if estimated_tokens > 100_000:
         needs.add("long-context")
     private_only = (bool(getattr(args, "private_only", False))
-                    or policy_name == "private" or sensitive)
-    privacy_domain = ("this-device" if sensitive
-                      else (getattr(args, "privacy", None) or "wan-allowed"))
+                    or policy_name == "private")
+    privacy_domain = getattr(args, "privacy", None) or "wan-allowed"
+    # Sensitive mode clamps to trusted-LAN (on-device + fully LAN-only) and
+    # never widens. An explicit this-device stays stricter. WAN is never
+    # admitted: the candidate loop uses _sensitive_allows below.
+    if sensitive and privacy_domain != "this-device":
+        privacy_domain = "trusted-LAN"
     if private_only:
         privacy_domain = "this-device"
     risk = getattr(args, "risk", "normal") or "normal"
@@ -4248,8 +4315,19 @@ def cmd_dispatch(args):
             if circuit_open(ident):
                 circuit_skipped.append(ident)
                 continue
-            if not _privacy_allows(provider, privacy_domain, m):
-                rejected[ident] = "privacy domain %s" % privacy_domain
+            if sensitive:
+                allowed_here = _sensitive_allows(provider, m)
+                if allowed_here and privacy_domain == "this-device":
+                    allowed_here = _privacy_allows(provider, "this-device", m)
+                reason = ("privacy domain this-device"
+                          if privacy_domain == "this-device"
+                          else "sensitive mode: privacy domain trusted-LAN "
+                               "(WAN blocked)")
+            else:
+                allowed_here = _privacy_allows(provider, privacy_domain, m)
+                reason = "privacy domain %s" % privacy_domain
+            if not allowed_here:
+                rejected[ident] = reason
                 continue
             if provider == "lmstudio-local" and model_excluded(m, excluded):
                 rejected[ident] = "excluded device"
@@ -4497,6 +4575,11 @@ def cmd_dispatch(args):
                "private_only": private_only, "risk": risk,
                "policy": policy_name, "capability_floor": floor}
     warnings = []
+    if sensitive and primary.get("privacy") != "local":
+        warnings.append(
+            "Sensitive mode: %s is on your LAN, not on this Mac — it is "
+            "allowed as LAN-only, and prompts stay on your local network"
+            % primary["model"])
     if primary["tier"] == "free" and args.complexity == "high":
         warnings.append("high-complexity task routed to a free-tier model; verify quality")
     if not primary.get("router_callable"):
@@ -7161,19 +7244,38 @@ def cmd_interact(args):
     if mobile and args.max_output_tokens is None:
         args.max_output_tokens = MOBILE_OUTPUT_TOKENS
     privacy_domain = getattr(args, "privacy", None) or "wan-allowed"
-    if getattr(args, "private_only", False) or args.policy == "private" \
-            or sensitive:
+    # Sensitive mode clamps to trusted-LAN (on-device + fully LAN-only); an
+    # explicit this-device stays stricter, and WAN is never admitted.
+    if sensitive and privacy_domain != "this-device":
+        privacy_domain = "trusted-LAN"
+    if getattr(args, "private_only", False) or args.policy == "private":
         privacy_domain = "this-device"
     if args.model:
-        if privacy_domain != "wan-allowed":
+        if sensitive or privacy_domain != "wan-allowed":
             provider, _entry = _registry_model(load_registry_strict(), args.model)
-            if provider and not _privacy_allows(provider, privacy_domain, _entry):
-                fail(EXIT_POLICY, "privacy_domain",
-                     "model %s is %s; refused by privacy domain %s"
-                     % (args.model, provider, privacy_domain))
+            if provider:
+                if sensitive and privacy_domain != "this-device":
+                    allowed_here = _sensitive_allows(provider, _entry)
+                    refusal = ("model %s is %s; refused by sensitive mode "
+                               "(on-device or LAN-only only; WAN blocked)"
+                               % (args.model, provider))
+                else:
+                    allowed_here = _privacy_allows(provider, privacy_domain, _entry)
+                    refusal = ("model %s is %s; refused by privacy domain %s"
+                               % (args.model, provider, privacy_domain))
+                if not allowed_here:
+                    fail(EXIT_POLICY, "privacy_domain", refusal)
+        warnings = []
+        if sensitive and privacy_domain != "this-device":
+            _p, _e = _registry_model(load_registry_strict(), args.model)
+            if isinstance(_e, dict) and _e.get("privacy") != "local":
+                warnings.append(
+                    "Sensitive mode: %s is on your LAN, not on this Mac — it is "
+                    "allowed as LAN-only, and prompts stay on your local network"
+                    % args.model)
         dispatch = {"primary": {"model": args.model}, "fallbacks": [],
                     "policy": args.policy, "profile": {"task_class": classify_task(args.task)},
-                    "warnings": []}
+                    "warnings": warnings}
     else:
         if len((args.task or "")) > _INTERACT_ARGV_LIMIT:
             fail(EXIT_POLICY, "task_too_large",
@@ -7187,7 +7289,7 @@ def cmd_interact(args):
             dargs += ["--needs", args.needs]
         if getattr(args, "privacy", None):
             dargs += ["--privacy", args.privacy]
-        if args.private_only or sensitive:
+        if args.private_only:
             dargs.append("--private-only")
         if mobile:
             dargs.append("--mobile")
@@ -7601,7 +7703,8 @@ def main():
     sub = p.add_subparsers(dest="cmd", required=True)
 
     sp = sub.add_parser("list", help="show unified registry with quota headroom")
-    sp.add_argument("--provider", choices=["gemini", "lmstudio-cloud", "lmstudio-local", "llamaswap"])
+    sp.add_argument("--provider", choices=["gemini", "lmstudio-cloud", "lmstudio-local",
+                                         "open-net", "llamaswap"])
     sp.add_argument("--tier", choices=["free", "paid", "gated"])
     sp.add_argument("--name")
     sp.add_argument("--all", action="store_true", help="include blacklisted models")

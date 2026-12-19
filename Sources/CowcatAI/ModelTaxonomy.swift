@@ -106,8 +106,16 @@ enum ModelTaxonomy {
         }
     }
 
+    /// The string the taxonomy reads to identify a row. Open-network models
+    /// keep their router id (`open:<endpoint>:<model>`); `AppModel.name` is only
+    /// the API model name for them, so use the id there.
+    static func taxonomyName(_ model: AppModel) -> String {
+        model.id.hasPrefix("open:") ? model.id : model.name
+    }
+
     static func classify(_ model: AppModel) -> ModelClass {
-        classify(provider: model.provider, name: model.name, origin: model.origin)
+        classify(provider: model.provider, name: taxonomyName(model),
+                 origin: model.origin)
     }
 
     /// The three questions every user actually asks, in one line.
@@ -123,8 +131,9 @@ enum ModelTaxonomy {
     static func originGroup(for model: AppModel) -> String {
         if model.provider == .gemini { return "Google" }
         if model.name.hasPrefix("cloud:") { return "LM Studio Cloud" }
-        if model.name.hasPrefix("open:") {
-            let parts = model.name.split(separator: ":", maxSplits: 2)
+        let openName = taxonomyName(model)
+        if openName.hasPrefix("open:") {
+            let parts = openName.split(separator: ":", maxSplits: 2)
             let endpoint = parts.count > 1 ? String(parts[1]) : "open"
             switch endpoint {
             case "huggingface": return "Hugging Face"
@@ -150,8 +159,9 @@ enum ModelTaxonomy {
     /// Leaf text: the model alone. Context lives in the section, so no row needs
     /// a "machine - vendor - model" prefix or the ragged edges that come with it.
     static func menuTitle(for model: AppModel) -> String {
-        if model.name.hasPrefix("open:") {
-            let parts = model.name.split(separator: ":", maxSplits: 2)
+        let openName = taxonomyName(model)
+        if openName.hasPrefix("open:") {
+            let parts = openName.split(separator: ":", maxSplits: 2)
             if parts.count == 3 { return String(parts[2]) }
         }
         if model.name.hasPrefix("cloud:") {
@@ -193,10 +203,24 @@ enum ModelTaxonomy {
     }
 }
 
-/// Sensitive-mode policy. One definition of “on-device” shared by the model
-/// picker, the primary agent, and the dispatcher bridge: LM Studio on this Mac
-/// only — no LM Link, LM Studio Cloud, open-network, or remote endpoint.
+/// Sensitive-mode policy. One definition shared by the model picker, the
+/// primary agent, and the dispatcher bridge: only on-device models and fully
+/// LAN-only servers are allowed; WAN APIs and WAN models are always blocked.
+///
+/// - **onDevice** — LM Studio on This Mac.
+/// - **lan** — a LAN-only endpoint (llama.cpp / llama-swap on a private or
+///   loopback address). Allowed with a visible warning: prompts leave this Mac
+///   but stay on the local network.
+/// - **blocked** — Gemini, LM Studio Cloud, open-network providers, public
+///   endpoints, and LM Link peers. LM Link can relay over the internet, so a
+///   peer cannot be proven LAN-only from here.
 enum SensitiveModePolicy {
+    enum Scope: Equatable {
+        case onDevice
+        case lan
+        case blocked
+    }
+
     static func isOnDevice(_ model: AppModel) -> Bool {
         model.provider == .lmstudio
             && model.origin == .local
@@ -214,25 +238,49 @@ enum SensitiveModePolicy {
         return isLoopbackHost(host)
     }
 
-    /// Local and SSH workspaces both talk to the model server on this Mac;
-    /// LM Link and remote HTTP workspaces do not.
-    static func allowsWorkspace(_ kind: WorkspaceKind) -> Bool {
-        kind == .local || kind == .ssh
+    /// A private/loopback/LAN-only host (RFC1918, link-local, IPv6 ULA, or a
+    /// `.local`/`.lan`/`.home.arpa` name). Any other host is WAN.
+    static func isLANOnly(_ url: URL?) -> Bool {
+        guard let host = url?.host, !host.isEmpty else { return false }
+        return ModelTaxonomy.isPrivateHost(host)
     }
 
-    static func allows(modelID: String, models: [AppModel],
-                       workspaceKind: WorkspaceKind, baseURL: URL?) -> Bool {
-        guard allowsWorkspace(workspaceKind), isLoopback(baseURL) else {
-            return false
+    /// Workspaces Sensitive mode may use:
+    /// - This Mac and SSH workspaces talk to the model server on this Mac
+    ///   (loopback).
+    /// - A remote HTTP workspace is allowed only when its base URL is a
+    ///   LAN-only host; a public endpoint is WAN and blocked.
+    /// - LM Link devices are blocked: traffic can be relayed over the internet.
+    static func allowsWorkspace(_ kind: WorkspaceKind, baseURL: URL? = nil) -> Bool {
+        switch kind {
+        case .local, .ssh: return isLoopback(baseURL)
+        case .remoteHTTP: return isLANOnly(baseURL)
+        case .linkDevice: return false
+        }
+    }
+
+    /// Classify one model selection under Sensitive mode.
+    static func scope(modelID: String, models: [AppModel],
+                      workspaceKind: WorkspaceKind, baseURL: URL?) -> Scope {
+        guard allowsWorkspace(workspaceKind, baseURL: baseURL) else {
+            return .blocked
         }
         let (provider, name) = AppModel.parse(modelID)
         guard provider == .lmstudio,
               !name.hasPrefix("cloud:"), !name.hasPrefix("open:") else {
-            return false
+            return .blocked
         }
+        // On a LAN-only workspace every model is served by that private endpoint.
+        if workspaceKind == .remoteHTTP { return .lan }
         guard let model = models.first(where: { $0.id == modelID }) else {
-            return false
+            return .blocked
         }
-        return isOnDevice(model)
+        return isOnDevice(model) ? .onDevice : .blocked
+    }
+
+    static func allows(modelID: String, models: [AppModel],
+                       workspaceKind: WorkspaceKind, baseURL: URL?) -> Bool {
+        scope(modelID: modelID, models: models,
+              workspaceKind: workspaceKind, baseURL: baseURL) != .blocked
     }
 }

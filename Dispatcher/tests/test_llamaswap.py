@@ -353,5 +353,128 @@ class CliTest(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+class SensitiveLlamaswapTest(unittest.TestCase):
+    """Sensitive mode: fully LAN-only llama-swap servers are allowed with a
+    warning; a server with any public/tunnel URL is never contacted."""
+
+    def tearDown(self):
+        # fresh_router() sets MODEL_ROUTER_HOME in-process; leaking it would
+        # redirect every later test's subprocess to this temp home.
+        os.environ.pop("MODEL_ROUTER_HOME", None)
+
+    SENSITIVE = {"COWCAT_AI_SENSITIVE": "1",
+                 "COWCAT_AI_WAKE_LOCAL_MODELS": "0",
+                 "COWCAT_AI_LOCAL_INVENTORY_FIXTURE": "1",
+                 "LMSTUDIO_BASE_URL": "http://127.0.0.1:9/v1"}
+
+    def _home(self, stub=None, extra_server=None):
+        server = {"id": "gpu-a", "base_url": stub.base() if stub else
+                  "http://127.0.0.1:9"}
+        server.update(extra_server or {})
+        tmp = make_home({"servers": [server],
+                         "llamaswap_keys": {"gpu-a": "sekret"}})
+        reg_path = os.path.join(tmp, "registry.json")
+        with open(reg_path) as f:
+            reg = json.load(f)
+        reg["lmstudio-local"] = {"models": []}
+        with open(reg_path, "w") as f:
+            json.dump(reg, f)
+        # Populate the overlay once (non-sensitive) so explicit-model refusal
+        # paths are exercised with a known model, not just an unknown id.
+        if stub is not None:
+            p = run_cli(tmp, "llamaswap", "sync")
+            if p.returncode != 0:
+                raise AssertionError(p.stderr)
+        return tmp
+
+    def test_host_is_lan_rules(self):
+        mod, tmp = fresh_router()
+        for good in ("127.0.0.1", "192.168.1.20", "10.0.0.5", "172.20.1.2",
+                     "mac-mini.local", "box.lan", "::1", "fd12:3456::1",
+                     "fe80::1"):
+            self.assertTrue(mod._host_is_lan(good), good)
+        for bad in ("8.8.8.8", "example.com", "100.64.1.2", "172.32.0.1",
+                    "gpu-a.ts.net", "300.1.1.1", ""):
+            self.assertFalse(mod._host_is_lan(bad), bad)
+        self.assertTrue(mod._llamaswap_server_is_lan(
+            {"id": "box", "base_url": "http://mac-mini.local:8080"}))
+        self.assertFalse(mod._llamaswap_server_is_lan(
+            {"id": "box", "base_url": "http://192.168.1.20:8080",
+             "tunnel_base_url": "https://box.example.com"}))
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_lan_server_is_routable_with_warning(self):
+        with Stub() as s:
+            tmp = self._home(s)
+            p = run_cli(tmp, "dispatch", "--task", "summarize a document",
+                        "--privacy", "wan-allowed", "--json",
+                        env=self.SENSITIVE)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            r = json.loads(p.stdout)
+            self.assertTrue(r["sensitive"])
+            self.assertEqual(r["primary"]["provider"], "llamaswap")
+            self.assertEqual(r["profile"]["private_only"], False)
+            self.assertTrue(any("sensitive" in w.lower()
+                                and "lan" in w.lower()
+                                for w in r["warnings"]), r["warnings"])
+            # queue submit accepts the LAN model under sensitive
+            q = run_cli(tmp, "queue", "submit", "--model",
+                        "llamaswap:gpu-a:qwen4-35b", "--prompt", "hi",
+                        "--no-start", "--json", env=self.SENSITIVE)
+            self.assertEqual(q.returncode, 0, q.stderr)
+            self.assertTrue(json.loads(q.stdout)["sensitive"])
+            # and the execution path runs it
+            c = run_cli(tmp, "openai-call", "--model",
+                        "llamaswap:gpu-a:qwen4-35b", "--prompt", "hi",
+                        "--json", env=self.SENSITIVE)
+            self.assertEqual(c.returncode, 0, c.stderr)
+            self.assertEqual(json.loads(c.stdout)["reply"], "ok")
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_private_only_still_excludes_lan_server(self):
+        with Stub() as s:
+            tmp = self._home(s)
+            p = run_cli(tmp, "interact", "--task", "x", "--model",
+                        "llamaswap:gpu-a:qwen4-35b", "--private-only",
+                        "--no-start", "--json", env=self.SENSITIVE)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn("privacy", (p.stderr + p.stdout).lower())
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_wan_server_is_never_contacted(self):
+        with Stub() as s:
+            # The tunnel URL is public, so the whole server is WAN: the LAN
+            # URL must not rescue it and not one request may reach it.
+            tmp = self._home(s, {"tunnel_base_url": "https://box.example.com"})
+            # The overlay already holds this WAN server's models; sensitive
+            # mode must still refuse it everywhere and never contact it.
+            s.get_paths.clear()
+            s.post_paths.clear()
+            for args in (("interact", "--task", "x", "--model",
+                          "llamaswap:gpu-a:qwen4-35b", "--no-start", "--json"),
+                         ("queue", "submit", "--model",
+                          "llamaswap:gpu-a:qwen4-35b", "--prompt", "hi",
+                          "--no-start", "--json"),
+                         ("openai-call", "--model",
+                          "llamaswap:gpu-a:qwen4-35b", "--prompt", "hi",
+                          "--json"),
+                         ("llamaswap", "load", "qwen4-35b")):
+                p = run_cli(tmp, *args, env=self.SENSITIVE)
+                self.assertNotEqual(p.returncode, 0, args)
+                self.assertIn("privacy", (p.stderr + p.stdout).lower(), args)
+            for args in (("llamaswap", "status", "--json"),
+                         ("llamaswap", "list", "--json"),
+                         ("list", "--provider", "llamaswap", "--json")):
+                p = run_cli(tmp, *args, env=self.SENSITIVE)
+                self.assertEqual(p.returncode, 0, (args, p.stderr))
+                self.assertEqual(json.loads(p.stdout), [], (args, p.stdout))
+            p = run_cli(tmp, "llamaswap", "sync", "--json", env=self.SENSITIVE)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(json.loads(p.stdout).get("count"), 0, p.stdout)
+            self.assertEqual(s.get_paths, [], "WAN server was contacted")
+            self.assertEqual(s.post_paths, [], "WAN server was contacted")
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main()
