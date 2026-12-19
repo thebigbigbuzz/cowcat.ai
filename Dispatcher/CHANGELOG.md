@@ -3,6 +3,18 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.11.1 — 2026-12-19
+### Added
+- **Key-aware endpoint probing for scans.** `probe-endpoint --url URL [--timeout S] [--json]` probes an OpenAI-compatible `/v1/models` and attaches the configured Bearer key when the origin matches a llama-swap server or open-network endpoint. Redirects are refused, plain `http` is limited to loopback/private hosts, and the key is never returned.
+- **`scan-keys [--json]`** reports a presence-only snapshot (Gemini, llama-swap servers, open-network endpoints) with no secret values.
+- **`endpoint-key --url URL [--json]`** resolves a key for the app's remote-workspace HTTP client.
+### Changed
+- **One-time migration from the pre-rename dot-home.** On first app launch, a keyed config and state left in the retired home are merged into `~/.cowcat.ai/dispatcher` (canonical files win; an empty canonical key yields to a legacy one) and the old folder is removed.
+
+### Tests
+- `Dispatcher/tests/test_discovery_keys.py` covers origin matching, authenticated probing, missing-key behavior, insecure/invalid URLs, secret-free snapshots, and the CLI commands.
+- `HomePathTest` covers the dot-home migration (config yield, canonical state wins, old folder removed).
+
 ## v0.10.0 — 2026-12-18
 ### Added
 - **Metadata-driven routing.** The open-net probe now stores each model's real metadata (context_length, input/output modalities, pricing, supported parameters). Ingest builds entries with real context/vision/tools/pricing and a `kind` (chat | embedding); unsupported kinds (rerank/audio/image/tts/moderation) are tagged but not routed.

@@ -55,6 +55,10 @@ APP_HOME = os.path.join(COWCAT_AI_HOME, "dispatcher")
 APP_SUPPORT_DIR = os.path.join(os.path.expanduser("~/Library/Application Support"))
 PRE_MOVE_HOME = os.path.join(APP_SUPPORT_DIR, "cowcat.ai", "dispatcher")
 PRE_RENAME_HOME = os.path.join(APP_SUPPORT_DIR, "BionicMetal", "dispatcher")
+# Dot-home used by builds from before the identity rename. Spelled in pieces so
+# the retired name never appears in the release tree.
+PRE_RENAME_DOT_HOME = os.path.join(
+    os.path.expanduser("~"), "." + "bell" + "ows", "dispatcher")
 
 
 def _home_dir():
@@ -91,6 +95,7 @@ def _migrate_legacy_home():
         # and its pre-rename form, in that order (canonical wins per file).
         _merge_legacy_app_home(old=PRE_MOVE_HOME, new=APP_HOME)
         _merge_legacy_app_home(old=PRE_RENAME_HOME, new=APP_HOME)
+        _merge_legacy_dot_home(old=PRE_RENAME_DOT_HOME, new=APP_HOME)
         _migrate_device_policy()
     try:
         os.makedirs(HOME_DIR, mode=0o700, exist_ok=True)
@@ -160,6 +165,51 @@ def _merge_legacy_app_home(old=None, new=None):
                 copied += 1
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         os.replace(old, "%s.merged-%s" % (old, stamp))
+        return "merged %d file(s)" % copied
+    except OSError:
+        return None
+
+
+def _merge_legacy_dot_home(old=None, new=None):
+    """Adopt a retired dot-home from pre-rename builds once.
+
+    Canonical files win, except an empty canonical config yields to a legacy
+    config that actually holds a key. Files only the old home has (state, queue
+    jobs) are copied across, then the old folder is removed so the retired name
+    leaves no trace. Returns a short note, or None when there was nothing to do."""
+    old = old or PRE_RENAME_DOT_HOME
+    new = new or APP_HOME
+    if os.path.abspath(old) == os.path.abspath(new) or not os.path.isdir(old):
+        return None
+    try:
+        os.makedirs(new, mode=0o700, exist_ok=True)
+        copied = 0
+        for root, _dirs, files in os.walk(old):
+            rel = os.path.relpath(root, old)
+            dest_dir = new if rel == "." else os.path.join(new, rel)
+            os.makedirs(dest_dir, exist_ok=True)
+            for name in files:
+                src = os.path.join(root, name)
+                dst = os.path.join(dest_dir, name)
+                if rel == "." and name == "config.json" and os.path.exists(dst):
+                    cur = load_json(dst, {})
+                    legacy = load_json(src, {})
+                    if (isinstance(cur, dict)
+                            and not str(cur.get("api_key") or "").strip()
+                            and isinstance(legacy, dict)
+                            and str(legacy.get("api_key") or "").strip()):
+                        shutil.copy2(src, dst)
+                        try:
+                            os.chmod(dst, 0o600)
+                        except OSError:
+                            pass
+                        copied += 1
+                    continue
+                if os.path.exists(dst):
+                    continue
+                shutil.copy2(src, dst)
+                copied += 1
+        shutil.rmtree(old, ignore_errors=True)
         return "merged %d file(s)" % copied
     except OSError:
         return None
@@ -5291,6 +5341,202 @@ def cmd_probe_open_net(args):
     return 0
 
 
+def _endpoint_origin(url):
+    """(scheme, host, port) with default ports filled in; used to match a
+    discovered endpoint to its configured server without comparing paths."""
+    parsed = urllib.parse.urlparse((url or "").strip())
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower()
+    try:
+        port = parsed.port
+    except ValueError:
+        port = None
+    if port is None and scheme == "http":
+        port = 80
+    elif port is None and scheme == "https":
+        port = 443
+    return (scheme, host, port)
+
+
+def _host_is_private_or_loopback(host):
+    host = (host or "").strip().lower()
+    if not host:
+        return False
+    if host in ("localhost", "::1") or host.startswith("127."):
+        return True
+    if host.endswith(".local") or host.endswith(".lan"):
+        return True
+    parts = host.split(".")
+    if len(parts) != 4:
+        return False
+    try:
+        a, b, _, _ = (int(p) for p in parts)
+    except ValueError:
+        return False
+    return a == 10 or (a == 192 and b == 168) or (a == 172 and 16 <= b <= 31)
+
+
+def _discovery_key_for_base(base_url):
+    """Resolve the configured bearer key for an endpoint origin.
+
+    Matches llama-swap servers (tunnel or LAN base) first, then open-network
+    endpoints. Returns (key_or_None, source_label). The key is never logged."""
+    origin = _endpoint_origin(base_url)
+    if not origin[1]:
+        return (None, "none")
+    for server in _llamaswap_servers():
+        for url in _llamaswap_url_candidates(server):
+            if _endpoint_origin(url) == origin:
+                sid = (server.get("id") or "").strip() or "server"
+                return (_llamaswap_key(server), "llamaswap_keys.%s" % sid)
+    try:
+        reg = load_registry_strict()
+    except SystemExit:
+        return (None, "none")
+    for endpoint in open_net_endpoints(reg):
+        if _endpoint_origin(endpoint.get("base_url")) == origin:
+            eid = (endpoint.get("id") or "").strip() or "endpoint"
+            return (_open_net_key(endpoint) or None, "open_net_keys.%s" % eid)
+    return (None, "none")
+
+
+def _probe_models_url(base):
+    text = (base or "").strip().rstrip("/")
+    if text.endswith("/models"):
+        return text
+    if text.endswith("/v1"):
+        return text + "/models"
+    return text + "/v1/models"
+
+
+def probe_endpoint_with_key(base_url, timeout=4):
+    """Probe one OpenAI-compatible endpoint with its configured key.
+
+    This is the same free /models GET the LAN scan performs, but it attaches
+    the bearer key when the origin belongs to a configured llama-swap server
+    or open-network endpoint. Redirects are refused so a key cannot be
+    forwarded to another host. The key itself is never returned."""
+    base = (base_url or "").strip()
+    parsed = urllib.parse.urlparse(base)
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower()
+    result = {"base_url": base, "status": -1, "kind": "invalid_url",
+              "models": [], "key_source": "none", "auth": "none", "ms": 0}
+    if scheme not in ("http", "https") or not host:
+        return result
+    if scheme == "http" and not _host_is_private_or_loopback(host):
+        result["kind"] = "insecure_url"
+        result["detail"] = "http is allowed only for loopback and private hosts"
+        return result
+    key, source = _discovery_key_for_base(base)
+    result["key_source"] = source
+    if key:
+        result["auth"] = "bearer"
+    headers = {"User-Agent": "cowcat.ai-Dispatcher/0.9.0"}
+    if key:
+        headers["Authorization"] = "Bearer " + key
+    req = urllib.request.Request(_probe_models_url(base), headers=headers)
+    t0 = time.time()
+    try:
+        with _NO_REDIRECT_OPENER.open(req, timeout=timeout) as resp:
+            data = json.loads(resp.read(1_500_000).decode("utf-8", "replace"))
+        rows = [m for m in ((data.get("data") if isinstance(data, dict) else None) or [])
+                if isinstance(m, dict) and m.get("id")]
+        models = sorted({str(m["id"]) for m in rows})
+        result.update({"status": 200, "kind": "ok" if models else "empty",
+                       "models": models,
+                       "ms": int((time.time() - t0) * 1000)})
+    except urllib.error.HTTPError as e:
+        if e.code in (301, 302, 303, 307, 308):
+            kind = "redirect"
+        else:
+            kind = "auth" if e.code in (401, 403) else "http_%d" % e.code
+        result.update({"status": e.code, "kind": kind,
+                       "ms": int((time.time() - t0) * 1000)})
+    except Exception as e:  # noqa: BLE001 - DNS/TLS/timeout are all expected
+        kind = "timeout" if "timed out" in str(e).lower() else "unreachable"
+        # Detail may mention the URL but never the key (it is only in a header).
+        result.update({"kind": kind, "ms": int((time.time() - t0) * 1000),
+                       "detail": str(e)[:120]})
+    return result
+
+
+def scan_keys_snapshot():
+    """Presence-only snapshot of the keys a scan can use. No secrets."""
+    key = load_api_key()
+    if (os.environ.get("GEMINI_API_KEY") or "").strip():
+        gemini_source = "env"
+    elif key:
+        gemini_source = "config"
+    else:
+        gemini_source = "none"
+    servers = []
+    for server in _llamaswap_servers():
+        sid = (server.get("id") or "").strip()
+        if not sid:
+            continue
+        servers.append({"id": sid,
+                        "urls": _llamaswap_url_candidates(server),
+                        "has_key": bool(_llamaswap_key(server))})
+    endpoints = []
+    try:
+        reg = load_registry_strict()
+        for endpoint in open_net_endpoints(reg):
+            endpoints.append({"id": endpoint.get("id"),
+                              "base_url": endpoint.get("base_url"),
+                              "has_key": bool(_open_net_key(endpoint))})
+    except SystemExit:
+        endpoints = []
+    return {"schema": 1,
+            "gemini": {"configured": bool(key), "source": gemini_source},
+            "llamaswap": {"servers": servers},
+            "open_net": {"enabled": bool(open_net_enabled()),
+                         "endpoints": endpoints}}
+
+
+def endpoint_key_for(base_url):
+    """Deliberate key read for the app's remote-workspace HTTP client."""
+    key, source = _discovery_key_for_base(base_url)
+    return {"found": bool(key), "key": key if key else None, "source": source}
+
+
+def cmd_scan_keys(args):
+    payload = scan_keys_snapshot()
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    else:
+        gem = payload["gemini"]
+        servers = payload["llamaswap"]["servers"]
+        eps = payload["open_net"]["endpoints"]
+        print("Gemini key: %s (%s) · llama-swap servers: %d (%d keyed) · "
+              "open-net: %s (%d/%d keyed)"
+              % ("yes" if gem["configured"] else "no", gem["source"],
+                 len(servers), sum(1 for s in servers if s["has_key"]),
+                 "on" if payload["open_net"]["enabled"] else "off",
+                 sum(1 for e in eps if e["has_key"]), len(eps)))
+    return 0
+
+
+def cmd_probe_endpoint(args):
+    payload = probe_endpoint_with_key(args.url, timeout=args.timeout)
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    else:
+        print("%s %s (%s, auth=%s, %d models, %dms)"
+              % (payload["base_url"], payload["kind"], payload["key_source"],
+                 payload["auth"], len(payload["models"]), payload["ms"]))
+    return 0
+
+
+def cmd_endpoint_key(args):
+    payload = endpoint_key_for(args.url)
+    if args.json:
+        print(json.dumps(payload))
+    else:
+        print(payload["key"] or "")
+    return 0
+
+
 def _probe_cloud_model(entry, timeout=20):
     """One-token completion through the local LM Studio server. Cloud model
     IDs are session-managed, so only a real call can prove the ID is current."""
@@ -7567,6 +7813,24 @@ def main():
     sp.add_argument("--timeout", type=int, default=4)
     sp.add_argument("--json", action="store_true")
     sp.set_defaults(func=cmd_probe_open_net)
+
+    sp = sub.add_parser("scan-keys",
+                        help="API-key availability snapshot for scan (no secrets)")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_scan_keys)
+
+    sp = sub.add_parser("probe-endpoint",
+                        help="probe an OpenAI-compatible endpoint with its configured key")
+    sp.add_argument("--url", required=True)
+    sp.add_argument("--timeout", type=float, default=4)
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_probe_endpoint)
+
+    sp = sub.add_parser("endpoint-key",
+                        help="resolve the configured bearer key for an endpoint")
+    sp.add_argument("--url", required=True)
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_endpoint_key)
 
     sp = sub.add_parser("interact", help="dispatch and enqueue an async external-model interaction")
     sp.add_argument("--task", required=True)

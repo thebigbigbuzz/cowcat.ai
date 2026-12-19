@@ -429,6 +429,7 @@ struct ContentView: View {
     @StateObject private var panes = PaneStore()
     @StateObject private var ui = UIState()
     @StateObject private var modelServer = LMSServerStore()
+    @StateObject private var discovery = DiscoveryStore()
     @ObservedObject private var fontPrefs = FontPreferences.shared
     @State private var setupIssues: [String] = []
 
@@ -463,7 +464,7 @@ struct ContentView: View {
               : .custom(fontPrefs.familyName, size: MarkdownRenderer.baseSize))
         .tint(AppTheme.accent)
         .sheet(isPresented: $ui.showSettings) {
-            SettingsView(panes: panes) { tool in
+            SettingsView(panes: panes, discovery: discovery) { tool in
                 // Sheets cannot stack: close Settings, then open the tool.
                 ui.showSettings = false
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
@@ -517,6 +518,9 @@ struct ContentView: View {
             let serverRefresh: Task<Void, Never> = Task { await modelServer.refreshAll() }
             await panes.refreshAll()
             await serverRefresh.value
+            if RouterControlSettings.fullScanOnLaunchEnabled() {
+                await discovery.scan(panes: panes)
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .showSettingsSheet)) { _ in
             ui.showSettings = true
@@ -1423,6 +1427,7 @@ private struct SettingsView: View {
     @ObservedObject private var routerControl = RouterControlSettings.shared
     @ObservedObject private var fontPrefs = FontPreferences.shared
     @ObservedObject var panes: PaneStore
+    @ObservedObject var discovery: DiscoveryStore
     let openTool: (SettingsTool) -> Void
     @Environment(\.dismiss) private var dismiss
     @StateObject private var draft = SettingsDraft()
@@ -1694,7 +1699,7 @@ private struct SettingsView: View {
                         SettingsNote("Remote files are available in SSH workspaces.")
                     }
                     Divider()
-                    DiscoverySection(panes: panes)
+                    DiscoverySection(panes: panes, discovery: discovery)
                 }
                 .padding(.trailing, 2)
             }

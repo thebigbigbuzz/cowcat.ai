@@ -247,6 +247,95 @@ public struct RouterClient: Sendable {
         return status
     }
 
+    // MARK: - Discovery key checks
+
+    /// Presence-only snapshot of the API keys a network scan can use.
+    /// The dispatcher never includes secret values in this payload.
+    public struct ScanKeys: Sendable, Codable {
+        public struct Gemini: Sendable, Codable {
+            public let configured: Bool
+            public let source: String
+        }
+        public struct Server: Sendable, Codable {
+            public let id: String
+            public let urls: [String]
+            public let hasKey: Bool
+            enum CodingKeys: String, CodingKey {
+                case id, urls
+                case hasKey = "has_key"
+            }
+        }
+        public struct Endpoint: Sendable, Codable {
+            public let id: String
+            public let baseURL: String?
+            public let hasKey: Bool
+            enum CodingKeys: String, CodingKey {
+                case id
+                case baseURL = "base_url"
+                case hasKey = "has_key"
+            }
+        }
+        public struct Llamaswap: Sendable, Codable {
+            public let servers: [Server]
+        }
+        public struct OpenNet: Sendable, Codable {
+            public let enabled: Bool
+            public let endpoints: [Endpoint]
+        }
+        public let schema: Int
+        public let gemini: Gemini
+        public let llamaswap: Llamaswap
+        public let openNet: OpenNet
+        enum CodingKeys: String, CodingKey {
+            case schema, gemini, llamaswap
+            case openNet = "open_net"
+        }
+    }
+
+    /// Result of an authenticated `/models` probe. Never contains the key.
+    public struct EndpointProbe: Sendable, Codable {
+        public let baseURL: String
+        public let status: Int
+        public let kind: String
+        public let models: [String]
+        public let keySource: String
+        public let auth: String
+        public let ms: Int
+        public let detail: String?
+        enum CodingKeys: String, CodingKey {
+            case status, kind, models, auth, ms, detail
+            case baseURL = "base_url"
+            case keySource = "key_source"
+        }
+    }
+
+    private struct EndpointKeyInfo: Sendable, Codable {
+        let found: Bool
+        let key: String?
+        let source: String
+    }
+
+    public func scanKeys() async throws -> ScanKeys {
+        let data = try await run(["scan-keys", "--json"])
+        return try JSONDecoder().decode(ScanKeys.self, from: data)
+    }
+
+    public func probeEndpoint(_ baseURL: String,
+                              timeout: Int = 4) async throws -> EndpointProbe {
+        let data = try await run(["probe-endpoint", "--url", baseURL,
+                                  "--timeout", String(timeout), "--json"])
+        return try JSONDecoder().decode(EndpointProbe.self, from: data)
+    }
+
+    /// Deliberate key read for a remote workspace the user added or trusted.
+    /// Returns nil when the endpoint has no configured key.
+    public func endpointKey(for baseURL: String) async -> String? {
+        guard let data = try? await run(["endpoint-key", "--url", baseURL, "--json"]),
+              let info = try? JSONDecoder().decode(EndpointKeyInfo.self, from: data),
+              info.found else { return nil }
+        return info.key
+    }
+
         public func dispatch(task: String, complexity: String = "medium",
                   priority: String = "normal",
                   latencySensitive: Bool = false,

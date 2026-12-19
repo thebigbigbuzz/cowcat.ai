@@ -7,6 +7,9 @@ struct LANEndpoint: Sendable, Equatable, Identifiable {
     let host: String
     let port: Int
     let modelIDs: [String]
+    /// Key source label when the probe authenticated (e.g.
+    /// `llamaswap_keys.jaspurr`). nil for unauthenticated probes.
+    var keySource: String? = nil
 
     var id: String { ModelEndpointDiscovery.normalizedKey(baseURL) }
 }
@@ -94,8 +97,13 @@ enum ModelEndpointDiscovery {
         return subnets.sorted()
     }
 
+    /// Optional authenticated fallback used when an unauthenticated probe
+    /// receives 401/403. Returning a LANEndpoint marks the server as keyed.
+    typealias KeyedProbe = @Sendable (_ host: String, _ port: Int) async -> LANEndpoint?
+
     static func scan(ports: [Int] = standardPorts,
-                     includeLocalhost: Bool = true) async -> [LANEndpoint] {
+                     includeLocalhost: Bool = true,
+                     keyedProbe: KeyedProbe? = nil) async -> [LANEndpoint] {
         guard isScanEnabled(), !ports.isEmpty else { return [] }
         var hosts: [String] = []
         if includeLocalhost { hosts.append("127.0.0.1") }
@@ -121,7 +129,8 @@ enum ModelEndpointDiscovery {
             let results = await withTaskGroup(of: LANEndpoint?.self) { group in
                 for pair in chunk {
                     group.addTask {
-                        await probe(host: pair.host, port: pair.port, session: session)
+                        await probe(host: pair.host, port: pair.port, session: session,
+                                    keyedProbe: keyedProbe)
                     }
                 }
                 var values: [LANEndpoint] = []
@@ -190,11 +199,20 @@ enum ModelEndpointDiscovery {
     }
 
     private static func probe(host: String, port: Int,
-                              session: URLSession) async -> LANEndpoint? {
+                              session: URLSession,
+                              keyedProbe: KeyedProbe?) async -> LANEndpoint? {
         guard let url = URL(string: "http://\(host):\(port)/v1/models") else { return nil }
         do {
             let (data, response) = try await session.data(from: url)
-            guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+            guard let http = response as? HTTPURLResponse else { return nil }
+            // A 401/403 means the server exists but requires a key. Let the
+            // dispatcher retry with the configured Bearer token when one is
+            // known for this origin.
+            if http.statusCode == 401 || http.statusCode == 403 {
+                if let keyedProbe { return await keyedProbe(host, port) }
+                return nil
+            }
+            guard http.statusCode == 200,
                   let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let rows = object["data"] as? [[String: Any]] else { return nil }
             let ids = rows.compactMap { $0["id"] as? String }.filter { !$0.isEmpty }
@@ -204,5 +222,18 @@ enum ModelEndpointDiscovery {
         } catch {
             return nil
         }
+    }
+
+    /// Authenticated probe delegated to the dispatcher so the app does not
+    /// read stored keys on the scan path. The dispatcher attaches the key and
+    /// reports only the key source label.
+    static func keyedProbe(host: String, port: Int,
+                           router: RouterClient) async -> LANEndpoint? {
+        guard (1...65_535).contains(port) else { return nil }
+        let base = "http://\(host):\(port)/v1"
+        guard let probe = try? await router.probeEndpoint(base),
+              probe.kind == "ok", !probe.models.isEmpty else { return nil }
+        return LANEndpoint(baseURL: base, host: host, port: port,
+                           modelIDs: probe.models, keySource: probe.keySource)
     }
 }

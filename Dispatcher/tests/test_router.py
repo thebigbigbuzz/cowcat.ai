@@ -1641,6 +1641,41 @@ class HomePathTest(unittest.TestCase):
         with open(path, "w") as f:
             json.dump(data, f)
 
+    def test_dot_home_yields_empty_config_and_removes_old(self):
+        mod = self.load_router()
+        tmp = tempfile.mkdtemp(prefix="router-dot-merge-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        old = os.path.join(tmp, "retired-dot", "dispatcher")
+        new = os.path.join(tmp, ".cowcat.ai", "dispatcher")
+        self.write(os.path.join(old, "config.json"),
+                   {"api_key": "legacy-key", "llamaswap_keys": {"a": "k"}})
+        self.write(os.path.join(old, "state", "usage.json"), {"old": 1})
+        self.write(os.path.join(old, "state", "extra.json"), {"kept": True})
+        self.write(os.path.join(new, "config.json"), {"api_key": ""})
+        self.write(os.path.join(new, "state", "usage.json"), {"new": 1})
+
+        note = mod._merge_legacy_dot_home(old, new)
+        self.assertTrue(note)
+        self.assertFalse(os.path.exists(old), "retired dot-home must be removed")
+        with open(os.path.join(new, "config.json")) as f:
+            self.assertEqual(json.load(f)["api_key"], "legacy-key")
+        with open(os.path.join(new, "state", "usage.json")) as f:
+            self.assertEqual(json.load(f), {"new": 1}, "canonical state wins")
+        with open(os.path.join(new, "state", "extra.json")) as f:
+            self.assertEqual(json.load(f), {"kept": True})
+
+    def test_dot_home_keeps_canonical_key(self):
+        mod = self.load_router()
+        tmp = tempfile.mkdtemp(prefix="router-dot-merge2-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        old = os.path.join(tmp, "retired-dot", "dispatcher")
+        new = os.path.join(tmp, ".cowcat.ai", "dispatcher")
+        self.write(os.path.join(old, "config.json"), {"api_key": "legacy-key"})
+        self.write(os.path.join(new, "config.json"), {"api_key": "canonical-key"})
+        mod._merge_legacy_dot_home(old, new)
+        with open(os.path.join(new, "config.json")) as f:
+            self.assertEqual(json.load(f)["api_key"], "canonical-key")
+
     def test_merge_unions_missing_files_and_keeps_canonical(self):
         mod = self.load_router()
         tmp = tempfile.mkdtemp(prefix="router-merge-")
