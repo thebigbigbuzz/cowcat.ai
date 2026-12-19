@@ -2,8 +2,8 @@
 
 | | |
 | --- | --- |
-| App version | 0.62.8 (dispatcher 0.8.1) |
-| Guide revision | 30 |
+| App version | 0.70.0 (dispatcher 0.10.0) |
+| Guide revision | 31 |
 | Updated | 2026-12-18 |
 
 ## Welcome
@@ -349,3 +349,4 @@ Good to know:
 | 28 | 0.61.0 | 2026-12-16 | Streaming freeze fixed; reasoning renders coalesced; machine-grouped workspace menu; titled chats; command-bar cleanup (sizes and tools under Settings); Dispatcher dashboard; model-check prefers a secondary reviewer. |
 | 29 | 0.62.0 | 2026-12-17 | Dispatcher 0.8.0: schedule/hold verb, explicit privacy domains (this-device/trusted-LAN/wan-allowed) with on-device-only enforcement, priority cost-ladder override, and large-payload `interact` via stdin/prompt-file. |
 | 30 | 0.62.1 | 2026-12-18 | Data Mining (formerly Deep Research): panel renamed; role prompts inherit workspace standing rules and skills via AgentContext; Priority picker and On-device-only toggle route through the dispatcher's privacy/priority controls. |
+| 31 | 0.70.0 | 2026-12-18 | "If you build it, they will Buzz": dispatcher 0.10.0 metadata routing + embeddings, code-specialty and trusted-LAN llama.cpp hosts; Developer ID signing/notarization tooling; AXHelper TCC persistence; migration fixes. |

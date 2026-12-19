@@ -4,8 +4,28 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "BionicMetal"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
-## Unreleased
+## v0.70.0 — 2026-12-18 — "If you build it, they will Buzz"
 ### Added
+- **Dispatcher 0.10.0 — metadata-driven routing + embeddings.** The open-net
+  probe captures each model's real metadata (context, modalities, pricing,
+  supported params); models gain a `kind` (chat | embedding) and optional
+  `specialty`. New `router.py embed` posts to `/embeddings`, auto-selecting an
+  embedding model by metadata (`--model` validated against `kind`); chat paths
+  exclude non-chat models.
+- **Code-specialty + LAN llama.cpp hosts.** Coder models (`*-coder`) are
+  preferred for code tasks. Self-hosted llama.cpp/llama-swap servers (LAN
+  llama-server, e.g. a Qwen3-Coder host) register as routing hosts; `trusted-LAN`
+  admits private-LAN hosts only (a public tunnel can't borrow a LAN `base_url`).
+- **Developer ID signing + notarization tooling.** `scripts/sign_nested.sh` /
+  `scripts/sign_notarize.sh` sign every bundled Mach-O (incl. the Python runtime)
+  and notarize/staple; `make_dist.sh` signs the `.pkg` with a Developer ID
+  Installer identity when present.
+- **UI automation TCC persistence.** The AX helper ships as a signed
+  `AXHelper.app`, so Accessibility and Screen Recording grants persist across
+  rebuilds.
+- **Migration fixes.** Restored the pre-rename (`BionicMetal`) legacy paths so
+  upgrades migrate state and device policy; the Keychain key falls back to the
+  old service name; session discovery uses the correct `apps/bionic` path.
 - **M2 import fidelity (workflow move-in).** Bionic session imports now
   preserve reasoning/thought text, hidden/system entries (kept visible-hidden,
   excluded from the LLM payload), tool stdout/stderr/exit-code/cancel/error
