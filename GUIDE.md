@@ -359,6 +359,13 @@ Good to know:
   the right pane shows the last exchanges.
 - **"Gatekeeper will not open the pkg"** — right-click the pkg and choose
   **Open**, or approve it under **System Settings → Privacy & Security**.
+- **A model on a linked device fails, or the dispatcher says "connection
+  refused"** — two causes, neither of which is a dead peer. LM Studio may not be
+  on the default port 1234 (another app can hold it; cowcat.ai now asks `lms
+  server status` and uses the live port), or the peer has disconnected since the
+  model was indexed, in which case the dispatcher answers `device_disconnected`
+  instead of a bare "invalid model identifier". Reconnect the device, or pick a
+  model this Mac can serve.
 - **Dispatcher says the key is missing** — set the Gemini key in Settings; it
   is stored by the dispatcher in a 0600 file, outside the app bundle.
 
@@ -458,3 +465,4 @@ actions”, each followed by its hint.
 | 36 | 0.70.01 | 2026-12-18 | Strict bounds: Dispatch on makes the dispatcher the only egress. Hard caps (requests/day, requests/hour, tokens/day, spend/month, per-family) with no disable switch; `authorize` leases gate the session-managed LM Studio path and book the request at admission; `log --tokens-only` closes the accounting. This section. |
 | 37 | 0.70.01 | 2026-12-18 | Numeric readouts are fixed-column: the context meter, RAM pill and every Routing-today row reserve their digit widths and the quota bar has a fixed track, so a value moving from 9 to 10 (or `1.4k` to `14.3k`) changes the number, never the layout. |
 | 38 | 0.70.01 | 2026-12-18 | Model placement is one axis — This Mac / LAN / HF / Provider — after a three-model design review. Menu grouped by class, four status chips, LAN vs Endpoint origin labels, per-model facts tooltip, and a `class` field on every dispatcher model row. "Cloud" and "Remote" retired. |
+| 39 | 0.70.01 | 2026-12-18 | LAN fixes: the dispatcher discovers LM Studio's live port (1234 can be taken; 1235 was serving), and local models whose LM Link peer is disconnected are hidden from the list and refused with `device_disconnected` instead of a provider 400. New taxonomy/liveness tests. |
