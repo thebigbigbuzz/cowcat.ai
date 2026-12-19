@@ -306,6 +306,30 @@ least one model.
 
 ## Skills
 
+### Find skills online
+
+**Skills → Find skills…** searches the open web (DuckDuckGo, no account needed)
+for `SKILL.md` files and installs one into this workspace's `skills/` folder.
+
+- Only `github.com` and `raw.githubusercontent.com` are accepted; anything else
+  is refused before a request is made.
+- A repository link is resolved to its real skill files through GitHub's tree
+  API, so a repo that keeps skills in `skills/<name>/SKILL.md` works too.
+- Every candidate is fetched with a 12 s timeout and a 256 KB cap, parsed, and
+  validated (front-matter name, description, body size). Broken candidates are
+  listed as skipped notes instead of being silently dropped.
+- Installing shows the source URL and the SHA-256 first. Nothing runs at install
+  time, nothing is overwritten silently, and the name becomes the folder name, so
+  it must be lowercase-hyphenated.
+- Where each skill came from is recorded in `skills/.cowcat.ai-skill-sources.json`
+  (URL, hash, timestamp) so an installed file can always be traced.
+
+A downloaded skill is **untrusted text the model will follow**: read it before
+you trust it, and remember that skills can contain instructions that ask for
+tools.
+
+## Skills
+
 Skills add reusable abilities to the agent. Open the **Skills manager** (⇧⌘K)
 to see what's installed and turn skills on or off.
 
@@ -506,3 +530,4 @@ actions”, each followed by its hint.
 | 45 | 0.71.1 | 2026-12-18 | "Read the Manual": installed skills are readable from the tool sandbox (read-only roots, canonicalised), IPv6 LAN ranges, fail-closed `authorize`, llama-swap classification. Dispatcher 0.11.1. |
 | 46 | 0.71.1 | 2026-12-18 | Packaging fix: the dist app is notarized and stapled after signing (it was re-signed post-staple, so Gatekeeper refused it), and an app `.zip` ships beside the unsigned `.pkg`. |
 | 47 | 0.71.1.1 | 2026-12-18 | Packaging re-release: notarized, stapled app zip is the install path; unsigned pkg kept for when an Installer certificate exists. No app code changed. |
+| 48 | 0.71.1.1 | 2026-12-18 | Skill marketplace: open-web search for SKILL.md, host allowlist, size/time caps, validation, confirmation with source + hash, provenance file, workspace-scoped install. |
