@@ -50,7 +50,7 @@
 **Files:** `Sources/CowcatAI/RouterControlSettings.swift`, `Sources/CowcatAI/DispatcherClient.swift`, `Sources/CowcatAI/ContentView.swift` (SettingsView), `Sources/CowcatAI/SelfTest.swift`.
 
 **Interfaces:**
-- `RouterControlSettings.wakeLocalModels` (`@Published`, default true; key `BionicMetalWakeLocalModels` for consistency with existing keys)
+- `RouterControlSettings.wakeLocalModels` (`@Published`, default true; key `pre-renameWakeLocalModels` for consistency with existing keys)
 - `nonisolated static func wakeLocalModelsEnabled(defaults: UserDefaults = .standard) -> Bool`
 - `RouterClient.dispatcherEnvironment(_ base: [String: String], wakeLocal: Bool) -> [String: String]` setting `COWCAT_AI_WAKE_LOCAL_MODELS` to `"1"`/`"0"`
 

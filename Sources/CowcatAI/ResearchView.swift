@@ -40,11 +40,11 @@ struct ResearchView: View {
 
     private var task: ResearchTask? { store.selectedTask }
 
-    /// Sensitive mode constrains Data Mining to on-device models and workspace
-    /// sources only: no web queries and no managed cloud engines.
+    /// Sensitive mode constrains Data Mining to on-device or LAN-only models
+    /// and workspace sources only: no web queries and no managed cloud
+    /// engines. "On-device only" stays available as a stricter choice.
     private func enforceSensitiveDraft() {
         guard routerControl.sensitiveMode else { return }
-        draft.privateOnly = true
         draft.webScope = false
         draft.engine = .native
         draft.leadModelID = "auto"
@@ -252,7 +252,7 @@ struct ResearchView: View {
                     .pickerStyle(.menu)
                     .frame(width: 150)
                     Toggle("On-device only", isOn: $draft.privateOnly)
-                        .disabled(draft.webScope || routerControl.sensitiveMode)
+                        .disabled(draft.webScope)
                         .onChange(of: draft.webScope) { _, web in
                             if web && !routerControl.sensitiveMode {
                                 draft.privateOnly = false
@@ -390,7 +390,9 @@ struct ResearchView: View {
             draft.workspaceScope ? .workspace : nil,
             (!sensitive && draft.webScope) ? .web : nil,
         ].compactMap { $0 }
-        let onDeviceOnly = sensitive || ResearchPrivacy.requirePrivate(
+        // Sensitive mode is enforced by the dispatcher (on-device + LAN-only,
+        // WAN blocked); "On-device only" is the explicit this-device narrowing.
+        let onDeviceOnly = ResearchPrivacy.requirePrivate(
             scopes: scopesNow, onDeviceOnly: draft.privateOnly)
         if let routed = await discovery.routerAssignment(
             question: draft.question, depth: draft.depth,

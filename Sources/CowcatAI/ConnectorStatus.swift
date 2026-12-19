@@ -61,8 +61,7 @@ final class ConnectorStatusStore: ObservableObject {
         let gemModels = gem["models"] as? Int ?? 0
         let billing = gem["billing"] as? Bool ?? false
 
-        let activeChat = panes.activePane == .secondary
-            ? (panes.secondary ?? panes.primary) : panes.primary
+        let activeChat = panes.primary
         let (provider, name) = AppModel.parse(activeChat.selectedModel)
         let selected = activeChat.models.first { $0.id == activeChat.selectedModel }
         let cls = ModelTaxonomy.classify(provider: provider, name: name,
@@ -194,7 +193,6 @@ struct StatusStripView: View {
     @ObservedObject var panes: PaneStore
     let onOpenModels: () -> Void
     @StateObject private var connectors = ConnectorStatusStore()
-    @ObservedObject private var routerControl = RouterControlSettings.shared
 
     private var contextColor: Color {
         let ratio = Double(chat.contextEstimate) / Double(max(1, chat.selectedModelContextLength))
@@ -205,64 +203,56 @@ struct StatusStripView: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            VersionStatusBadge()
-            HStack(spacing: 4) {
-                Image(systemName: "text.alignleft").font(AppTheme.Text.micro)
-                // Fixed columns: "9" -> "9.4k" must not shove the meter sideways.
-                HStack(spacing: 1) {
-                    Text(tokenLabel(chat.contextEstimate))
-                        .frame(width: 32, alignment: .trailing)
-                    Text("/").foregroundStyle(AppTheme.textTertiary)
-                    Text(tokenLabel(chat.selectedModelContextLength))
-                        .frame(width: 32, alignment: .trailing)
-                }
-                .font(AppTheme.Text.micro)
-                .monospacedDigit()
-                .fixedSize()
-                ProgressView(value: min(1, Double(chat.contextEstimate)
-                                        / Double(max(1, chat.selectedModelContextLength))))
-                    .controlSize(.mini)
-                    .frame(width: 42)
-            }
-            .foregroundStyle(contextColor)
-            .help("Context used: \(chat.contextEstimate) of \(chat.selectedModelContextLength) tokens")
-            .accessibilityIdentifier("status.context")
-            Spacer(minLength: 6)
-            if routerControl.sensitiveMode {
-                HStack(spacing: 3) {
-                    Image(systemName: "lock.shield.fill")
-                        .font(AppTheme.Text.micro)
-                    Text("Sensitive")
-                        .font(AppTheme.Text.microStrong)
-                }
-                .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(AppTheme.accent.opacity(0.18), in: Capsule())
-                .overlay(Capsule().stroke(AppTheme.accent, lineWidth: 1))
-                .foregroundStyle(AppTheme.accent)
-                .help("Sensitive mode is on: dispatcher and primary agent use on-device models only")
-                .accessibilityLabel("Sensitive mode on")
-                .accessibilityIdentifier("status.sensitive")
-            }
-            ForEach(connectors.statuses) { status in
-                ConnectorChip(status: status)
-            }
-            Button(action: onOpenModels) {
+            HStack(spacing: 8) {
+                VersionStatusBadge()
                 HStack(spacing: 4) {
-                    Image(systemName: "square.stack.3d.up")
-                        .font(AppTheme.Text.micro)
-                    Text("Models")
-                        .font(AppTheme.Text.microStrong)
+                    Image(systemName: "text.alignleft").font(AppTheme.Text.micro)
+                    // Fixed columns: "9" -> "9.4k" must not shove the meter sideways.
+                    HStack(spacing: 1) {
+                        Text(tokenLabel(chat.contextEstimate))
+                            .frame(width: 32, alignment: .trailing)
+                        Text("/").foregroundStyle(AppTheme.textTertiary)
+                        Text(tokenLabel(chat.selectedModelContextLength))
+                            .frame(width: 32, alignment: .trailing)
+                    }
+                    .font(AppTheme.Text.micro)
+                    .monospacedDigit()
+                    .fixedSize()
+                    ProgressView(value: min(1, Double(chat.contextEstimate)
+                                            / Double(max(1, chat.selectedModelContextLength))))
+                        .controlSize(.mini)
+                        .frame(width: 42)
                 }
-                .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(.white.opacity(0.06), in: Capsule())
-                .overlay(Capsule().stroke(AppTheme.controlBorder, lineWidth: 1))
+                .foregroundStyle(contextColor)
+                .help("Context used: \(chat.contextEstimate) of \(chat.selectedModelContextLength) tokens")
+                .accessibilityIdentifier("status.context")
             }
-            .buttonStyle(.plain)
-            .help("Available models — This Mac & LM Link (Shift+Cmd+L)")
-            .accessibilityLabel("Available models on This Mac and LM Link")
-            .accessibilityIdentifier("status.models")
-            ModelMemoryBadge(server: modelServer)
-            MemoryStatusBadge()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // Bottom-centre Sensitive control: muted red at rest, lit red on.
+            SensitiveModeButton(lan: chat.sensitiveLANSelected)
+            HStack(spacing: 8) {
+                ForEach(connectors.statuses) { status in
+                    ConnectorChip(status: status)
+                }
+                Button(action: onOpenModels) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "square.stack.3d.up")
+                            .font(AppTheme.Text.micro)
+                        Text("Models")
+                            .font(AppTheme.Text.microStrong)
+                    }
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(.white.opacity(0.06), in: Capsule())
+                    .overlay(Capsule().stroke(AppTheme.controlBorder, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .help("Available models — This Mac & LM Link (Shift+Cmd+L)")
+                .accessibilityLabel("Available models on This Mac and LM Link")
+                .accessibilityIdentifier("status.models")
+                ModelMemoryBadge(server: modelServer)
+                MemoryStatusBadge()
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 4)

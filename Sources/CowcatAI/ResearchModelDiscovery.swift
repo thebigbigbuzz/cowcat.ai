@@ -10,6 +10,7 @@ final class ResearchModelDiscovery: ObservableObject {
 
     func refresh(baseURL: String, workspaces: [Workspace]) async {
         scanning = true
+        let sensitive = RouterControlSettings.sensitiveModeEnabled()
         status = "Scanning local, LM Link, REST, and private LAN endpoints..."
         defer {
             scanning = false
@@ -46,8 +47,11 @@ final class ResearchModelDiscovery: ObservableObject {
         let router = RouterClient()
         let routerStatus = try? await router?.status()
         let proDisabled = routerStatus?["gemini_pro_disabled"] as? Bool ?? false
-        for model in await ModelCatalog.geminiCatalog(using: router,
-                                                       includeBlacklisted: true) {
+        // Sensitive mode never contacts WAN providers during discovery.
+        let geminiModels = sensitive ? [] :
+            await ModelCatalog.geminiCatalog(using: router,
+                                             includeBlacklisted: true)
+        for model in geminiModels {
             let paid = !model.isFree
             if paid && proDisabled { continue }
             found.append(ResearchModelCandidate(
@@ -61,6 +65,11 @@ final class ResearchModelDiscovery: ObservableObject {
         var endpoints: [String: [String]] = [:]
         for workspace in workspaces where workspace.kind == .remoteHTTP {
             guard let base = WorkspaceStore.chatBase(for: workspace.baseURL) else { continue }
+            // Sensitive mode discovers LAN-only endpoints and never probes a
+            // public/WAN workspace.
+            if sensitive, !ModelTaxonomy.isPrivateHost(URL(string: base)?.host ?? "") {
+                continue
+            }
             endpoints[base] = []
         }
         for base in endpoints.keys {
@@ -95,6 +104,20 @@ final class ResearchModelDiscovery: ObservableObject {
         status = "\(candidates.count) models across local, LM Link, REST, and LAN"
     }
 
+    /// Sensitive mode admits This Mac models and LAN-only REST endpoints;
+    /// Gemini, LM Studio Cloud and LM Link are WAN and stay blocked.
+    nonisolated static func sensitiveAllows(_ candidate: ResearchModelCandidate) -> Bool {
+        switch candidate.source {
+        case .local:
+            return true
+        case .lanREST:
+            let host = URL(string: candidate.baseURL)?.host ?? ""
+            return !host.isEmpty && ModelTaxonomy.isPrivateHost(host)
+        case .lmLink, .geminiFree, .geminiPaid, .lmStudioCloud:
+            return false
+        }
+    }
+
     /// Usable candidates: filtered by paid policy and by LAN/REST trust.
     /// Untrusted endpoints stay visible in discovery but are never selectable
     /// for any research role (B5), so workspace content can't leak to them.
@@ -103,7 +126,8 @@ final class ResearchModelDiscovery: ObservableObject {
         return candidates.filter { candidate in
             (paidAllowed || !candidate.isPaid)
                 && ResearchModelDiscovery.isUsable(candidate)
-                && (!sensitive || candidate.source == .local)
+                && (!sensitive
+                    || ResearchModelDiscovery.sensitiveAllows(candidate))
         }
     }
 

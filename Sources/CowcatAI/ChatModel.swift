@@ -150,7 +150,7 @@ final class ChatModel: ObservableObject {
     @MainActor func selectModel(_ id: String) {
         if RouterControlSettings.sensitiveModeEnabled(),
            !isSensitiveLocalModel(id) {
-            status = "Sensitive mode: only on-device models are allowed"
+            status = "Sensitive mode: only on-device or LAN-only models are allowed (WAN blocked)"
             return
         }
         selectedModel = id
@@ -165,14 +165,32 @@ final class ChatModel: ObservableObject {
         }
     }
 
-    /// Models the picker may offer: in Sensitive mode only on-device models.
+    /// Models the picker may offer: in Sensitive mode only on-device models
+    /// and models on a fully LAN-only workspace (WAN is excluded).
     var selectableModels: [AppModel] {
-        RouterControlSettings.sensitiveModeEnabled()
-            ? models.filter { SensitiveModePolicy.isOnDevice($0) }
-            : models
+        guard RouterControlSettings.sensitiveModeEnabled() else { return models }
+        return models.filter {
+            SensitiveModePolicy.allows(modelID: $0.id, models: models,
+                                       workspaceKind: activeWorkspace.kind,
+                                       baseURL: client.baseURL)
+        }
     }
 
-    /// Strict Sensitive-mode membership for one model id.
+    /// Sensitive-mode classification of one model id in the active workspace.
+    func sensitiveScope(_ id: String) -> SensitiveModePolicy.Scope {
+        SensitiveModePolicy.scope(modelID: id, models: models,
+                                  workspaceKind: activeWorkspace.kind,
+                                  baseURL: client.baseURL)
+    }
+
+    /// True when the active selection runs on your LAN, not on This Mac, while
+    /// Sensitive mode is on: allowed, but the UI warns.
+    var sensitiveLANSelected: Bool {
+        RouterControlSettings.sensitiveModeEnabled()
+            && !selectedModel.isEmpty && sensitiveScope(selectedModel) == .lan
+    }
+
+    /// Strict Sensitive-mode membership for one model id (on-device or LAN).
     func isSensitiveLocalModel(_ id: String) -> Bool {
         SensitiveModePolicy.allows(modelID: id, models: models,
                                    workspaceKind: activeWorkspace.kind,
@@ -183,48 +201,41 @@ final class ChatModel: ObservableObject {
     func sensitiveModeViolation(modelId: String? = nil) -> String? {
         guard RouterControlSettings.sensitiveModeEnabled() else { return nil }
         let id = modelId ?? selectedModel
-        guard SensitiveModePolicy.allowsWorkspace(activeWorkspace.kind) else {
-            return "Sensitive mode is on - switch to This Mac to use on-device models."
-        }
-        guard SensitiveModePolicy.isLoopback(client.baseURL) else {
-            return "Sensitive mode is on - the model server must be on this Mac."
+        guard SensitiveModePolicy.allowsWorkspace(activeWorkspace.kind,
+                                                  baseURL: client.baseURL) else {
+            return "Sensitive mode is on - WAN endpoints and LM Link are blocked; use This Mac or a LAN-only server."
         }
         guard SensitiveModePolicy.allows(modelID: id, models: models,
                                          workspaceKind: activeWorkspace.kind,
                                          baseURL: client.baseURL) else {
-            return "Sensitive mode is on - only on-device models are allowed."
+            return "Sensitive mode is on - only on-device or LAN-only models are allowed (WAN blocked)."
         }
         return nil
     }
 
-    /// Reconcile this pane with Sensitive mode: force the local workspace and
-    /// an on-device model, and stop any non-local stream in flight.
+    /// Reconcile this pane with Sensitive mode: leave a WAN workspace and pick
+    /// an allowed model, and stop any WAN stream in flight.
     @MainActor func applySensitiveMode() {
         guard RouterControlSettings.sensitiveModeEnabled() else { return }
-        if activeWorkspace.kind == .remoteHTTP
-            || activeWorkspace.kind == .linkDevice {
+        if !SensitiveModePolicy.allowsWorkspace(activeWorkspace.kind,
+                                                baseURL: client.baseURL) {
             if isStreaming { stop() }
             switchWorkspace("local")
-            status = "Sensitive mode: switched to This Mac (on-device only)"
+            status = "Sensitive mode: switched to This Mac (WAN endpoints and LM Link blocked)"
             return
         }
         if isStreaming && !isSensitiveLocalModel(selectedModel) {
             stop()
         }
         if !isSensitiveLocalModel(selectedModel) {
-            let localEndpoint = SensitiveModePolicy.allowsWorkspace(activeWorkspace.kind)
-                && SensitiveModePolicy.isLoopback(client.baseURL)
-            if !localEndpoint {
-                selectedModel = ""
-                status = "Sensitive mode: the model server must be on this Mac"
-            } else if let local = models.first(where: {
-                SensitiveModePolicy.isOnDevice($0)
-            }) {
-                selectedModel = local.id
-                status = "Sensitive mode: on-device model selected"
+            if let pick = selectableModels.first {
+                selectedModel = pick.id
+                status = sensitiveScope(pick.id) == .lan
+                    ? "Sensitive mode: LAN-only model selected - stays on your local network"
+                    : "Sensitive mode: on-device model selected"
             } else {
                 selectedModel = ""
-                status = "Sensitive mode: no on-device model available"
+                status = "Sensitive mode: no on-device or LAN-only model available"
             }
         }
     }
@@ -851,10 +862,19 @@ final class ChatModel: ObservableObject {
     func switchWorkspace(_ id: String) {
         guard id != activeWorkspaceID,
               let ws = workspaces.first(where: { $0.id == id }) else { return }
-        if RouterControlSettings.sensitiveModeEnabled(),
-           !SensitiveModePolicy.allowsWorkspace(ws.kind) {
-            status = "Sensitive mode: only This Mac workspaces are allowed"
-            return
+        if RouterControlSettings.sensitiveModeEnabled() {
+            let base: URL?
+            switch ws.kind {
+            case .remoteHTTP:
+                base = URL(string: WorkspaceStore.chatBase(for: ws.baseURL) ?? ws.baseURL)
+            default:
+                base = URL(string: WorkspaceStore.chatBase(for: AppSettings.serverURLString())
+                           ?? AppSettings.serverURLString())
+            }
+            if !SensitiveModePolicy.allowsWorkspace(ws.kind, baseURL: base) {
+                status = "Sensitive mode: WAN endpoints and LM Link are blocked; use This Mac or a LAN-only server"
+                return
+            }
         }
         if isStreaming { stop() }   // never append a live stream to another workspace
         saveCurrent()
@@ -1088,7 +1108,10 @@ final class ChatModel: ObservableObject {
                       && !$0.id.hasPrefix("open:")
                       && !$0.name.lowercased().contains("embedding")
                       && (!RouterControlSettings.sensitiveModeEnabled()
-                          || SensitiveModePolicy.isOnDevice($0)) }
+                          || SensitiveModePolicy.allows(
+                              modelID: $0.id, models: catalog,
+                              workspaceKind: workspace.kind,
+                              baseURL: activeClient.baseURL)) }
             .map { model in
                 ToolReviewCandidate(
                     modelID: model.id,
@@ -1099,24 +1122,34 @@ final class ChatModel: ObservableObject {
                         .sizeBytes)
             }
         if RouterControlSettings.sensitiveModeEnabled() {
-            let localEndpoint = SensitiveModePolicy.allowsWorkspace(workspace.kind)
-                && SensitiveModePolicy.isLoopback(activeClient.baseURL)
-            if !localEndpoint {
+            let workspaceOK = SensitiveModePolicy.allowsWorkspace(
+                workspace.kind, baseURL: activeClient.baseURL)
+            if !workspaceOK {
                 selectedModel = ""
-                status = "sensitive mode: the model server must be on This Mac"
-            } else if !SensitiveModePolicy.allows(modelID: selectedModel,
-                                                 models: catalog,
-                                                 workspaceKind: workspace.kind,
-                                                 baseURL: activeClient.baseURL) {
-                selectedModel = catalog.first(where: {
-                    SensitiveModePolicy.isOnDevice($0)
-                })?.id ?? ""
-            }
-            if localEndpoint {
+                status = "sensitive mode: WAN endpoints and LM Link are blocked"
+            } else {
+                if !SensitiveModePolicy.allows(modelID: selectedModel,
+                                               models: catalog,
+                                               workspaceKind: workspace.kind,
+                                               baseURL: activeClient.baseURL) {
+                    selectedModel = catalog.first(where: {
+                        SensitiveModePolicy.allows(
+                            modelID: $0.id, models: catalog,
+                            workspaceKind: workspace.kind,
+                            baseURL: activeClient.baseURL)
+                    })?.id ?? ""
+                }
+                let lanSelected = !selectedModel.isEmpty
+                    && SensitiveModePolicy.scope(
+                        modelID: selectedModel, models: catalog,
+                        workspaceKind: workspace.kind,
+                        baseURL: activeClient.baseURL) == .lan
                 if selectedModel.isEmpty {
-                    status = "sensitive mode: no on-device model available"
+                    status = "sensitive mode: no on-device or LAN-only model available"
                 } else if status == "connected" {
-                    status = "connected (sensitive: on-device only)"
+                    status = lanSelected
+                        ? "connected (sensitive: LAN-only model - stays on your local network)"
+                        : "connected (sensitive: on-device only)"
                 }
             }
         } else if selectedModel.isEmpty || !catalog.contains(where: { $0.id == selectedModel }) {
@@ -1163,8 +1196,13 @@ final class ChatModel: ObservableObject {
                                  sources: LMSModelSources,
                                  workspace: Workspace) -> [String: ModelOrigin] {
         if workspace.kind == .remoteHTTP {
+            // ModelTaxonomy classifies an endpoint by reading this origin name
+            // as a host. Use the URL host, not the workspace label: a label
+            // like "llama.cpp · 192.168.1.190" is not a host and would file
+            // the entire LAN workspace under Provider.
+            let host = URLComponents(string: workspace.baseURL)?.host ?? workspace.name
             return Dictionary(uniqueKeysWithValues: ids.map {
-                ($0, .remoteEndpoint(name: workspace.name))
+                ($0, .remoteEndpoint(name: host))
             })
         }
         let grouped = Dictionary(grouping: inventory, by: \.modelKey)

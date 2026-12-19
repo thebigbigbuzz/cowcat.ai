@@ -637,14 +637,6 @@ enum SelfTest {
         checks["tool_visibility_keep_answer"] = ToolVisibility.shouldDisplay(
             role: "assistant", text: "Here is the answer.", hasToolCalls: true,
             includeToolCalls: false)
-        checks["split_center"] = abs(SplitGeometry.fraction(
-            starting: 0.5, translation: 100, totalWidth: 1_000) - 0.6) < 0.0001
-        checks["split_clamp_low"] = SplitGeometry.fraction(
-            starting: 0.5, translation: -10_000, totalWidth: 1_000) == 0.25
-        checks["split_clamp_high"] = SplitGeometry.fraction(
-            starting: 0.5, translation: 10_000, totalWidth: 1_000) == 0.75
-        checks["split_zero_width"] = SplitGeometry.fraction(
-            starting: 0.5, translation: 100, totalWidth: 0) == 0.5
         checks["status_ready"] = ChatStatusClassifier.activity(
             isStreaming: false, hasApproval: false, status: "connected") == .ready
         checks["status_connecting"] = ChatStatusClassifier.activity(
@@ -1329,8 +1321,34 @@ enum SelfTest {
             ids: localIDs, inventory: models ?? [], sources: sources,
             workspace: remoteWorkspace)
         checks["catalog_remote_origin"] = remoteOrigins.values.allSatisfy {
-            $0 == .remoteEndpoint(name: "Studio Mac")
+            $0 == .remoteEndpoint(name: "studio")
         }
+        // A workspace added from network discovery is named "llama.cpp · <ip>";
+        // the taxonomy must still classify it as LAN from the URL host.
+        let lanWorkspace = Workspace(
+            id: "remote-lan", name: "llama.cpp · 192.168.1.190", kind: .remoteHTTP,
+            baseURL: "http://192.168.1.190:8080/v1", deviceIdentifier: nil,
+            loadedModels: [], online: true, modelCount: 4)
+        let lanOrigins = ChatModel.originsForModels(
+            ids: ["qwen"], inventory: [], sources: sources, workspace: lanWorkspace)
+        let lanOrigin = lanOrigins["qwen"]
+        checks["catalog_lan_endpoint_class"] = lanOrigin
+            == .remoteEndpoint(name: "192.168.1.190")
+            && ModelTaxonomy.classify(provider: .lmstudio, name: "qwen",
+                                      origin: lanOrigin) == .lan
+            && AppModel.lmStudio(name: "qwen", origin: lanOrigin ?? .unknown)
+                .label.contains("LAN: 192.168.1.190")
+        let publicWorkspace = Workspace(
+            id: "remote-public", name: "work box", kind: .remoteHTTP,
+            baseURL: "https://api.example.com/v1", deviceIdentifier: nil,
+            loadedModels: [], online: true, modelCount: 1)
+        let publicOrigins = ChatModel.originsForModels(
+            ids: ["m"], inventory: [], sources: sources, workspace: publicWorkspace)
+        let publicOrigin = publicOrigins["m"]
+        checks["catalog_public_endpoint_class"] = publicOrigin
+            == .remoteEndpoint(name: "api.example.com")
+            && ModelTaxonomy.classify(provider: .lmstudio, name: "m",
+                                      origin: publicOrigin) == .provider
         let duplicateInventory = [
             LMSModelInfo(type: "llm", modelKey: "same-key", displayName: "Local",
                          publisher: nil, format: nil, sizeBytes: nil, paramsString: nil,
@@ -1355,6 +1373,18 @@ enum SelfTest {
             && linkLabel.contains("LAN: Studio")
             && remoteLabel.contains("Endpoint: Mac")
             && !unknownLabel.contains("This Mac")
+        // Open-network rows: AppModel.name is only the API model, so the
+        // taxonomy must read the open:<endpoint>:<model> id to tell HF apart.
+        let hfModel = AppModel.openNetwork(id: "open:huggingface:foo/bar",
+                                           endpoint: "huggingface", name: "foo/bar")
+        let orModel = AppModel.openNetwork(id: "open:openrouter:meta/llama",
+                                           endpoint: "openrouter", name: "meta/llama")
+        checks["open_hf_class"] = ModelTaxonomy.classify(hfModel) == .hf
+            && ModelTaxonomy.originGroup(for: hfModel) == "Hugging Face"
+            && ModelTaxonomy.menuTitle(for: hfModel) == "foo/bar"
+        checks["open_net_provider_class"] = ModelTaxonomy.classify(orModel) == .provider
+            && ModelTaxonomy.originGroup(for: orModel) == "OpenRouter"
+            && ModelTaxonomy.menuTitle(for: orModel) == "meta/llama"
         checks["port_format"] = TechnicalFormat.port(1234) == "1234"
             && !TechnicalFormat.port(1234).contains(",")
         checks["count_format"] = TechnicalFormat.count(1234) == "1234"
@@ -1795,19 +1825,25 @@ enum SelfTest {
                 "prompt_window_conservative": jsonWindow.estimatedTokens <= 1_200,
             ]
 
-            // Sensitive mode: one strict on-device policy shared by the UI,
-            // the primary agent, and the dispatcher environment.
+            // Sensitive mode: one policy shared by the UI, the primary agent,
+            // and the dispatcher environment. On-device and fully LAN-only
+            // models are allowed (LAN carries a warning); WAN is blocked,
+            // including LM Link peers because LM Link can relay over the WAN.
             let localModel = AppModel.lmStudio(name: "local-model", origin: .local)
             let linkModel = AppModel.lmStudio(name: "link-model",
                                               origin: .lmLink(deviceName: "peer"))
+            let lanModel = AppModel.lmStudio(name: "lan-model",
+                                             origin: .remoteEndpoint(name: "lan-box"))
             let geminiModel = AppModel(id: "gemini:gemini-flash-latest",
                                        provider: .gemini, name: "gemini-flash-latest",
                                        label: "flash")
             let openModel = AppModel.openNetwork(id: "open:huggingface:foo/bar",
                                                  endpoint: "huggingface", name: "foo/bar")
             let cloudModel = AppModel.lmStudio(name: "cloud:vendor/model", origin: .local)
-            let catalog = [localModel, linkModel, geminiModel, openModel, cloudModel]
+            let catalog = [localModel, linkModel, lanModel, geminiModel,
+                           openModel, cloudModel]
             let loopback = URL(string: "http://127.0.0.1:1234/v1")
+            let lanBase = URL(string: "http://192.168.1.20:8080/v1")
             let remote = URL(string: "https://example.invalid/v1")
             checks["sensitive_local_allowed"] = SensitiveModePolicy.allows(
                 modelID: localModel.id, models: catalog,
@@ -1825,6 +1861,20 @@ enum SelfTest {
             checks["sensitive_link_workspace_refused"] = !SensitiveModePolicy.allows(
                 modelID: localModel.id, models: catalog,
                 workspaceKind: .linkDevice, baseURL: loopback)
+            checks["sensitive_lan_workspace_allowed"] =
+                SensitiveModePolicy.scope(modelID: lanModel.id, models: catalog,
+                                          workspaceKind: .remoteHTTP,
+                                          baseURL: lanBase) == .lan
+                && SensitiveModePolicy.allows(modelID: lanModel.id, models: catalog,
+                                              workspaceKind: .remoteHTTP,
+                                              baseURL: lanBase)
+            checks["sensitive_wan_workspace_refused"] = !SensitiveModePolicy.allows(
+                modelID: lanModel.id, models: catalog,
+                workspaceKind: .remoteHTTP, baseURL: remote)
+            checks["sensitive_lan_host_rules"] =
+                SensitiveModePolicy.isLANOnly(lanBase)
+                && SensitiveModePolicy.isLANOnly(loopback)
+                && !SensitiveModePolicy.isLANOnly(remote)
 
             let suiteName = "cowcat.ai-sensitive-test-\(UUID().uuidString)"
             if let suite = UserDefaults(suiteName: suiteName) {

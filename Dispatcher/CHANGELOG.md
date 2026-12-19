@@ -5,22 +5,36 @@ Versioning: SemVer, maintained independently from the cowcat.ai app.
 
 ## v0.12.0 — 2026-12-19
 ### Added
-- **Sensitive mode (`COWCAT_AI_SENSITIVE=1`).** A hard local-only boundary set by
-  cowcat.ai’s top-bar Sensitive button. `dispatch` and `interact` force the
-  strict `this-device` privacy domain regardless of `--privacy`, `--private-only`,
-  `--policy`, or an explicit `--model`; non-local models fail with
-  `privacy_domain` (exit 6). `call`, `stream`, `openai-call`, `embed`, `http`,
-  `refresh`, `probe-open-net`, and llama-swap load/sync refuse non-local work.
-  `queue submit` validates the model + fallback chain, records `sensitive: true`
-  on the job, and workers receive `COWCAT_AI_SENSITIVE=1` for that job only.
-- `dispatch --json` reports `"sensitive": true|false`.
+- **Sensitive mode (`COWCAT_AI_SENSITIVE=1`).** A hard privacy boundary set by
+  cowcat.ai’s top-bar Sensitive button. It admits on-device models
+  (`lmstudio-local`, `privacy: local`) and **fully LAN-only** llama-swap
+  servers (every configured URL loopback, private-range, or
+  `.local`/`.lan`/`.home.arpa`); everything WAN — Gemini, LM Studio Cloud,
+  open-network, public endpoints, LM Link peers (relay-capable), and llama-swap
+  servers with any tunnel/public URL — fails with `privacy_domain` (exit 6) and
+  is never contacted. `dispatch` clamps to trusted-LAN regardless of
+  `--privacy` (explicit `--privacy this-device`, `--private-only`, or
+  `--policy private` stays stricter) and adds a warning when the primary is on
+  the LAN. `interact` validates `--model` the same way; `queue submit` validates
+  the model + fallback chain, records `sensitive: true`, and workers receive
+  `COWCAT_AI_SENSITIVE=1` for that job only. `llamaswap status|sync|list|load`
+  operate on LAN-only servers only.
+- `dispatch --json` reports `"sensitive": true|false` and a LAN warning in
+  `warnings` when the primary is not on-device.
+- `_host_is_lan` accepts literal loopback/RFC1918/link-local/IPv6 ULA addresses
+  plus `.local`/`.lan`/`.home.arpa` names; DNS names are never resolved and
+  tunnels/overlays (ngrok, Cloudflare, Tailscale 100.64/10) stay WAN.
 ### Fixed
 - Import-time legacy home migration runs after `load_json` is defined, so a
   machine with a legacy dot-home no longer crashes every invocation.
 ### Tests
-- `Dispatcher/tests/test_router.py` (`SensitiveModeTest`) covers forced
-  this-device routing, refusal of cloud/open-net execution, queue marking and
-  validation, sensitive `interact`, and worker environment propagation.
+- `Dispatcher/tests/test_router.py` (`SensitiveModeTest`) covers trusted-LAN
+  clamping, explicit private-only, refusal of cloud and LM Link models, blocked
+  cloud/open-net execution, queue marking and validation, sensitive `interact`,
+  and worker environment propagation.
+- `Dispatcher/tests/test_llamaswap.py` (`SensitiveLlamaswapTest`) covers LAN
+  host rules, LAN-in-Sensitive dispatch with warning, queue/execution of a LAN
+  model, private-only exclusion, and no contact with a WAN/tunnel server.
 
 ## v0.11.1 — 2026-12-19
 ### Added
@@ -270,14 +284,14 @@ Versioning: SemVer, maintained independently from the cowcat.ai app.
 ## v0.6.4 — 2026-12-16
 ### Changed
 - Device-policy env override renamed to `COWCAT_AI_DEVICE_POLICY`; the legacy
-  `BIONICMETAL_DEVICE_POLICY` name is still accepted.
+  `PRE_RENAME_DEVICE_POLICY` name is still accepted.
 - Docs, comments and the dispatch protocol header now say cowcat.ai instead of
   the former project codename.
 
 ## v0.6.3 — 2026-12-16
 ### Fixed
 - **One canonical support folder.** Inside an app the dispatcher used
-  `Application Support/BionicMetal/dispatcher` while the app's Swift code
+  `Application Support/pre-rename/dispatcher` while the app's Swift code
   (device policy, key migration, the rename migration) used `cowcat.ai`. After
   the rename that split the ledger, queue, dispatch log, fitness and circuit
   state in two and reset the Gemini quota counters the dispatcher uses to
@@ -382,7 +396,7 @@ Versioning: SemVer, maintained independently from the cowcat.ai app.
 ## v0.5.1 — 2026-12-15
 ### Added
 - **Shared paid-model toggle (default off).** One machine-local setting in
-  `config.json` (0600) governs every BionicMetal instance: the Router Dashboard
+  `config.json` (0600) governs every pre-rename instance: the Router Dashboard
   switch, `router.py paid enable|disable|status`. While off, paid/gated models
   are rejected (`paid disabled`), hidden from `list` unless `--all`, marked
   `paid_disabled` in capabilities, and refused by `call`, `openai-call`, and the
@@ -507,8 +521,8 @@ Versioning: SemVer, maintained independently from the cowcat.ai app.
   `read_session` truncation, and `read_message --offset/--project`.
 ### Changed
 - Device exclusions are now machine-local configuration: the dispatcher merges
-  `registry.policy.excluded_devices` with the shared BionicMetal device policy
-  file (`~/Library/Application Support/BionicMetal/device-policy.json`) used by
+  `registry.policy.excluded_devices` with the shared pre-rename device policy
+  file (`~/Library/Application Support/pre-rename/device-policy.json`) used by
   the app. Exclusion rules carry an `identifier` (matched against local model
   IDs) and a case-insensitive `name_pattern`; missing or corrupt policy files
   fall back to registry defaults without crashing.
@@ -527,9 +541,9 @@ Versioning: SemVer, maintained independently from the cowcat.ai app.
   modes, Bayesian quality/success priors, circuit breakers, diverse fallbacks,
   and richer decision logs.
 - Queue fallback-model rotation and configurable retry backoff.
-- `capabilities` manifest and prompt form, injected into BionicMetal chat and
+- `capabilities` manifest and prompt form, injected into pre-rename chat and
   Deep Research context when the dispatcher protocol is active.
-- Dispatcher control mode for BionicMetal: chat model override, Deep Research
+- Dispatcher control mode for pre-rename: chat model override, Deep Research
   role override, and queue visibility in the Router Dashboard.
 - `docs/API.md`: full CLI, JSON, queue, capability, state, and Swift API reference.
 ### Changed
@@ -543,10 +557,10 @@ Versioning: SemVer, maintained independently from the cowcat.ai app.
 ### Added
 - Standalone repository for the dispatcher layer, extracted from the app tree:
   `router.py` (dispatch, quota reservations, cost ledger, task leases, Gemini
-  HTTP proxy), `SKILL.md`, `registry.json`, and the `BionicMetalDispatcherCore`
+  HTTP proxy), `SKILL.md`, `registry.json`, and the `pre-renameDispatcherCore`
   Swift package (`RouterClient` bridge, `DispatcherCoreInfo.version`).
-- Local Swift-package linkage: BionicMetal declares
-  `.package(path: "../bionicmetal-dispatcher-core")`.
+- Local Swift-package linkage: pre-rename declares
+  `.package(path: "../pre-rename-dispatcher-core")`.
 - Stdlib regression suite (`tests/test_router.py`, 11 tests) covering quota
   admission, gate enforcement, dispatch selection, and the HTTP proxy.
 - Multi-model review evidence and redaction report under `review/`.

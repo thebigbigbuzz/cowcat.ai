@@ -74,15 +74,20 @@ The model list refreshes automatically when you start the server or load a model
   device, or a remote server. Cloud models get their own sections — Gemini's
   free tier, and LM Studio cloud models when the server offers them. Because
   the machine menu already names the origin, a model's row shows just the model.
-- **Sensitive** is the shield button in the top bar. While it is on, both the
-  primary agent and the dispatcher are forced to on-device models only — LM
-  Studio models on **This Mac**. The model menu lists only on-device models,
-  selecting a cloud, LM Link, or remote model is refused, and a remote/LM Link
-  workspace switches to This Mac. Gemini, LM Studio Cloud, open-network,
-  llama-swap, and remote endpoints are blocked, Data Mining is limited to
-  on-device models and workspace sources, and the dispatcher receives
-  `COWCAT_AI_SENSITIVE=1` so no tool can widen the boundary. The status strip
-  shows a **Sensitive** chip; click the button again to turn it off.
+- **Sensitive** is the shield button at the bottom centre of the window — muted
+  red at rest, lit red while engaged. While it is on, both the
+  primary agent and the dispatcher use **This Mac** models or a **fully
+  LAN-only** server — a llama-swap box whose every configured address is a
+  loopback, private-range, or LAN-only (`.local`, `.lan`, `.home.arpa`) address.
+  Every WAN API and WAN model is blocked: Gemini, LM Studio Cloud,
+  open-network providers, public endpoints, and **LM Link** (LM Link can relay
+  over the internet, so it cannot be proven LAN-only). When the selected model
+  runs on the LAN rather than This Mac, the button reads **Sensitive · LAN**
+  and the model menu notes it — prompts leave This Mac
+  but stay on your local network. A public or LM Link workspace switches to
+  This Mac, Data Mining is limited to on-device or LAN-only models and
+  workspace sources, and the dispatcher receives `COWCAT_AI_SENSITIVE=1` so no
+  tool can widen the boundary. Click the button again to turn it off.
 - **Single / Dispatch** live in the **thinking menu** under the **EXECUTION**
   heading — both answer “how is this reply produced”, so they sit together in
   one explainable place instead of a bare icon.
@@ -426,9 +431,11 @@ Good to know:
   as part of normal use.
 - Cloud models receive the prompts you send. Review prompts before sending
   anything sensitive, and keep backups of important work.
-- Use the top-bar **Sensitive** button for sensitive work: it forces the
-  primary agent and the dispatcher to on-device models on This Mac and blocks
-  cloud, open-network, LM Link, llama-swap, and remote endpoints.
+- Use the bottom-centre **Sensitive** button for sensitive work: it keeps the
+  primary agent and the dispatcher on on-device or fully LAN-only models and
+  blocks every WAN API and WAN model — cloud, open-network, LM Link, public
+  endpoints, and llama-swap servers with any tunnel or public URL. A LAN model
+  is allowed with a visible warning.
 
 ## Troubleshooting
 
@@ -481,7 +488,6 @@ Good to know:
 | `⌘↩` | Send message |
 | `Esc` | Close a window or decline an approval |
 | `⌘N` | New chat |
-| `⌘\` | Split or unsplit the pane |
 | `⇧⌘A` | Show or hide the activity panel |
 
 The bottom strip reads left to right: version, context meter, the four model
@@ -581,4 +587,4 @@ actions”, each followed by its hint.
 | 49 | 0.71.1.1 | 2026-12-18 | Skills live in ~/Documents/cowcat.ai/Skills; LM Studio's folders are read-only courtesy with an offered copy; installing a skill that references extra files needs a blocking modal approval. |
 | 50 | 0.71.2 | 2026-12-18 | "Bootstrap": skills marketplace (open-web search, GitHub resolution, allowlist, caps, hash + provenance), cowcat.ai skill library in ~/Documents/cowcat.ai/Skills, LM Studio read-only courtesy with an offered copy, blocking modal for secondary files. |
 | 51 | 0.71.3 | 2026-12-19 | "Models & Keys" (alpha): API-key-aware network scans, optional full scan at launch, Models window listing This Mac and LM Link available models, keyed remote-workspace auth, pre-rename key-home migration. |
-| 52 | 0.71.4 | 2026-12-19 | "Sensitive Mode" (alpha): top-bar Sensitive button forces the dispatcher and primary agent to on-device models only; local-only picker, workspace switch, status chip, Settings toggle, and Data Mining restrictions. Dispatcher 0.12.0. |
+| 52 | 0.71.4 | 2026-12-19 | "Sensitive Mode" (alpha): bottom-centre Sensitive button keeps the dispatcher and primary agent on on-device or fully LAN-only models, with a LAN warning; every WAN API and WAN model (including LM Link) is blocked. Dispatcher 0.12.0. |

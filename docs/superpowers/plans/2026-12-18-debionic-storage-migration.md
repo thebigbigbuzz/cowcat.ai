@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Migrate cowcat.ai from the legacy "Bionic/BionicMetal" naming and Application-Support storage to a cowcat.ai-native layout: non-secure data defaults to `~/Documents/cowcat.ai/`, secure credentials live only in `~/.cowcat.ai/` under the user's home, and every `bionic`/`bionic-metal`/`bionicmetal` reference is removed from the codebase.
+**Goal:** Migrate cowcat.ai from the legacy "Bionic/pre-rename" naming and Application-Support storage to a cowcat.ai-native layout: non-secure data defaults to `~/Documents/cowcat.ai/`, secure credentials live only in `~/.cowcat.ai/` under the user's home, and every `bionic`/`pre-rename`/`pre-rename` reference is removed from the codebase.
 
 **Architecture:** A one-shot migration moves existing non-secure data into the new Documents root and the secure key into `~/.cowcat.ai/` (never deleting keys). Constant-driven path resolution (single `CowcatAIPaths` authority) replaces hardcoded paths. The de-Bionic rename is a mechanical, identifier/token rewrite across Swift, `router.py`, `wsk.py`, scripts, and docs, driven by tests and `release_check.sh` gate.
 
@@ -18,17 +18,17 @@
 
 ## File Structure
 
-- **`Sources/CowcatAI/CowcatAIPaths.swift`** (new) — single authority for `/Documents/cowcat.ai` data root and `~/.cowcat.ai` secure root, with env overrides preserved (`COWCAT_AI_WORKSPACE` stays; `BIONIC_METAL_WORKSPACE`/`METAL_BIONIC_WORKSPACE` removed).
+- **`Sources/CowcatAI/CowcatAIPaths.swift`** (new) — single authority for `/Documents/cowcat.ai` data root and `~/.cowcat.ai` secure root, with env overrides preserved (`COWCAT_AI_WORKSPACE` stays; `PRE_RENAME_WORKSPACE`/`PRE_RENAME_WORKSPACE` removed).
 - **`Sources/CowcatAI/WorkspaceLocation.swift`** — default workspace → `~/Documents/cowcat.ai/Workspace`; drop legacy env aliases.
 - **`Sources/CowcatAI/DefaultsMigration.swift`** — replace `migrateSupportDirectory` (Application Support) with a `migrateToDocumentsAndHome()` that moves non-secure data and preserves the key.
 - **Rename (mechanical, token-level):**
-  - Path `.bionic-metal` → `.cowcat.ai`; `metal-bionic` → `cowcat_ai`.
-  - Identifier/prefix `BionicMetal`/`bionicmetal` → `cowcat.ai`/`cowcat_ai`.
+  - Path `.pre-rename` → `.cowcat.ai`; `pre-rename` → `cowcat_ai`.
+  - Identifier/prefix `pre-rename`/`pre-rename` → `cowcat.ai`/`cowcat_ai`.
   - Type/method/var `Bionic*` (Swift) → `LmStudio*` for the LM-Studio import compatibility surface (`BionicImporter`→`LmStudioImporter`, `BionicProjects`→`LmStudioProjects`, `BionicSessionReader`, `BionicImport*`, etc.); `bionic_projects_dir`→`lmstudio_projects_dir`.
   - CLI flags `--import-bionic*` → `--import-lmstudio*`.
-  - UserDefaults keys `BionicMetal*` → `cowcat.ai*`; legacy `MetalBionic*` read only for migration.
-  - Env `BIONIC_METAL_WORKSPACE`/`METAL_BIONIC_WORKSPACE` → removed (only `COWCAT_AI_WORKSPACE`).
-  - `Dispatcher/router.py` `APP_HOME` / `PRE_RENAME_HOME` → `~/.cowcat.ai/dispatcher` / legacy migration from old; `DEVICE_POLICY_PATH`, `STATE_DIR` under `~/.cowcat.ai`; `.bionic-metal` in worker/registry paths.
+  - UserDefaults keys `pre-rename*` → `cowcat.ai*`; legacy `PreRename*` read only for migration.
+  - Env `PRE_RENAME_WORKSPACE`/`PRE_RENAME_WORKSPACE` → removed (only `COWCAT_AI_WORKSPACE`).
+  - `Dispatcher/router.py` `APP_HOME` / `PRE_RENAME_HOME` → `~/.cowcat.ai/dispatcher` / legacy migration from old; `DEVICE_POLICY_PATH`, `STATE_DIR` under `~/.cowcat.ai`; `.pre-rename` in worker/registry paths.
   - `Mobile/wsk.py` `_dispatcher_home()` → `~/.cowcat.ai/dispatcher`.
   - `DispatcherDeliveryLog.swift`, `DevicePolicy.swift`, `APIKeyStore.swift` paths → `~/.cowcat.ai`/Documents as appropriate.
   - docs (GUIDE, README, SECURITY, CHANGELOG, ROADMAP, DEVELOPING) updated.
@@ -59,7 +59,7 @@
 
 ### Task 6 — De-Bionic rename (token rewrite + tests)
 - [ ] RED: rename tests reference new names; assert no `bionic` left in Sources/Dispatcher/Mobile/scripts.
-- [ ] GREEN: rename `.bionic-metal`→`.cowcat.ai`, all identifiers/env/UserDefaults/flags; update scripts (`ci.yml`, `pre_release_test.sh`, `release_check.sh`, `make_*.sh`) and docs.
+- [ ] GREEN: rename `.pre-rename`→`.cowcat.ai`, all identifiers/env/UserDefaults/flags; update scripts (`ci.yml`, `pre_release_test.sh`, `release_check.sh`, `make_*.sh`) and docs.
 - [ ] Update docs: GUIDE, README, SECURITY, CHANGELOG, ROADMAP, DEVELOPING; CHANGELOG entry.
 
 ### Task 7 — Install-path purge (preserve API key)

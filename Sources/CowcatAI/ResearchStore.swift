@@ -753,9 +753,10 @@ final class ResearchStore: ObservableObject {
             && !TrustedResearchEndpoints.shared.isTrusted(candidate.baseURL) {
             return nil
         }
-        // Sensitive mode: only on-device research models may run.
+        // Sensitive mode: only on-device or LAN-only research models may run;
+        // Gemini, LM Studio Cloud and LM Link are WAN and blocked.
         if RouterControlSettings.sensitiveModeEnabled()
-            && candidate.source != .local {
+            && !ResearchModelDiscovery.sensitiveAllows(candidate) {
             return nil
         }
         let appModel = AppModel(id: candidate.id, provider: candidate.provider,

@@ -1416,6 +1416,17 @@ class OpenNetTest(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         providers = {row["provider"] for row in json.loads(p.stdout)}
         self.assertIn("open-net", providers)
+        # The app reads open-network models with an explicit provider filter, so
+        # open-net must be an accepted choice (it is a registry family).
+        filtered = subprocess.run(
+            [sys.executable, self.router, "list", "--provider", "open-net", "--json"],
+            cwd=self.tmp, capture_output=True, text=True, timeout=30, env=env)
+        self.assertEqual(filtered.returncode, 0, filtered.stderr)
+        open_rows = json.loads(filtered.stdout)
+        self.assertTrue(open_rows)
+        self.assertEqual({row["provider"] for row in open_rows}, {"open-net"})
+        self.assertIn("open:stubnet:m1",
+                      {row["model"]["id"] for row in open_rows})
 
     def test_redirects_are_refused_and_not_followed(self):
         # Server A redirects to server B; the probe must not contact B (the
@@ -3532,9 +3543,9 @@ class InteractLargePayloadTest(_Harness):
 
 
 class SensitiveModeTest(_Harness):
-    """Sensitive mode (COWCAT_AI_SENSITIVE=1) is a hard local-only boundary:
-    dispatch stays this-device even when a wider privacy flag is passed, and
-    every cloud/open-net execution path refuses with a privacy error."""
+    """Sensitive mode (COWCAT_AI_SENSITIVE=1) is a hard boundary: on-device
+    and fully LAN-only models are allowed (LAN carries a warning), and every
+    WAN API, WAN model or LM Link peer refuses with a privacy error."""
 
     SENSITIVE_ENV = {"COWCAT_AI_SENSITIVE": "1",
                      "COWCAT_AI_WAKE_LOCAL_MODELS": "0"}
@@ -3545,13 +3556,39 @@ class SensitiveModeTest(_Harness):
         self.assertEqual(p.returncode, 0, p.stderr)
         return json.loads(p.stdout)
 
-    def test_sensitive_forces_this_device_even_with_wan_privacy(self):
+    def _registry_models(self):
+        with open(self.registry) as f:
+            return json.load(f)["lmstudio-local"]["models"]
+
+    def test_sensitive_clamps_to_trusted_lan_even_with_wan_privacy(self):
         r = self._dispatch("--privacy", "wan-allowed")
         self.assertTrue(r.get("sensitive"))
         self.assertEqual(r["primary"]["provider"], "lmstudio-local")
         self.assertTrue(any("privacy" in v.lower()
                             for v in r["rejected"].values()))
+        # Sensitive is not private-only: LAN-only models stay eligible.
+        self.assertEqual(r["profile"].get("private_only"), False)
+        # LM Link peers can relay over WAN, so they are refused as WAN.
+        for m in self._registry_models():
+            if m.get("privacy") != "local":
+                self.assertIn(m["id"], r["rejected"])
+                self.assertIn("sensitive", r["rejected"][m["id"]].lower())
+
+    def test_sensitive_private_only_flag_stays_on_device(self):
+        r = self._dispatch("--private-only")
+        self.assertEqual(r["primary"]["provider"], "lmstudio-local")
         self.assertEqual(r["profile"].get("private_only"), True)
+        for m in self._registry_models():
+            if m.get("privacy") != "local":
+                self.assertIn(m["id"], r["rejected"])
+
+    def test_sensitive_refuses_forced_lm_link_model(self):
+        peer = next(m["id"] for m in self._registry_models()
+                    if m.get("privacy") == "remote")
+        p = self.run_router("interact", "--task", "x", "--model", peer,
+                            "--no-start", "--json", env=self.SENSITIVE_ENV)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("privacy", (p.stderr + p.stdout).lower())
 
     def test_sensitive_refuses_forced_cloud_model(self):
         p = self.run_router("interact", "--task", "x",
