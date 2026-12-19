@@ -2378,6 +2378,7 @@ def cmd_call(args):
         fail(EXIT_QUOTA, "quota",
              "still over per-minute limit after retries", family=fam)
 
+    enforce_bounds(fam)
     _install_termination_handler()
     url = "%s/%s:generateContent" % (API_BASE, urllib.parse.quote(model))
     attempt = 0
@@ -2599,6 +2600,7 @@ def cmd_stream(args):
         fail(EXIT_QUOTA, "quota",
              "still over per-minute limit after retries", family=fam)
 
+    enforce_bounds(fam)
     _install_termination_handler()
     url = "%s/%s:streamGenerateContent?alt=sse" % (
         API_BASE, urllib.parse.quote(model))
@@ -2979,6 +2981,7 @@ def cmd_openai_call(args):
              "the Router Dashboard or: router.py paid enable)", model=args.model)
     fam = entry.get("family") or provider
     api_model = entry.get("api_model") or args.model.split(":", 1)[-1]
+    enforce_bounds(fam)
     if args.body_file:
         try:
             with open(args.body_file, encoding="utf-8") as f:
@@ -3249,6 +3252,25 @@ def cmd_embed(args):
 
 
 def cmd_log(args):
+    if getattr(args, "tokens_only", False):
+        fam = args.family or "lmstudio-local"
+        if args.tokens_in < 0 or args.tokens_out < 0:
+            fail(EXIT_FAIL, "usage", "token counts must be >= 0")
+        with state_lock():
+            st = load_state()
+            fe = today_family(st, fam)
+            apply_usage(fe, args.tokens_in, args.tokens_out, None, None, None,
+                        args.workspace or workspace_label(), ws_requests=0)
+            save_json(STATE_PATH, st)
+        if args.json:
+            print(json.dumps({"ok": True, "family": fam,
+                              "tokens_in": args.tokens_in,
+                              "tokens_out": args.tokens_out,
+                              "requests": 0}))
+        else:
+            print("logged %d+%d tokens to %s (no request increment)"
+                  % (args.tokens_in, args.tokens_out, fam))
+        return 0
     reqs = args.requests if args.requests is not None else 1
     if reqs < 1:
         fail(EXIT_FAIL, "usage", "--requests must be >= 1")
@@ -6681,6 +6703,223 @@ def cmd_interact(args):
     return 0
 
 
+
+# ---------- strict bounds (hard caps; fail closed) ----------
+#
+# Bounds are admission control, not accounting: they run before a request is
+# issued and refuse it (exit 2) instead of letting the ledger learn afterwards.
+# Defaults are deliberately low enough to stop a runaway loop but high enough
+# for a working day; config.json "bounds" overrides any of them, including
+# per-family overrides under "families".
+DEFAULT_BOUNDS = {
+    "daily_requests": 400,
+    "hourly_requests": 80,
+    "daily_tokens": 400000,
+    "monthly_spend_usd": 2.0,
+    "families": {},
+}
+BOUND_KEYS = ("daily_requests", "hourly_requests", "daily_tokens",
+              "monthly_spend_usd")
+LEASE_PATH = os.path.join(STATE_DIR, "leases.json")
+LEASE_SECONDS = 180
+
+
+def bounds_config():
+    """Master config wins; the skill-local config is a fallback."""
+    for path in (CONFIG_PATH, os.path.join(SKILL_DIR, "config.json")):
+        cfg = load_json(path, {})
+        blk = cfg.get("bounds") if isinstance(cfg, dict) else None
+        if isinstance(blk, dict):
+            merged = dict(DEFAULT_BOUNDS)
+            for k, v in blk.items():
+                if k != "families":
+                    merged[k] = v
+            merged["families"] = dict(blk.get("families") or {})
+            return merged
+    return dict(DEFAULT_BOUNDS)
+
+
+def _family_caps(bounds, family):
+    caps = {k: bounds.get(k) for k in BOUND_KEYS}
+    over = (bounds.get("families") or {}).get(family) or {}
+    for k in BOUND_KEYS:
+        if isinstance(over, dict) and k in over:
+            caps[k] = over[k]
+    return caps
+
+
+def _day_families(state, day):
+    return ((state.get("days") or {}).get(day) or {}).get("families") or {}
+
+
+def month_spend(state, today=None):
+    today = today or pacific_today()
+    prefix = today[:7]
+    total = 0.0
+    for day, bucket in (state.get("days") or {}).items():
+        if not str(day).startswith(prefix):
+            continue
+        for fe in (bucket.get("families") or {}).values():
+            total += float(fe.get("cost_usd") or 0.0)
+    return round(total, 6)
+
+
+def bounds_snapshot(state, family, est_tokens=0, day=None):
+    """Headroom for one admission decision. Caller holds state_lock."""
+    day = day or pacific_today()
+    bounds = bounds_config()
+    caps = _family_caps(bounds, family)
+    fams = _day_families(state, day)
+    fam = fams.get(family) or {}
+    total_req = sum(int(f.get("requests") or 0) for f in fams.values())
+    total_tok = sum(int(f.get("input_tokens") or 0) + int(f.get("output_tokens") or 0)
+                    for f in fams.values())
+    fam_tok = int(fam.get("input_tokens") or 0) + int(fam.get("output_tokens") or 0)
+    now = datetime.now(PACIFIC)
+    hour_ago = now - timedelta(hours=1)
+    hourly = 0
+    for f in fams.values():
+        for ts in f.get("call_times") or []:
+            try:
+                if datetime.fromisoformat(ts) >= hour_ago:
+                    hourly += 1
+            except ValueError:
+                continue
+    spend = month_spend(state, day)
+    snap = {
+        "ok": True, "reason": "", "family": family,
+        "caps": caps,
+        "used": {"requests_today": total_req, "requests_hour": hourly,
+                 "tokens_today": total_tok,
+                 "family_requests": int(fam.get("requests") or 0),
+                 "family_tokens_today": fam_tok,
+                 "month_spend_usd": spend},
+        "estimated_input_tokens": int(est_tokens or 0),
+    }
+    snap["enforced"] = True
+    checks = (
+        ("daily_requests", total_req, "daily request cap"),
+        ("hourly_requests", hourly, "hourly request cap"),
+        ("daily_tokens", total_tok + int(est_tokens or 0), "daily token cap"),
+        ("monthly_spend_usd", spend, "monthly spend cap"),
+    )
+    for key, used, label in checks:
+        cap = caps.get(key)
+        if cap is None:
+            continue
+        if key == "monthly_spend_usd":
+            if float(cap) <= 0 or float(used) >= float(cap):
+                snap["ok"] = False
+                snap["reason"] = ("%s reached ($%.4f of $%.2f); raise bounds.monthly_spend_usd "
+                                  "to allow more paid calls" % (label, used, cap))
+                return snap
+            continue
+        # Zero is a hard stop, not "unlimited": a cap you can only honour by
+        # never calling is exactly what a strict bound should do.
+        if int(cap) <= 0 or int(used) >= int(cap):
+            snap["ok"] = False
+            snap["reason"] = "%s reached (%d of %d)" % (label, used, cap)
+            return snap
+    return snap
+
+
+def enforce_bounds(family, est_tokens=0):
+    """Refuse the call when a hard bound is met. Exit 2, like quota."""
+    with state_lock():
+        snap = bounds_snapshot(load_state(), family, est_tokens)
+    if not snap["ok"]:
+        fail(EXIT_QUOTA, "bounds", snap["reason"], family=family, bounds=snap)
+    return snap
+
+
+def load_leases():
+    data = load_json(LEASE_PATH, {"version": 1, "leases": {}})
+    if not isinstance(data, dict) or not isinstance(data.get("leases"), dict):
+        return {"version": 1, "leases": {}}
+    return data
+
+
+def cmd_bounds(args):
+    with state_lock():
+        state = load_state()
+        bounds = bounds_config()
+        families = sorted(set(list((bounds.get("families") or {}).keys())
+                              + list(_day_families(state, pacific_today()).keys())
+                              + ["lmstudio-local", "open-net", "gemini-flash"]))
+        report = {"enforced": True,
+                  "month_spend_usd": month_spend(state),
+                  "families": {}}
+        for fam in families:
+            report["families"][fam] = bounds_snapshot(state, fam)
+    if args.json:
+        print(json.dumps(report, indent=2))
+        return 0
+    print("Strict bounds — always enforced (no disable switch)")
+    for fam, snap in report["families"].items():
+        caps, used = snap["caps"], snap["used"]
+        print("  %-16s family %d/%s req  %d/%s tok   | global day %d/%s  hour %d/%s  spend $%.4f/$%s"
+              % (fam, used["family_requests"], caps.get("daily_requests"),
+                 used["family_tokens_today"], caps.get("daily_tokens"),
+                 used["requests_today"], caps.get("daily_requests"),
+                 used["requests_hour"], caps.get("hourly_requests"),
+                 used["month_spend_usd"], caps.get("monthly_spend_usd")))
+    return 0
+
+
+def cmd_authorize(args):
+    """Authorize one session-managed turn (the app executes it).
+
+    This is the gate that makes 'all calls go through the dispatcher' true for
+    models the app holds in its own LM Studio session: without a live lease the
+    app is not allowed to start the turn, and the lease is refused when a bound
+    or quota is met. Usage is reported back afterwards with `log`.
+    """
+    family = (args.family or "lmstudio-local").strip()
+    model = (args.model or "").strip()
+    reg = load_registry_strict()
+    snap = enforce_bounds(family, args.tokens or 0)
+    limits = (reg.get("quota_limits") or {}).get(family)
+    if limits:
+        with state_lock():
+            ok, reason, retry = check_quota(load_state(), family, limits,
+                                            input_tokens=args.tokens or 0)
+        if not ok:
+            fail(EXIT_QUOTA, "quota", reason, family=family, retry_after_s=retry)
+    # Book the request at admission: bounds must bind on the attempt, not only
+    # after a completion that a runaway loop might never reach.
+    with state_lock():
+        st = load_state()
+        record_call(st, family, 0, 0)
+        save_json(STATE_PATH, st)
+    now = datetime.now(PACIFIC)
+    lease = {
+        "id": secrets.token_hex(8),
+        "family": family,
+        "model": model,
+        "workspace": args.workspace or workspace_label(),
+        "granted": now.isoformat(),
+        "expires": (now + timedelta(seconds=LEASE_SECONDS)).isoformat(),
+        "status": "granted",
+    }
+    with state_lock():
+        data = load_leases()
+        data["leases"][lease["id"]] = lease
+        # Keep the lease journal small: a day of turns is plenty to audit.
+        if len(data["leases"]) > 500:
+            for key in sorted(data["leases"],
+                              key=lambda k: data["leases"][k].get("granted", ""))[:100]:
+                data["leases"].pop(key, None)
+        save_json(LEASE_PATH, data)
+    payload = {"ok": True, "lease": lease["id"], "family": family,
+               "model": model, "expires_in": LEASE_SECONDS,
+               "bounds": snap}
+    if args.json:
+        print(json.dumps(payload))
+    else:
+        print(lease["id"])
+    return 0
+
+
 def main():
     atexit.register(clear_link_clients)
     # Children (queue runner, interact) inherit this. Bytecode written into a
@@ -6810,9 +7049,25 @@ def main():
     sp.add_argument("--tokens-out", type=int, default=0)
     sp.add_argument("--requests", type=int, default=1)
     sp.add_argument("--duration-s", type=float)
+    sp.add_argument("--tokens-only", action="store_true",
+                    help="tokens only: the request was already counted by authorize")
     sp.add_argument("--workspace")
     sp.add_argument("--json", action="store_true")
     sp.set_defaults(func=cmd_log)
+
+    sp = sub.add_parser("authorize",
+                        help="grant one session-managed turn under strict bounds")
+    sp.add_argument("--family", default="lmstudio-local")
+    sp.add_argument("--model")
+    sp.add_argument("--tokens", type=int, default=0,
+                    help="estimated input tokens for the turn")
+    sp.add_argument("--workspace")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_authorize)
+
+    sp = sub.add_parser("bounds", help="strict bounds status (caps and headroom)")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_bounds)
 
     sp = sub.add_parser("cost", help="spend report from the ledger")
     sp.add_argument("--days", type=int, default=7)

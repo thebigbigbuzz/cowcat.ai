@@ -216,7 +216,7 @@ enum ClientError: Error, LocalizedError {
                     tools: [[String: Any]]? = nil,
                     reasoning: String? = nil,
                     maxOutputTokens: Int? = nil) -> AsyncThrowingStream<StreamEvent, Error> {
-        AsyncThrowingStream { continuation in
+        return AsyncThrowingStream { continuation in
             // Stall watchdog: a stream that stops producing bytes (linked
             // device dropped, model wedged) would otherwise wait forever and
             // leave the app spinning. Cancelling the task interrupts
@@ -224,6 +224,12 @@ enum ClientError: Error, LocalizedError {
             let activity = StreamActivityClock()
             let task = Task {
                 do {
+                    // Dispatch on => the dispatcher authorizes this turn and its
+                    // bounds apply. No lease is issued when a cap is met, and the
+                    // stream never opens.
+                    try await DispatcherGate.requireLease(
+                        model: model,
+                        estimatedTokens: messages.reduce(0) { $0 + $1.content.count / 4 })
                     var req = URLRequest(
                         url: baseURL.appendingPathComponent("chat/completions"))
                     req.httpMethod = "POST"
@@ -302,7 +308,8 @@ enum ClientError: Error, LocalizedError {
                         router.logUsageSync(model: model, tokensIn: tin,
                                             tokensOut: tout,
                                             duration: Date().timeIntervalSince(started),
-                                            family: "lmstudio-local")
+                                            family: "lmstudio-local",
+                                            countRequest: false)
                     }
                     continuation.finish()
                 } catch {
@@ -340,7 +347,7 @@ enum ClientError: Error, LocalizedError {
                       messages: [ChatMessage],
                       maxOutputTokens: Int? = nil,
                       approvalTopic: String? = nil) -> AsyncThrowingStream<StreamEvent, Error> {
-        AsyncThrowingStream { continuation in
+        return AsyncThrowingStream { continuation in
             guard let router = RouterClient() else {
                 continuation.finish(throwing: RouterClient.Failure(
                     code: 6, kind: "router_unavailable",
@@ -372,7 +379,7 @@ enum ClientError: Error, LocalizedError {
     /// text event. Tools are unavailable, matching the registry's `tools: false`.
     func streamOpenNetwork(routerModel: String,
                            messages: [ChatMessage]) -> AsyncThrowingStream<StreamEvent, Error> {
-        AsyncThrowingStream { continuation in
+        return AsyncThrowingStream { continuation in
             guard let router = RouterClient() else {
                 continuation.finish(throwing: RouterClient.Failure(
                     code: 6, kind: "router_unavailable",
