@@ -99,6 +99,17 @@ final class SkillStore: ObservableObject {
     ///   global  - ~/.lmstudio/skills (installed by the user)
     ///   bundled - skills shipped inside LM Studio LmStudio
     ///   project - <workspace folder>/skills and <workspace folder>/.agents/skills
+    /// Read-only roots the tool sandbox may open: the installed libraries only.
+    /// Project skills already live inside the workspace.
+    nonisolated static func globalRoots() -> [URL] {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        return [
+            home.appendingPathComponent(".lmstudio/skills", isDirectory: true),
+            home.appendingPathComponent(".lmstudio/apps/lmstudio/.internal/skills",
+                                        isDirectory: true),
+        ]
+    }
+
     nonisolated private static func roots(workspaceURL: URL?) -> [(URL, String)] {
         let home = FileManager.default.homeDirectoryForCurrentUser
         var roots: [(URL, String)] = [
