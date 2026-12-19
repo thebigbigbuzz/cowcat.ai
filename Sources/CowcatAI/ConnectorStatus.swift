@@ -229,6 +229,7 @@ struct StatusStripView: View {
             ForEach(connectors.statuses) { status in
                 ConnectorChip(status: status)
             }
+            ModelMemoryBadge(server: modelServer)
             MemoryStatusBadge()
         }
         .padding(.horizontal, 10)

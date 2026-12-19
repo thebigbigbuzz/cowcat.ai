@@ -393,6 +393,12 @@ Good to know:
 | `⌘\` | Split or unsplit the pane |
 | `⇧⌘A` | Show or hide the activity panel |
 
+The bottom strip reads left to right: version, context meter, the four model
+classes, **MDL** (memory the loaded models occupy, from `lms ps`: this Mac first,
+then `+N GB LAN` for a load on a linked device — hover for a per-model
+breakdown), and **RAM** (cowcat.ai' own footprint). On Apple silicon a local load's
+RAM and VRAM are the same unified memory, so one number covers both.
+
 ## Keyboard and accessibility
 
 cowcat.ai follows the CAST **UDL Guidelines 3.0** and **WCAG 2.2 AA** where those
@@ -472,3 +478,4 @@ actions”, each followed by its hint.
 | 38 | 0.70.01 | 2026-12-18 | Model placement is one axis — This Mac / LAN / HF / Provider — after a three-model design review. Menu grouped by class, four status chips, LAN vs Endpoint origin labels, per-model facts tooltip, and a `class` field on every dispatcher model row. "Cloud" and "Remote" retired. |
 | 39 | 0.70.01 | 2026-12-18 | LAN fixes: the dispatcher discovers LM Studio's live port (1234 can be taken; 1235 was serving), and local models whose LM Link peer is disconnected are hidden from the list and refused with `device_disconnected` instead of a provider 400. New taxonomy/liveness tests. |
 | 40 | 0.70.01 | 2026-12-18 | Local tier made explicit: This Mac models are exempt from strict bounds and excluded from shared request/token/spend aggregates; usage is recorded per class so LAN (same quota family) stays bounded and auditable. Fixture seam for inventory tests. |
+| 41 | 0.70.01 | 2026-12-18 | Status strip shows model memory (`MDL`, from `lms ps --json`): local load, linked-device load, and a per-model hover breakdown, with decimal units that match the CLI. Shared compact size formatter keeps MDL and RAM inside fixed widths. |
