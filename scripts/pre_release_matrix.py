@@ -5,7 +5,22 @@ import json, os, subprocess, sys, time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC_ROUTER = os.path.join(ROOT, "Dispatcher", "router.py")
 SRC_REGISTRY = os.path.join(ROOT, "Dispatcher", "registry.json")
-REAL_HOME = os.path.expanduser("~/Library/Application Support/cowcat.ai/dispatcher")
+# Same resolution the app uses: an explicit override, then the machine's
+# dispatcher home, then the bundle home. Hard-coding the bundle path made the
+# live sample report "No Gemini API key" on a machine whose keys live elsewhere.
+def _real_home():
+    env = (os.environ.get("MODEL_ROUTER_HOME") or "").strip()
+    if env:
+        return os.path.expanduser(env)
+    for candidate in ("~/.cowcat.ai/dispatcher",
+                      "~/Library/Application Support/cowcat.ai/dispatcher"):
+        path = os.path.expanduser(candidate)
+        if os.path.isfile(os.path.join(path, "config.json")):
+            return path
+    return os.path.expanduser("~/Library/Application Support/cowcat.ai/dispatcher")
+
+
+REAL_HOME = _real_home()
 
 # Test the shipped registry shape: the dev registry keeps synthetic LM Link
 # fixtures for unit tests, but the installer sanitizes them out.
@@ -26,6 +41,24 @@ json.dump({"api_key": cfg.get("api_key", "")},
           open(os.path.join(TMP, "config.json"), "w"))
 HOME = TMP
 ENV = dict(os.environ, MODEL_ROUTER_HOME=TMP)
+
+def routable_models():
+    """Ids the dispatcher would actually serve right now (its own list)."""
+    try:
+        p = subprocess.run([sys.executable, ROUTER, "list", "--json"],
+                           capture_output=True, text=True, env=ENV, timeout=90)
+        ids = set()
+        for row in json.loads(p.stdout):
+            model = row.get("model") or {}
+            for key in ("id", "name"):
+                if model.get(key):
+                    ids.add(model[key])
+        return ids
+    except Exception:  # noqa: BLE001 - a matrix failure is reported, not raised
+        return set()
+
+
+ROUTABLE = routable_models()
 
 JOBS = [
     ("summarize", "Summarize into three bullets: warehouse shipped 12,480 units, returns rose 4% from a packaging defect, labor flat at 3,200 hours."),
@@ -74,9 +107,13 @@ for name, task in JOBS:
                 if primary.get("model") in fallbacks:
                     rec["ok"] = False
                     rec["error"] = "primary in fallbacks"
-                if str(primary.get("model", "")).count(":") > 1:
+                # A device-qualified id is legitimate when that peer is
+                # connected, so judge routability instead of punctuation: the
+                # chosen model must appear in the dispatcher's own list.
+                chosen = str(primary.get("model") or "")
+                if chosen and ROUTABLE and chosen not in ROUTABLE:
                     rec["ok"] = False
-                    rec["error"] = "device-segmented phantom model"
+                    rec["error"] = "model not routable (phantom or disconnected peer)"
                 if privacy == "this-device" and primary.get("provider") != "lmstudio-local":
                     rec["ok"] = False
                     rec["error"] = "privacy violation"

@@ -2141,6 +2141,7 @@ def dispatcher_manifest(reg=None, state=None, rt=None):
     rt = rt or load_runtime()
     excluded = excluded_devices(reg)
     models = []
+    live_local = _live_local_models(reg)
     for provider in ("gemini", "lmstudio-cloud", "lmstudio-local", "open-net",
                      "llamaswap"):
         for m in (reg.get(provider) or {}).get("models", []):
@@ -2149,6 +2150,10 @@ def dispatcher_manifest(reg=None, state=None, rt=None):
             # silently un-routable whenever the last non-open-net model lacked a
             # key). Open-net models without a key stay hidden.
             if provider == "open-net" and not open_net_selectable(reg, m):
+                continue
+            # Never offer a model no connected device serves: dispatch would
+            # hand back an id the server answers with 400.
+            if provider == "lmstudio-local" and not _local_model_live(m, live_local):
                 continue
             models.append(_model_manifest_entry(reg, state, rt, provider, m, excluded))
     return {
@@ -4096,6 +4101,7 @@ def cmd_dispatch(args):
     cands = []
     circuit_skipped = []
     rejected = {}
+    live_local = _live_local_models(reg)
     load_map = queue_load_by_model()
     for provider in ("gemini", "lmstudio-cloud", "lmstudio-local", "open-net",
                      "llamaswap"):
@@ -4121,6 +4127,11 @@ def cmd_dispatch(args):
                 continue
             if provider == "lmstudio-local" and model_excluded(m, excluded):
                 rejected[ident] = "excluded device"
+                continue
+            # A peer that is not connected cannot serve the model: never rank it,
+            # or dispatch hands back an id the server answers with 400.
+            if provider == "lmstudio-local" and not _local_model_live(m, live_local):
+                rejected[ident] = "device disconnected"
                 continue
             fam = m.get("family") or family_of(ident)
             tier = m.get("tier", "free")
@@ -7162,9 +7173,27 @@ def cmd_authorize(args):
     candidates += [("lmstudio-local", e) for e in
                    (load_json(os.path.join(STATE_DIR, "local_inventory.json"),
                               {}).get("entries") or [])]
+    def _names(m):
+        return [str(m.get(k) or "") for k in ("api_model", "id", "name")]
+
     for provider, m in candidates:
-        if model and model in (str(m.get("api_model") or ""),
-                               str(m.get("id") or ""), str(m.get("name") or "")):
+        names = [n for n in _names(m) if n]
+        if not model:
+            continue
+        # Exact first, then a segment match: registry ids are path-qualified and
+        # a caller may hold only the short name. Matching must stay anchored —
+        # a loose `endswith` let a stray "x" inherit a local model's exemption.
+        def matches(candidate: str) -> bool:
+            if candidate == model:
+                return True
+            if len(model) < 4:
+                return False
+            tail = model.rsplit("/", 1)[-1]
+            return (candidate.rsplit("/", 1)[-1] == tail
+                    or candidate.endswith(":" + model)
+                    or candidate.endswith("/" + model))
+
+        if any(matches(n) for n in names):
             klass = model_class(provider, m)
             break
     snap = enforce_bounds(family, args.tokens or 0, klass=klass)

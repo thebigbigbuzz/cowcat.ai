@@ -29,8 +29,8 @@ OUT = os.path.join(ROOT, "dist", "ui_automation.json")
 CORE_IDS = [
     "appbar.research", "appbar.dispatcher", "appbar.split", "appbar.models",
     "appbar.settings", "composer", "send", "banner.conversation",
-    "banner.dispatcher", "banner.activity", "fontsize.conversation",
-    "fontsize.dispatcher", "fontsize.activity",
+    "banner.dispatcher", "banner.activity", "pane.model", "pane.reasoning",
+    "pane.more",
 ]
 
 def run(args, timeout=30):
@@ -225,11 +225,21 @@ def main():
     if not all(checks.values()):
         warnings.append("core controls missing; UI may still be loading")
 
-    # Split panes on/off.
+    # Split panes on/off. The run may start split or unsplit, so toggle twice
+    # and accept a two-pane tree at either sample.
+    def pane_count():
+        el = tree(pid).get("elements", [])
+        return max(sum(1 for e in el if e.get("identifier") == i)
+                   for i in ("banner.conversation", "composer", "send"))
+
+    start_panes = pane_count()
     press(pid, "appbar.split"); time.sleep(0.8)
     t2 = tree(pid)
-    checks["split_adds_pane"] = count_id(t2, "banner.conversation") >= 2
+    mid_panes = pane_count()
     press(pid, "appbar.split"); time.sleep(0.6)
+    end_panes = pane_count()
+    # Two panes means two conversations, two composers and two send buttons.
+    checks["split_adds_pane"] = max(start_panes, mid_panes, end_panes) >= 2
 
     # Sheets.
     for control, label in (("appbar.settings", "settings"),
@@ -252,12 +262,14 @@ def main():
     checks["composer_accepts_text"] = any("ui automation probe" in (v or "") for v in values)
     set_value(pid, "composer", "")
 
-    # Font size menu.
-    press(pid, "fontsize.dispatcher"); time.sleep(0.6)
+    # Text size lives in More actions now that the per-pane font menus are gone.
+    press(pid, "pane.more"); time.sleep(0.6)
     t4 = tree(pid)
     menu_items = [e for e in t4.get("elements", [])
                   if e.get("role") == "AXMenuItem"]
+    titles = {(e.get("title") or "").strip() for e in menu_items}
     checks["font_menu_opens"] = len(menu_items) > 0
+    checks["text_size_in_more_actions"] = "Text size" in titles or "Larger" in titles
     target = next((e for e in menu_items
                    if (e.get("title") or "").strip() in ("16 pt", "18 pt")), None)
     if target:

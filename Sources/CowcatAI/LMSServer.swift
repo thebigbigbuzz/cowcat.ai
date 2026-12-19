@@ -15,10 +15,10 @@ enum ModelOrigin: Equatable, Hashable {
         // Vocabulary after review: ownership, never transport. "Remote" is
         // gone — a private host is LAN, a public one is an Endpoint.
         case .local: return "This Mac"
-        case .lmLink(let name): return "LAN - \(name)"
+        case .lmLink(let name): return "LAN: \(name)"
         case .remoteEndpoint(let name):
-            return ModelTaxonomy.isPrivateHost(name) ? "LAN - \(name)"
-                                                     : "Endpoint - \(name)"
+            return ModelTaxonomy.isPrivateHost(name) ? "LAN: \(name)"
+                                                     : "Endpoint: \(name)"
         case .unknown: return "LM Studio"
         }
     }
