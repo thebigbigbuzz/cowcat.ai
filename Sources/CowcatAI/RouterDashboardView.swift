@@ -262,10 +262,15 @@ struct RouterDashboardView: View {
                         let rpd = info["rpd"] as? Int
                         let percent = info["percent"] as? Int
                         Text(verbatim: "\(TechnicalFormat.count(requests)) req").font(AppTheme.Text.label)
-                            .frame(width: 70, alignment: .leading)
+                            .monospacedDigit()
+                            .frame(width: 72, alignment: .trailing)
                         if let rpd {
                             Text(verbatim: "/ \(TechnicalFormat.count(rpd))").font(AppTheme.Text.label)
                                 .foregroundStyle(AppTheme.textTertiary)
+                                .monospacedDigit()
+                                .frame(width: 62, alignment: .trailing)
+                            // Fixed track: only the fill may change width, so a
+                            // jump from 9% to 10% moves the fill, never the row.
                             GeometryReader { geo in
                                 ZStack(alignment: .leading) {
                                     Capsule().fill(.white.opacity(0.1))
@@ -273,11 +278,11 @@ struct RouterDashboardView: View {
                                         .frame(width: geo.size.width * CGFloat(min(100, percent ?? 0)) / 100)
                                 }
                             }
-                            .frame(height: 5)
-                            .frame(maxWidth: 180)
+                            .frame(width: 180, height: 5)
                             Text(verbatim: "\(TechnicalFormat.count(percent ?? 0))%").font(AppTheme.Text.micro)
                                 .foregroundStyle(percentColor(percent ?? 0))
-                                .frame(width: 35, alignment: .trailing)
+                                .monospacedDigit()
+                                .frame(width: 40, alignment: .trailing)
                         } else {
                             Text("credit-based").font(AppTheme.Text.micro)
                                 .foregroundStyle(AppTheme.textTertiary)
@@ -285,12 +290,24 @@ struct RouterDashboardView: View {
                         Spacer()
                         let inTok = info["input_tokens"] as? Int ?? 0
                         let outTok = info["output_tokens"] as? Int ?? 0
-                        Text(verbatim: "tok \(TechnicalFormat.count(inTok))/\(TechnicalFormat.count(outTok))").font(AppTheme.Text.micro)
+                        Text(verbatim: "tok \(TechnicalFormat.count(inTok))/\(TechnicalFormat.count(outTok))")
+                            .font(AppTheme.Text.micro)
                             .foregroundStyle(AppTheme.textTertiary)
-                        if let hits = info["cache_hits"] as? Int, hits > 0 {
-                            Text(verbatim: "cache \(TechnicalFormat.count(hits))").font(AppTheme.Text.micro)
-                                .foregroundStyle(AppTheme.accent)
+                            .monospacedDigit()
+                            .frame(width: 118, alignment: .trailing)
+                        // Reserved slot: a cache counter appearing must not shift
+                        // the token column or the bar to its left.
+                        Group {
+                            if let hits = info["cache_hits"] as? Int, hits > 0 {
+                                Text(verbatim: "cache \(TechnicalFormat.count(hits))")
+                                    .font(AppTheme.Text.micro)
+                                    .foregroundStyle(AppTheme.accent)
+                            } else {
+                                Text(verbatim: " ")
+                            }
                         }
+                        .monospacedDigit()
+                        .frame(width: 72, alignment: .trailing)
                     }
                     .padding(.horizontal, 10).padding(.vertical, 7)
                     .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip))

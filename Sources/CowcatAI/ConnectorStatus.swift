@@ -155,7 +155,10 @@ final class ConnectorStatusStore: ObservableObject {
 }
 
 private func tokenLabel(_ value: Int) -> String {
-    value >= 1000 ? String(format: "%.1fk", Double(value) / 1000) : "\(value)"
+    // Always <= 5 characters so the fixed columns stay honest at every size.
+    if value >= 1_000_000 { return String(format: "%.1fM", Double(value) / 1_000_000) }
+    if value >= 1000 { return String(format: "%.1fk", Double(value) / 1000) }
+    return "\(value)"
 }
 
 private struct ConnectorChip: View {
@@ -202,9 +205,17 @@ struct StatusStripView: View {
             VersionStatusBadge()
             HStack(spacing: 4) {
                 Image(systemName: "text.alignleft").font(AppTheme.Text.micro)
-                Text("\(tokenLabel(chat.contextEstimate))/\(tokenLabel(chat.selectedModelContextLength))")
-                    .font(AppTheme.Text.micro)
-                    .monospacedDigit()
+                // Fixed columns: "9" -> "9.4k" must not shove the meter sideways.
+                HStack(spacing: 1) {
+                    Text(tokenLabel(chat.contextEstimate))
+                        .frame(width: 32, alignment: .trailing)
+                    Text("/").foregroundStyle(AppTheme.textTertiary)
+                    Text(tokenLabel(chat.selectedModelContextLength))
+                        .frame(width: 32, alignment: .trailing)
+                }
+                .font(AppTheme.Text.micro)
+                .monospacedDigit()
+                .fixedSize()
                 ProgressView(value: min(1, Double(chat.contextEstimate)
                                         / Double(max(1, chat.selectedModelContextLength))))
                     .controlSize(.mini)
