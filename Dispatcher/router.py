@@ -6357,73 +6357,85 @@ def _reconcile_running_on_start():
 
 
 def cmd_queue_run(args):
-    os.makedirs(QUEUE_DIR, exist_ok=True)
-    lock_fd = os.open(QUEUE_LOCK_PATH, os.O_CREAT | os.O_RDWR, 0o600)
+    # Install handlers FIRST so an early SIGTERM (during wake_local/recovery,
+    # before the loop is entered) exits cleanly with status 0 instead of being
+    # killed by the default disposition (return code -15).
+    _STOP_REQUESTED.clear()
+
+    def _on_stop(signum, frame):
+        # Signal-safe: just flag the loop; workers are stopped there.
+        _STOP_REQUESTED.set()
+
+    previous_term = signal.signal(signal.SIGTERM, _on_stop)
+    previous_int = signal.signal(signal.SIGINT, _on_stop)
     try:
+        os.makedirs(QUEUE_DIR, exist_ok=True)
+        lock_fd = os.open(QUEUE_LOCK_PATH, os.O_CREAT | os.O_RDWR, 0o600)
         try:
-            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            print("queue runner already active")
-            return 0
-        _queue_delivery_recovery()  # takes state_lock itself
-        wake_local()  # jobs may target local/LM Link models; JIT loads them
-        # Reconcile leftovers from a previous runner: requeue or terminal-fail
-        # running jobs under the shared lock, honoring in-flight cancels and
-        # never re-running a job whose orphaned worker could not be stopped.
-        _reconcile_running_on_start()
-        idle_until = time.time() + args.idle_timeout
-        active = set()
-        _STOP_REQUESTED.clear()
-
-        def _on_stop(signum, frame):
-            # Signal-safe: just flag the loop; workers are stopped there.
-            _STOP_REQUESTED.set()
-
-        previous_term = signal.signal(signal.SIGTERM, _on_stop)
-        previous_int = signal.signal(signal.SIGINT, _on_stop)
-        watcher = QueueWatcher(QUEUE_JOBS_DIR)
-        try:
-            with concurrent.futures.ThreadPoolExecutor(
-                    max_workers=max(1, args.workers)) as pool:
-                while True:
-                    if _STOP_REQUESTED.is_set():
-                        _terminate_active_workers()
-                        break
-                    _prune_workers()
-                    while len(active) < args.workers:
-                        job = _queue_claim()
-                        if not job:
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                print("queue runner already active")
+                return 0
+            if _STOP_REQUESTED.is_set():
+                print("queue runner stopped")
+                return 0
+            _queue_delivery_recovery()  # takes state_lock itself
+            if _STOP_REQUESTED.is_set():
+                print("queue runner stopped")
+                return 0
+            wake_local()  # jobs may target local/LM Link models; JIT loads them
+            if _STOP_REQUESTED.is_set():
+                print("queue runner stopped")
+                return 0
+            # Reconcile leftovers from a previous runner: requeue or terminal-fail
+            # running jobs under the shared lock, honoring in-flight cancels and
+            # never re-running a job whose orphaned worker could not be stopped.
+            _reconcile_running_on_start()
+            idle_until = time.time() + args.idle_timeout
+            active = set()
+            watcher = QueueWatcher(QUEUE_JOBS_DIR)
+            try:
+                with concurrent.futures.ThreadPoolExecutor(
+                        max_workers=max(1, args.workers)) as pool:
+                    while True:
+                        if _STOP_REQUESTED.is_set():
+                            _terminate_active_workers()
                             break
-                        active.add(pool.submit(_queue_run_job, job))
-                    if active:
-                        done, active = concurrent.futures.wait(
-                            active, timeout=1,
-                            return_when=concurrent.futures.FIRST_COMPLETED)
-                        if done:
-                            idle_until = time.time() + args.idle_timeout
-                        continue
-                    if time.time() >= idle_until:
-                        if queue_summary().get("queued", 0) > 0:
-                            idle_until = time.time() + args.idle_timeout
+                        _prune_workers()
+                        while len(active) < args.workers:
+                            job = _queue_claim()
+                            if not job:
+                                break
+                            active.add(pool.submit(_queue_run_job, job))
+                        if active:
+                            done, active = concurrent.futures.wait(
+                                active, timeout=1,
+                                return_when=concurrent.futures.FIRST_COMPLETED)
+                            if done:
+                                idle_until = time.time() + args.idle_timeout
                             continue
-                        break
-                    # Periodically refresh the LM Link client set while idle.
-                    link_clients()
-                    # Idle: sleep until a job file appears (kqueue) or 0.5 s.
-                    watcher.wait(0.5)
+                        if time.time() >= idle_until:
+                            if queue_summary().get("queued", 0) > 0:
+                                idle_until = time.time() + args.idle_timeout
+                                continue
+                            break
+                        # Periodically refresh the LM Link client set while idle.
+                        link_clients()
+                        # Idle: sleep until a job file appears (kqueue) or 0.5 s.
+                        watcher.wait(0.5)
+            finally:
+                watcher.close()
+            print("queue runner stopped")
+            return 0
         finally:
-            watcher.close()
-            signal.signal(signal.SIGTERM, previous_term)
-            signal.signal(signal.SIGINT, previous_int)
-        print("queue runner stopped")
-        return 0
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            finally:
+                os.close(lock_fd)
     finally:
-        try:
-            fcntl.flock(lock_fd, fcntl.LOCK_UN)
-        finally:
-            os.close(lock_fd)
-
-
+        signal.signal(signal.SIGTERM, previous_term)
+        signal.signal(signal.SIGINT, previous_int)
 
 def cmd_queue_status(args):
     jobs = queue_all()
