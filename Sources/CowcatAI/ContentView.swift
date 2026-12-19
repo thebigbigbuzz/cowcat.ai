@@ -907,9 +907,7 @@ struct ChatPaneView: View {
                                active: chat.isStreaming, color: statusColor,
                                identifier: "banner.conversation",
                                onLatest: latestAction,
-                               trailing: fontMenu("fontsize.conversation", Binding(
-                                   get: { chat.conversationTextSize },
-                                   set: { chat.conversationTextSize = $0 })))
+                               trailing: EmptyView())
                     MetalView(transcript: chat.transcript,
                               isStreaming: chat.isStreaming,
                               scrollFraction: chat.scrollFraction,
@@ -933,9 +931,7 @@ struct ChatPaneView: View {
                                    ? AppTheme.accent : .white.opacity(0.4),
                                identifier: "banner.dispatcher",
                                onLatest: latestAction,
-                               trailing: fontMenu("fontsize.dispatcher", Binding(
-                                   get: { chat.dispatcherTextSize },
-                                   set: { chat.dispatcherTextSize = $0 })))
+                               trailing: EmptyView())
                     MetalView(transcript: chat.dispatcherTranscript,
                               isStreaming: chat.isStreaming,
                               scrollFraction: chat.scrollFraction,
@@ -956,9 +952,7 @@ struct ChatPaneView: View {
                                color: activity.color,
                                identifier: "banner.activity",
                                onLatest: latestAction,
-                               trailing: fontMenu("fontsize.activity", Binding(
-                                   get: { chat.activityTextSize },
-                                   set: { chat.activityTextSize = $0 })))
+                               trailing: EmptyView())
                     MetalView(transcript: chat.activityTranscript,
                               isStreaming: chat.isStreaming,
                               scrollFraction: chat.scrollFraction,
@@ -1021,68 +1015,19 @@ struct ChatPaneView: View {
         ChatTitle.short(title)
     }
 
+    /// UDL / WCAG 1.4.4: one control scales all three reading panes.
+    private func bumpTextSize(_ delta: CGFloat) {
+        chat.conversationTextSize = min(30, max(10, chat.conversationTextSize + delta))
+        chat.dispatcherTextSize = min(30, max(10, chat.dispatcherTextSize + delta))
+        chat.activityTextSize = min(30, max(10, chat.activityTextSize + delta))
+    }
+
     private var paneBar: some View {
         HStack(spacing: 8) {
             // Scope flows left → right: workspace → chat → model → dispatch.
             // Each picker's menu is restricted to that scope's choices.
-            workspaceChooser
-            Menu {
-                // Chats belong to the machine/workspace above them; the header
-                // names it so a pane's history is never ambiguous.
-                Section("Chats") {
-                    if chat.sessions.isEmpty {
-                        Text("No chats yet")
-                    }
-                    ForEach(chat.sessions) { session in
-                        Button {
-                            chat.selectSession(session.id)
-                        } label: {
-                            HStack(spacing: 6) {
-                                Text(shortTitle(session.title))
-                                if session.id == chat.currentSessionId {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                        }
-                    }
-                }
-                Divider()
-                Button("New Chat") { chat.newSession() }
-                if chat.sessions.contains(where: { $0.id == chat.currentSessionId }) {
-                    Button("Delete This Chat…", role: .destructive) {
-                        sessionPendingDelete = chat.sessions.first {
-                            $0.id == chat.currentSessionId
-                        }
-                    }
-                }
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "rectangle.stack")
-                    Text(currentChatTitle)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-                .font(AppTheme.Text.label)
-                .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(.white.opacity(0.08), in: Capsule())
-            }
-            .menuStyle(.borderlessButton)
-            .frame(maxWidth: 190, alignment: .leading)
-            .confirmationDialog(
-                "Delete \u{201C}\(sessionPendingDelete?.title ?? "session")\u{201D}?",
-                isPresented: Binding(
-                    get: { sessionPendingDelete != nil },
-                    set: { if !$0 { sessionPendingDelete = nil } })) {
-                Button("Delete", role: .destructive) {
-                    if let session = sessionPendingDelete {
-                        chat.deleteSession(session.id)
-                    }
-                    sessionPendingDelete = nil
-                }
-                Button("Cancel", role: .cancel) { sessionPendingDelete = nil }
-            } message: {
-                Text("This permanently removes the conversation from disk.")
-            }
+            // Machine, workspace, and conversation are chosen in the top
+            // app-bar capsule; the pane bar no longer repeats them.
 
             // The user always picks the primary interaction model; Dispatch
             // mode only changes which tools that model has (delegation).
@@ -1095,11 +1040,7 @@ struct ChatPaneView: View {
                     }
                     let lmsCloud = chat.models.filter(\.isLMStudioCloud)
                     let cloud = chat.models.filter { $0.isCloud }
-                    Section(chat.activeWorkspace.kind == .remoteHTTP
-                            ? "LM Studio — remote endpoint"
-                            : chat.activeWorkspace.kind == .linkDevice
-                                ? "LM Link — \(chat.activeWorkspace.name)"
-                                : "LM Studio — local + LM Link") {
+                    Section("Local & LM Link") {
                         ForEach(local) { model in
                             Button(model.label) { chat.selectModel(model.id) }
                         }
@@ -1194,13 +1135,47 @@ struct ChatPaneView: View {
             if !chat.isStreaming {
                 statusBadge
             }
-            if activity != .ready && !chat.isStreaming && !repeatsBadge {
-                Text(chat.status)
-                    .font(AppTheme.Text.body)
-                    .foregroundStyle(activity.color)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.9)
-                    .help(chat.status)
+            Menu {
+                Button("New chat") { chat.newSession() }
+                    .keyboardShortcut("n", modifiers: .command)
+                if chat.sessions.contains(where: { $0.id == chat.currentSessionId }) {
+                    Button("Delete this chat…", role: .destructive) {
+                        sessionPendingDelete = chat.sessions.first {
+                            $0.id == chat.currentSessionId
+                        }
+                    }
+                }
+                Divider()
+                Menu("Text size") {
+                    Button("Larger") { bumpTextSize(2) }
+                    Button("Smaller") { bumpTextSize(-2) }
+                }
+                Button(panes.isSplit ? "Unsplit pane" : "Split pane") {
+                    panes.toggleSplit()
+                }
+                .keyboardShortcut("\\", modifiers: .command)
+            } label: {
+                Image(systemName: "ellipsis")
+            }
+            .menuStyle(.borderlessButton)
+            .frame(width: 24, height: 24)
+            .help("More actions")
+            .accessibilityLabel("More actions")
+            .accessibilityIdentifier("pane.more")
+            .confirmationDialog(
+                "Delete \u{201C}\(sessionPendingDelete?.title ?? "session")\u{201D}?",
+                isPresented: Binding(
+                    get: { sessionPendingDelete != nil },
+                    set: { if !$0 { sessionPendingDelete = nil } })) {
+                Button("Delete", role: .destructive) {
+                    if let session = sessionPendingDelete {
+                        chat.deleteSession(session.id)
+                    }
+                    sessionPendingDelete = nil
+                }
+                Button("Cancel", role: .cancel) { sessionPendingDelete = nil }
+            } message: {
+                Text("This permanently removes the conversation from disk.")
             }
             Spacer(minLength: 4)
             // Same icon-button affordance (and 28 pt hit target) as the app bar:
