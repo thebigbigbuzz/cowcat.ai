@@ -1058,38 +1058,17 @@ struct ChatPaneView: View {
             // The user always picks the primary interaction model; Dispatch
             // mode only changes which tools that model has (delegation).
             Menu {
-                    // Open-network models (toggle-gated, key-filtered) get their
-                    // own group so they are never mistaken for local models.
-                    let openNet = chat.models.filter { $0.id.hasPrefix("open:") }
-                    let local = chat.models.filter {
-                        !$0.isCloud && !$0.isLMStudioCloud && !$0.id.hasPrefix("open:")
-                    }
-                    let lmsCloud = chat.models.filter(\.isLMStudioCloud)
-                    let cloud = chat.models.filter { $0.isCloud }
-                    Section("Local & LM Link") {
-                        ForEach(local) { model in
-                            Button(model.label) { chat.selectModel(model.id) }
-                        }
-                    }
-                    if !lmsCloud.isEmpty {
-                        Section("Cloud — LM Studio") {
-                            ForEach(lmsCloud) { model in
+                    // Sections are the four classes from ModelTaxonomy — this
+                    // mac, LAN, HF (aggregator), provider — so a row never
+                    // mixes a vendor name with a transport name again.
+                    ForEach(ModelTaxonomy.grouped(chat.models), id: \.cls) { group in
+                        Section {
+                            ForEach(group.models) { model in
                                 Button(model.label) { chat.selectModel(model.id) }
+                                    .help(ModelTaxonomy.facts(for: model))
                             }
-                        }
-                    }
-                    if !openNet.isEmpty {
-                        Section("Open networks") {
-                            ForEach(openNet) { model in
-                                Button(model.label) { chat.selectModel(model.id) }
-                            }
-                        }
-                    }
-                    if !cloud.isEmpty {
-                        Section("Cloud — Gemini free tier") {
-                            ForEach(cloud) { model in
-                                Button(model.label) { chat.selectModel(model.id) }
-                            }
+                        } header: {
+                            Text(group.cls.title)
                         }
                     }
                 } label: {
