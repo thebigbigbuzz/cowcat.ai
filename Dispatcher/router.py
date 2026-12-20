@@ -2387,10 +2387,17 @@ def dispatcher_manifest(reg=None, state=None, rt=None):
                          "summarization", "research"],
         "needs": ["vision", "tools", "json", "long-context"],
         "gateway": {
-            "direct_call": ["gemini", "lmstudio-openai-call", "open-net", "llamaswap"],
-            "queue": ["gemini-call", "lmstudio-openai-call", "llamaswap"],
-            "session_managed": ["lmstudio-cloud", "lmstudio-local"],
+            # Every dispatched model is executed by the dispatcher itself.
+            # `call` speaks the Gemini API; `openai-call` speaks the OpenAI
+            # chat API and resolves its endpoint per model from the registry
+            # (LM Studio local/cloud, llama-swap servers, open-network
+            # endpoints). No provider is pinned to LM Studio's adapter, and a
+            # primary agent that already has its own client for a provider may
+            # use it instead of the dispatcher's subcommand.
+            "execution": {"gemini": "call", "default": "openai-call"},
+            "queue": ["call", "openai-call"],
             "managed_http": ["gemini-interactions"],
+            "optional": ["lmstudio-session"],
         },
         "limits": {
             "billing_active": bool(reg.get("billing_active")),
@@ -4495,8 +4502,18 @@ def cmd_dispatch(args):
                     and not _lmstudio_reachable():
                 rejected[ident] = "LM Studio offline"
                 continue
-            execution = "router-call" if provider == "gemini" else "openai-call"
-            router_callable = execution == "router-call"
+            # Transport, not a vendor requirement: `call` speaks the Gemini
+            # API, `openai-call` speaks the OpenAI chat API and picks the
+            # endpoint per model (LM Studio, llama-swap, open-network). The
+            # router executes every model it selects, so a primary agent is
+            # never forced through LM Studio's adapter.
+            execution = "gemini-call" if provider == "gemini" else "openai-compatible"
+            router_callable = True
+            transport = {
+                "subcommand": "call" if provider == "gemini" else "openai-call",
+                "endpoint": ("lmstudio" if provider.startswith("lmstudio")
+                             else provider),
+            }
             queue_executable = True
             if callable_only and not queue_executable:
                 rejected[ident] = "not queue-executable"
@@ -4651,6 +4668,7 @@ def cmd_dispatch(args):
                           "tier": tier, "score": round(score, 1),
                           "execution": execution,
                           "router_callable": router_callable,
+                          "transport": transport,
                           "queue_executable": queue_executable,
                           "capability_class": cap_class,
                           "speed": speed, "context": context, "privacy": privacy,
@@ -4717,8 +4735,6 @@ def cmd_dispatch(args):
             % primary["model"])
     if primary["tier"] == "free" and args.complexity == "high":
         warnings.append("high-complexity task routed to a free-tier model; verify quality")
-    if not primary.get("router_callable"):
-        warnings.append("primary executes through the LM Studio OpenAI adapter, not router.py call")
     if primary.get("capability_class") == "lite" and args.complexity == "high":
         warnings.append("capability floor overridden: lite model on high-complexity task")
     result = {"schema": 1, "protocol": "dispatcher",
@@ -9513,7 +9529,8 @@ def main():
     sp.add_argument("--timeout", type=int, default=60)
     sp.set_defaults(func=cmd_http)
 
-    sp = sub.add_parser("openai-call", help="OpenAI-compatible LM Studio cloud/local call")
+    sp = sub.add_parser("openai-call",
+                       help="OpenAI-compatible call (LM Studio, llama-swap, open-network)")
     sp.add_argument("--model", required=True)
     sp.add_argument("--prompt")
     sp.add_argument("--prompt-file")

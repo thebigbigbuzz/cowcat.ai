@@ -220,7 +220,7 @@ The JSON manifest contains:
 - protocol/version
 - policy modes and weights
 - task classes and requirement names
-- gateway execution paths
+- gateway execution commands (`call`, `openai-call`)
 - operational limits
 - queue state
 - per-model capabilities, context, strengths, privacy, pricing, quota, circuit state, availability, and blocking reasons
@@ -273,9 +273,12 @@ The command is internal: `router.py auto-review --id JOB`.
 
 Retryable failures use backoff. `--fallback-models` rotates to the next model on retry. Queue submission is idempotent when the same `--idempotency-key` matches a queued/running/succeeded job.
 
-**Execution scope:** Gemini jobs run through `call`; LM Studio cloud/local jobs
-run through the OpenAI-compatible `openai-call` adapter (default base
-`http://127.0.0.1:1234/v1`, override with `LMSTUDIO_BASE_URL`).
+**Execution scope:** Gemini jobs run through `call`; every OpenAI-compatible
+provider (LM Studio local/cloud, llama-swap servers, open-network endpoints)
+runs through `openai-call`, which resolves the endpoint per model from the
+registry. `LMSTUDIO_BASE_URL` (default `http://127.0.0.1:1234/v1`) affects only
+LM Studio models. A primary agent with its own client for a provider may call
+it directly; the dispatcher still owns routing, admission and accounting.
 
 ### Truncated replies
 

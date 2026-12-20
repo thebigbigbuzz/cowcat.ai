@@ -4,6 +4,19 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.9.27 — 2026-12-20
+### Changed
+- **The dispatcher no longer pins primary agents to LM Studio's OpenAI
+  adapter.** `dispatch` reports a provider-neutral transport (`gemini-call` or
+  `openai-compatible`) plus the exact `transport.subcommand`/`transport.endpoint`
+  the router would use, and every model it selects is `router_callable`. The
+  blanket warning "primary executes through the LM Studio OpenAI adapter, not
+  router.py call" is gone: `openai-call` already speaks the OpenAI chat API to
+  LM Studio, llama-swap and open-network endpoints, so naming one vendor's
+  adapter was wrong for LAN and hosted models. The capability manifest's
+  gateway block lists execution commands instead of vendor-labelled paths
+  (dispatcher core 0.14.2).
+
 ## v0.72.9.26 — 2026-12-20
 ### Changed
 - **Token-lean agent path.** The chat request budget now covers the whole

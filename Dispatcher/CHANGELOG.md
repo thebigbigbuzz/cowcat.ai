@@ -3,6 +3,19 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.14.2 — **2026-12-20**
+### Changed
+- **Vendor-neutral execution contract.** `dispatch` now returns
+  `execution: gemini-call|openai-compatible` plus a `transport` object naming
+  the subcommand (`call` / `openai-call`) and endpoint (`lmstudio`, `llamaswap`,
+  `open-net`), and every dispatched model reports `router_callable: true`. The
+  old `openai-call` label and the "primary executes through the LM Studio OpenAI
+  adapter" warning implied that non-Gemini models could only run through LM
+  Studio; `openai-call` resolves its endpoint per model from the registry, so
+  llama-swap and open-network models never touch LM Studio. The capability
+  manifest's `gateway` block now lists execution commands rather than
+  vendor-labelled paths, and SKILL.md / API.md match.
+
 ## v0.14.1 — 2026-12-20
 ### Changed
 - **Leaner silent reviews.** The automatic post-job review prompt and answer
