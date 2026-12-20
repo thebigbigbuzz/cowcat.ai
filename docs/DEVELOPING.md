@@ -104,6 +104,26 @@ It fails a release when `VERSION` has no `## v<version>` changelog entry, when
 disagree, when a registered self-test is not wired into CI, or when CI runs a
 flag the app no longer registers.
 
+## Change policy
+
+**Feature freeze (2026-12-20).** The product is frozen at app 0.72.9.36 /
+dispatcher 0.14.8. Changes are limited to blocking-bug fixes:
+
+- a crash or hang in a core flow,
+- data loss or corruption,
+- a security or privacy escape,
+- spend or quota charged wrongly,
+- the app or queue being unusable.
+
+No new features, settings, UI, dispatcher capabilities, speculative refactors,
+or "while we are here" edits. Maintenance that keeps the project shippable
+(dependency and security updates, CI/release plumbing, corrections to materially
+wrong documentation) is allowed when it fixes something broken. Anything that
+does not clearly meet this bar needs the maintainer's explicit approval first.
+
+Blocking fixes keep patch-level bumps (0.72.9.xx; dispatcher 0.14.x), run the
+normal tests, and deploy to This Mac and the mini as usual.
+
 ## Versioning
 
 `VERSION` (app), `Dispatcher/VERSION` and `Mobile/VERSION` move independently;
