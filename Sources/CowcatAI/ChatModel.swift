@@ -1689,6 +1689,30 @@ final class ChatModel: ObservableObject {
         }
     }
 
+    /// True when this model must run through the dispatcher's `openai-call`.
+    /// `local:` models installed on This Mac stream from the local OpenAI
+    /// endpoint instead; LM Link models keep the dispatcher route because the
+    /// dispatcher owns the device mapping.
+    private func routesToDispatcher(_ name: String, provider: Provider) -> Bool {
+        let qualified = AppModel.qualify(provider: provider, name: name)
+        let origin = models.first { $0.id == qualified }?.origin
+        return AppModel.routesViaDispatcher(name, origin: origin,
+                                            localBase: client.baseURL)
+    }
+
+    /// Model key to send to the local OpenAI endpoint. A routed `local:` id is
+    /// served by LM Studio under its plain key (`local:a/b` -> `a/b`), so the
+    /// prefix never reaches the server.
+    private func localEndpointModel(_ name: String) -> String {
+        guard name.hasPrefix("local:") else { return name }
+        let qualified = AppModel.qualify(provider: .lmstudio, name: name)
+        if let api = models.first(where: { $0.id == qualified })?.apiModel,
+           !api.isEmpty {
+            return api
+        }
+        return AppModel.localAPIModel(name)
+    }
+
     /// One tiny, tool-free model call that returns a 2-4 word title. Kept out
     /// of the transcript and out of the turn budget: nothing is appended to
     /// `messages`, and the reply only changes the session title.
@@ -1700,12 +1724,13 @@ final class ChatModel: ObservableObject {
         let (provider, modelName) = AppModel.parse(selectedModel)
         let stream: AsyncThrowingStream<StreamEvent, Error>
         switch provider {
-        case .lmstudio where AppModel.routesViaDispatcher(modelName):
+        case .lmstudio where routesToDispatcher(modelName, provider: provider):
             stream = client.streamOpenNetwork(routerModel: modelName,
                                               messages: history, tools: nil,
                                               maxOutputTokens: 32)
         case .lmstudio:
-            stream = client.streamChat(model: modelName, messages: history,
+            stream = client.streamChat(model: localEndpointModel(modelName),
+                                       messages: history,
                                        tools: nil, reasoning: nil,
                                        maxOutputTokens: 32)
         case .gemini:
@@ -1960,15 +1985,18 @@ final class ChatModel: ObservableObject {
                                              to: windowMessages)
             let stream: AsyncThrowingStream<StreamEvent, Error>
             switch provider {
-            case .lmstudio where AppModel.routesViaDispatcher(modelName):
-                // Open-network, llama-swap and dispatcher-registry Local/LAN
-                // models route through the dispatcher's `openai-call` with the
-                // same tools as any other primary.
+            case .lmstudio where routesToDispatcher(modelName, provider: provider):
+                // Open-network, llama-swap and LM Link models route through
+                // the dispatcher's `openai-call` with the same tools as any
+                // other primary.
                 stream = client.streamOpenNetwork(routerModel: modelName,
                                                   messages: history,
                                                   tools: toolSpecs)
             case .lmstudio:
-                stream = client.streamChat(model: modelName, messages: history,
+                // A local model on This Mac streams from the local OpenAI
+                // endpoint: same server, no subprocess per turn.
+                stream = client.streamChat(model: localEndpointModel(modelName),
+                                           messages: history,
                                            tools: toolSpecs,
                                            reasoning: reasoning)
             case .gemini:
@@ -2023,7 +2051,8 @@ final class ChatModel: ObservableObject {
             flushThinking()   // keep partial reasoning visible on failure
             // Local and linked-device models ride on the LM Studio server. If
             // it is down, start it once and retry instead of failing the turn.
-            if provider == .lmstudio, !AppModel.routesViaDispatcher(modelName),
+            if provider == .lmstudio,
+               !routesToDispatcher(modelName, provider: provider),
                !serverRetried, !Task.isCancelled,
                await LMSServerLauncher.ensureRunning() {
                 status = "started the LM Studio server - retrying"
@@ -2176,12 +2205,12 @@ final class ChatModel: ObservableObject {
                                                          messages: reviewMessages,
                                                          tools: nil))
             }
-            if AppModel.routesViaDispatcher(primaryName) {
+            if routesToDispatcher(primaryName, provider: provider) {
                 return await collect(client.streamOpenNetwork(routerModel: primaryName,
                                                               messages: reviewMessages,
                                                               tools: nil))
             }
-            return await runSecondary(primaryName)
+            return await runSecondary(localEndpointModel(primaryName))
         }
 
         var reviewerNote = ""

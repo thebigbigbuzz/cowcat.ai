@@ -16,6 +16,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
   adapter was wrong for LAN and hosted models. The capability manifest's
   gateway block lists execution commands instead of vendor-labelled paths
   (dispatcher core 0.14.2).
+- **Local models prefer local OpenAI routing.** A `local:` model installed on
+  This Mac now streams straight from the workspace's OpenAI-compatible
+  endpoint (`streamChat`, same server, per-turn streaming) instead of spawning
+  a `router.py openai-call` subprocess. The dispatcher route stays for LM Link
+  models (it owns the device mapping) and for llama-swap/open-network models,
+  and it is kept as the fallback whenever the workspace client is not a
+  loopback endpoint. The dispatcher lease gate still applies to the direct
+  path, so routing authorization is unchanged.
 
 ## v0.72.9.26 — 2026-12-20
 ### Changed

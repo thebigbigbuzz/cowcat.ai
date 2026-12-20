@@ -12,6 +12,9 @@ struct AppModel: Identifiable, Hashable {
     let label: String
     var origin: ModelOrigin = .unknown
     var contextLength: Int? = nil
+    /// Provider API model key when it differs from `name` (dispatcher registry
+    /// rows keep a path-qualified id but LM Studio serves the short key).
+    var apiModel: String? = nil
 
     var isCloud: Bool { provider == .gemini }
     /// LM Studio-hosted cloud models surfaced by the local server (`cloud:`
@@ -21,13 +24,15 @@ struct AppModel: Identifiable, Hashable {
     var isOnDevice: Bool { SensitiveModePolicy.isOnDevice(self) }
 
     init(id: String, provider: Provider, name: String, label: String,
-         origin: ModelOrigin = .unknown, contextLength: Int? = nil) {
+         origin: ModelOrigin = .unknown, contextLength: Int? = nil,
+         apiModel: String? = nil) {
         self.id = id
         self.provider = provider
         self.name = name
         self.label = label
         self.origin = origin
         self.contextLength = contextLength
+        self.apiModel = apiModel
     }
 
     static func lmStudio(name: String, origin: ModelOrigin,
@@ -58,22 +63,50 @@ struct AppModel: Identifiable, Hashable {
     }
 
     /// A Local/LAN model discovered through the dispatcher's catalog rather
-    /// than this endpoint's `/v1/models`. Selected models with an id starting
-    /// `local:` or `llamaswap:` are routed through the dispatcher's
-    /// `openai-call` instead of the active workspace's HTTP client.
+    /// than this endpoint's `/v1/models`. `llamaswap:` and `open:` ids need the
+    /// dispatcher's `openai-call`; a `local:` model installed on This Mac is
+    /// served by the local OpenAI endpoint and streams through the workspace
+    /// client instead (see `routesViaDispatcher`).
     static func routed(id: String, displayName: String, origin: ModelOrigin,
-                       contextLength: Int? = nil) -> AppModel {
+                       contextLength: Int? = nil,
+                       apiModel: String? = nil) -> AppModel {
         let label = "\(origin.label) - \(ModelName.display(displayName))"
         return AppModel(id: id, provider: .lmstudio, name: displayName,
-                        label: label, origin: origin, contextLength: contextLength)
+                        label: label, origin: origin, contextLength: contextLength,
+                        apiModel: apiModel)
     }
 
-    /// True for model ids served by the dispatcher's `openai-call`: hosted
-    /// open-network providers, llama-swap servers, and LM Studio local/device
-    /// entries from the dispatcher registry.
-    static func routesViaDispatcher(_ name: String) -> Bool {
-        name.hasPrefix("open:") || name.hasPrefix("llamaswap:")
-            || name.hasPrefix("local:")
+    /// True when the model must be executed by the dispatcher's `openai-call`:
+    /// hosted open-network providers, llama-swap servers, and LM Studio models
+    /// that live on another device (LM Link). A `local:` model installed on
+    /// This Mac is already served by the local OpenAI endpoint, so it streams
+    /// through the workspace client instead of spawning a dispatcher call.
+    ///
+    /// Callers that know the picker entry pass its `origin`; when the origin is
+    /// unknown a `local:` id is routed through the dispatcher (fail safe), and
+    /// `localBase` decides for the ambiguous case: only a loopback workspace
+    /// client can reach This Mac's LM Studio directly.
+    static func routesViaDispatcher(_ name: String,
+                                    origin: ModelOrigin? = nil,
+                                    localBase: URL? = nil) -> Bool {
+        if name.hasPrefix("open:") || name.hasPrefix("llamaswap:") {
+            return true
+        }
+        guard name.hasPrefix("local:") else { return false }
+        if let origin {
+            if case .lmLink = origin { return true }
+            if origin != .local { return true }
+        } else if RoutedCatalog.splitLocalID(name).device != nil {
+            return true
+        }
+        return !SensitiveModePolicy.isLoopback(localBase)
+    }
+
+    /// LM Studio model key to send to the local OpenAI endpoint for a routed
+    /// `local:` id (`local:<path>` -> `<path>`; an LM Link model is never sent
+    /// here because it keeps the dispatcher route).
+    static func localAPIModel(_ id: String) -> String {
+        RoutedCatalog.splitLocalID(id).path
     }
 
     /// Clean display name for a Gemini model. Every Gemini name shares the same
@@ -369,7 +402,8 @@ enum RoutedCatalog {
             out.append(AppModel.routed(id: entry.id,
                                        displayName: displayName(for: entry),
                                        origin: origin,
-                                       contextLength: entry.context))
+                                       contextLength: entry.context,
+                                       apiModel: entry.apiModel))
         }
         return out
     }
