@@ -4,6 +4,18 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.9.28 — 2026-12-20
+### Added
+- **Dispatcher timers in the pane bar.** The second bar now shows a small timer
+  chip per dispatcher job that is running or waiting, centered beside the
+  deep-research lamp. Running jobs are amber with a bolt icon; waiting jobs are
+  muted with a clock. Timers tick every second (`m:ss`, `h:mm:ss` past an
+  hour) and the queue is polled every 5 s while work is in flight, 20 s when
+  idle, and not at all when no pane is open. Hovering a chip explains the job
+  id, its state, the model and provider serving it, the workspace it belongs
+  to, elapsed time and the attempt number; the group tooltip lists every active
+  job and warns when no runner process is alive.
+
 ## v0.72.9.27 — 2026-12-20
 ### Changed
 - **The dispatcher no longer pins primary agents to LM Studio's OpenAI

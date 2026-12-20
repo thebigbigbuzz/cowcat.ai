@@ -993,6 +993,54 @@ enum SelfTest {
             $0.tooltip.contains($0.report)
         }
 
+        // Dispatcher activity timers: queue rows become running-then-waiting
+        // chips, timers format as m:ss / h:mm:ss, and the tooltip names the
+        // job, the model and the workspace it is working in.
+        let timerNow = Date(timeIntervalSince1970: 1_800_000_000)
+        let queuePayload: [String: Any] = [
+            "counts": ["runner_alive": true],
+            "jobs": [
+                ["id": "qwait", "status": "queued",
+                 "model": "gemini-3.8-flash", "provider": "gemini",
+                 "workspace": "research",
+                 "created": "2027-01-15T07:58:30.000000+00:00",
+                 "attempts": 0, "max_attempts": 1],
+                ["id": "qrun", "status": "running",
+                 "model": "local:studio:unsloth/Qwen4-35B-A3B-GGUF/Qwen4-35B-A3B-UD-Q6_K.gguf",
+                 "provider": "lmstudio-local", "workspace": "cowcat.ai",
+                 "started": "2027-01-15T07:58:55.000000+00:00",
+                 "attempts": 1, "max_attempts": 3],
+                ["id": "qdone", "status": "succeeded",
+                 "model": "gemma-4-12b", "provider": "llamaswap",
+                 "workspace": "cowcat.ai"],
+            ],
+        ]
+        let timers = DispatcherActivityStore.timers(from: queuePayload,
+                                                    now: timerNow)
+        checks["dispatcher_timers_parse"] = timers.count == 2
+            && timers.first?.id == "qrun" && timers.first?.isRunning == true
+            && timers.last?.id == "qwait" && timers.last?.isRunning == false
+        checks["dispatcher_timer_format"] =
+            DispatcherJobTimer.elapsedText(65) == "1:05"
+            && DispatcherJobTimer.elapsedText(3725) == "1:02:05"
+            && DispatcherJobTimer.elapsedText(-4) == "0:00"
+        if let running = timers.first {
+            let text = running.help(now: timerNow)
+            checks["dispatcher_timer_tooltip"] = text.contains("running")
+                && text.contains("Qwen")
+                && text.contains("This Mac / LAN")
+                && text.contains("cowcat.ai")
+                && text.contains("Elapsed: 1:05")
+                && text.contains("Attempt 1 of 3")
+        } else {
+            checks["dispatcher_timer_tooltip"] = false
+        }
+        checks["dispatcher_timer_model_label"] =
+            DispatcherJobTimer.modelLabel("local:studio:qwen3-14b") == "Qwen 3 14b"
+            && DispatcherJobTimer.modelLabel("gemini-3.8-flash").hasPrefix("3.8")
+            && DispatcherJobTimer.modelLabel(
+                "open:openrouter:anthropic/claude-opus-5.5").contains("Claude")
+
         // Model list stats: context appears once — the loaded context when
         // running, otherwise the model's maximum.
         let loadedInfo = LMSModelInfo(type: "llm", modelKey: "qwen3", displayName: "Qwen3",
