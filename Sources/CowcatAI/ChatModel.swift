@@ -20,21 +20,33 @@ struct StoredMessage: Codable {
     var exitCode: Int? = nil
     var cancelled: Bool = false
     var isError: Bool = false
+    /// A dispatcher completion notice (rendered as DISPATCHER, sent as a user
+    /// message so every provider accepts it as the last conversational turn).
+    var isNotice: Bool = false
+    /// Completion time of a reply (shown as the small note under it).
+    var createdAt: Date? = nil
+    /// Total wall-clock work time for the turn that produced the reply.
+    var workDuration: Double? = nil
 
     enum CodingKeys: String, CodingKey {
         case role, text, toolCallId, toolName, toolCalls
         case order, reasoning, hidden, toolStdOut, toolStdErr, exitCode, cancelled, isError
+        case isNotice, createdAt, workDuration
     }
 
     init(role: String, text: String, toolCallId: String? = nil, toolName: String? = nil,
          toolCalls: [ToolCall]? = nil, order: Int = 0, reasoning: String? = nil,
          hidden: Bool = false, toolStdOut: String? = nil, toolStdErr: String? = nil,
-         exitCode: Int? = nil, cancelled: Bool = false, isError: Bool = false) {
+         exitCode: Int? = nil, cancelled: Bool = false, isError: Bool = false,
+         createdAt: Date? = nil, workDuration: Double? = nil,
+         isNotice: Bool = false) {
         self.role = role; self.text = text; self.toolCallId = toolCallId
         self.toolName = toolName; self.toolCalls = toolCalls
         self.order = order; self.reasoning = reasoning; self.hidden = hidden
         self.toolStdOut = toolStdOut; self.toolStdErr = toolStdErr; self.exitCode = exitCode
         self.cancelled = cancelled; self.isError = isError
+        self.createdAt = createdAt; self.workDuration = workDuration
+        self.isNotice = isNotice
     }
 
     init(from decoder: Decoder) throws {
@@ -52,6 +64,9 @@ struct StoredMessage: Codable {
         exitCode = try c.decodeIfPresent(Int.self, forKey: .exitCode)
         cancelled = try c.decodeIfPresent(Bool.self, forKey: .cancelled) ?? false
         isError = try c.decodeIfPresent(Bool.self, forKey: .isError) ?? false
+        isNotice = try c.decodeIfPresent(Bool.self, forKey: .isNotice) ?? false
+        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt)
+        workDuration = try c.decodeIfPresent(Double.self, forKey: .workDuration)
     }
 }
 
@@ -64,6 +79,9 @@ struct SessionIndexEntry: Codable, Identifiable {
     /// Model id recorded when the chat was saved; used to hide chats whose
     /// model is no longer available in this workspace.
     var model: String? = nil
+    /// True once the five-turn AI naming pass produced the title; optional so
+    /// older index files decode unchanged.
+    var titleGenerated: Bool? = nil
 }
 
 struct StoredSession: Codable {
@@ -73,6 +91,8 @@ struct StoredSession: Codable {
     var messages: [StoredMessage]
     var updated: Date
     var reasoning: String?
+    /// True when `title` came from the AI scan (not the first-message fallback).
+    var titleGenerated: Bool? = nil
 }
 
 /// Independent scroll state for one transcript pane. The three panes each own
@@ -111,6 +131,17 @@ final class ChatModel: ObservableObject {
         var toolCallId: String? = nil
         var toolName: String? = nil
         var toolCalls: [ToolCall] = []
+        /// A failed turn persisted in the transcript for the user to read.
+        /// Never sent back to the model (see streamOnce history filter).
+        var isError: Bool = false
+        /// A dispatcher completion notice: appended when a handoff finishes
+        /// while the pane is idle; rendered as DISPATCHER, sent as a normal
+        /// user turn so every provider accepts it as the latest message.
+        var isNotice: Bool = false
+        /// Reply completion time, shown as a small note under the reply.
+        var createdAt: Date? = nil
+        /// Total work time for the turn that produced the reply.
+        var workDuration: TimeInterval? = nil
     }
 
     struct PendingApproval: Identifiable {
@@ -129,7 +160,9 @@ final class ChatModel: ObservableObject {
             .map {
                 Message(role: Role(rawValue: $0.role) ?? .assistant, text: $0.text,
                         toolCallId: $0.toolCallId, toolName: $0.toolName,
-                        toolCalls: $0.toolCalls ?? [])
+                        toolCalls: $0.toolCalls ?? [], isError: $0.isError,
+                        isNotice: $0.isNotice,
+                        createdAt: $0.createdAt, workDuration: $0.workDuration)
             }
     }
 
@@ -292,12 +325,33 @@ final class ChatModel: ObservableObject {
     private var runContextCache: (token: UUID, text: String)?
     /// Throttles dispatcher inbox polls (each is a router subprocess).
     private var lastInboxPoll = Date.distantPast
+    /// Current chat title: the first-message fallback until the five-turn AI
+    /// scan replaces it. Always stored at or under `ChatTitle.limit`.
+    private var sessionTitle: String = ""
+    /// True once this chat's title scan has run (or the title came from disk),
+    /// so the five-turn scan happens at most once per chat.
+    private var titleScanDone = false
+    private var titleScanTask: Task<Void, Never>?
+    /// Dispatcher jobs submitted by this conversation that have not been
+    /// accepted or acknowledged yet; the idle watcher polls while non-empty.
+    private var trackedDispatcherJobs: Set<String> = []
+    /// The idle completion watcher (one per pane, started on demand).
+    private var dispatcherWatchTask: Task<Void, Never>?
+    /// A claimed completion notice that could not be inserted yet because a
+    /// turn started first; delivered on the next idle tick (claims held).
+    private var heldDispatcherNotice:
+        (delivery: DispatcherTools.PendingDelivery, identity: String)?
     /// Same-endpoint models that may review tool calls under Model-check;
     /// refreshed with the catalog (see refreshModels).
     private var reviewCandidates: [ToolReviewCandidate] = []
     /// Bumped whenever the active client changes; stale model refreshes drop out.
     private var clientGeneration = 0
     private var streamTask: Task<Void, Never>?
+    /// Start time of the in-flight turn, used to record total work time.
+    private var turnStartedAt: Date?
+    /// First message index of the in-flight turn (so an error turn never
+    /// annotates a reply from an earlier turn).
+    private var turnStartIndex = 0
     private var approvalContinuation: CheckedContinuation<Bool, Never>?
     private var approvalTimeoutTask: Task<Void, Never>?
     private var saveTask: Task<Void, Never>?
@@ -380,6 +434,12 @@ final class ChatModel: ObservableObject {
         static let thinkingMaxChars = 200_000
         /// Route-inbox poll throttle per pane (a poll is a router subprocess).
         static let inboxPollInterval: TimeInterval = 10
+        /// Headroom kept back from the request budget for chat-template tokens
+        /// and estimation error, so a filled window never tips over the edge.
+        static let promptSafetyMargin = 256
+        /// Idle dispatcher watcher cadence while jobs are in flight. Keeps the
+        /// primary informed without keeping the conversation busy.
+        static let idleDispatchPoll: TimeInterval = 4
         /// Auto-deny an unanswered approval after 120 s.
         static let approvalTimeout: TimeInterval = 120
         /// Bound a model-check/review round to 45 s before self-review falls back.
@@ -414,9 +474,12 @@ final class ChatModel: ObservableObject {
     }
 
     private static func endMarker(size: CGFloat, color: NSColor) -> NSAttributedString {
-        NSAttributedString(string: "\n── end of output ──\n", attributes: [
-            .font: MarkdownRenderer.mono(max(9, size - 4)),
+        let font = MarkdownRenderer.mono(max(9, size - 4))
+        return NSAttributedString(string: "\n── end of output ──\n", attributes: [
+            .font: font,
             .foregroundColor: color.withAlphaComponent(0.8),
+            .paragraphStyle: TranscriptBuilder.lineStyle(
+                lineHeight: font.pointSize * 1.4, spacingBefore: 4),
         ])
     }
 
@@ -711,9 +774,12 @@ final class ChatModel: ObservableObject {
         // Terminal-style block cursor: a single blinking underscore while the
         // model is streaming (the flush cadence supplies the redraws).
         if isStreaming, Int(Date().timeIntervalSince1970 * 2).isMultiple(of: 2) {
+            let font = MarkdownRenderer.mono(conversationTextSize)
             block.append(NSAttributedString(string: "_", attributes: [
-                .font: MarkdownRenderer.mono(conversationTextSize),
+                .font: font,
                 .foregroundColor: Self.conversationTheme.body,
+                .paragraphStyle: TranscriptBuilder.lineStyle(
+                    lineHeight: font.pointSize * 1.4),
             ]))
         }
         transcriptCache.append(block)
@@ -802,6 +868,7 @@ final class ChatModel: ObservableObject {
         let target = url.standardizedFileURL
         guard target.path != workspaceURL.path else { return }
         if isStreaming { stop() }
+        resetDispatcherTracking()
         saveCurrent()
         WorkspaceLocation.setPath(target)
         workspaceURL = target
@@ -809,6 +876,7 @@ final class ChatModel: ObservableObject {
         tools = makeTools(for: activeWorkspace)
         sessions = []
         currentSessionId = ""
+        resetChatTitle()
         messages = []
         migrateLegacyBaseDirectoryIfNeeded()
         migrateLegacySessionsIfNeeded()
@@ -912,6 +980,7 @@ final class ChatModel: ObservableObject {
             }
         }
         if isStreaming { stop() }   // never append a live stream to another workspace
+        resetDispatcherTracking()
         saveCurrent()
         activeWorkspaceID = id
         RouterClient.workspaceID = RouterClient.sanitizedWorkspaceID(id)
@@ -920,6 +989,7 @@ final class ChatModel: ObservableObject {
         clientGeneration += 1
         sessions = []
         currentSessionId = ""
+        resetChatTitle()
         selectedModel = ""
         messages = []
         loadIndex()
@@ -1081,10 +1151,18 @@ final class ChatModel: ObservableObject {
         let (provider, _) = AppModel.parse(modelID)
         let auto = provider == .gemini
             ? AgentTuning.geminiPromptBudget : Self.localPromptBudget
-        guard isCloudModel(modelID) else { return auto }
-        return CloudContextLimit.cloudBudget(
-            auto: auto, limit: CloudContextLimit.stored(),
-            modelWindow: modelContextLength(for: modelID))
+        let window = modelContextLength(for: modelID)
+        if isCloudModel(modelID) {
+            return CloudContextLimit.cloudBudget(
+                auto: auto, limit: CloudContextLimit.stored(),
+                modelWindow: window)
+        }
+        // Own hardware: the 20k request cap is the default, but a small local
+        // window (8k/16k models) must still keep room for its own reply. This
+        // is the same reserve the cloud limit uses, just without a pulldown.
+        guard window > 0 else { return auto }
+        return max(1_024, min(auto,
+                              window - CloudContextLimit.outputReserve(for: window)))
     }
 
     /// Context window shown by the meter. For a cloud model with an explicit
@@ -1157,6 +1235,21 @@ final class ChatModel: ObservableObject {
                 ? "no models loaded on \(workspace.name) - load one in LM Studio"
                 : "connected")
         guard generation == clientGeneration else { return }
+        // Local/LAN models the dispatcher knows about (llama-swap servers and
+        // LM Studio devices) are not on this endpoint's /v1/models. Merge them
+        // so the provider-gated picker lists every provider the bottom strip
+        // reports; selecting one routes through the dispatcher's openai-call.
+        if let router = RouterClient(),
+           let routed = try? await router.listRoutedModels() {
+            let localMachineAvailable = !inventory.isEmpty
+                || (workspace.kind != .remoteHTTP && live != nil)
+            catalog += RoutedCatalog.localAndLAN(
+                entries: routed,
+                existing: catalog,
+                localMachineAvailable: localMachineAvailable,
+                activeWorkspaceName: workspace.name)
+            guard generation == clientGeneration else { return }
+        }
         if !RouterControlSettings.sensitiveModeEnabled() {
             catalog += await ModelCatalog.geminiModels(using: RouterClient())
             // Open LLM models join the picker only when the user enabled the
@@ -1329,7 +1422,8 @@ final class ChatModel: ObservableObject {
     }
 
     func regenerate() {
-        guard !isStreaming, messages.contains(where: { $0.role == .user }),
+        guard !isStreaming,
+              messages.contains(where: { $0.role == .user && !$0.isNotice }),
               !selectedModel.isEmpty else { return }
         if let violation = sensitiveModeViolation() {
             status = "error: \(violation)"
@@ -1360,8 +1454,13 @@ final class ChatModel: ObservableObject {
            last.text.isEmpty, last.toolCalls.isEmpty {
             messages.removeLast()
         }
+        if let started = turnStartedAt {
+            stampTurnReply(started: started)
+            turnStartedAt = nil
+        }
         refreshTranscript()
         saveCurrentDebounced()
+        ensureDispatcherWatch()
     }
 
     func approve() { resolveApproval(true) }
@@ -1405,6 +1504,9 @@ final class ChatModel: ObservableObject {
         let (provider, modelName) = AppModel.parse(modelId)
         runToken = UUID()
         let token = runToken
+        let turnStarted = Date()
+        turnStartedAt = turnStarted
+        turnStartIndex = messages.count
         isStreaming = true
         status = "thinking via \(modelName) (\(provider.rawValue))"
         streamTask = Task { [weak self] in
@@ -1463,11 +1565,14 @@ final class ChatModel: ObservableObject {
                                                  toolCallId: call.id,
                                                  toolName: call.name))
                     self.refreshTranscript()
+                    self.noteDispatcherTraffic(call: call, result: result)
                 }
                 guard token == self.runToken else { return }
                 self.saveCurrentDebounced()
             }
             guard token == self.runToken else { return }
+            self.stampTurnReply(started: turnStarted)
+            self.turnStartedAt = nil
             self.isStreaming = false
             // Re-render the finished message with full Markdown styling.
             self.rebuildTranscriptCache()
@@ -1475,6 +1580,205 @@ final class ChatModel: ObservableObject {
                 self.status = "connected"
             }
             self.saveCurrentDebounced()
+            // After five user turns, name the chat with one tiny scan. Silent:
+            // the fallback title stays if the scan fails or the model is busy.
+            self.maybeNameChat()
+            // Jobs still in flight: watch for completions while the pane is idle.
+            self.ensureDispatcherWatch()
+        }
+    }
+
+    // MARK: - Dispatcher idle delivery
+
+    /// Track jobs submitted in this conversation so completions can reach the
+    /// primary while it is idle; a terminal result it reads counts as
+    /// accepting that handoff.
+    private func noteDispatcherTraffic(call: ToolCall, result: ToolResult) {
+        guard DispatcherTools.isAvailable else { return }
+        switch call.name {
+        case "dispatcher_interact":
+            guard case .ok(let text) = result else { return }
+            let ids = DispatcherTools.jobIDs(fromInteractResult: text)
+            guard !ids.isEmpty else { return }
+            trackedDispatcherJobs.formUnion(ids)
+        case "dispatcher_result":
+            guard case .ok(let text) = result else { return }
+            // Only jobs this conversation submitted are accepted here, so a
+            // reply body that happens to contain "<id>:succeeded" cannot ack
+            // some unrelated handoff.
+            let accepted = DispatcherTools.acceptedJobIDs(resultText: text)
+                .filter { trackedDispatcherJobs.contains($0) }
+            guard !accepted.isEmpty else { return }
+            trackedDispatcherJobs.subtract(accepted)
+            let identity = RouterController.identity ?? RouterClient.workspaceID
+            Task { await DispatcherTools.markAccepted(accepted, identity: identity) }
+        default:
+            return
+        }
+        if trackedDispatcherJobs.isEmpty {
+            stopDispatcherWatch()
+        } else if !isStreaming {
+            ensureDispatcherWatch()
+        }
+    }
+
+    /// Start the idle watcher when jobs are in flight and the pane is idle.
+    /// One task per ChatModel; it exits when nothing is left to watch.
+    private func ensureDispatcherWatch() {
+        guard dispatcherWatchTask == nil, !trackedDispatcherJobs.isEmpty,
+              RouterControlSettings.shared.enabled, DispatcherTools.isAvailable
+        else { return }
+        dispatcherWatchTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(
+                    nanoseconds: UInt64(AgentTuning.idleDispatchPoll * 1_000_000_000))
+                guard let self, !Task.isCancelled else { return }
+                if !(await self.pollDispatcherWhileIdle()) { break }
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.dispatcherWatchTask = nil
+        }
+    }
+
+    private func stopDispatcherWatch() {
+        dispatcherWatchTask?.cancel()
+        dispatcherWatchTask = nil
+    }
+
+    /// Drop the idle watcher and its tracked jobs: they belong to the previous
+    /// controller identity and must never be claimed into another conversation.
+    private func resetDispatcherTracking() {
+        stopDispatcherWatch()
+        trackedDispatcherJobs.removeAll()
+        heldDispatcherNotice = nil
+    }
+
+    // MARK: - Chat titles
+
+    /// Drop the current title state: a new or reopened chat starts from its
+    /// first-message fallback until its own five-turn scan runs.
+    private func resetChatTitle() {
+        titleScanTask?.cancel()
+        titleScanTask = nil
+        sessionTitle = ""
+        titleScanDone = false
+    }
+
+    /// After five user turns, ask the model for a short title once per chat.
+    /// The scan runs in the background; the capped first-message title remains
+    /// if it fails, is blocked, or the pane starts another turn.
+    private func maybeNameChat() {
+        guard !titleScanDone, !isStreaming, !selectedModel.isEmpty else { return }
+        let userTurns = messages.filter {
+            $0.role == .user && !$0.isNotice
+        }.count
+        guard userTurns >= 5,
+              let first = messages.first(where: {
+                  $0.role == .user && !$0.isNotice
+              })?.text else { return }
+        guard sensitiveModeViolation() == nil else { return }
+        let lastReply = messages.last(where: {
+            $0.role == .assistant && !$0.text.isEmpty
+        })?.text ?? ""
+        titleScanDone = true
+        let session = currentSessionId
+        titleScanTask?.cancel()
+        titleScanTask = Task { [weak self] in
+            await self?.scanChatTitle(sessionID: session, firstUser: first,
+                                      lastReply: lastReply)
+        }
+    }
+
+    /// One tiny, tool-free model call that returns a 2-4 word title. Kept out
+    /// of the transcript and out of the turn budget: nothing is appended to
+    /// `messages`, and the reply only changes the session title.
+    private func scanChatTitle(sessionID: String, firstUser: String,
+                                lastReply: String) async {
+        let prompt = ChatTitle.scanPrompt(firstUser: firstUser,
+                                          lastReply: lastReply)
+        let history = [ChatMessage(role: "user", content: prompt)]
+        let (provider, modelName) = AppModel.parse(selectedModel)
+        let stream: AsyncThrowingStream<StreamEvent, Error>
+        switch provider {
+        case .lmstudio where AppModel.routesViaDispatcher(modelName):
+            stream = client.streamOpenNetwork(routerModel: modelName,
+                                              messages: history, tools: nil,
+                                              maxOutputTokens: 32)
+        case .lmstudio:
+            stream = client.streamChat(model: modelName, messages: history,
+                                       tools: nil, reasoning: nil,
+                                       maxOutputTokens: 32)
+        case .gemini:
+            stream = client.streamGemini(model: modelName, messages: history,
+                                         tools: nil, maxOutputTokens: 32)
+        }
+        var reply = ""
+        do {
+            for try await event in stream {
+                if Task.isCancelled { return }
+                if case .text(let delta) = event { reply += delta }
+            }
+        } catch {
+            return
+        }
+        guard !Task.isCancelled, sessionID == currentSessionId,
+              !isStreaming,
+              let title = ChatTitle.aiTitle(from: reply) else { return }
+        sessionTitle = title
+        // A debounced save scheduled before the scan carries the fallback
+        // title; cancel it so it cannot overwrite the generated one.
+        saveTask?.cancel()
+        saveCurrent()
+    }
+
+    /// One idle watcher tick: claim completed handoffs for this conversation,
+    /// append their completion notice as a DISPATCHER message, acknowledge the
+    /// claims, and for `push` deliveries wake the primary when the pane is
+    /// idle and the user is not typing. Returns false when nothing is left.
+    private func pollDispatcherWhileIdle() async -> Bool {
+        guard RouterControlSettings.shared.enabled, DispatcherTools.isAvailable,
+              !trackedDispatcherJobs.isEmpty else { return false }
+        guard !isStreaming, pendingApproval == nil else { return true }
+        let identity = RouterController.identity ?? RouterClient.workspaceID
+        if let held = heldDispatcherNotice {
+            heldDispatcherNotice = nil
+            await deliverDispatcherNotice(held.delivery, identity: held.identity)
+            return !trackedDispatcherJobs.isEmpty
+        }
+        guard let pending = await DispatcherTools.pendingNotifications(
+            identity: identity) else {
+            return !trackedDispatcherJobs.isEmpty
+        }
+        // Re-check after the await: a user turn or approval may have started.
+        guard !isStreaming, pendingApproval == nil else {
+            heldDispatcherNotice = (pending, identity)
+            return true
+        }
+        await deliverDispatcherNotice(pending, identity: identity)
+        return !trackedDispatcherJobs.isEmpty
+    }
+
+    /// Insert one claimed completion notice into the conversation, ack the
+    /// claim, and wake the primary for a `push` handoff when it is safe to do
+    /// so. If a turn started while the push mode was being read, the notice is
+    /// held for the next idle tick instead (never inserted mid-stream).
+    private func deliverDispatcherNotice(_ pending: DispatcherTools.PendingDelivery,
+                                         identity: String) async {
+        let wake = await DispatcherTools.requestsPush(pending.claims.map(\.jobId))
+        guard !isStreaming, pendingApproval == nil else {
+            heldDispatcherNotice = (pending, identity)
+            return
+        }
+        messages.append(Message(role: .user, text: pending.note, isNotice: true))
+        refreshTranscript()
+        saveCurrentDebounced()
+        await DispatcherTools.finishDelivery(pending.claims, identity: identity)
+        for claim in pending.claims { trackedDispatcherJobs.remove(claim.jobId) }
+        let typing = !composer.text
+            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if wake, !typing, !selectedModel.isEmpty,
+           sensitiveModeViolation() == nil, !messages.isEmpty {
+            runAgent()
         }
     }
 
@@ -1483,10 +1787,11 @@ final class ChatModel: ObservableObject {
             return models.first { $0.id == "gemini:" + String(id.dropFirst(7)) }
         }
         if id.hasPrefix("gemini:") || id.hasPrefix("lmstudio:")
-            || id.hasPrefix("open:") {
-            return models.first { $0.id == id }
+            || id.hasPrefix("open:") || id.hasPrefix("llamaswap:") {
+            return models.first { $0.id == id || $0.name == id }
         }
         if id.hasPrefix("local:") {
+            if let exact = models.first(where: { $0.id == id }) { return exact }
             // Router ids embed the indexed model path (optionally behind a
             // device segment) while the catalog keys models by modelKey, so
             // match on both, and otherwise hand the path straight to LM
@@ -1519,6 +1824,7 @@ final class ChatModel: ObservableObject {
         let effectiveModelId = modelId
         if let violation = sensitiveModeViolation(modelId: effectiveModelId) {
             status = "error: \(violation)"
+            recordError(violation)
             return []
         }
         let (provider, modelName) = AppModel.parse(effectiveModelId)
@@ -1534,16 +1840,20 @@ final class ChatModel: ObservableObject {
         // await that a session switch may have changed.
         let controllerIdentity = RouterController.identity ?? RouterClient.workspaceID
         do {
-            let rawHistory = messages.dropLast().map { chatMessage($0) }
+            // Error notices are for the user, not the model: keep them out
+            // of the request so a failed turn does not poison the next one.
+            let rawHistory = messages.dropLast().filter { !$0.isError }
+                .map { chatMessage($0) }
             // Never send more than the model can hold: an over-long prompt
-            // surfaces as a connection/HTTP error and loses the turn.
+            // surfaces as a connection/HTTP error and loses the turn. The
+            // budget covers the WHOLE request: system prefixes and the tool
+            // specs are charged first, then history is trimmed into what is
+            // left (they used to be added after trimming, which could overflow
+            // a small local window even with a short conversation).
             let promptBudget = self.promptBudget(for: effectiveModelId)
-            let window = PromptWindow.trim(rawHistory, budget: promptBudget)
-            if window.droppedMessages > 0 || window.truncated {
-                NSLog("cowcat.ai: prompt trimmed to %d tokens (%d older messages dropped)",
-                      window.estimatedTokens, window.droppedMessages)
-            }
-            var history = window.messages
+            let toolsEnabled = ToolPreferences.shared.executionPolicy != .off
+            let dispatcherActive = RouterControlSettings.shared.enabled
+                && DispatcherTools.isAvailable && toolsEnabled
             var prefixes: [String] = []
             // Standing rules and the skill index travel with the workspace, so a
             // workflow moved in from another harness keeps its conventions.
@@ -1559,25 +1869,27 @@ final class ChatModel: ObservableObject {
                 runContextCache = (token, context)
             }
             if !context.isEmpty { prefixes.append(context) }
-            if RouterControlSettings.shared.enabled {
+            // Dispatcher guidance only travels when its tools actually exist:
+            // otherwise the prompt would name callable tools the model does
+            // not have (and the tool-calling Off setting would be contradicted).
+            if dispatcherActive {
                 let capabilities = await RouterCapabilityContext.shared.prompt()
                 if !capabilities.isEmpty {
                     prefixes.append(capabilities
                                     + "\nCurrently routed to: \(effectiveModelId)")
                 }
-            }
-            // Dispatcher tools are broker calls: they do not touch the
-            // workspace, so they work in every workspace kind and for every
-            // primary transport.
-            let dispatcherActive = RouterControlSettings.shared.enabled
-                && DispatcherTools.isAvailable
-            if dispatcherActive {
                 // Deliver completions the model would otherwise have to
                 // remember to poll for, then tell it how to use the broker.
                 // The inbox poll is a router subprocess on the request path;
                 // the agent loop re-enters streamOnce for every tool round, so
-                // it is throttled to one poll per few seconds per pane.
-                if Date().timeIntervalSince(lastInboxPoll) >= AgentTuning.inboxPollInterval {
+                // it is throttled to one poll per few seconds per pane and
+                // skipped entirely once this conversation has no jobs in
+                // flight (the first round of a session always checks, so a
+                // completion from before a restart still surfaces).
+                let firstPoll = lastInboxPoll == Date.distantPast
+                let needsPoll = firstPoll || !trackedDispatcherJobs.isEmpty
+                if needsPoll,
+                   Date().timeIntervalSince(lastInboxPoll) >= AgentTuning.inboxPollInterval {
                     lastInboxPoll = Date()
                     if let pending = await DispatcherTools.pendingNotifications(
                             identity: controllerIdentity) {
@@ -1587,21 +1899,71 @@ final class ChatModel: ObservableObject {
                 }
                 prefixes.append(DispatcherTools.usageHint)
             }
-            // System messages are rebuilt per request and never stored, so the
-            // transcript and session files stay free of injected context.
-            history = AgentContext.apply(prefixes: prefixes, to: history)
             // Tools are offered to every primary, whatever its provider or
             // workspace; the tool-calling dropdown is the only gate (Off sends
             // no tool specs at all).
-            let toolSpecs: [[String: Any]]? = ToolPreferences.shared.executionPolicy == .off
-                ? nil
-                : ToolRegistry.specs(includeWorkspace: true,
+            let toolSpecs: [[String: Any]]? = toolsEnabled
+                ? ToolRegistry.specs(includeWorkspace: true,
                                      includeDispatcher: dispatcherActive)
+                : nil
+            func cost(_ blocks: [String]) -> Int {
+                blocks.reduce(0) { total, prefix in
+                    total + PromptWindow.messageCost(
+                        ChatMessage(role: "system", content: prefix),
+                        estimator: TokenEstimator.estimate)
+                }
+            }
+            var prefixCost = cost(prefixes)
+            let specCost = ToolRegistry.estimatedSpecTokens(toolSpecs)
+            // Tiny windows (8k models): if the fixed overhead leaves no room
+            // for even a short turn, drop the workspace context block first
+            // (memory + skill index) instead of overflowing the window. The
+            // dispatcher guidance and tool specs are the part the turn needs.
+            if prefixCost + specCost + AgentTuning.promptSafetyMargin + 1_024
+                > promptBudget,
+               !context.isEmpty,
+               let contextIndex = prefixes.firstIndex(of: context) {
+                prefixes.remove(at: contextIndex)
+                prefixCost = cost(prefixes)
+            }
+            let historyBudget = max(1_024, promptBudget - prefixCost - specCost
+                                    - AgentTuning.promptSafetyMargin)
+            let window = PromptWindow.trim(rawHistory, budget: historyBudget)
+            if window.droppedMessages > 0 || window.truncated {
+                NSLog("cowcat.ai: prompt trimmed to %d history tokens "
+                      + "(%d older messages dropped; %d prefix + %d tool-spec tokens charged)",
+                      window.estimatedTokens, window.droppedMessages,
+                      prefixCost, specCost)
+            }
+            // When older turns are dropped, keep the original request as a
+            // one-line anchor if it still fits: the model keeps the task
+            // intent instead of seeing only the middle of a long conversation.
+            var windowMessages = window.messages
+            if window.droppedMessages > 0,
+               let firstUser = rawHistory.first(where: { $0.role == "user" }),
+               !windowMessages.contains(where: {
+                   $0.role == "user" && $0.content == firstUser.content
+               }) {
+                let anchor = ChatMessage(
+                    role: "system",
+                    content: "[Earlier request for context] "
+                        + String(firstUser.content.prefix(300)))
+                let anchorCost = PromptWindow.messageCost(
+                    anchor, estimator: TokenEstimator.estimate)
+                if window.estimatedTokens + anchorCost <= historyBudget {
+                    windowMessages.insert(anchor, at: 0)
+                }
+            }
+            // System messages are rebuilt per request and never stored, so the
+            // transcript and session files stay free of injected context.
+            let history = AgentContext.apply(prefixes: prefixes,
+                                             to: windowMessages)
             let stream: AsyncThrowingStream<StreamEvent, Error>
             switch provider {
-            case .lmstudio where modelName.hasPrefix("open:"):
-                // Open-network model: chat routes through the dispatcher's
-                // `openai-call` with the same tools as a local primary.
+            case .lmstudio where AppModel.routesViaDispatcher(modelName):
+                // Open-network, llama-swap and dispatcher-registry Local/LAN
+                // models route through the dispatcher's `openai-call` with the
+                // same tools as any other primary.
                 stream = client.streamOpenNetwork(routerModel: modelName,
                                                   messages: history,
                                                   tools: toolSpecs)
@@ -1661,17 +2023,16 @@ final class ChatModel: ObservableObject {
             flushThinking()   // keep partial reasoning visible on failure
             // Local and linked-device models ride on the LM Studio server. If
             // it is down, start it once and retry instead of failing the turn.
-            if provider == .lmstudio, !modelName.hasPrefix("open:"),
+            if provider == .lmstudio, !AppModel.routesViaDispatcher(modelName),
                !serverRetried, !Task.isCancelled,
                await LMSServerLauncher.ensureRunning() {
                 status = "started the LM Studio server - retrying"
                 return await streamOnce(modelId: modelId, token: token,
                                         serverRetried: true)
             }
-            status = "error: \(TransportHint.annotate(error, baseURL: serverURLString))"
-            if let last = messages.last, last.role == .assistant, last.text.isEmpty {
-                messages.removeLast()
-            }
+            let detail = TransportHint.annotate(error, baseURL: serverURLString)
+            status = "error: \(detail)"
+            recordError(detail)
             return []
         }
         guard token == runToken else { return [] }
@@ -1681,6 +2042,7 @@ final class ChatModel: ObservableObject {
             // paths above leave claims to expire instead (re-delivery, not loss).
             await DispatcherTools.finishDelivery(deferredClaims,
                                                  identity: controllerIdentity)
+            for claim in deferredClaims { trackedDispatcherJobs.remove(claim.jobId) }
         }
         if let last = messages.indices.last {
             if calls.isEmpty && messages[last].text.isEmpty {
@@ -1695,6 +2057,34 @@ final class ChatModel: ObservableObject {
         guard token == runToken else { return [] }
         refreshTranscript()
         return calls
+    }
+
+    /// Persist a failed turn in the transcript so the detail survives reload
+    /// instead of living only in the banner's generic `Error` label.
+    private func recordError(_ detail: String) {
+        if let last = messages.last, last.role == .assistant,
+           last.text.isEmpty, last.toolCalls.isEmpty {
+            messages.removeLast()
+        }
+        let now = Date()
+        let elapsed = turnStartedAt.map { now.timeIntervalSince($0) }
+        messages.append(Message(role: .assistant, text: detail, isError: true,
+                                createdAt: now, workDuration: elapsed))
+        refreshTranscript()
+    }
+
+    /// Stamps the visible reply of the current turn with its completion time
+    /// and total work time (including tool rounds and approval waits).
+    private func stampTurnReply(started: Date) {
+        let now = Date()
+        let start = max(0, turnStartIndex)
+        guard let index = messages.indices.reversed().first(where: { i in
+            i >= start && messages[i].role == .assistant && !messages[i].isError
+                && messages[i].toolCalls.isEmpty && !messages[i].text.isEmpty
+                && !messages[i].text.hasPrefix("[tool] ")
+        }) else { return }
+        messages[index].createdAt = now
+        messages[index].workDuration = now.timeIntervalSince(started)
     }
 
     private func requestApproval(_ call: ToolCall,
@@ -1734,7 +2124,7 @@ final class ChatModel: ObservableObject {
                                           primarySizeBytes: primarySize,
                                           candidates: reviewCandidates)
         let reviewModel = secondary?.name ?? primaryName
-        let request = messages.last(where: { $0.role == .user })?.text ?? ""
+        let request = messages.last(where: { $0.role == .user && !$0.isNotice })?.text ?? ""
         let arguments = String(call.arguments.prefix(6_000))
         let truncated = call.arguments.count > arguments.count ? "\n[arguments truncated]" : ""
         let prompt = """
@@ -1786,7 +2176,7 @@ final class ChatModel: ObservableObject {
                                                          messages: reviewMessages,
                                                          tools: nil))
             }
-            if primaryName.hasPrefix("open:") {
+            if AppModel.routesViaDispatcher(primaryName) {
                 return await collect(client.streamOpenNetwork(routerModel: primaryName,
                                                               messages: reviewMessages,
                                                               tools: nil))
@@ -1919,9 +2309,11 @@ final class ChatModel: ObservableObject {
 
     func newSession() {
         saveCurrent()
+        resetDispatcherTracking()
         let fresh = String(UUID().uuidString.prefix(8)).lowercased()
         _ = takeOwnership(of: "\(activeWorkspaceID)/\(fresh)")
         currentSessionId = fresh
+        resetChatTitle()
         syncDispatcherIdentity()
         messages = []
         resetPaneScroll()
@@ -1933,6 +2325,7 @@ final class ChatModel: ObservableObject {
     func selectSession(_ id: String) {
         guard let safe = safeSessionID(id), safe != currentSessionId else { return }
         saveCurrent()
+        resetDispatcherTracking()
         loadSession(id: safe)
     }
 
@@ -1949,7 +2342,9 @@ final class ChatModel: ObservableObject {
         if safe == currentSessionId {
             currentSessionId = String(UUID().uuidString.prefix(8)).lowercased()
             _ = takeOwnership(of: "\(workspaceID)/\(currentSessionId)")
+            resetChatTitle()
             syncDispatcherIdentity()
+            resetDispatcherTracking()
             messages = []
             resetPaneScroll()
             refreshTranscript()
@@ -2001,6 +2396,7 @@ final class ChatModel: ObservableObject {
         sessionLoadGeneration &+= 1
         let generation = sessionLoadGeneration
         currentSessionId = id
+        resetChatTitle()
         syncDispatcherIdentity()
         let workspaceID = activeWorkspaceID
         let url = sessionsDir.appendingPathComponent(id + ".json")
@@ -2028,6 +2424,8 @@ final class ChatModel: ObservableObject {
                     return
                 }
                 self.messages = Self.messages(from: stored)
+                self.sessionTitle = ChatTitle.short(stored.title)
+                self.titleScanDone = stored.titleGenerated ?? false
                 if !stored.model.isEmpty {
                     self.selectedModel = stored.model  // provider-qualified; legacy ids too
                 }
@@ -2086,43 +2484,55 @@ final class ChatModel: ObservableObject {
         let model = selectedModel
         let workspaceID = activeWorkspaceID
         let reasoningSnapshot = reasoning
+        let titleSnapshot = sessionTitle
+        let generatedSnapshot = titleScanDone
         saveTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 500_000_000)
             if !Task.isCancelled {
                 self?.saveSession(workspaceID: workspaceID, id: sessionId,
                                   messages: snapshot, model: model,
-                                  reasoning: reasoningSnapshot)
+                                  reasoning: reasoningSnapshot,
+                                  title: titleSnapshot,
+                                  titleGenerated: generatedSnapshot)
             }
         }
     }
 
     func saveCurrent() {
         saveSession(workspaceID: activeWorkspaceID, id: currentSessionId,
-                    messages: messages, model: selectedModel, reasoning: reasoning)
+                    messages: messages, model: selectedModel, reasoning: reasoning,
+                    title: sessionTitle, titleGenerated: titleScanDone)
     }
 
     private func saveSession(workspaceID: String, id: String,
                              messages msgs: [Message], model: String,
-                             reasoning reason: String) {
+                             reasoning reason: String,
+                             title: String, titleGenerated: Bool) {
         guard !id.isEmpty else { return }
-        let title = msgs.first(where: { $0.role == .user })?.text
-            .prefix(60).description.replacingOccurrences(of: "\n", with: " ")
+        let derived = msgs.first(where: { $0.role == .user && !$0.isNotice })?.text
             ?? "New session"
+        let resolvedTitle = ChatTitle.short(title.isEmpty
+            ? ChatTitle.fromFirstUserMessage(derived) : title)
         let stored = StoredSession(
             id: id,
-            title: title.isEmpty ? "New session" : title,
+            title: resolvedTitle.isEmpty ? "New Chat" : resolvedTitle,
             model: model,
             messages: msgs.map {
                 StoredMessage(role: $0.role.rawValue, text: $0.text,
                               toolCallId: $0.toolCallId, toolName: $0.toolName,
-                              toolCalls: $0.toolCalls.isEmpty ? nil : $0.toolCalls)
+                              toolCalls: $0.toolCalls.isEmpty ? nil : $0.toolCalls,
+                              isError: $0.isError,
+                              createdAt: $0.createdAt, workDuration: $0.workDuration,
+                              isNotice: $0.isNotice)
             },
             updated: Date(),
-            reasoning: reason)
+            reasoning: reason,
+            titleGenerated: titleGenerated)
         let entry = SessionIndexEntry(id: stored.id, title: stored.title,
                                       updated: stored.updated,
                                       workspace: workspaceKey(for: workspaceID),
-                                      model: stored.model)
+                                      model: stored.model,
+                                      titleGenerated: titleGenerated)
         if workspaceID == activeWorkspaceID, id == currentSessionId {
             var entries = sessions.filter { $0.id != id }
             entries.append(entry)
@@ -2177,10 +2587,51 @@ enum TranscriptBuilder {
     static let trimMarker = "... earlier context trimmed ...\n\n"
 
     static func marker(size: CGFloat = ChatModel.defaultTextSize) -> NSAttributedString {
-        NSAttributedString(string: trimMarker, attributes: [
-            .font: MarkdownRenderer.mono(max(10, size * 0.62)),
+        let font = MarkdownRenderer.mono(max(10, size * 0.62))
+        return NSAttributedString(string: trimMarker, attributes: [
+            .font: font,
             .foregroundColor: NSColor(calibratedWhite: 0.70, alpha: 1.0),
+            .paragraphStyle: lineStyle(lineHeight: font.pointSize * 1.4),
         ])
+    }
+
+    /// One paragraph style for every conversation line, so role labels, body
+    /// text and reply metadata share one predictable line box.
+    static func lineStyle(indent: CGFloat = 0,
+                          lineHeight: CGFloat,
+                          spacingBefore: CGFloat = 0,
+                          alignment: NSTextAlignment = .left) -> NSParagraphStyle {
+        let style = NSMutableParagraphStyle()
+        style.alignment = alignment
+        style.minimumLineHeight = lineHeight
+        style.maximumLineHeight = lineHeight
+        style.lineSpacing = 0
+        style.paragraphSpacingBefore = spacingBefore
+        style.firstLineHeadIndent = indent
+        style.headIndent = indent
+        return style
+    }
+
+    /// Small note shown under a reply: its completion time and the total work
+    /// time for the turn that produced it.
+    static func metaText(createdAt: Date?, workDuration: TimeInterval?) -> String {
+        var parts: [String] = []
+        if let createdAt {
+            parts.append(createdAt.formatted(date: .omitted, time: .shortened))
+        }
+        if let workDuration {
+            parts.append("total " + durationText(workDuration))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    static func durationText(_ seconds: TimeInterval) -> String {
+        let clamped = max(0, seconds)
+        if clamped < 60 { return String(format: "%.1fs", clamped) }
+        let total = Int(clamped.rounded())
+        let minutes = total / 60
+        let secs = total % 60
+        return secs == 0 ? "\(minutes)m" : "\(minutes)m \(secs)s"
     }
 
     /// Which half of the split pane a block is rendered for.
@@ -2206,41 +2657,90 @@ enum TranscriptBuilder {
         }
         switch m.role {
         case .user:
-            // Input and output must be distinguishable at a glance in every
-            // colour theme: an accent role label plus a light accent wash on
-            // the user's words, a dim label and indented plain body for the
-            // agent.
-            appendLabel("YOU", color: theme.accent, size: size, to: out)
-            let body = NSMutableAttributedString(
-                attributedString: MarkdownRenderer.attributed(from: m.text,
-                                                             baseSize: size,
-                                                             theme: theme))
-            if body.length > 0 {
-                body.addAttribute(.backgroundColor,
-                                  value: theme.accent.withAlphaComponent(0.12),
-                                  range: NSRange(location: 0, length: body.length))
+            if m.isNotice {
+                // A dispatcher completion notice: sent to the model as a user
+                // turn (so every provider accepts it), shown here in its own
+                // neutral slot rather than as the user's words.
+                appendLabel("DISPATCHER", color: theme.dim, size: size, to: out)
+                out.append(MarkdownRenderer.attributed(from: m.text, baseSize: size,
+                                                      theme: theme))
+            } else {
+                // Input and output are told apart by the name labels (amber YOU,
+                // complementary-colour COWCAT); both bodies stay plain text on the
+                // pane background and share the same left edge as their label.
+                appendLabel("YOU", color: theme.accent, size: size, to: out)
+                out.append(MarkdownRenderer.attributed(from: m.text, baseSize: size,
+                                                      theme: theme))
             }
-            out.append(body)
         case .assistant:
             if m.text.isEmpty && m.toolCalls.isEmpty { return out }
-            if !m.text.isEmpty {
-                appendLabel("COWCAT", color: theme.dim, size: size, to: out)
+            if m.isError {
+                appendLabel("ERROR", color: Self.errorColor, size: size, to: out)
+                let body = NSMutableAttributedString(
+                    attributedString: MarkdownRenderer.attributed(
+                        from: m.text, baseSize: size, theme: theme))
+                if body.length > 0 {
+                    body.addAttribute(.foregroundColor, value: Self.errorColor,
+                                      range: NSRange(location: 0, length: body.length))
+                }
+                out.append(body)
+                appendMeta(for: m, theme: theme, size: size, to: out)
+            } else if !m.text.isEmpty {
+                appendLabel("COWCAT", color: theme.agentName, size: size, to: out)
                 out.append(markdown
                     ? MarkdownRenderer.attributed(from: m.text, baseSize: size,
-                                                  theme: theme, indent: 12)
-                    : NSAttributedString(string: m.text + "\n", attributes: [
-                        .font: MarkdownRenderer.mono(size),
-                        .foregroundColor: theme.body,
-                    ]))
+                                                  theme: theme)
+                    : plainBody(m.text, size: size, theme: theme))
+                appendMeta(for: m, theme: theme, size: size, to: out)
             }
         case .tool:
             break   // full output lives in the activity pane
         case .system:
             return out
         }
-        out.append(NSAttributedString(string: "\n", attributes: [
-            .font: NSFont.systemFont(ofSize: 6)]))
+        out.append(blockSpacer())
         return out
+    }
+
+    /// Plain (unparsed) streaming body with the same line metrics as the
+    /// Markdown renderer, so text never shifts when the final render lands.
+    private static func plainBody(_ text: String, size: CGFloat,
+                                  theme: MarkdownTheme) -> NSAttributedString {
+        let font = MarkdownRenderer.mono(size)
+        return NSAttributedString(string: text + "\n", attributes: [
+            .font: font,
+            .foregroundColor: theme.body,
+            .paragraphStyle: lineStyle(lineHeight: font.pointSize * 1.4,
+                                       spacingBefore: 3),
+        ])
+    }
+
+    /// Deterministic gap between message blocks.
+    private static func blockSpacer() -> NSAttributedString {
+        NSAttributedString(string: "\n", attributes: [
+            .font: NSFont.systemFont(ofSize: 6),
+            .paragraphStyle: lineStyle(lineHeight: 6),
+        ])
+    }
+
+    /// Small timestamp + total work-time note, right-justified on the far right
+    /// of the conversation pane under its reply. Intermediate tool-round
+    /// notices are not replies and carry no note.
+    private static func appendMeta(for m: ChatModel.Message,
+                                   theme: MarkdownTheme,
+                                   size: CGFloat,
+                                   to out: NSMutableAttributedString) {
+        guard m.toolCalls.isEmpty else { return }
+        let text = metaText(createdAt: m.createdAt, workDuration: m.workDuration)
+        guard !text.isEmpty else { return }
+        let font = MarkdownRenderer.mono(max(10, size * 0.56))
+        out.append(NSAttributedString(string: text + "\n", attributes: [
+            .font: font,
+            .foregroundColor: theme.dim.withAlphaComponent(0.85),
+            .kern: 0.3,
+            .paragraphStyle: lineStyle(lineHeight: font.pointSize * 1.4,
+                                       spacingBefore: 4, alignment: .right),
+        ]))
     }
 
     /// Tool calls numbered in message order so the conversation notice and the
@@ -2297,15 +2797,21 @@ enum TranscriptBuilder {
         return (out, dropped)
     }
 
+    static let errorColor = NSColor(calibratedRed: 0.95, green: 0.42, blue: 0.40,
+                                    alpha: 1.0)
+
     /// Labels/badges scale with the pane so [n] indicators and banner rules
     /// stay aligned with the body text at every size.
     private static func appendLabel(_ text: String, color: NSColor,
                                     size: CGFloat = ChatModel.defaultTextSize,
                                     to out: NSMutableAttributedString) {
+        let font = MarkdownRenderer.mono(max(10, size * 0.64), weight: .semibold)
         out.append(NSAttributedString(string: text + "\n", attributes: [
-            .font: MarkdownRenderer.mono(max(10, size * 0.64), weight: .semibold),
+            .font: font,
             .foregroundColor: color,
             .kern: 0.8,
+            .paragraphStyle: lineStyle(lineHeight: font.pointSize * 1.4,
+                                       spacingBefore: 8),
         ]))
     }
 }
@@ -2371,5 +2877,44 @@ enum ChatTitle {
         guard !trimmed.isEmpty else { return "New Chat" }
         guard trimmed.count > limit else { return trimmed }
         return String(trimmed.prefix(limit - 1)) + "…"
+    }
+
+    /// The fallback title for a chat: its first user message, flattened to one
+    /// line and capped at the same 20-character limit.
+    static func fromFirstUserMessage(_ text: String) -> String {
+        let flat = text.replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !flat.isEmpty else { return "New Chat" }
+        return short(flat)
+    }
+
+    /// Clean one AI reply into a chat title: first line only, no "Title:"
+    /// label, no quotes or markdown, no trailing punctuation, and capped.
+    static func aiTitle(from reply: String) -> String? {
+        var line = reply.split(whereSeparator: { $0 == "\n" || $0 == "\r" })
+            .first.map(String.init) ?? ""
+        line = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let colon = line.firstIndex(of: ":"),
+           line[..<colon].lowercased().contains("title") {
+            line = String(line[line.index(after: colon)...])
+        }
+        line = line.trimmingCharacters(
+            in: CharacterSet(charactersIn: " \t\"'`#*-•\u{201C}\u{201D}"))
+        while let last = line.last, ".,;:!?…".contains(last) { line.removeLast() }
+        line = line.replacingOccurrences(of: "\"", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !line.isEmpty else { return nil }
+        return short(line)
+    }
+
+    /// Tiny, tool-free prompt for the five-turn naming scan.
+    static func scanPrompt(firstUser: String, lastReply: String) -> String {
+        let first = firstUser.replacingOccurrences(of: "\n", with: " ").prefix(200)
+        let last = lastReply.replacingOccurrences(of: "\n", with: " ").prefix(200)
+        return """
+        Title this chat: 2-4 words, 20 characters max. Reply with the title only.
+        First: \(first)
+        Latest: \(last)
+        """
     }
 }

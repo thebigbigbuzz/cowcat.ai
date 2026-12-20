@@ -151,7 +151,7 @@ enum ModelTaxonomy {
         }
         switch origin {
         case .local, .none: return .local
-        case .lmLink: return .lan
+        case .lmLink, .lanServer: return .lan
         case .remoteEndpoint(let host):
             return isPrivateHost(host) ? .lan : .provider
         case .unknown: return .provider
@@ -187,7 +187,8 @@ enum ModelTaxonomy {
             return cls.title
         case ModelClass.lan.id:
             switch model.origin {
-            case .lmLink(let name), .remoteEndpoint(let name): return name
+            case .lmLink(let name), .lanServer(let name),
+                 .remoteEndpoint(let name): return name
             case .local: return "This Mac"
             default: return "LAN"
             }
@@ -202,12 +203,12 @@ enum ModelTaxonomy {
         let openName = taxonomyName(model)
         if openName.hasPrefix("open:") {
             let parts = openName.split(separator: ":", maxSplits: 2)
-            if parts.count == 3 { return String(parts[2]) }
+            if parts.count == 3 { return ModelName.display(String(parts[2])) }
         }
         if model.name.hasPrefix("cloud:") {
-            return String(model.name.dropFirst("cloud:".count))
+            return ModelName.display(String(model.name.dropFirst("cloud:".count)))
         }
-        return model.name
+        return ModelName.display(model.name)
     }
 
     /// Class grouping plus the origins inside it, for a two-level menu.
@@ -321,7 +322,12 @@ enum SensitiveModePolicy {
         guard let model = models.first(where: { $0.id == modelID }) else {
             return .blocked
         }
-        return isOnDevice(model) ? .onDevice : .blocked
+        if isOnDevice(model) { return .onDevice }
+        // Dispatcher-routed LAN models (llama-swap) are allowed here; the
+        // dispatcher re-checks that every server URL is LAN-only under
+        // COWCAT_AI_SENSITIVE before it forwards the request.
+        if case .lanServer = model.origin { return .lan }
+        return .blocked
     }
 
     static func allows(modelID: String, models: [AppModel],

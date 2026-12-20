@@ -57,14 +57,28 @@ enum AgentContext {
         guard !invocable.isEmpty else { return nil }
         var lines = ["Installed skills (read a SKILL.md before using one):"]
         for skill in invocable.prefix(limit) {
-            let summary = skill.description.trimmingCharacters(in: .whitespacesAndNewlines)
+            let summary = skill.description
+                .trimmingCharacters(in: .whitespacesAndNewlines)
                 .replacingOccurrences(of: "\n", with: " ")
-            lines.append(summary.isEmpty ? "- \(skill.name)" : "- \(skill.name): \(summary)")
+            lines.append(summary.isEmpty
+                         ? "- \(skill.name)"
+                         : "- \(skill.name): \(Self.shortSummary(summary))")
         }
         if invocable.count > limit {
             lines.append("- ...\(invocable.count - limit) more not listed")
         }
         return lines.joined(separator: "\n")
+    }
+
+    /// One-line skill descriptions keep the index cheap: enough to choose a
+    /// skill, never the whole SKILL.md (the model reads the file when it acts).
+    nonisolated static func shortSummary(_ text: String, limit: Int = 120) -> String {
+        guard text.count > limit else { return text }
+        let head = text.prefix(limit)
+        if let space = head.lastIndex(of: " ") {
+            return String(head[head.startIndex..<space]) + "…"
+        }
+        return String(head) + "…"
     }
 
     // MARK: - Helpers

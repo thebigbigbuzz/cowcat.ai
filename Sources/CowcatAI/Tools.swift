@@ -96,6 +96,16 @@ final class ToolRegistry: @unchecked Sendable {
         return workspace + web + (includeDispatcher ? DispatcherTools.specs : [])
     }
 
+    /// Token cost of the tool-spec block. The specs are serialized into every
+    /// request, so the prompt budget charges them like any other context (a
+    /// dozen tool schemas is real context on a small local window).
+    static func estimatedSpecTokens(_ specs: [[String: Any]]?) -> Int {
+        guard let specs, !specs.isEmpty,
+              let data = try? JSONSerialization.data(withJSONObject: specs),
+              let text = String(data: data, encoding: .utf8) else { return 0 }
+        return PromptWindow.tokenCost(text, estimator: TokenEstimator.estimate)
+    }
+
     /// Unified entry point for the agent loop: routes dispatcher tools to the
     /// async broker and everything else to the synchronous sandbox executor.
     func executeAny(name: String, argumentsJSON: String) async -> ToolResult {

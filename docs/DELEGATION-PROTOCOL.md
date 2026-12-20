@@ -18,24 +18,40 @@ going while that work runs. Available to a model only when the pane is in
   Short local steps (a test, a git status) stay local because they are faster
   than a round trip.
 
-## 2. Non-blocking delegation
+## 2. Non-blocking delegation (five steps)
 
-`dispatcher_interact` only **submits**; it returns a job id immediately:
+1. **Declare job types.** The primary calls
+   `dispatcher_plan {job_types: ["code", "research", ...]}` with the kinds of
+   work it needs (a type keyword or a short description; up to six).
+2. **Dispatcher answers with available models.** Each type comes back as one
+   line: the dispatcher's recommended pick by current availability and its
+   judgement, plus up to three alternatives; a type with no eligible model
+   says `unavailable (...)`.
+3. **Send sized packets.** `dispatcher_interact` submits one packet or up to
+   eight with `tasks[]`; each packet is capped at `max_prompt_chars` (6,000 by
+   default, 24,000 max) and may name a model from the plan or leave routing
+   to the dispatcher. It returns job ids immediately.
+4. **Completion, then acceptance.** The primary reports the ids and ends its
+   turn. When the job finishes the app appends a `DISPATCHER` completion
+   notice (id, state, model, error - never the payload) and, for the default
+   `push` delivery, starts a new turn so the primary is notified. The primary
+   accepts the data explicitly with `dispatcher_result {id}`; reading a
+   terminal result also acknowledges the handoff so it never re-delivers.
+5. **The primary stays free.** Nothing waits inside the turn, so the user can
+   keep typing while jobs run, the primary can take new commands or do other
+   work, and a completion wakes the conversation only when it is idle (a
+   notice that arrives while a turn is running is held for the next round).
 
-```
-submit  ->  {id: "q1a2b3", state: "queued"}
-```
+Delivery modes on `dispatcher_interact` (`delivery`): `push` (default - wake
+an idle pane with the notice), `inject` (notice waits for the next turn), and
+`notify` (collect with `dispatcher_result` yourself). The app sets
+`COWCAT_AI_DELIVERY_INJECT=1` and `COWCAT_AI_PUSH_WATCH=1` on every dispatcher
+subprocess because it runs both consumers.
 
-While it runs the agent keeps working: more `run_shell` calls, file edits, or
-additional submits (they run in parallel). Results are fetched when useful:
-
-```
-dispatcher_result {id, max_chars?: 800, timeout_seconds?: 0}
-```
-
-`timeout_seconds: 0` (the default) is a **non-blocking poll**: it returns the
-current state at once. Use a positive timeout only when the agent has nothing
-else to do and would otherwise spin.
+`dispatcher_result {id, max_chars?: 800, timeout_seconds?: 0}`: `timeout_seconds`
+is a short bounded wait (0-30 s) for when the user is waiting on that exact
+result; it is not for watching background jobs. Polls with timeout 0 return at
+once.
 
 ## 3. Control dialogue (v2)
 
@@ -43,22 +59,34 @@ Every exchange uses the same compact shape, short keys, no prose:
 
 | Step | Call | Reply |
 | --- | --- | --- |
-| submit | `{task, prompt?, model?, complexity?, needs?}` | `{id, state}` |
-| **batch submit** | `{tasks: [..8 prompts]}` | one `id:state` line per subtask |
-| poll | `{id, max_chars?}` | `{id, state, result?: {reply, reply_chars, truncated}, error?}` |
+| plan | `{job_types: [..6]}` | one line per type: `pick model [provider/tier/class/privacy ctxN] | also ...` |
+| submit | `{task, prompt?, model?, complexity?, needs?, delivery?}` | `{id, state}` |
+| **batch submit** | `{tasks: [..8 prompts or {prompt, delivery}]}` | one `id:state` line per subtask |
+| poll / accept | `{id, max_chars?}` | `{id, state, result?: {reply, reply_chars, truncated}, error?}` |
 | **batch poll** | `{ids: [..16], include_done?: false}` | `id:state[:text]` lines; finished jobs omitted by default |
 | list | `{limit?, detail?: false}` | `id:state model` lines |
 | wait | `{id, timeout_seconds}` | same as poll, blocks at most the timeout |
 | cancel | `{id}` | `{id, state}` |
 
-Prompts are hard-capped at 6,000 characters (marker added when cut). Poll
-payloads omit job event logs unless explicitly requested.
+Prompts are hard-capped at 6,000 characters per packet (marker added when
+cut); split larger inputs across packets. Poll payloads omit job event logs
+unless explicitly requested.
+
+Every completed job's answer is also reviewed automatically and silently by a
+separate free model; the 1-5 rating feeds dispatcher routing. Nothing about
+the review is shown to the user and it creates no queue entry or notification.
 
 States: `queued -> running -> succeeded | failed`. `failed` carries `error`;
 `succeeded` carries `result.reply` (truncated to `max_chars`, 800 by default,
 with `reply_chars` and `truncated` telling the agent whether to ask for more).
 
 ## 4. Token budget rules
+
+- The request budget covers the whole call: standing memory, the skill index,
+  the dispatcher protocol block and the serialized tool specs are charged
+  first, then the conversation is trimmed into what remains. A trimmed chat
+  keeps a one-line anchor of its original request, so long conversations do
+  not lose the task intent.
 
 - Task lines are short: one imperative sentence, target < 40 tokens.
 - Never restate the conversation in a subtask; pass only what the sub-model

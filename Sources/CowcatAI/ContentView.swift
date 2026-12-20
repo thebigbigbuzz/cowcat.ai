@@ -304,9 +304,9 @@ struct SensitiveModeButton: View {
         .animation(.easeOut(duration: 0.15), value: on)
         .help(on
               ? (lan
-                 ? "Sensitive on (LAN) — WAN blocked; prompts stay on your local network. Click to turn off."
-                 : "Sensitive on — WAN blocked; This Mac and LAN-only models. Click to turn off.")
-              : "Sensitive off — click to block all WAN models and APIs.")
+                 ? "Sensitive on (LAN): WAN blocked; prompts stay on your local network. Click to turn off."
+                 : "Sensitive on: WAN blocked; This Mac and LAN-only models. Click to turn off.")
+              : "Sensitive off: click to block all WAN models and APIs.")
         .accessibilityLabel(on && lan ? "Sensitive mode, LAN model" : "Sensitive mode")
         .accessibilityValue(on ? "On" : "Off")
         .accessibilityIdentifier("status.sensitive")
@@ -445,9 +445,11 @@ private struct ResizeHandleView: View {
 
 private final class UIState: ObservableObject {
     @Published var showSettings = false
+    /// Last chosen tab in the Settings sheet. Kept on the shell so a menu
+    /// shortcut (Skills) or a notification can open Settings on its tab.
+    @Published var settingsTab: SettingsTab = .general
     @Published var showMarkdown = false
     @Published var showRemoteFiles = false
-    @Published var showSkills = false
     @Published var showModelServer = false
     @Published var showMobile = false
     @Published var showShortcuts = false
@@ -561,13 +563,13 @@ struct ContentView: View {
               : .custom(fontPrefs.familyName, size: MarkdownRenderer.baseSize))
         .tint(AppTheme.accent)
         .sheet(isPresented: $ui.showSettings) {
-            SettingsView(panes: panes, discovery: discovery) { tool in
+            SettingsView(panes: panes, discovery: discovery,
+                         tab: $ui.settingsTab) { tool in
                 // Sheets cannot stack: close Settings, then open the tool.
                 ui.showSettings = false
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                     switch tool {
                     case .markdown: ui.showMarkdown = true
-                    case .skills: ui.showSkills = true
                     case .shortcuts: ui.showShortcuts = true
                     case .remoteFiles: ui.showRemoteFiles = true
                     }
@@ -576,9 +578,6 @@ struct ContentView: View {
         }
         .sheet(isPresented: $ui.showMarkdown) {
             MarkdownViewerView(workspace: panes.primary.workspaceURL)
-        }
-        .sheet(isPresented: $ui.showSkills) {
-            SkillsView(workspaceURL: panes.primary.workspaceURL)
         }
         .sheet(isPresented: $ui.showLmStudioImport) {
             LmStudioImportView(workspaceURL: panes.primary.workspaceURL) {
@@ -626,7 +625,8 @@ struct ContentView: View {
             ui.showMarkdown = true
         }
         .onReceive(NotificationCenter.default.publisher(for: .showSkillsViewer)) { _ in
-            ui.showSkills = true
+            ui.settingsTab = .skills
+            ui.showSettings = true
         }
         .onReceive(NotificationCenter.default.publisher(for: .showModelServer)) { _ in
             ui.showModelServer = true
@@ -708,7 +708,7 @@ struct ContentView: View {
             AppBarAction(
                 icon: "square.stack.3d.up",
                 title: "Models",
-                help: "Models — This Mac & LM Link (Shift+Cmd+L)",
+                help: "Models: This Mac & LM Link (Shift+Cmd+L)",
                 badge: modelServer.server == nil
                     ? AppTheme.textTertiary
                     : (modelServer.isRunning ? AppTheme.ok : AppTheme.danger),
@@ -799,6 +799,42 @@ extension Array where Element == Workspace {
 
 // MARK: - One chat pane
 
+/// Small lamp centered in the pane bar: dark while idle, lit amber while a
+/// Data Mining (deep research) project is running anywhere in the app.
+struct ResearchActivityLamp: View {
+    let active: Bool
+
+    var body: some View {
+        Circle()
+            .fill(active ? AppTheme.accent : AppTheme.canvas)
+            .overlay(Circle().stroke(active ? AppTheme.accent.opacity(0.9)
+                                            : AppTheme.border,
+                                     lineWidth: 1))
+            .frame(width: 9, height: 9)
+            .shadow(color: active ? AppTheme.accent.opacity(0.85) : .clear,
+                    radius: active ? 5 : 0)
+            .animation(.easeOut(duration: 0.18), value: active)
+    }
+}
+
+private struct ResearchActivityIndicator: View {
+    @ObservedObject private var research = ResearchStoreRegistry.shared
+
+    var body: some View {
+        let count = research.activeCount
+        let active = count > 0
+        return ResearchActivityLamp(active: active)
+            .help(active
+                  ? "Deep research active (\(count) running). Open Data Mining to view."
+                  : "Deep research idle")
+            .accessibilityElement()
+            .accessibilityLabel("Deep research")
+            .accessibilityValue(active ? "Active" : "Idle")
+            .accessibilityIdentifier("pane.researchIndicator")
+            .allowsHitTesting(false)
+    }
+}
+
 struct ChatPaneView: View {
     @ObservedObject var chat: ChatModel
     @ObservedObject var panes: PaneStore
@@ -821,14 +857,23 @@ struct ChatPaneView: View {
         ChatStatusClassifier.activity(
             isStreaming: chat.isStreaming,
             hasApproval: chat.pendingApproval != nil,
-            status: chat.status)
+            status: chat.status,
+            activeModelIsRemote: chat.isCloudModel(chat.selectedModel))
     }
 
     private var activityDetail: String {
         var parts = [activity.label]
-        if chat.isStreaming,
-           let tool = chat.messages.last(where: { $0.role == .tool })?.toolName,
-           !tool.isEmpty {
+        if activity == .error {
+            let lower = chat.status.lowercased()
+            let detail = lower.hasPrefix("error:")
+                ? String(chat.status.dropFirst("error:".count))
+                    .trimmingCharacters(in: .whitespaces)
+                : chat.status
+            if !detail.isEmpty { parts.append(detail) }
+        } else if chat.isStreaming,
+                  let tool = currentTurnTools.last?.toolName, !tool.isEmpty {
+            // Current turn only: a tool from an earlier turn must not linger in
+            // the banner while a plain answer streams.
             parts.append(tool)
         }
         return parts.joined(separator: " · ")
@@ -970,7 +1015,7 @@ struct ChatPaneView: View {
                             paneHint(symbol: "sparkles",
                                      title: "No activity yet",
                                      detail: activity == .offline
-                                         ? "The model server is offline — start it or pick another model."
+                                         ? "The model server is offline. Start it or pick another model."
                                          : "Model reasoning and tool output appear here while a reply runs.")
                         }
                     }
@@ -1146,12 +1191,12 @@ struct ChatPaneView: View {
         .frame(width: compact ? 44 : 164,
                alignment: compact ? .center : .leading)
         .capsuleChrome()
-        .help("Chats — switch, create, delete, or toggle activity")
+        .help("Chats: switch, create, delete, or toggle activity")
         .accessibilityLabel("Chat")
         .accessibilityHint("Choose a chat in this workspace, or start a new chat.")
         .accessibilityIdentifier("pane.session")
         .confirmationDialog(
-            "Delete \u{201C}\(sessionPendingDelete?.title ?? "session")\u{201D}?",
+            "Delete \u{201C}\(shortTitle(sessionPendingDelete?.title ?? "session"))\u{201D}?",
             isPresented: Binding(
                 get: { sessionPendingDelete != nil },
                 set: { if !$0 { sessionPendingDelete = nil } })) {
@@ -1178,7 +1223,8 @@ struct ChatPaneView: View {
                 openSession(ws, sessionID: session.id)
             } label: {
                 HStack(spacing: 6) {
-                    Text(session.title)
+                    Text(shortTitle(session.title))
+                        .lineLimit(1)
                     if ws.id == chat.activeWorkspaceID,
                        session.id == chat.currentSessionId {
                         Image(systemName: "checkmark")
@@ -1227,6 +1273,9 @@ struct ChatPaneView: View {
         .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: AppTheme.Radius.card))
         .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.card)
             .stroke(AppTheme.separator, lineWidth: 1))
+        // Deep-research lamp, centered on the row independent of how wide the
+        // left and right control groups are.
+        .overlay(alignment: .center) { ResearchActivityIndicator() }
     }
 
     private func paneBarRow(compact: Bool) -> some View {
@@ -1259,35 +1308,27 @@ struct ChatPaneView: View {
             if routerControl.sensitiveMode && chat.sensitiveLANSelected {
                 Text("Sensitive · LAN model: stays on your local network")
             }
-            // Sections are one per provider from ModelTaxonomy — Local, LAN,
-            // Gemini, HF, OpenRouter, … — so every provider has equal standing
-            // and a row never mixes vendor/transport.
+            // One provider gate per ModelClass (Local, LAN, Gemini, HF,
+            // OpenRouter, ...): models live inside their provider's submenu
+            // instead of one long flat dropdown. LAN with more than one
+            // machine gets one more gate per machine.
             ForEach(ModelTaxonomy.menuGroups(selectableModels), id: \.cls) { group in
-                Section {
-                    if group.origins.count == 1 {
-                        ForEach(group.origins[0].models) { model in
-                            Button(ModelTaxonomy.menuTitle(for: model)) {
-                                chat.selectModel(model.id)
-                            }
-                            .help(ModelTaxonomy.facts(for: model))
-                        }
-                    } else {
+                Menu {
+                    if group.origins.count > 1 {
                         ForEach(group.origins, id: \.name) { origin in
                             Menu(origin.name) {
                                 ForEach(origin.models) { model in
-                                    Button(ModelTaxonomy.menuTitle(for: model)) {
-                                        chat.selectModel(model.id)
-                                    }
-                                    .help(ModelTaxonomy.facts(for: model))
+                                    modelChoiceRow(model)
                                 }
                             }
                         }
+                    } else if let origin = group.origins.first {
+                        ForEach(origin.models) { model in
+                            modelChoiceRow(model)
+                        }
                     }
-                } header: {
-                    // Name the machine when the class holds exactly one, so a
-                    // single peer is not anonymous and no row needs a prefix.
-                    Text(ModelTaxonomy.sectionTitle(cls: group.cls,
-                                                    origins: group.origins.map(\.name)))
+                } label: {
+                    Text(group.cls.title)
                 }
             }
         } label: {
@@ -1307,6 +1348,17 @@ struct ChatPaneView: View {
         .accessibilityLabel("Model")
         .accessibilityHint("Choose the model for this pane.")
         .accessibilityIdentifier("pane.model")
+    }
+
+    private func modelChoiceRow(_ model: AppModel) -> some View {
+        let title = (model.id == chat.selectedModel ? "✓ " : "")
+            + ModelTaxonomy.menuTitle(for: model)
+        return Button {
+            chat.selectModel(model.id)
+        } label: {
+            Text(title)
+        }
+        .help(ModelTaxonomy.facts(for: model))
     }
 
     /// Execution + thinking menu: the icon-only cowcat changes costume as
@@ -1569,24 +1621,33 @@ private final class SettingsDraft: ObservableObject {
 /// Secondary sheets Settings can open once it closes itself.
 enum SettingsTool {
     case markdown
-    case skills
     case shortcuts
     case remoteFiles
 }
 
-/// Tabs in the Settings sheet. General holds the existing settings sections;
-/// Version holds the app / build / dispatcher-core versions that used to live
-/// in the bottom-strip chip.
+/// Tabs in the Settings sheet, one per section group.
 private enum SettingsTab: String, CaseIterable, Identifiable {
     case general = "General"
+    case models = "Models"
+    case apiKeys = "API Keys"
+    case dispatcher = "Dispatcher"
+    case workspaces = "Workspaces"
+    case tools = "Tools"
+    case skills = "Skills"
     case version = "Version"
 
     var id: String { rawValue }
 }
 
+/// A category of provider keys shown in the Settings API Keys tab.
+private struct APIKeyGroup: Identifiable {
+    let id: String
+    let title: String
+    let entries: [RouterClient.APIKeyEntry]
+}
+
 private struct SettingsView: View {
     @State private var apiKeyField = ""
-    @State private var tab: SettingsTab = .general
     @State private var crtStyle = CRTStyle.current
     @State private var keyStatus: APIKeyStore.Status?
     @State private var canImportKey = false
@@ -1595,9 +1656,13 @@ private struct SettingsView: View {
     @ObservedObject private var fontPrefs = FontPreferences.shared
     @ObservedObject var panes: PaneStore
     @ObservedObject var discovery: DiscoveryStore
+    @Binding var tab: SettingsTab
     let openTool: (SettingsTool) -> Void
     @Environment(\.dismiss) private var dismiss
     @StateObject private var draft = SettingsDraft()
+    @State private var keyEntries: [RouterClient.APIKeyEntry] = []
+    @State private var keyListUnavailable = false
+    @State private var showKeyValues = false
 
     private var chat: ChatModel { panes.primary }
 
@@ -1621,26 +1686,25 @@ private struct SettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 12) {
-                SheetTitle(systemImage: "gearshape", title: "Settings")
-                Spacer()
-                Picker("", selection: $tab) {
-                    ForEach(SettingsTab.allCases) { item in
-                        Text(item.rawValue).tag(item)
-                    }
+            SheetTitle(systemImage: "gearshape", title: "Settings")
+                .padding(.bottom, 10)
+            Picker("", selection: $tab) {
+                ForEach(SettingsTab.allCases) { item in
+                    Text(item.rawValue).tag(item)
                 }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .frame(width: 190)
-                .accessibilityLabel("Settings tab")
-                .accessibilityIdentifier("settings.tab")
             }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .font(AppTheme.Text.label)
+            .frame(maxWidth: .infinity)
+            .accessibilityLabel("Settings tab")
+            .accessibilityIdentifier("settings.tab")
             .padding(.bottom, 12)
-            if tab == .general {
             // Settings outgrew a laptop screen; the sections scroll so the
             // footer (Cancel / Save & Reconnect) is always reachable.
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    if tab == .general {
                     VStack(alignment: .leading, spacing: 8) {
                         SettingsSectionHeader(title: "Workspace")
                         SettingsRow(label: "Folder") {
@@ -1704,6 +1768,8 @@ private struct SettingsView: View {
                         }
                         SettingsNote("Applies immediately to each pane. Soft CRT uses warm off-white body text with amber headings and links; Full amber keeps the phosphor body.")
                     }
+                    }
+                    if tab == .models {
                     VStack(alignment: .leading, spacing: 8) {
                         SettingsSectionHeader(title: "Model server")
                         SettingsRow(label: "Base URL") {
@@ -1715,6 +1781,8 @@ private struct SettingsView: View {
                         }
                         SettingsNote("OpenAI-compatible /v1 base URL: LM Studio, LAN host, or HTTPS endpoint.")
                     }
+                    }
+                    if tab == .apiKeys {
                     VStack(alignment: .leading, spacing: 8) {
                         SettingsSectionHeader(title: "Cloud provider")
                         HStack(spacing: 8) {
@@ -1727,16 +1795,19 @@ private struct SettingsView: View {
                                 if !trimmed.isEmpty { APIKeyStore.store(trimmed) }
                                 apiKeyField = ""
                                 refreshKeyState()
+                                Task { await loadKeyList() }
                             }
                             Button("Clear") {
                                 APIKeyStore.clear()
                                 apiKeyField = ""
                                 refreshKeyState()
+                                Task { await loadKeyList() }
                             }
                             if canImportKey {
                                 Button("Import from Keychain") {
                                     APIKeyStore.importLegacyKey()
                                     refreshKeyState()
+                                    Task { await loadKeyList() }
                                 }
                                 .help("Move the key an older build stored in your login Keychain")
                             }
@@ -1751,6 +1822,9 @@ private struct SettingsView: View {
                     }
                     .onAppear { refreshKeyState() }
                     Divider()
+                    allKeysSection
+                    }
+                    if tab == .dispatcher {
                     VStack(alignment: .leading, spacing: 8) {
                         SettingsSectionHeader(title: "Dispatcher behaviour")
                         Toggle("Wake local models before dispatch",
@@ -1768,7 +1842,7 @@ private struct SettingsView: View {
                             .disabled(routerControl.sensitiveMode)
                             .padding(.top, 4)
                         SettingsNote("Enables open-network endpoints (Hugging Face, OpenRouter, NVIDIA, Groq, …). Off by default; a configured key is also required.")
-                        Toggle("Sensitive mode — on-device and LAN-only",
+                        Toggle("Sensitive mode: on-device and LAN-only",
                                isOn: $routerControl.sensitiveMode)
                             .toggleStyle(.switch)
                             .padding(.top, 4)
@@ -1794,7 +1868,8 @@ private struct SettingsView: View {
                             }
                         }
                     }
-                    Divider()
+                    }
+                    if tab == .workspaces {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
                             SettingsSectionHeader(title: "Workspaces")
@@ -1874,29 +1949,36 @@ private struct SettingsView: View {
                         }
                         SettingsNote("Requires Remote Login on the target host. Agent tools execute remotely under the given path.")
                     }
-                    Divider()
+                    }
+                    if tab == .tools {
                     VStack(alignment: .leading, spacing: 8) {
                         SettingsSectionHeader(title: "Tools")
                         HStack(spacing: 8) {
                             Button("Markdown Viewer…") { openTool(.markdown) }
-                            Button("Skills…") { openTool(.skills) }
                             Button("Keyboard Shortcuts…") { openTool(.shortcuts) }
                             Button("Remote Workspace Files…") { openTool(.remoteFiles) }
                                 .disabled(chat.activeWorkspace.sshConfig == nil)
                         }
                         SettingsNote("Remote Workspace Files requires an active SSH workspace.")
                     }
+                    }
+                    if tab == .models {
                     Divider()
                     DiscoverySection(panes: panes, discovery: discovery)
+                    }
+                    if tab == .skills {
+                    SkillsView(workspaceURL: chat.workspaceURL, embedded: true)
+                        .frame(height: 512)
+                        .accessibilityIdentifier("settings.skills")
+                    }
+                    if tab == .version {
+                    versionPane
+                    }
                 }
                 .padding(.trailing, 2)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxHeight: 540)
-            } else {
-                versionPane
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .frame(height: 540, alignment: .topLeading)
-            }
+            .frame(height: 540)
             Divider()
                 .padding(.top, 8)
             HStack {
@@ -1913,48 +1995,165 @@ private struct SettingsView: View {
         .padding(.horizontal, 16)
         .padding(.top, 10)
         .padding(.bottom, 14)
+        // The Skills tab is a two-column manager; widen the sheet for it.
+        // The other tabs keep enough width for all eight segmented labels.
+        .frame(minWidth: tab == .skills ? 920 : 660)
         .background(AppTheme.surface)
-        .onAppear { draft.url = chat.serverURLString }
+        .onAppear {
+            draft.url = chat.serverURLString
+            refreshKeyState()
+        }
+        .task { await loadKeyList() }
+    }
+
+    /// Settings -> API Keys: every provider the dispatcher can call, with its
+    /// key source. Values stay masked until the user turns on Show key values;
+    /// the dispatcher omits them from the listing while the toggle is off.
+    @ViewBuilder
+    private var allKeysSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                SettingsSectionHeader(title: "All API keys")
+                Spacer()
+                Toggle("Show key values", isOn: $showKeyValues)
+                    .toggleStyle(.switch)
+                    .accessibilityIdentifier("settings.keys.reveal")
+                    .onChange(of: showKeyValues) { _, reveal in
+                        Task { await loadKeyList(reveal: reveal) }
+                    }
+                Button("Refresh") { Task { await loadKeyList() } }
+                    .accessibilityIdentifier("settings.keys.refresh")
+            }
+            SettingsNote("Every provider the dispatcher can call and where its key comes from. Values stay masked until Show key values is on.")
+            if keyListUnavailable {
+                SettingsNote("Dispatcher unavailable - the key listing could not be loaded.")
+            } else if keyEntries.isEmpty {
+                SettingsNote("No providers reported.")
+            } else {
+                ForEach(keyGroups) { group in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(group.title)
+                            .font(AppTheme.Text.microStrong)
+                            .foregroundStyle(AppTheme.textTertiary)
+                            .padding(.top, 4)
+                        ForEach(group.entries, id: \.rowID) { entry in
+                            apiKeyRow(entry)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var keyGroups: [APIKeyGroup] {
+        let categories: [(id: String, title: String)] = [
+            ("gemini", "Gemini"),
+            ("open_net", "Open-network providers"),
+            ("llamaswap", "llama-swap servers"),
+            ("local", "Local"),
+        ]
+        return categories.compactMap { item in
+            let entries = keyEntries.filter { $0.category == item.id }
+            guard !entries.isEmpty else { return nil }
+            return APIKeyGroup(id: item.id, title: item.title, entries: entries)
+        }
+    }
+
+    private func apiKeyRow(_ entry: RouterClient.APIKeyEntry) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: entry.configured ? "checkmark.circle.fill" : "circle")
+                .foregroundStyle(entry.configured ? AppTheme.accent : AppTheme.textTertiary)
+                .frame(width: 16)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(entry.name)
+                    .font(AppTheme.Text.labelStrong)
+                Text(keySourceLabel(entry))
+                    .font(AppTheme.Text.micro)
+                    .foregroundStyle(AppTheme.textTertiary)
+            }
+            Spacer(minLength: 12)
+            if entry.configured {
+                Text(entry.value ?? String(repeating: "•", count: 12))
+                    .font(AppTheme.Text.label)
+                    .foregroundStyle(entry.value == nil
+                                     ? AppTheme.textTertiary : AppTheme.textPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("settings.key.value.\(entry.rowID)")
+                if let value = entry.value {
+                    Button("Copy") { copyToPasteboard(value) }
+                        .font(AppTheme.Text.label)
+                }
+            } else {
+                Text("Not configured")
+                    .font(AppTheme.Text.label)
+                    .foregroundStyle(AppTheme.textTertiary)
+            }
+        }
+    }
+
+    private func keySourceLabel(_ entry: RouterClient.APIKeyEntry) -> String {
+        guard entry.configured else { return "no key configured" }
+        if entry.source == "env" {
+            return "from " + (entry.envVar ?? "environment")
+        }
+        return "stored in dispatcher config"
+    }
+
+    private func loadKeyList(reveal: Bool? = nil) async {
+        let wantValues = reveal ?? showKeyValues
+        guard let router = RouterClient() else {
+            keyEntries = []
+            keyListUnavailable = true
+            return
+        }
+        do {
+            let list = try await router.listKeys(reveal: wantValues)
+            keyEntries = list.providers
+            keyListUnavailable = false
+        } catch {
+            keyEntries = []
+            keyListUnavailable = true
+        }
     }
 
     /// Settings → Version tab: the version numbers that used to sit in the
     /// bottom-strip chip, with copy buttons.
     private var versionPane: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                SettingsSectionHeader(title: "Version")
-                SettingsRow(label: "cowcat.ai") {
-                    Text(AppVersionInfo.display)
-                        .font(AppTheme.Text.body)
-                        .textSelection(.enabled)
-                    Spacer(minLength: 8)
-                    Button("Copy") { copyToPasteboard(AppVersionInfo.display) }
-                        .accessibilityIdentifier("settings.version.app")
-                }
-                SettingsRow(label: "Build") {
-                    Text(AppVersionInfo.build.isEmpty ? "—" : AppVersionInfo.build)
-                        .font(AppTheme.Text.body)
-                        .textSelection(.enabled)
-                    Spacer(minLength: 8)
-                    Button("Copy") {
-                        if !AppVersionInfo.build.isEmpty {
-                            copyToPasteboard(AppVersionInfo.build)
-                        }
-                    }
-                    .disabled(AppVersionInfo.build.isEmpty)
-                }
-                SettingsRow(label: "Dispatcher core") {
-                    Text(DispatcherCoreInfo.version)
-                        .font(AppTheme.Text.body)
-                        .textSelection(.enabled)
-                    Spacer(minLength: 8)
-                    Button("Copy") { copyToPasteboard(DispatcherCoreInfo.version) }
-                        .accessibilityIdentifier("settings.version.dispatcher")
-                }
-                SettingsNote("The app version is stamped into the bundle at build time; the dispatcher core version is compiled into cowcat.ai and shown in the dispatcher protocol trace.")
+        VStack(alignment: .leading, spacing: 14) {
+            SettingsSectionHeader(title: "Version")
+            SettingsRow(label: "cowcat.ai") {
+                Text(AppVersionInfo.display)
+                    .font(AppTheme.Text.body)
+                    .textSelection(.enabled)
+                Spacer(minLength: 8)
+                Button("Copy") { copyToPasteboard(AppVersionInfo.display) }
+                    .accessibilityIdentifier("settings.version.app")
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            SettingsRow(label: "Build") {
+                Text(AppVersionInfo.build.isEmpty ? "-" : AppVersionInfo.build)
+                    .font(AppTheme.Text.body)
+                    .textSelection(.enabled)
+                Spacer(minLength: 8)
+                Button("Copy") {
+                    if !AppVersionInfo.build.isEmpty {
+                        copyToPasteboard(AppVersionInfo.build)
+                    }
+                }
+                .disabled(AppVersionInfo.build.isEmpty)
+            }
+            SettingsRow(label: "Dispatcher core") {
+                Text(DispatcherCoreInfo.version)
+                    .font(AppTheme.Text.body)
+                    .textSelection(.enabled)
+                Spacer(minLength: 8)
+                Button("Copy") { copyToPasteboard(DispatcherCoreInfo.version) }
+                    .accessibilityIdentifier("settings.version.dispatcher")
+            }
+            SettingsNote("The app version is stamped into the bundle at build time; the dispatcher core version is compiled into cowcat.ai and shown in the dispatcher protocol trace.")
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func copyToPasteboard(_ value: String) {

@@ -4,6 +4,203 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.9.26 — 2026-12-20
+### Changed
+- **Token-lean agent path.** The chat request budget now covers the whole
+  request: system prefixes (memory, skills, dispatcher protocol, notices) and
+  the serialized tool specs are charged first, then history is trimmed into
+  what is left. Small local windows keep room for the reply (`window - 20%`,
+  capped at 8k), a trimmed conversation keeps a 300-character anchor of the
+  original request so the task intent survives, and on a tiny window whose
+  fixed prefix + tool-spec overhead would overflow, the workspace context block
+  is dropped before the history is trimmed.
+- Dispatcher tool results are compact: single submits drop profile/fallback
+  blobs, progress polls show only the last 8 state lines, results omit usage
+  and timestamps, and the protocol hints are shorter. The inbox poll is skipped
+  once no jobs are in flight (the first round of a session still checks).
+- Skill-index descriptions cap at 120 characters, and the dispatcher's silent
+  job review reads at most 4k prompt + 4k answer characters (dispatcher 0.14.1).
+
+## v0.72.9.25 — 2026-12-20
+### Changed
+- **Short names everywhere.** Chat titles are always stored at 20 characters
+  or fewer (pane bar, chat dropdown, delete prompt), and after five user turns
+  one tiny background scan asks the model for a 2-4 word title. The scan is
+  silent, runs once per chat, and leaves the capped first-message title in place
+  if it fails. Model names in the model menu and capsule are cleaned the same
+  way: no paths, dashes or quantization noise, and capped at 20 characters
+  (`Qwen4-35B-A3B-UD-Q4_K_M` shows as `Qwen 4 35b`).
+
+## v0.72.9.24 — 2026-12-20
+### Added
+- **Silent job reviews.** The dispatcher (core 0.14.0) now automatically
+  reviews every completed queue job's answer with a separate free model and
+  records the 1-5 rating as routing feedback. The review runs in the background
+  and is silent: no queue entry, no notification, nothing shown in the app.
+
+## v0.72.9.23 — 2026-12-20
+### Changed
+- **Skills tab.** The Skills manager is now its own tab in Settings (between
+  Tools and Version) instead of a separate sheet. The Tools tab no longer has a
+  Skills button; the Skills menu item (⇧⌘K) opens Settings on the Skills tab.
+
+## v0.72.9.22 — 2026-12-19
+### Added
+- **Dispatcher planning step.** A new `dispatcher_plan` tool lets the primary
+  declare the job types it needs (`code`, `research`, `vision`, `tools`, ...);
+  the dispatcher answers with the models available now for each type, its
+  recommended pick, and up to three alternatives.
+- **Idle completion watcher.** When a dispatcher job finishes while the pane is
+  idle, the app claims the handoff, appends a `DISPATCHER` completion notice to
+  the conversation, and - for the default `push` delivery - starts a new turn so
+  the primary is notified and can accept the result.
+
+### Changed
+- **Dispatcher jobs no longer hold the conversation.** Tool guidance now tells
+  the primary to report job ids and end its turn; `dispatcher_result` waits are
+  capped at 30 seconds; reading a terminal result acknowledges the handoff.
+  Delivery defaults to `push`, and the app now sets
+  `COWCAT_AI_DELIVERY_INJECT` / `COWCAT_AI_PUSH_WATCH` so `inject` and `push` are
+  actually available.
+
+## v0.72.9.21 — 2026-12-19
+### Changed
+- **Models page copy cleaned up.** The server pill says "Serving" instead of
+  "Running"; a loaded model that is actively generating says "running"; idle
+  and `queued 0` noise is hidden from model rows; the LM Link explanation no
+  longer mentions "running records".
+
+## v0.72.9.20 — 2026-12-19
+### Fixed
+- **Model list context shown once.** The Models window row stats no longer
+  print `ctx` twice; a running model shows its loaded context length, and an
+  unloaded model shows its maximum context length.
+
+## v0.72.9.19 — 2026-12-19
+### Fixed
+- **LAN models are not capped.** LAN-only models are now an own-hardware tier
+  like local models: no shared request, token or spend cap applies, and their
+  usage never counts against the caps for hosted providers. llama-swap models
+  on a LAN-only server are now classified as `lan` on the call path (previously
+  `openai-call` recorded them under the bounded `llamaswap` class), and
+  `router.py bounds` prints both local and LAN tiers as EXEMPT.
+
+## v0.72.9.18 — 2026-12-19
+### Changed
+- **Reply notes right-justified.** The small completion-time and total
+  work-time note under each assistant reply now sits flush against the far
+  right edge of the conversation pane; labels and message bodies stay left-
+  aligned.
+
+## v0.72.9.17 — 2026-12-19
+### Fixed
+- **Thinking now appears for routed Local/LAN/open models.** Dispatcher-routed
+  models (`llamaswap:`, `local:`, `open:`) go through the non-streaming
+  `openai-call` adapter, which dropped the provider's reasoning text. The
+  dispatcher now returns `message.reasoning_content` (or `reasoning`) as
+  `"reasoning"` in its JSON result, and the app feeds it to the Thinking &
+  tools pane just like the direct LM Studio streaming path.
+
+## v0.72.9.16 — 2026-12-19
+### Changed
+- **Plain user text.** Removed the amber background fill behind the user's
+  message text in the conversation transcript. Messages remain distinguished
+  by the amber `YOU` label and complementary-colour `COWCAT` label.
+
+## v0.72.9.15 — 2026-12-19
+### Added
+- **Deep-research activity lamp.** A small lamp centered in the second UI row
+  lights amber with a soft glow while a Data Mining (deep research) project is
+  running and stays dark and recessed when idle. It reflects every active
+  research store app-wide (planning, running, managed runs and follow-ups)
+  and keeps updating when the Data Mining sheet is closed.
+- `--render-ui` now also renders `research-lamp.png` (idle vs active) for
+  visual review.
+
+## v0.72.9.14 — 2026-12-19
+### Fixed
+- **Transcript alignment.** Role labels, body text and reply notes now all use
+  explicit paragraph styles with the same left edge and fixed line boxes;
+  assistant bodies are no longer indented 12 pt relative to the user's, and
+  streaming plain-text lines share the final Markdown metrics so text does not
+  shift when a reply completes.
+
+### Changed
+- **Complementary role names.** YOU keeps the warm amber accent; COWCAT uses
+  its complementary cool blue (coral/pink in the alternative themes), so the
+  two names read as distinct at a glance.
+- **Reply timestamp and total work time.** Each completed reply carries a
+  small note under it with its completion time and the total work time for
+  the turn (including tool rounds and approval waits), e.g.
+  `10:11 PM · total 4.2s`. Both values persist with the session; older
+  sessions without timing data keep rendering cleanly.
+- `--render-ui` now renders a `transcript.png` fixture so transcript alignment
+  and role colours can be reviewed visually.
+
+## v0.72.9.13 — 2026-12-19
+### Fixed
+- **LAN chat on strict llama.cpp templates.** OpenAI-compatible requests now
+  fold every injected system prefix into one leading system message, so
+  models such as qwen3.5-9b no longer fail with
+  `Jinja Exception: System message must be at the beginning`.
+- **Chat errors are visible and persisted.** A failed turn now renders an
+  inline red `ERROR` notice with the provider detail, the Thinking & tools
+  banner shows the same detail, and the notice is saved with the session but
+  excluded from later model requests. Regenerate clears it.
+- **Sensitive mode provider chips.** With Sensitive on, every WAN provider
+  chip (Gemini, HF, OpenRouter, NVIDIA, Groq, ...) is marked blocked with
+  warning styling instead of `Available`.
+- **Active provider in remote workspaces.** The active chip is derived from
+  the workspace kind and endpoint host (private address = LAN), so a LAN
+  workspace no longer marks Local active and LAN inactive.
+- **Stale tool name in the streaming banner.** The banner only reads tools
+  from the current turn.
+- **Idle banner no longer says Offline with a cloud model selected.** A
+  selected Gemini or open-network model classifies as Ready while LM Studio
+  is offline.
+
+### Changed
+- API key rows: unconfigured providers show `no key configured` and
+  `Not configured` instead of duplicate `not set`.
+- Open-network model labels read `Hugging Face · model` instead of
+  `[open · huggingface] model`.
+- Removed em dashes from menus, tooltips, sheet titles and help text.
+- Network discovery empty state now says no unconfigured servers were found
+  and points at Workspaces for configured endpoints.
+- Data Mining worker rows show each failed worker's error inline; upstream
+  rate limits (503 / high demand) are labelled retryable.
+
+## v0.72.9.12 — 2026-12-19
+### Added
+- **Settings tabs.** Settings is split by section into General, Models, API
+  Keys, Dispatcher, Workspaces, Tools, and Version tabs instead of one long
+  General scroll.
+- **API key listing.** The API Keys tab lists every provider the dispatcher can
+  call (Gemini, open-network providers, llama-swap servers, LM Studio) with its
+  key source. Values are masked by default and only come from the dispatcher
+  when **Show key values** is switched on; `router.py key list --json` omits
+  values unless `--reveal` is passed.
+
+## v0.72.9.11 — 2026-12-19 — "Provider Gates" (alpha)
+### Changed
+- **Model chooser uses provider gates.** The model menu now lists one submenu
+  per provider (Local, LAN, Gemini, HF, OpenRouter, NVIDIA, Groq, ...) instead
+  of one long flat dropdown; LAN with multiple machines nests one gate per
+  machine, and the active model is checkmarked.
+
+### Fixed
+- **Local/LAN models appear in the chooser.** The chooser now merges the
+  dispatcher's Local and LAN catalog (`lmstudio-local` and `llamaswap`) with the
+  active endpoint's models, so models served by LAN llama-swap servers can be
+  selected from any workspace and route through the dispatcher's `openai-call`.
+  Stale LM Studio registry entries are hidden when this Mac has no LM Studio
+  server or inventory, and direct endpoint models are not duplicated.
+- **Dispatcher-routed models respect tool and Sensitive rules.** Routed
+  `local:`/`llamaswap:` ids use the same tool policy and model-check path as
+  other primaries; Sensitive mode allows dispatcher-verified LAN servers while
+  keeping LM Link and WAN providers blocked.
+
+
 ## v0.72.9.10 — 2026-12-19 — "Signature" (alpha)
 Release build 10 of the held 0.72.9 line. Rolls up every change since v0.72.0
 (0.72.1 through 0.72.9.02) into the published app archive.

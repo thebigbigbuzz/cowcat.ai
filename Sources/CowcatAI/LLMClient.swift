@@ -282,7 +282,8 @@ enum ClientError: Error, LocalizedError {
                     }
                     var body: [String: Any] = [
                         "model": model,
-                        "messages": messages.map { $0.jsonObject() },
+                        "messages": LLMClient.normalizedOpenAIMessages(messages)
+                            .map { $0.jsonObject() },
                         "stream": true,
                         // Ask LM Studio for the final usage chunk so the router
                         // ledger records real tokens instead of estimates.
@@ -432,9 +433,16 @@ enum ClientError: Error, LocalizedError {
     /// delivered as a text event plus any tool calls the model requested.
     func streamOpenNetwork(routerModel: String,
                            messages: [ChatMessage],
-                           tools: [[String: Any]]? = nil) -> AsyncThrowingStream<StreamEvent, Error> {
+                           tools: [[String: Any]]? = nil,
+                           maxOutputTokens: Int? = nil) -> AsyncThrowingStream<StreamEvent, Error> {
         return AsyncThrowingStream { continuation in
-            if RouterControlSettings.sensitiveModeEnabled() {
+            // Sensitive mode blocks hosted open-network routes here; routed
+            // Local/LAN ids (`local:`, `llamaswap:`) are checked by the
+            // dispatcher itself under COWCAT_AI_SENSITIVE, which knows the
+            // configured server URLs and refuses anything not LAN-only.
+            if RouterControlSettings.sensitiveModeEnabled(),
+               !(routerModel.hasPrefix("local:")
+                 || routerModel.hasPrefix("llamaswap:")) {
                 continuation.finish(throwing: ClientError.provider(
                     "Sensitive mode is on - open-network models are blocked."))
                 return
@@ -446,9 +454,10 @@ enum ClientError: Error, LocalizedError {
                 return
             }
             var body: [String: Any] = [
-                "messages": messages.map { $0.jsonObject() },
+                "messages": LLMClient.normalizedOpenAIMessages(messages)
+                    .map { $0.jsonObject() },
                 "stream": false,
-                "max_tokens": 4096,
+                "max_tokens": maxOutputTokens ?? 4096,
             ]
             if let tools, !tools.isEmpty {
                 body["tools"] = tools
@@ -461,6 +470,11 @@ enum ClientError: Error, LocalizedError {
                     // would reject every open:<endpoint>:<model> id.
                     let reply = try await router.openaiCall(model: routerModel,
                                                             body: body)
+                    // Routed Local/LAN/open models come back as one blocking
+                    // reply; carry the provider's thinking to the activity pane.
+                    if let reasoning = reply.reasoning, !reasoning.isEmpty {
+                        continuation.yield(.reasoning(reasoning))
+                    }
                     if !reply.text.isEmpty { continuation.yield(.text(reply.text)) }
                     if !reply.toolCalls.isEmpty {
                         continuation.yield(.toolCalls(reply.toolCalls))
@@ -476,6 +490,25 @@ enum ClientError: Error, LocalizedError {
 }
 
 extension LLMClient {
+    /// OpenAI-compatible servers enforce a strict chat template: at most one
+    /// system message and only at index 0 (llama.cpp rejects a later system
+    /// message with `Jinja Exception: System message must be at the beginning`).
+    /// The app injects separate context prefixes (workspace rules,
+    /// capabilities, dispatcher hint), so fold every system message into one
+    /// leading system message. Non-system order is preserved verbatim.
+    static func normalizedOpenAIMessages(_ messages: [ChatMessage]) -> [ChatMessage] {
+        let system = messages.filter { $0.role == "system" }
+        guard !system.isEmpty else { return messages }
+        // Already canonical: one system message at the front. Leave the exact
+        // content untouched so normal requests are byte-identical.
+        if system.count == 1, messages.first?.role == "system" { return messages }
+        var rest = messages.filter { $0.role != "system" }
+        let merged = ChatMessage(role: "system",
+                                 content: system.map(\.content).joined(separator: "\n\n"))
+        rest.insert(merged, at: 0)
+        return rest
+    }
+
     /// Builds a Gemini generateContent body from chat messages, including
     /// functionCall / functionResponse turns and functionDeclarations tools.
     /// LM Studio accepts none/minimal/low/medium/high/xhigh, not "off";

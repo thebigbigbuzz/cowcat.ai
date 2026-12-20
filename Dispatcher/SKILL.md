@@ -136,8 +136,9 @@ router.py peers ingest --json < peer.json  # merge a snapshot from stdin (SSH-on
 router.py peers watch [--once]             # background sync loop (auto-started by the app)
 router.py capabilities [--json|--prompt] [--model M]
                                         # dispatcher protocol manifest
-router.py key status|set|clear [--json]
-                 # Gemini key: set reads stdin, stores config.json 0600, never echoes
+router.py key status|set|clear|list [--json] [--reveal]
+                 # set reads stdin into config.json 0600, never echoes
+                 # list: every provider key + source; values omitted unless --reveal
 router.py paid status|enable|disable [--json]  # shared machine-local paid toggle (off by default)
 router.py probe-open-net [--update-registry] [--timeout S] [--json]
                  # probe registry.open_networks.endpoints' /models; ingest with a key
@@ -249,7 +250,7 @@ model polls `dispatcher_result` / `dispatcher_updates` and synthesises.
 2. `dispatch` → primary + fallbacks with rationale. Exhausted families and (unless `--priority high` + billing) paid Gemini are **excluded**, not merely penalized. Exact-fingerprint duplicate work in another workspace **blocks with exit 3**; override with `--allow-duplicate`.
 3. `announce --event start` → task id; keep it alive for long jobs with `--event heartbeat`.
 4. Execute: Gemini via `call`; LM Studio via Bionic sessions + `log`.
-5. `feedback --model … --quality 1..5 --success true|false` → quality telemetry (≥3 samples adjusts dispatch scoring).
+5. `feedback --model … --quality 1..5 --success true|false` → quality telemetry (≥3 samples adjusts dispatch scoring). Every completed queue job is also reviewed automatically: a separate free model grades the answer 1-5 in the background and the rating is appended to `evals.json` (silent: no queue entry, no notification).
 6. `announce --event finish --id T` (owner only; `--force` to override another workspace's task).
 7. Periodically: `optimize`, `cost`, `compact`.
 
@@ -543,6 +544,6 @@ Behaviour:
 ## Notes
 
 - **Device exclusions:** machine-local configuration. The dispatcher merges `registry.policy.excluded_devices` (keep empty) with the shared cowcat.ai device policy file at `~/Library/Application Support/cowcat.ai/device-policy.json`; `list`, `dispatch`, and `capabilities` honor both. Exclusion rules carry an `identifier` (matched against local model IDs, which embed their source-device segment) and a case-insensitive `name_pattern`. Nothing deployment-specific is hardcoded in this repo.
-- API key: `GEMINI_API_KEY` env var, else the dispatcher's `config.json` (`{"api_key": "..."}`) written mode 0600. Store it with `router.py key set` (reads stdin) and inspect with `key status`; the app never holds the secret. Only Python reads it; Swift calls `stream`/`call`.
+- API keys: `GEMINI_API_KEY`/provider `key_env` env vars, else the dispatcher's `config.json` (mode 0600) under `api_key`, `open_net_keys.<id>`, and `llamaswap_keys.<id>`. Store Gemini with `router.py key set` (reads stdin), inspect with `key status`, and list every provider with `key list --json` (values are omitted unless `--reveal` is passed). Only Python reads the config; Swift calls `stream`/`call`.
 - Re-run `refresh` weekly; re-scan LM Studio via `sync-local` and update `registry.json` when the catalog changes.
 - Thinking caveat: `--thinking-budget 0` is rejected by flash-lite models (HTTP 400); fine on flash.

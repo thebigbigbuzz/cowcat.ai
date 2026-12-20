@@ -5,7 +5,7 @@ import SwiftUI
 /// every readout inside its reserved width: 7.8 GB, 199 MB, 12.4 MB.
 enum MemoryFormat {
     static func compact(_ bytes: Int64) -> String {
-        guard bytes > 0 else { return "—" }
+        guard bytes > 0 else { return "-" }
         // Decimal units on purpose: `lms ps` prints 8.32 GB for the same
         // weights, and the strip must agree with the CLI users cross-check.
         let gb = Double(bytes) / 1_000_000_000
@@ -66,7 +66,7 @@ struct ModelMemoryBadge: View {
     }
 
     private var totalText: String {
-        if server.loaded.isEmpty { return "MDL —" }
+        if server.loaded.isEmpty { return "MDL -" }
         var text = "MDL " + Self.compact(localBytes)
         if remoteBytes > 0 { text += " +" + Self.compact(remoteBytes) + " LAN" }
         return text

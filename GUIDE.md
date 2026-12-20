@@ -2,10 +2,10 @@
 
 | | |
 | --- | --- |
-| App version | 0.72.9.10 (dispatcher 0.13.0) |
+| App version | 0.72.9.26 (dispatcher 0.14.1) |
 | Latest release | v0.72.9.10 (alpha) |
-| Guide revision | 86 |
-| Updated | 2026-12-19 |
+| Guide revision | 102 |
+| Updated | 2026-12-20 |
 
 ## Welcome
 
@@ -144,10 +144,13 @@ The model list refreshes automatically when you start the server or load a model
   trimmed" marker where older messages were dropped.
 - The transcript splits into two panes: the **conversation** (with tool
   notices) on the left and streamed **thinking + tool output** on the right.
-  In the conversation pane, your messages carry a `YOU` label and a light
-  accent wash, while assistant replies carry a dim `COWCAT` label and an
-  indented body. The divider is draggable (double-click to equalize), and each
-  pane has its own font size (Settings → Appearance, 10–32 pt, remembered).
+  In the conversation pane, your messages carry an amber `YOU` label and
+  assistant replies carry a complementary-colour `COWCAT` label; both bodies
+  are plain text aligned to the same left edge as their label. Each completed
+  reply carries a small timestamp and total work-time note, right-justified on
+  the far right of the conversation pane under the reply. The
+  divider is draggable (double-click to equalize), and each pane has its own
+  font size (Settings → General → Appearance, 10–32 pt, remembered).
 - Drag files onto the prompt to insert their paths; the input bar shows an
   approximate context estimate ("ctx 3.4k") for the next request.
 - ANSI colours from tool and shell output are rendered; other escape sequences
@@ -211,11 +214,12 @@ Turning **Dispatch** on makes the dispatcher the only way out to a model. No
 setting, retry, or fallback calls a provider directly; every call is authorized
 first and its cost is booked.
 
-- **Local is its own tier.** Models on **This Mac** are exempt from every
-  shared limit: no request, token or spend cap applies, and their usage never
-  counts against the caps that gate LAN, HF or provider models. Only the model's
-  own context window, memory and throughput bound it. `router.py bounds` prints
-  the local tier as **EXEMPT** so the split stays visible.
+- **Local and LAN are own-hardware tiers.** Models on **This Mac** or on a
+  LAN-only host are exempt from every shared limit: no request, token or spend
+  cap applies, and their usage never counts against the caps that gate HF or
+  other hosted provider models. Only the hardware's own context window, memory
+  and throughput bound them. `router.py bounds` prints both tiers as
+  **EXEMPT** so the split stays visible.
 - **Hard caps** live in `~/.cowcat.ai/dispatcher/config.json` under `bounds`:
   `daily_requests` (400), `hourly_requests` (80), `daily_tokens` (400000),
   `monthly_spend_usd` (2.00), plus optional per-family overrides under
@@ -270,7 +274,11 @@ Tools work with every primary model (This Mac, LAN, Gemini, open-network) and
 in every workspace. Dispatch mode adds the dispatcher tools so the primary
 model can hand external model requests to the dispatcher; dispatched jobs stay
 text-only and never call tools themselves. All tool calls come from the primary
-model.
+model. The primary declares the job types it needs with `dispatcher_plan` (the
+dispatcher answers with the models available now), sends sized packets with
+`dispatcher_interact`, and ends its turn: when a job finishes a DISPATCHER
+completion notice arrives, the primary accepts the data with
+`dispatcher_result`, and the user can keep typing while jobs run.
 
 The agent can also **search the web** (`web_search`): it queries the public
 web and reads back ranked results with title, URL and snippet. The search is
@@ -340,7 +348,7 @@ up.
 
 ### Finding models on the network
 
-**Settings → Workspaces → Find models on the network** scans this Mac and your
+**Settings → Models → Find models on the network** scans this Mac and your
 LAN for OpenAI-compatible servers on their standard ports — LM Studio (1234),
 Ollama (11434), llama.cpp (8080), vLLM (8000), text-generation-webui (5000),
 KoboldCpp (5001), Jan (1337). A server counts when `/v1/models` answers with at
@@ -408,7 +416,7 @@ tools.
 
 ## Skills
 
-Skills add reusable abilities to the agent. Open the **Skills manager** (⇧⌘K)
+Skills add reusable abilities to the agent. Open **Settings → Skills** (or press ⇧⌘K)
 to see what's installed and turn skills on or off.
 
 cowcat.ai lists skills from `~/.lmstudio/skills`, the skills bundled with
@@ -546,7 +554,7 @@ apply to a desktop chat app. Nothing here needs a configuration flag.
   announce a name instead of “button”.
 - **State by two channels.** The thinking cat changes shape *and* colour, so the
   effort level is readable with colour-blindness or with VoiceOver off.
-- **Text size.** Settings → Appearance scales the conversation, dispatcher,
+- **Text size.** Settings → General → Appearance scales the conversation, dispatcher,
   and activity panes independently (WCAG 1.4.4) from 10 to 32 points.
 - **Target size.** Icon controls are at least 24×24 points (WCAG 2.5.8).
 - **One type scale, one corner scale.** Every label picks from the same
@@ -559,12 +567,15 @@ apply to a desktop chat app. Nothing here needs a configuration flag.
   the terminal identity; warm off-white carries reading text; status uses the
   dark-tuned `ok`/`warn`/`danger`/`info` tokens. Selection is an amber wash plus
   a 2 px amber edge; separators are decorative, controls use a ≥3:1 border.
-- **Transcript style.** Settings → Appearance switches between **Soft CRT**
+- **Transcript style.** Settings → General → Appearance switches between **Soft CRT**
   (warm off-white body, amber headings/links; the default) and **Full amber CRT**
   (the original phosphor body).
-- **Versions.** Settings has **General** and **Version** tabs; the Version tab
-  lists the cowcat.ai version, build stamp and dispatcher core version, each
-  with a Copy button.
+- **Tabs.** Settings is split by section: **General** (workspace, appearance),
+  **Models** (model server, network discovery), **API Keys** (Gemini key entry
+  and a per-provider key list with values masked until **Show key values** is
+  on), **Dispatcher** (behaviour, always-allowed tools), **Workspaces**,
+  **Tools**, **Skills**, and **Version**. The Version tab lists the cowcat.ai version,
+  build stamp and dispatcher core version, each with a Copy button.
 - **Contrast.** Body and UI text are at least 4.5:1 on their surface (long-form
   reading text is 7:1 or better). Control borders are at least 3.3:1, so
   controls stay visible without relying on colour alone (WCAG 1.4.3, 1.4.11).
@@ -668,3 +679,19 @@ followed by its hint.
 | 84 | 0.72.9.01 | 2026-12-19 | "Held Line": first build on the held 0.72.9 line; version bumps now increment the two-digit build suffix (0.72.9.01, 0.72.9.02, ...). |
 | 85 | 0.72.9.02 | 2026-12-19 | "Signature": Gemini tool calls replay `thoughtSignature` (with legacy fallback); Thinking Off maps to `reasoning_effort: none` for LM Studio; send/regenerate re-attach transcript panes to latest. |
 | 86 | 0.72.9.10 | 2026-12-19 | "Signature": full published release rolling up 0.72.1 through 0.72.9.02 since v0.72.0. |
+| 87 | 0.72.9.11 | 2026-12-19 | "Provider Gates": model chooser uses per-provider submenus and merges dispatcher Local/LAN models (llama-swap and LM Studio registry entries) so LAN models are selectable from any workspace. |
+| 88 | 0.72.9.12 | 2026-12-19 | "Keyring": Settings split into section tabs (General, Models, API Keys, Dispatcher, Workspaces, Tools, Version); API Keys tab lists every provider key with values masked by default. |
+| 89 | 0.72.9.13 | 2026-12-19 | "Visible Errors": single leading system message for OpenAI-compatible LAN models; failed turns persist and display inline error detail; Sensitive mode blocks WAN provider chips; remote-workspace active chip fix; current-turn tool banner; cloud-ready idle status; label and em-dash cleanup. |
+| 90 | 0.72.9.14 | 2026-12-19 | "Timed Replies": unified transcript left alignment and line metrics; YOU/COWCAT use complementary colours; each reply carries a small completion time and total work-time note persisted with the session. |
+| 91 | 0.72.9.15 | 2026-12-19 | "Research Lamp": small centered lamp in the second UI row, dark when idle and lit amber while a deep research project is active. |
+| 92 | 0.72.9.16 | 2026-12-19 | "Plain Input": removed the highlighted background behind the user's message text; roles are distinguished by the YOU and COWCAT labels alone. |
+| 93 | 0.72.9.17 | 2026-12-19 | "Routed Thinking": dispatcher-routed Local/LAN/open models now return and display their reasoning text in the Thinking & tools pane. |
+| 94 | 0.72.9.18 | 2026-12-19 | "Right Notes": reply timestamp and total work-time note now right-justified at the far right of the conversation pane. |
+| 95 | 0.72.9.19 | 2026-12-19 | "Own Hardware": LAN-only models are exempt from strict bounds like Local; their usage never counts against hosted caps; llama-swap LAN servers classify as LAN on the call path. |
+| 96 | 0.72.9.20 | 2026-12-19 | "One Context": model list row stats show context once (loaded context when running, otherwise maximum). |
+| 97 | 0.72.9.21 | 2026-12-19 | "Model Copy": Models page says Serving for the server, running for an active loaded model, hides idle/queued-0 noise, and drops "running records" from the explanation text. |
+| 98 | 0.72.9.22 | 2026-12-19 | "Free Primary": dispatcher_plan for job types to available models; primary reports job ids and ends its turn; idle watcher delivers DISPATCHER completion notices and wakes push jobs; dispatcher_result waits capped; inject and push delivery enabled. |
+| 99 | 0.72.9.23 | 2026-12-20 | "Skills Tab": Skills manager moved from a Tools button and separate sheet into its own Settings tab; ⇧⌘K opens Settings on that tab. |
+| 100 | 0.72.9.24 | 2026-12-20 | "Quiet Reviews": the dispatcher (0.14.0) automatically grades every completed queue job's answer with a separate model and records the rating as routing feedback, silently and with no notification. |
+| 101 | 0.72.9.25 | 2026-12-20 | "Short Names": chat titles stay at 20 characters or fewer and get one silent AI naming scan after five turns; the chat dropdown shows short titles; model names drop paths, dashes and quant noise and are capped at 20 characters (Qwen4-35B shows as Qwen 4 35b). |
+| 102 | 0.72.9.26 | 2026-12-20 | "Lean Path": request budgets charge system prefixes and tool specs before trimming history, small local windows reserve reply room, trimmed chats keep a short original-request anchor, dispatcher results and polls are compact, inbox polling stops when no jobs are in flight, skill summaries cap at 120 characters, and silent job reviews read smaller excerpts (dispatcher 0.14.1). |

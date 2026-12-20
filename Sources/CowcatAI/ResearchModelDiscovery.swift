@@ -29,7 +29,7 @@ final class ResearchModelDiscovery: ObservableObject {
                     source = .local
                 case .lmLink:
                     source = .lmLink
-                case .remoteEndpoint:
+                case .lanServer, .remoteEndpoint:
                     source = .lanREST
                 case .unknown:
                     source = .lmLink

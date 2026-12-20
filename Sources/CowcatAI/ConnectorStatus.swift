@@ -13,10 +13,16 @@ struct ConnectorStatus: Identifiable {
     let report: String
     let error: String?
     let checkedAt: Date
+    /// WAN provider blocked by Sensitive mode (distinct from merely unavailable).
+    var blocked: Bool = false
 
     var tooltip: String {
         var lines = [label]
-        lines.append(available ? "Available" : "Unavailable")
+        if blocked {
+            lines.append("Blocked by Sensitive mode (WAN providers are off)")
+        } else {
+            lines.append(available ? "Available" : "Unavailable")
+        }
         lines.append(active ? "Active in this pane" : "Inactive")
         if let error, !error.isEmpty { lines.append("Error: \(error)") }
         lines.append(report)
@@ -44,9 +50,27 @@ final class ConnectorStatusStore: ObservableObject {
         let activeChat = panes.primary
         let (provider, name) = AppModel.parse(activeChat.selectedModel)
         let selected = activeChat.models.first { $0.id == activeChat.selectedModel }
-        let activeClass = ModelTaxonomy.classify(provider: provider, name: name,
+        var activeClass = ModelTaxonomy.classify(provider: provider, name: name,
                                                  origin: selected?.origin)
+        // Models listed by a remote workspace carry no local origin, so the
+        // taxonomy falls back to Local. The workspace itself says where they
+        // run: a private-address endpoint is LAN, a public one is a provider.
+        if activeClass.id == ModelClass.local.id, provider == .lmstudio,
+           !name.hasPrefix("cloud:") {
+            let workspace = activeChat.activeWorkspace
+            switch workspace.kind {
+            case .remoteHTTP:
+                let host = URL(string: workspace.baseURL)?.host ?? ""
+                activeClass = ModelTaxonomy.isPrivateHost(host) ? .lan : .provider
+            case .ssh:
+                let host = workspace.sshHost ?? URL(string: workspace.baseURL)?.host ?? ""
+                activeClass = ModelTaxonomy.isPrivateHost(host) ? .lan : .provider
+            case .local, .linkDevice:
+                break
+            }
+        }
         let activeID = activeClass.id
+        let sensitive = RouterControlSettings.sensitiveModeEnabled()
 
         let peers = modelServer.link?.peers ?? []
         let connectedPeers = peers.filter {
@@ -71,7 +95,7 @@ final class ConnectorStatusStore: ObservableObject {
 
         let localStatus = ConnectorStatus(
             id: ModelClass.local.id,
-            label: "Local — this Mac",
+            label: "Local · this Mac",
             short: ModelClass.local.title,
             available: modelServer.isRunning,
             active: activeID == ModelClass.local.id,
@@ -86,7 +110,7 @@ final class ConnectorStatusStore: ObservableObject {
             || lanRouterModels > 0
         let lanStatus = ConnectorStatus(
             id: ModelClass.lan.id,
-            label: "LAN — your hardware",
+            label: "LAN · your hardware",
             short: ModelClass.lan.title,
             available: lanAvailable,
             active: activeID == ModelClass.lan.id,
@@ -114,9 +138,15 @@ final class ConnectorStatusStore: ObservableObject {
             // One rule for every provider: show it when it is configured,
             // reachable, or has models. No vendor gets a special chip.
             guard configured || models > 0 || probe == "ok" else { continue }
+            // Sensitive mode is a hard WAN boundary: every non-offline-capable
+            // provider (Gemini, HF, OpenRouter, NVIDIA, Groq, ...) is blocked,
+            // not merely unavailable.
+            let blocked = sensitive && !cls.offlineCapable
 
             let detail: String
-            if !enabled {
+            if blocked {
+                detail = "blocked"
+            } else if !enabled {
                 detail = "disabled"
             } else if kind == "hosted" {
                 detail = "\(models) models"
@@ -131,7 +161,9 @@ final class ConnectorStatusStore: ObservableObject {
             }
 
             var error: String?
-            if !enabled {
+            if blocked {
+                error = "Sensitive mode is on: WAN providers are blocked."
+            } else if !enabled {
                 error = "Open-network models are hidden; enable them in Settings > Dispatcher behaviour."
             } else if kind != "hosted" && !hasKey {
                 error = "No API key configured for \(label)."
@@ -151,11 +183,14 @@ final class ConnectorStatusStore: ObservableObject {
                 if let probe { report += " · probe \(probe)" }
                 report += " · your key · metered · needs internet"
             }
+            if blocked { report += " · blocked by Sensitive mode" }
 
             remoteStatuses.append(ConnectorStatus(
                 id: id, label: label, short: cls.title,
-                available: available, active: activeID == id,
-                detail: detail, report: report, error: error, checkedAt: checked))
+                available: available && !blocked,
+                active: activeID == id && !blocked,
+                detail: detail, report: report, error: error, checkedAt: checked,
+                blocked: blocked))
         }
         remoteStatuses.sort { a, b in
             let ra = ModelClass.rank(ModelClass.named(a.id))
@@ -178,15 +213,20 @@ private struct ConnectorChip: View {
 
     private var dot: some View {
         // Shape + colour: a filled disc means available, a hollow ring means
-        // unavailable, so the state never depends on red/green alone.
+        // unavailable, and a crossed-out mark means blocked by Sensitive mode,
+        // so the state never depends on red/green alone.
         Group {
-            if status.available {
+            if status.blocked {
+                Image(systemName: "nosign")
+                    .font(.system(size: 7, weight: .bold))
+                    .foregroundStyle(AppTheme.danger)
+            } else if status.available {
                 Circle().fill(status.active ? AppTheme.ok : AppTheme.ok.opacity(0.7))
             } else {
                 Circle().stroke(AppTheme.danger, lineWidth: 1.2)
             }
         }
-        .frame(width: 6, height: 6)
+        .frame(width: 9, height: 9)
     }
 
     var body: some View {
@@ -199,14 +239,20 @@ private struct ConnectorChip: View {
                 // Unavailable labels use textSecondary (9.1:1 on surface),
                 // not a low-opacity white that fails the 4.5:1 floor.
                 .foregroundStyle(status.active ? AppTheme.accent
-                                               : AppTheme.textSecondary)
+                                               : (status.blocked ? AppTheme.danger
+                                                                 : AppTheme.textSecondary))
         }
         .padding(.horizontal, 5).padding(.vertical, 2)
-        .background(status.active ? AppTheme.selection : .white.opacity(0.04),
+        .background(status.active ? AppTheme.selection
+                     : (status.blocked ? AppTheme.danger.opacity(0.12)
+                                       : .white.opacity(0.04)),
                     in: Capsule())
         .overlay(Capsule().stroke(status.active ? AppTheme.selectionEdge
-                                                : .clear,
-                                  lineWidth: AppTheme.selectionEdgeWidth))
+                                                : (status.blocked
+                                                    ? AppTheme.danger.opacity(0.45)
+                                                    : .clear),
+                                  lineWidth: status.blocked ? 0.75
+                                     : AppTheme.selectionEdgeWidth))
         .help(status.tooltip)
         .accessibilityLabel(status.tooltip)
         .accessibilityIdentifier("connector.\(status.id)")
@@ -282,6 +328,10 @@ struct StatusStripView: View {
             for: RouterControlSettings.openNetModelsDidChange)) { _ in
             Task { await refresh() }
         }
+        .onReceive(NotificationCenter.default.publisher(
+            for: RouterControlSettings.sensitiveModeDidChange)) { _ in
+            Task { await refresh() }
+        }
     }
 
     private var verticalRule: some View {
@@ -348,7 +398,7 @@ struct StatusStripView: View {
         .menuStyle(.borderlessButton)
         .capsuleChrome()
         .fixedSize()
-        .help("Cloud context limit — caps how many prompt tokens are sent to "
+        .help("Cloud context limit: caps how many prompt tokens are sent to "
               + "cloud models (Gemini, LM Studio Cloud, HF, OpenRouter…). "
               + "Older messages are trimmed to fit. Local and LAN models are "
               + "unaffected.")

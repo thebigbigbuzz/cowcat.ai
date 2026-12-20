@@ -20,6 +20,16 @@ private final class ResearchDraft: ObservableObject {
 }
 
 struct ResearchView: View {
+    /// Failed worker rows show the upstream reason inline. Rate limits (503 /
+    /// high demand) are labelled retryable so they read differently from a
+    /// hard failure without hiding the provider's own text.
+    static func workerErrorSummary(_ error: String) -> String {
+        let lower = error.lowercased()
+        let retryable = lower.contains("503") || lower.contains("high demand")
+            || lower.contains("rate limit") || lower.contains("429")
+            || lower.contains("overloaded")
+        return (retryable ? "Upstream rate-limited (retryable): " : "") + error
+    }
     @ObservedObject var chat: ChatModel
     @StateObject private var store: ResearchStore
     @StateObject private var draft: ResearchDraft
@@ -593,16 +603,27 @@ struct ResearchView: View {
                 }
             }
             ForEach(task.workers) { worker in
-                HStack(spacing: 8) {
-                    Image(systemName: worker.state.icon)
-                        .foregroundStyle(worker.state.color)
-                    Text(worker.title)
-                        .font(AppTheme.Text.label)
-                        .lineLimit(1)
-                    Spacer()
-                    Text(worker.state.rawValue)
-                        .font(AppTheme.Text.micro)
-                        .foregroundStyle(AppTheme.textTertiary)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 8) {
+                        Image(systemName: worker.state.icon)
+                            .foregroundStyle(worker.state.color)
+                        Text(worker.title)
+                            .font(AppTheme.Text.label)
+                            .lineLimit(1)
+                        Spacer()
+                        Text(worker.state.rawValue)
+                            .font(AppTheme.Text.micro)
+                            .foregroundStyle(AppTheme.textTertiary)
+                    }
+                    if let error = worker.error, !error.isEmpty,
+                       worker.state == .failed || worker.state == .skipped {
+                        Text(ResearchView.workerErrorSummary(error))
+                            .font(AppTheme.Text.micro)
+                            .foregroundStyle(AppTheme.danger)
+                            .lineLimit(3)
+                            .textSelection(.enabled)
+                            .help(error)
+                    }
                 }
             }
             if !task.verification.isEmpty {

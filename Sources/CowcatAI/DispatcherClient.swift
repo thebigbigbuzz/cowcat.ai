@@ -4,7 +4,7 @@ import Foundation
 /// the repository `VERSION` file by `scripts/bump_version.sh` and is surfaced
 /// in the cowcat.ai status strip.
 public enum DispatcherCoreInfo {
-    public static let version = "0.13.0"
+    public static let version = "0.14.1"
 }
 
 /// Thin Swift bridge to the dispatcher (`Dispatcher/router.py`).
@@ -53,6 +53,8 @@ public struct RouterClient: Sendable {
         public let family: String
         public let requestedFamily: String
         public let text: String
+        /// Provider thinking returned alongside the reply (reasoning models).
+        public let reasoning: String?
         let toolCalls: [ToolCall]
         public let usage: [String: Any]
         public let costUSD: Double?
@@ -226,6 +228,56 @@ public struct RouterClient: Sendable {
         }
     }
 
+    /// One entry from the dispatcher's combined model catalog (`list --json`).
+    /// Local/LAN rows (`lmstudio-local`, `llamaswap`) are what the app's
+    /// provider-gated model menu adds on top of the active endpoint's models.
+    public struct RoutedModel: Sendable, Equatable {
+        public let id: String          // local:..., llamaswap:<server>:<model>
+        public let provider: String    // lmstudio-local, llamaswap, ...
+        public let modelClass: String  // local, lan, gemini, huggingface, ...
+        public let apiModel: String?
+        public let server: String?
+        public let context: Int?
+
+        public init(id: String, provider: String, modelClass: String,
+                    apiModel: String? = nil, server: String? = nil,
+                    context: Int? = nil) {
+            self.id = id
+            self.provider = provider
+            self.modelClass = modelClass
+            self.apiModel = apiModel
+            self.server = server
+            self.context = context
+        }
+
+        /// Pure decoder shared by the live command and the offline selftest.
+        public static func parseList(_ data: Data) -> [RoutedModel]? {
+            guard let rows = try? JSONSerialization.jsonObject(with: data)
+                    as? [[String: Any]] else { return nil }
+            return rows.compactMap { row in
+                guard let m = row["model"] as? [String: Any],
+                      let id = (m["id"] as? String) ?? (m["name"] as? String),
+                      let provider = row["provider"] as? String,
+                      let cls = row["class"] as? String else { return nil }
+                return RoutedModel(id: id, provider: provider, modelClass: cls,
+                                   apiModel: m["api_model"] as? String,
+                                   server: m["server"] as? String,
+                                   context: m["context"] as? Int)
+            }
+        }
+    }
+
+    /// Every model the dispatcher currently considers selectable (filtered by
+    /// the same open-net toggle and Sensitive mode env as every other call).
+    public func listRoutedModels() async throws -> [RoutedModel] {
+        let data = try await run(["list", "--json"])
+        guard let models = RoutedModel.parseList(data) else {
+            throw Failure(code: 1, kind: "decode",
+                          detail: "list output is not a JSON array")
+        }
+        return models
+    }
+
     public struct LlamaswapModel: Sendable, Codable {
         public let id: String          // llamaswap:<server>:<api_model>
         public let server: String
@@ -315,6 +367,36 @@ public struct RouterClient: Sendable {
         }
     }
 
+    /// One provider key from `router.py key list`. `value` is present only
+    /// when the caller asked the dispatcher to reveal it; a plain listing has
+    /// no secret in the payload.
+    public struct APIKeyEntry: Sendable, Codable, Identifiable {
+        public let id: String
+        public let name: String
+        public let category: String
+        public let configured: Bool
+        public let source: String
+        public let envVar: String?
+        public let value: String?
+        /// Category-qualified id so two providers with the same id cannot
+        /// collide in a SwiftUI list.
+        public var rowID: String { "\(category):\(id)" }
+        enum CodingKeys: String, CodingKey {
+            case id, name, category, configured, source, value
+            case envVar = "env_var"
+        }
+    }
+
+    public struct APIKeyList: Sendable, Codable {
+        public let schema: Int
+        public let configPath: String
+        public let providers: [APIKeyEntry]
+        enum CodingKeys: String, CodingKey {
+            case schema, providers
+            case configPath = "config_path"
+        }
+    }
+
     /// Result of an authenticated `/models` probe. Never contains the key.
     public struct EndpointProbe: Sendable, Codable {
         public let baseURL: String
@@ -341,6 +423,15 @@ public struct RouterClient: Sendable {
     public func scanKeys() async throws -> ScanKeys {
         let data = try await run(["scan-keys", "--json"])
         return try JSONDecoder().decode(ScanKeys.self, from: data)
+    }
+
+    /// List every provider key with its source. Values stay omitted unless
+    /// `reveal` is true, which maps to the dispatcher's `--reveal` flag.
+    public func listKeys(reveal: Bool = false) async throws -> APIKeyList {
+        var args = ["key", "list", "--json"]
+        if reveal { args.append("--reveal") }
+        let data = try await run(args)
+        return try JSONDecoder().decode(APIKeyList.self, from: data)
     }
 
     public func probeEndpoint(_ baseURL: String,
@@ -400,6 +491,7 @@ public struct RouterClient: Sendable {
                      family: obj["family"] as? String ?? "gemini-other",
                      requestedFamily: obj["requested_family"] as? String ?? model,
                      text: text,
+                     reasoning: obj["reasoning"] as? String,
                      toolCalls: Self.parseToolCalls(obj["tool_calls"]),
                      usage: obj["usage"] as? [String: Any] ?? [:],
                      costUSD: obj["cost_usd"] as? Double,
@@ -428,6 +520,7 @@ public struct RouterClient: Sendable {
         return Reply(model: obj["model"] as? String ?? model,
                      family: obj["family"] as? String ?? model,
                      requestedFamily: model, text: text,
+                     reasoning: obj["reasoning"] as? String,
                      toolCalls: Self.parseToolCalls(obj["tool_calls"]),
                      usage: obj["usage"] as? [String: Any] ?? [:],
                      costUSD: obj["cost_usd"] as? Double,
@@ -856,7 +949,9 @@ public struct RouterClient: Sendable {
     static func subprocessEnvironment(primaryModel: String?, wakeLocalValue: String,
                                       mobileMode: Bool,
                                       openNetEnabled: Bool = true,
-                                      sensitiveMode: Bool = false) -> [String: String] {
+                                      sensitiveMode: Bool = false,
+                                      injectDelivery: Bool = true,
+                                      pushWatch: Bool = true) -> [String: String] {
         var env = ProcessInfo.processInfo.environment
         env["MODEL_ROUTER_WORKSPACE"] = workspaceID
         env["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -868,6 +963,11 @@ public struct RouterClient: Sendable {
         env["COWCAT_AI_ENABLE_OPEN_NET"] = openNetEnabled ? "1" : "0"
         // Sensitive mode forces the dispatcher to on-device models only.
         env["COWCAT_AI_SENSITIVE"] = sensitiveMode ? "1" : "0"
+        // The app runs both delivery consumers: natural-round notice injection
+        // and the idle completion watcher that wakes a push job's conversation.
+        // Without these flags the dispatcher falls back to notify-only.
+        env["COWCAT_AI_DELIVERY_INJECT"] = injectDelivery ? "1" : "0"
+        env["COWCAT_AI_PUSH_WATCH"] = pushWatch ? "1" : "0"
         return env
     }
 

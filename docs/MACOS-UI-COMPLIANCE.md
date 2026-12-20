@@ -553,7 +553,7 @@ standard the rest of this document sets.
 | View | Show/Hide Sidebar (⌃⌘S); Show/Hide Inspector (⇧⌘I); Show/Hide Toolbar (⌥⌘T); Split Pane (⌥⌘S); Larger Text (⌘+); Smaller Text (⌘−); Enter Full Screen (⌃⌘F) |
 | Chat | Send (⌘↩); Stop (⌘.); Regenerate (⌘R); Delete Chat… |
 | Model | Choose Model (submenu); Reasoning (submenu); Use Dispatcher (toggle) |
-| Tools | Markdown Viewer… (⇧⌘M); Skills… (⇧⌘K); Local Model Server… (⇧⌘L); Mobile Chat… (⇧⌘B); Data Mining… (⇧⌘R); Dispatcher… (⇧⌘D); Remote Files… |
+| Tools | Markdown Viewer… (⇧⌘M); Skills… (⇧⌘K, opens Settings on the Skills tab); Local Model Server… (⇧⌘L); Mobile Chat… (⇧⌘B); Data Mining… (⇧⌘R); Dispatcher… (⇧⌘D); Remote Files… |
 | Window | Minimize (⌘M); Zoom; Move Tab to New Window; Merge All Windows; Bring All to Front; open windows/tabs (system) |
 | Help | cowcat.ai Help; Keyboard Shortcuts (⌘?); Release Notes; Report an Issue |
 

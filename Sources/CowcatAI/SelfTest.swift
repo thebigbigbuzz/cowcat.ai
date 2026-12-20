@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import AppKit
+import CoreText
 import Metal
 import SwiftUI
 
@@ -38,6 +39,17 @@ enum SelfTest {
         ]
         let sseText = sseLines.compactMap { SSEParser.event(from: $0)?.text }.joined()
         let sseOK = sseText == "Hello world" && SSEParser.isDone(sseLines[2])
+        // Provider thinking chunks (LM Studio reasoning_content) parse into
+        // reasoning events instead of the reply text.
+        let sseReasonLines = [
+            "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"think \"}}]}",
+            "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"more\"}}]}",
+        ]
+        let sseReasoning = sseReasonLines.compactMap {
+            SSEParser.event(from: $0)?.reasoning
+        }.joined()
+        let sseReasoningOK = sseReasoning == "think more"
+            && sseReasonLines.allSatisfy { SSEParser.event(from: $0)?.text == nil }
 
         // Cloud provider chunk parsing (Gemini SSE shape).
         let gemLine = "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Hi\"}]}}]}"
@@ -121,6 +133,28 @@ enum SelfTest {
         let reasoningEffortOK = LLMClient.reasoningEffortValue("auto") == nil
             && LLMClient.reasoningEffortValue("off") == "none"
             && LLMClient.reasoningEffortValue("high") == "high"
+        // OpenAI-compatible servers (llama.cpp) accept only one system message,
+        // at index 0. Three injected context prefixes must fold into one.
+        let folded = LLMClient.normalizedOpenAIMessages([
+            ChatMessage(role: "system", content: "rules"),
+            ChatMessage(role: "system", content: "caps"),
+            ChatMessage(role: "user", content: "hi"),
+            ChatMessage(role: "system", content: "dispatch"),
+            ChatMessage(role: "assistant", content: "hey"),
+        ])
+        let canonical = LLMClient.normalizedOpenAIMessages([
+            ChatMessage(role: "system", content: "one"),
+            ChatMessage(role: "user", content: "hi"),
+        ])
+        let openAIMessageNormalizeOK = folded.count == 3
+            && folded[0].role == "system"
+            && folded[0].content == "rules\n\ncaps\n\ndispatch"
+            && folded[1].role == "user" && folded[2].role == "assistant"
+            && canonical.count == 2 && canonical[0].content == "one"
+            && canonical[1].role == "user"
+            && LLMClient.normalizedOpenAIMessages([
+                ChatMessage(role: "user", content: "hi"),
+            ]).count == 1
 
         // Workspace discovery + URL normalization checks.
         let linkFixture = """
@@ -470,13 +504,13 @@ enum SelfTest {
             ]).attr
             let sampleText = sample.string
             // Role blocks are clearly marked without the old bracketed tags:
-            // user input carries the accent YOU label and wash, assistant
-            // output carries the dim COWCAT label.
+            // user input carries the accent YOU label, assistant output the
+            // complementary COWCAT label, and neither body has a background fill.
             let userRange = (sampleText as NSString).range(of: "Hello")
             let outputRange = (sampleText as NSString).range(of: "Done.")
-            let userWash = userRange.location != NSNotFound
+            let userPlain = userRange.location != NSNotFound
                 && sample.attribute(.backgroundColor, at: userRange.location,
-                                    effectiveRange: nil) != nil
+                                    effectiveRange: nil) == nil
             let outputPlain = outputRange.location != NSNotFound
                 && sample.attribute(.backgroundColor, at: outputRange.location,
                                     effectiveRange: nil) == nil
@@ -485,7 +519,7 @@ enum SelfTest {
                 && sampleText.contains("Done.")
                 && sampleText.contains("YOU")
                 && sampleText.contains("COWCAT")
-                && userWash && outputPlain
+                && userPlain && outputPlain
                 && !sampleText.contains("[YOU]")
                 && !sampleText.contains("[ASSISTANT]")
                 && !sampleText.contains("-> right pane")
@@ -639,13 +673,13 @@ enum SelfTest {
                 let ok = variance > 1.0 && blackFraction > 0.50
                     && orientationOK && probeCentered
                     && transcriptRenderOK && transcriptTextOK
-                    && sseOK && mdOK && modelsOK
+                    && sseOK && sseReasoningOK && mdOK && modelsOK
                     && toolsOK && escapeBlocked && toolParseOK && scrollAnchorOK
                     && scrollBandsOK
                     && shellOK && shellPipeOK && symlinkBlocked && geminiOK
                     && geminiToolParseOK && geminiToolBodyOK && toolCallsParseOK
                     && gemSchemaAnyOfOK && geminiSignatureFallbackOK
-                    && reasoningEffortOK
+                    && reasoningEffortOK && openAIMessageNormalizeOK
                     && workspacesOK && urlOK && tokenOK && windowingOK && tokenizerOK
                     && charBudgetOK && sseEventOK && boundedReadOK
                     && markdownViewerOK && memoryOK && schemeOK && normOK && hintOK
@@ -662,7 +696,8 @@ enum SelfTest {
                     "bright_pixels": brightPixels,
                     "pipelines": ["solid_black", "coretext_quad"],
                     "shader_library": MetalPipelineCache.lastLibrarySource,
-                    "chat_core": ["sse_parser": sseOK, "sse_event": sseEventOK,
+                    "chat_core": ["sse_parser": sseOK, "sse_reasoning": sseReasoningOK,
+                                  "sse_event": sseEventOK,
                                   "markdown": mdOK,
                                   "models_parse": modelsOK,
                                   "gemini_parse": geminiOK,
@@ -672,6 +707,7 @@ enum SelfTest {
                                   "tool_calls_parse": toolCallsParseOK,
                                   "gemini_schema_anyof": gemSchemaAnyOfOK,
                                   "reasoning_effort": reasoningEffortOK,
+                                  "openai_message_normalize": openAIMessageNormalizeOK,
                                   "transcript_text": transcriptTextOK,
                                   "transcript_render": transcriptRenderOK,
                                   "streaming_publish": streamingPublishOK,
@@ -801,6 +837,80 @@ enum SelfTest {
         checks["status_offline"] = ChatStatusClassifier.activity(
             isStreaming: false, hasApproval: false,
             status: "LM Studio offline - cloud models only") == .offline
+        // A selected cloud/open model is ready even when LM Studio is offline.
+        checks["status_offline_remote_ready"] = ChatStatusClassifier.activity(
+            isStreaming: false, hasApproval: false,
+            status: "LM Studio offline - Gemini via router",
+            activeModelIsRemote: true) == .ready
+        checks["status_offline_local"] = ChatStatusClassifier.activity(
+            isStreaming: false, hasApproval: false,
+            status: "LM Studio offline - Gemini via router",
+            activeModelIsRemote: false) == .offline
+        // Failed worker errors surface inline; rate limits are marked retryable.
+        checks["worker_error_retryable"] = ResearchView
+            .workerErrorSummary("router http_503 high demand")
+            .hasPrefix("Upstream rate-limited (retryable): ")
+            && ResearchView.workerErrorSummary("invalid plan") == "invalid plan"
+        // Error notices persist with the isError flag and stay out of LLM history.
+        let storedError = StoredMessage(role: "assistant", text: "HTTP 500",
+                                        isError: true)
+        let decodedError = (try? JSONDecoder().decode(
+            StoredMessage.self,
+            from: JSONEncoder().encode(storedError)))?.isError == true
+        checks["error_message_roundtrip"] = decodedError
+
+        // Replies carry a small timestamp + total work-time note, role names
+        // use complementary colours, and every line shares the left edge.
+        let replyDate = Date(timeIntervalSince1970: 1_800_000_000)
+        let timedReply = ChatModel.Message(role: .assistant, text: "Done.",
+                                           createdAt: replyDate, workDuration: 4.2)
+        let timedBlock = TranscriptBuilder.block(for: timedReply,
+                                                 theme: .softAmberCRT, size: 19.2)
+        let timedText = timedBlock.string
+        checks["reply_meta"] = timedText.contains("total 4.2s")
+            && TranscriptBuilder.durationText(62.4) == "1m 2s"
+            && TranscriptBuilder.durationText(0.4) == "0.4s"
+            && TranscriptBuilder.metaText(createdAt: nil, workDuration: nil).isEmpty
+            && TranscriptBuilder.metaText(createdAt: replyDate, workDuration: 4.2)
+                .hasSuffix("total 4.2s")
+        let userBlock = TranscriptBuilder.block(
+            for: ChatModel.Message(role: .user, text: "Hi"),
+            theme: .softAmberCRT, size: 19.2)
+        let userLabelRange = (userBlock.string as NSString).range(of: "YOU")
+        let agentLabelRange = (timedText as NSString).range(of: "COWCAT")
+        let userLabelColor = userLabelRange.location != NSNotFound
+            ? userBlock.attribute(.foregroundColor, at: userLabelRange.location,
+                                  effectiveRange: nil) as? NSColor : nil
+        let agentLabelColor = agentLabelRange.location != NSNotFound
+            ? timedBlock.attribute(.foregroundColor, at: agentLabelRange.location,
+                                   effectiveRange: nil) as? NSColor : nil
+        checks["role_names_complementary"] = userLabelColor != nil
+            && agentLabelColor != nil && userLabelColor != agentLabelColor
+            && userLabelColor == MarkdownTheme.softAmberCRT.accent
+            && agentLabelColor == MarkdownTheme.softAmberCRT.agentName
+        let bodyRange = (timedText as NSString).range(of: "Done.")
+        let bodyStyle = bodyRange.location != NSNotFound
+            ? timedBlock.attribute(.paragraphStyle, at: bodyRange.location,
+                                   effectiveRange: nil) as? NSParagraphStyle : nil
+        let labelStyle = agentLabelRange.location != NSNotFound
+            ? timedBlock.attribute(.paragraphStyle, at: agentLabelRange.location,
+                                   effectiveRange: nil) as? NSParagraphStyle : nil
+        checks["transcript_left_aligned"] = bodyStyle?.firstLineHeadIndent == 0
+            && bodyStyle?.headIndent == 0
+            && labelStyle?.firstLineHeadIndent == 0
+            && labelStyle?.headIndent == 0
+        let metaRange = (timedText as NSString).range(of: "total")
+        let metaStyle = metaRange.location != NSNotFound
+            ? timedBlock.attribute(.paragraphStyle, at: metaRange.location,
+                                   effectiveRange: nil) as? NSParagraphStyle : nil
+        checks["reply_meta_style"] = metaStyle != nil
+        checks["reply_meta_right_aligned"] = metaStyle?.alignment == .right
+        let storedTimed = StoredMessage(role: "assistant", text: "Done.",
+                                        createdAt: replyDate, workDuration: 4.2)
+        let decodedTimed = try? JSONDecoder().decode(
+            StoredMessage.self, from: JSONEncoder().encode(storedTimed))
+        checks["reply_timing_roundtrip"] = decodedTimed?.createdAt == replyDate
+            && abs((decodedTimed?.workDuration ?? 0) - 4.2) < 0.001
         // Model-check reviewer hierarchy: secondary preferred, self-review only
         // when no good secondary exists (user directive 2026-12-16).
         func candidate(_ name: String, _ origin: ModelOrigin,
@@ -883,6 +993,41 @@ enum SelfTest {
             $0.tooltip.contains($0.report)
         }
 
+        // Model list stats: context appears once — the loaded context when
+        // running, otherwise the model's maximum.
+        let loadedInfo = LMSModelInfo(type: "llm", modelKey: "qwen3", displayName: "Qwen3",
+                                      publisher: "lmstudio-community", format: "mlx",
+                                      sizeBytes: 8_323_867_277, paramsString: "14B",
+                                      maxContextLength: 40_960, deviceIdentifier: nil,
+                                      trainedForToolUse: true, vision: false)
+        let idleRun = LMSRunningModel(identifier: "qwen3", modelKey: "qwen3",
+                                      displayName: "Qwen3", status: "idle",
+                                      contextLength: 35_072, maxContextLength: 40_960,
+                                      queued: 0, parallel: 4, deviceIdentifier: nil,
+                                      sizeBytes: nil)
+        let loadedItem = ModelAvailability.Item(key: "qwen3", title: "Qwen3", loaded: true,
+                                                info: loadedInfo, running: idleRun)
+        let loadedDetail = ModelServerView.detailText(for: loadedItem)
+        checks["model_stats_context_once"] = loadedDetail.components(separatedBy: " ctx").count - 1 == 1
+        checks["model_stats_shows_loaded_context"] = loadedDetail.contains("35k ctx")
+        checks["model_stats_hides_idle"] = !loadedDetail.contains("idle") && !loadedDetail.contains("queued")
+        let activeRun = LMSRunningModel(identifier: "qwen3", modelKey: "qwen3",
+                                        displayName: "Qwen3", status: "generating",
+                                        contextLength: 35_072, maxContextLength: 40_960,
+                                        queued: 2, parallel: 4, deviceIdentifier: nil,
+                                        sizeBytes: nil)
+        let activeItem = ModelAvailability.Item(key: "qwen3", title: "Qwen3", loaded: true,
+                                                info: loadedInfo, running: activeRun)
+        let activeDetail = ModelServerView.detailText(for: activeItem)
+        checks["model_stats_generating_says_running"] = activeDetail.contains("running")
+            && !activeDetail.contains("generating")
+        checks["model_stats_shows_queued_when_positive"] = activeDetail.contains("queued 2")
+        let idleItem = ModelAvailability.Item(key: "qwen3", title: "Qwen3", loaded: false,
+                                              info: loadedInfo, running: nil)
+        let idleDetail = ModelServerView.detailText(for: idleItem)
+        checks["model_stats_idle_max_context"] = idleDetail.components(separatedBy: " ctx").count - 1 == 1
+            && idleDetail.contains("40k ctx")
+
         // Chat titles stay one line: at most 20 characters including the ellipsis.
         checks["chat_title_short_passthrough"] = ChatTitle.short("Fix scroll") == "Fix scroll"
         checks["chat_title_trimmed_whitespace"] = ChatTitle.short("  Chat  ") == "Chat"
@@ -893,6 +1038,31 @@ enum SelfTest {
             String(repeating: "b", count: 20)).count == 20
         checks["chat_title_uses_ellipsis"] = ChatTitle.short(
             String(repeating: "c", count: 25)).hasSuffix("…")
+        checks["chat_title_first_message_capped"] = ChatTitle.fromFirstUserMessage(
+            "Explain why the sky is blue in a long sentence").count <= ChatTitle.limit
+        checks["chat_title_ai_strips_label"] = ChatTitle.aiTitle(
+            from: "Title: \"Cat Colors\"\n") == "Cat Colors"
+        checks["chat_title_ai_strips_punctuation"] = ChatTitle.aiTitle(
+            from: "**Sky Colour.**") == "Sky Colour"
+        checks["chat_title_ai_rejects_empty"] = ChatTitle.aiTitle(from: "\n") == nil
+        checks["chat_title_ai_capped"] = ChatTitle.aiTitle(
+            from: String(repeating: "d", count: 40))?.count == ChatTitle.limit
+
+        // Model names: no dashes, no paths, no quant noise, capped at 20.
+        checks["model_name_qwen4"] = ModelName.display(
+            "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf") == "Qwen 4 35b"
+        checks["model_name_qwen3_coder"] = ModelName.display(
+            "Qwen3-Coder-30B-A3B-Instruct-Q4_K_M") == "Qwen 3 Coder 30b"
+        checks["model_name_qwen_local"] = ModelName.display("qwen3-14b-mlx")
+            == "Qwen 3 14b"
+        checks["model_name_gemma"] = ModelName.display("gemma-4-12b")
+            == "Gemma 4 12b"
+        checks["model_name_version_dot"] = ModelName.display("qwen3.5-9b")
+            == "Qwen 3.5 9b"
+        checks["model_name_gemini"] = ModelName.display("models/gemini-3.5-flash")
+            == "3.5 Flash"
+        checks["model_name_capped"] = ModelName.display(
+            "a-very-long-model-family-name-that-cannot-fit").count <= ModelName.limit
 
         let ok = checks.values.allSatisfy { $0 }
         emit(["status": ok ? "ok" : "error", "checks": checks])
@@ -1536,10 +1706,10 @@ enum SelfTest {
                                            endpoint: "openrouter", name: "meta/llama")
         checks["open_hf_class"] = ModelTaxonomy.classify(hfModel) == .huggingFace
             && ModelTaxonomy.originGroup(for: hfModel) == "HF"
-            && ModelTaxonomy.menuTitle(for: hfModel) == "foo/bar"
+            && ModelTaxonomy.menuTitle(for: hfModel) == "Foo Bar"
         checks["open_net_provider_class"] = ModelTaxonomy.classify(orModel) == .openRouter
             && ModelTaxonomy.originGroup(for: orModel) == "OpenRouter"
-            && ModelTaxonomy.menuTitle(for: orModel) == "meta/llama"
+            && ModelTaxonomy.menuTitle(for: orModel) == "Llama"
         checks["gemini_class"] = ModelTaxonomy.classify(
             provider: .gemini, name: "gemini-3.5-flash", origin: nil) == .gemini
         checks["cloud_class"] = ModelTaxonomy.classify(
@@ -2082,8 +2252,20 @@ enum SelfTest {
             checks["cloud_limit_auto_defaults"] =
                 autoGemini == 200_000 && autoCloud == 20_000
                 && model.selectedModelContextLength == 1_000_000
-            checks["cloud_limit_window_bound"] = CloudContextLimit.cloudBudget(
-                auto: 20_000, limit: 128_000, modelWindow: 32_768) == 32_768
+            let windowBound = CloudContextLimit.cloudBudget(
+                auto: 20_000, limit: 128_000, modelWindow: 32_768)
+            checks["cloud_limit_window_bound"] =
+                windowBound == 32_768 - CloudContextLimit.outputReserve(for: 32_768)
+            // A small local window must reserve room for its reply instead of
+            // accepting the blanket 20k request budget.
+            let smallLocal = AppModel.lmStudio(name: "small-local",
+                                               origin: .local, contextLength: 8_192)
+            model.models = catalog + [smallLocal]
+            checks["local_budget_respects_small_window"] =
+                model.promptBudget(for: smallLocal.id)
+                == min(ChatModel.localPromptBudget,
+                       8_192 - CloudContextLimit.outputReserve(for: 8_192))
+            model.models = catalog
             if let oldCloudLimit {
                 UserDefaults.standard.set(oldCloudLimit,
                                           forKey: CloudContextLimit.defaultsKey)
@@ -2123,6 +2305,87 @@ enum SelfTest {
                     == .deny(reason: "Tools are off in the tool settings dropdown.")
             checks["tool_policy_choices"] = ToolExecutionPolicy.allCases
                 == [.automatic, .askEveryTime, .modelCheck, .off]
+
+            // Dispatcher-routed Local/LAN catalog: entries from `list --json`
+            // become Local/LAN models without duplicating direct endpoint rows;
+            // routing is selected by id prefix and Sensitive mode allows
+            // dispatcher-verified LAN servers while keeping LM Link blocked.
+            let routedLAN = AppModel.routed(id: "llamaswap:jaspurr:flint-1.1",
+                                            displayName: "flint-1.1",
+                                            origin: .lanServer(name: "jaspurr"),
+                                            contextLength: 65536)
+            checks["routed_parse"] = AppModel.parse("llamaswap:jaspurr:flint-1.1").0 == .lmstudio
+                && AppModel.parse("llamaswap:jaspurr:flint-1.1").1 == "llamaswap:jaspurr:flint-1.1"
+                && AppModel.routesViaDispatcher("llamaswap:jaspurr:flint-1.1")
+                && AppModel.routesViaDispatcher("local:lmstudio-community/Qwen3-14B-MLX-4bit")
+                && AppModel.routesViaDispatcher("open:huggingface:foo/bar")
+                && !AppModel.routesViaDispatcher("qwen3-14b-mlx")
+            checks["routed_classify"] = ModelTaxonomy.classify(routedLAN) == .lan
+                && ModelTaxonomy.originGroup(for: routedLAN) == "jaspurr"
+                && ModelTaxonomy.menuTitle(for: routedLAN) == "Flint 1.1"
+                && !routedLAN.isOnDevice
+            let routedJSON = """
+            [
+              {"provider":"llamaswap","class":"lan","model":{"id":"llamaswap:jaspurr:flint-1.1","api_model":"flint-1.1","server":"jaspurr","context":65536}},
+              {"provider":"llamaswap","class":"lan","model":{"id":"llamaswap:fatbob:/models/gguf/Qwen3-Coder.gguf","api_model":"/models/gguf/Qwen3-Coder.gguf","server":"fatbob"}},
+              {"provider":"lmstudio-local","class":"local","model":{"id":"local:lmstudio-community/Qwen3-14B-MLX-4bit","api_model":"qwen3-14b-mlx"}},
+              {"provider":"lmstudio-local","class":"lan","model":{"id":"local:devicea:google/gemma-4-e4b","api_model":"google/gemma-4-e4b"}},
+              {"provider":"open-net","class":"huggingface","model":{"id":"open:huggingface:foo/bar","api_model":"foo/bar"}}
+            ]
+            """
+            let routedEntries = RouterClient.RoutedModel.parseList(Data(routedJSON.utf8)) ?? []
+            let directLocal = AppModel(id: "lmstudio:qwen3-14b-mlx", provider: .lmstudio,
+                                       name: "qwen3-14b-mlx", label: "Qwen3 14B")
+            let merged = RoutedCatalog.localAndLAN(entries: routedEntries,
+                                                   existing: [directLocal],
+                                                   localMachineAvailable: true,
+                                                   activeWorkspaceName: "This Mac")
+            checks["routed_catalog_parse"] = routedEntries.count == 5
+            checks["routed_catalog_filters"] = !merged.contains(where: { $0.id.hasPrefix("open:") })
+                && !merged.contains(where: { $0.id.hasPrefix("local:lmstudio-community") })
+            let routedIDs = Set(merged.map(\.id))
+            checks["routed_catalog_lan"] = routedIDs == Set([
+                "llamaswap:jaspurr:flint-1.1",
+                "llamaswap:fatbob:/models/gguf/Qwen3-Coder.gguf",
+                "local:devicea:google/gemma-4-e4b",
+            ])
+            checks["routed_catalog_labels"] =
+                merged.first(where: { $0.id.hasPrefix("llamaswap:fatbob") })?
+                    .name == "Qwen3-Coder.gguf"
+                && merged.first(where: { $0.id == routedLAN.id })?
+                    .contextLength == 65536
+                && ModelTaxonomy.classify(
+                    merged.first(where: { $0.id.hasPrefix("local:devicea") })
+                        ?? routedLAN) == .lan
+            let mergedNoLocal = RoutedCatalog.localAndLAN(entries: routedEntries,
+                                                          existing: [directLocal],
+                                                          localMachineAvailable: false,
+                                                          activeWorkspaceName: "This Mac")
+            checks["routed_catalog_hides_stale_local"] = !mergedNoLocal.contains {
+                $0.id.hasPrefix("local:")
+            }
+            let gizmo = RoutedCatalog.localAndLAN(
+                entries: routedEntries,
+                existing: [AppModel(id: "lmstudio:flint-1.1", provider: .lmstudio,
+                                    name: "flint-1.1", label: "flint-1.1")],
+                localMachineAvailable: false,
+                activeWorkspaceName: "jaspurr.lan")
+            checks["routed_catalog_dedupe_ws"] = !gizmo.contains { $0.id.hasPrefix("llamaswap:jaspurr") }
+                && gizmo.contains { $0.id.hasPrefix("llamaswap:fatbob") }
+            checks["provider_gates"] = ModelTaxonomy.menuGroups(merged + [
+                localModel, geminiModel, openModel,
+                AppModel.openNetwork(id: "open:huggingface:foo/bar",
+                                     endpoint: "huggingface", name: "foo/bar")
+            ]).map(\.cls.title) == ["Local", "LAN", "Gemini", "HF"]
+            checks["sensitive_routed_lan_allowed"] = SensitiveModePolicy.allows(
+                modelID: routedLAN.id, models: merged + [localModel, linkModel],
+                workspaceKind: .local, baseURL: loopback)
+                && SensitiveModePolicy.scope(modelID: routedLAN.id,
+                                             models: merged + [localModel, linkModel],
+                                             workspaceKind: .local, baseURL: loopback) == .lan
+                && !SensitiveModePolicy.allows(modelID: linkModel.id,
+                                               models: merged + [localModel, linkModel],
+                                               workspaceKind: .local, baseURL: loopback)
             RouterControlSettings.shared.sensitiveMode = false
 
             box.payload["checks"] = checks
@@ -3104,7 +3367,13 @@ enum SelfTest {
                let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8)))
                     as? [String: Any],
                let events = object["events"] as? [[String: Any]] {
-                eventsSeen += events.count
+                // The compact poll carries the real cursor; falling back to
+                // the visible count keeps older payloads working.
+                if let next = object["next"] as? Int {
+                    eventsSeen = next
+                } else {
+                    eventsSeen += events.count
+                }
                 updateCount += 1
             }
             let fetched = blocking {
@@ -3259,6 +3528,9 @@ enum SelfTest {
         checks["skill_index_sorted"] = position(index, "- s00:") >= 0
             && position(index, "- s00:") < position(index, "- s24:")
         checks["disabled_skill_hidden"] = !index.contains("zz-disabled")
+        let longSummary = String(repeating: "word ", count: 60)
+        checks["skill_summary_capped"] = AgentContext.shortSummary(longSummary).count <= 120
+            && AgentContext.shortSummary(longSummary).hasSuffix("…")
 
         // 6. Memory precedes the skill list, deterministically.
         let both = AgentContext.build(workspaceURL: temp, skills: many)
@@ -3278,6 +3550,11 @@ enum SelfTest {
         checks["workflow_tools_present"] = ["list_dir", "read_file", "write_file",
                                             "run_shell", "web_search"]
             .allSatisfy { names.contains($0) }
+        // The specs are serialized into every request; the prompt budget now
+        // charges them, and this guards against silent schema bloat.
+        let specTokens = ToolRegistry.estimatedSpecTokens(
+            ToolRegistry.specs(includeWorkspace: true, includeDispatcher: true))
+        checks["tool_spec_tokens_bounded"] = specTokens > 0 && specTokens < 4_000
 
         emit(["status": checks.values.allSatisfy { $0 } ? "ok" : "error",
               "checks": checks])
@@ -3399,6 +3676,71 @@ enum SelfTest {
             }
             .padding(10), size: CGSize(width: 360, height: 110), name: "settings.png")
 
+            // Conversation transcript: labels, bodies, and the reply note.
+            // Drawn through CoreText exactly like the Metal pane so alignment
+            // and the complementary role colours can be reviewed from a PNG.
+            @MainActor func saveTranscript(_ attr: NSAttributedString,
+                                           size: CGSize, name: String,
+                                           scale: CGFloat = 2) {
+                let pixelW = Int(size.width * scale)
+                let pixelH = Int(size.height * scale)
+                guard let ctx = CGContext(
+                    data: nil, width: pixelW, height: pixelH,
+                    bitsPerComponent: 8, bytesPerRow: pixelW * 4,
+                    space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                else { return }
+                ctx.setFillColor(NSColor(calibratedWhite: 0.03, alpha: 1).cgColor)
+                ctx.fill(CGRect(x: 0, y: 0, width: pixelW, height: pixelH))
+                ctx.saveGState()
+                ctx.textMatrix = .identity
+                // CoreGraphics is y-up: scale in place and let CoreText lay the
+                // frame from the top of the path so glyphs stay upright.
+                ctx.scaleBy(x: scale, y: scale)
+                let inset: CGFloat = 12
+                let path = CGPath(rect: CGRect(x: inset, y: inset,
+                                               width: size.width - inset * 2,
+                                               height: size.height - inset * 2),
+                                  transform: nil)
+                let framesetter = CTFramesetterCreateWithAttributedString(attr)
+                let frame = CTFramesetterCreateFrame(
+                    framesetter, CFRange(location: 0, length: 0), path, nil)
+                CTFrameDraw(frame, ctx)
+                ctx.restoreGState()
+                guard let image = ctx.makeImage() else { return }
+                let rep = NSBitmapImageRep(cgImage: image)
+                guard let png = rep.representation(using: .png, properties: [:]),
+                      (try? png.write(to: dir.appendingPathComponent(name))) != nil
+                else { return }
+                written.append(name)
+                if let ink = Self.inkFraction(rep) { coverage[name] = ink }
+            }
+            let transcriptTheme = MarkdownTheme.softAmberCRT
+            let transcriptSample = NSMutableAttributedString()
+            for message in [
+                ChatModel.Message(role: .user, text: "Can you check the disk?"),
+                ChatModel.Message(role: .assistant,
+                                  text: "- Disk usage is healthy.\n- Free space: 412 GB.",
+                                  createdAt: Date(timeIntervalSince1970: 1_800_000_000),
+                                  workDuration: 4.2),
+            ] {
+                transcriptSample.append(TranscriptBuilder.block(
+                    for: message, theme: transcriptTheme, size: 19.2))
+            }
+            saveTranscript(transcriptSample,
+                           size: CGSize(width: 460, height: 250),
+                           name: "transcript.png")
+
+            // Deep-research lamp: idle (dark) beside active (lit amber).
+            save(HStack(spacing: 24) {
+                ResearchActivityLamp(active: false)
+                ResearchActivityLamp(active: true)
+            }
+            .padding(10)
+            .background(AppTheme.elevated,
+                        in: RoundedRectangle(cornerRadius: AppTheme.Radius.card)),
+                 size: CGSize(width: 90, height: 34), name: "research-lamp.png")
+
             // Bottom strip: chips, then context + model memory on the right.
             save(HStack(spacing: 8) {
                 ForEach(ModelClass.allCases) { id in
@@ -3424,7 +3766,7 @@ enum SelfTest {
         // of its tile (a mark that silently stopped drawing would read 0).
         let markInk = coverage["mark-96.png"] ?? 0
         let empty = coverage.filter { $0.value < 0.01 }.keys.sorted()
-        let ok = written.count == 7
+        let ok = written.count == 9
             && empty.isEmpty
             && markInk > 0.05 && markInk < 0.75
         emit(["status": ok ? "ok" : "error",
@@ -3523,33 +3865,40 @@ enum SelfTest {
         let raw = argValue(after: "--chat-ping") ?? "lmstudio:qwen3-14b-mlx"
         let (provider, modelName) = AppModel.parse(raw)
         let client = LLMClient(baseURL: URL(string: AppSettings.serverURLString())!)
-        final class Box { var text = ""; var error: String? }
+        final class Box { var text = ""; var reasoning = ""; var error: String? }
         let box = Box()
         let sem = DispatchSemaphore(value: 0)
         Task {
             do {
                 let stream: AsyncThrowingStream<StreamEvent, Error>
+                let prompt = ChatMessage(role: "user",
+                                         content: "Reply with exactly: OK")
                 if provider == .gemini {
-                    stream = client.streamGemini(
-                        model: modelName,
-                        messages: [.init(role: "user", content: "Reply with exactly: OK")])
+                    stream = client.streamGemini(model: modelName, messages: [prompt])
+                } else if AppModel.routesViaDispatcher(modelName) {
+                    stream = client.streamOpenNetwork(routerModel: modelName,
+                                                      messages: [prompt])
                 } else {
-                    stream = client.streamChat(
-                        model: modelName,
-                        messages: [.init(role: "user", content: "Reply with exactly: OK")])
+                    stream = client.streamChat(model: modelName, messages: [prompt])
                 }
                 for try await event in stream {
-                    if case .text(let d) = event {
+                    switch event {
+                    case .text(let d):
                         box.text += d
-                        if box.text.count > 200 { break }
+                    case .reasoning(let d):
+                        box.reasoning += d
+                    default:
+                        break
                     }
+                    if box.text.count > 200 || box.reasoning.count > 4000 { break }
                 }
             } catch { box.error = error.localizedDescription }
             sem.signal()
         }
         _ = sem.wait(timeout: .now() + 120)
         var report: [String: Any] = ["provider": provider.rawValue,
-                                     "model": modelName, "chars": box.text.count]
+                                     "model": modelName, "chars": box.text.count,
+                                     "reasoning_chars": box.reasoning.count]
         if let e = box.error { report["status"] = "error"; report["error"] = e }
         else if box.text.isEmpty { report["status"] = "error"; report["error"] = "empty stream" }
         else { report["status"] = "ok"; report["reply"] = String(box.text.prefix(200)) }
@@ -3820,7 +4169,7 @@ extension SelfTest {
         // Batch decoding: strings and objects both work; unusable items are nil.
         checks["batch_plain_string"] =
             DispatcherTools.decodeBatchItem("plain")?.prompt == "plain"
-            && DispatcherTools.decodeBatchItem("plain")?.delivery == "notify"
+            && DispatcherTools.decodeBatchItem("plain")?.delivery == "push"
         checks["batch_object_item"] = {
             guard let d = DispatcherTools.decodeBatchItem(
                     ["prompt": "obj task", "delivery": "notify"]) else { return false }
@@ -4070,7 +4419,7 @@ else:
         checks["batch_strict_delivery"] =
             DispatcherTools.decodeBatchItem(["prompt": "p", "delivery": "warp"]) == nil
             && DispatcherTools.decodeBatchItem(["prompt": "p", "delivery": 7]) == nil
-            && DispatcherTools.decodeBatchItem(["prompt": "p"])?.delivery == "notify"
+            && DispatcherTools.decodeBatchItem(["prompt": "p"])?.delivery == "push"
         let nine: [Any] = (0..<9).map { "task \($0)" }
         final class NineBox: @unchecked Sendable { var text = "" }
         let nineBox = NineBox()
@@ -4089,7 +4438,8 @@ else:
             && String(nineLines[8]) == "error:8:over_limit"
             && String(nineLines[0]) == "q:task 0:queued"
 
-        // v1 advertises notify only in the single-form schema enum.
+        // The app runs both delivery consumers now, so the schema advertises
+        // push (default), inject, and notify.
         if let spec = DispatcherTools.specs.first(where: {
             ($0["function"] as? [String: Any])?["name"] as? String
                 == "dispatcher_interact"
@@ -4097,10 +4447,95 @@ else:
             as? [String: Any]), let props = params["properties"] as? [String: Any],
             let delivery = props["delivery"] as? [String: Any],
             let enumValues = delivery["enum"] as? [String] {
-            checks["schema_delivery_enum_notify_only"] = enumValues == ["notify"]
+            checks["schema_delivery_enum_modes"] =
+                enumValues == ["push", "inject", "notify"]
         } else {
-            checks["schema_delivery_enum_notify_only"] = false
+            checks["schema_delivery_enum_modes"] = false
         }
+
+        // Job-type planning (job types -> available models -> packets).
+        checks["plan_tool_registered"] =
+            DispatcherTools.toolNames.contains("dispatcher_plan")
+        let codeReq = DispatcherTools.planRequest("code")
+        checks["plan_request_keyword"] = codeReq.task == "code" && codeReq.needs == nil
+        let visionReq = DispatcherTools.planRequest("vision: read a screenshot")
+        checks["plan_request_need_and_desc"] =
+            visionReq.task == "read a screenshot" && visionReq.needs == "vision"
+        let toolsReq = DispatcherTools.planRequest("tools")
+        checks["plan_request_capability"] =
+            toolsReq.needs == "tools" && toolsReq.task == "tools"
+        let planResult: [String: Any] = [
+            "primary": ["model": "local:m", "provider": "lmstudio-local",
+                        "tier": "free", "capability_class": "standard",
+                        "privacy": "local", "context": 32768,
+                        "rationale": "code fit"],
+            "fallbacks": [["model": "models/g", "tier": "free"]],
+        ]
+        let line = DispatcherTools.planLine(jobType: "code", result: planResult)
+        checks["plan_line_compact"] = line.hasPrefix(
+            "code: pick local:m [lmstudio-local/free/standard/local ctx32768] (code fit)"
+                + " | also models/g (free)")
+        final class PlanBox: @unchecked Sendable { var text = "" }
+        let planBox = PlanBox()
+        let planSem = DispatchSemaphore(value: 0)
+        Task {
+            planBox.text = await DispatcherTools.runPlan(
+                jobTypes: ["code", "research"]) { type in
+                if type == "research" {
+                    throw RouterClient.Failure(code: 1, kind: "no_eligible_models",
+                                               detail: "none")
+                }
+                return planResult
+            }
+            planSem.signal()
+        }
+        planSem.wait()
+        checks["plan_run_ok_and_unavailable"] =
+            planBox.text.contains("code: pick local:m")
+            && planBox.text.contains("research: unavailable (no_eligible_models: none)")
+
+        // Completion tracking: ids submitted, and terminal ids accepted.
+        checks["job_ids_single"] = DispatcherTools.jobIDs(
+            fromInteractResult: "{\"interaction_id\":\"q1\",\"status\":\"queued\"}")
+            == ["q1"]
+        checks["job_ids_batch"] = DispatcherTools.jobIDs(
+            fromInteractResult: "q1:queued\nq2:queued:fallback:push\nerror:2:invalid_item")
+            == ["q1", "q2"]
+        checks["job_ids_error_is_empty"] =
+            DispatcherTools.jobIDs(fromInteractResult: "ERROR: offline").isEmpty
+        checks["accepted_single_terminal"] =
+            DispatcherTools.acceptedJobIDs(
+                resultText: "{\"id\":\"q1\",\"status\":\"succeeded\","
+                    + "\"result\":{\"reply\":\"x\"}}") == ["q1"]
+            && DispatcherTools.acceptedJobIDs(
+                resultText: "{\"id\":\"q1\",\"status\":\"running\"}").isEmpty
+        checks["accepted_batch"] = DispatcherTools.acceptedJobIDs(
+            resultText: "q1:succeeded: done\nq2:running\nq3:failed: bad")
+            == ["q1", "q3"]
+        checks["result_wait_capped"] =
+            DispatcherTools.clampResultWait(600) == DispatcherTools.maxResultWait
+            && DispatcherTools.clampResultWait(nil) == 0
+            && DispatcherTools.clampResultWait(5) == 5
+            && DispatcherTools.maxResultWait <= 30
+
+        // Delivery consumer flags: the app advertises inject + push now.
+        let deliveryEnv = RouterClient.subprocessEnvironment(
+            primaryModel: "models/x", wakeLocalValue: "0", mobileMode: false)
+        checks["delivery_env_flags"] =
+            deliveryEnv["COWCAT_AI_DELIVERY_INJECT"] == "1"
+            && deliveryEnv["COWCAT_AI_PUSH_WATCH"] == "1"
+
+        // A completion notice renders in its own DISPATCHER slot, never as YOU.
+        let noticeBlock = TranscriptBuilder.block(
+            for: ChatModel.Message(role: .user, text: "Dispatcher completion notice",
+                                   isNotice: true))
+        checks["notice_rendered_as_dispatcher"] =
+            noticeBlock.string.contains("DISPATCHER")
+            && noticeBlock.string.contains("Dispatcher completion notice")
+            && !noticeBlock.string.contains("YOU")
+        let userBlock = TranscriptBuilder.block(
+            for: ChatModel.Message(role: .user, text: "hello"))
+        checks["user_still_rendered_as_you"] = userBlock.string.contains("YOU")
 
         emit(["status": checks.values.allSatisfy { $0 } ? "ok" : "error",
               "checks": checks])
@@ -4194,6 +4629,20 @@ else:
         let keyedOrigins = DiscoveryPresentation.keyedOrigins(scanKeys)
         checks["keyed_origins_only_keyed_http"] = keyedOrigins
             == ["192.168.1.190:8080"]
+        let hiddenKeysJSON = """
+        {"schema":1,"config_path":"/tmp/config.json","providers":[
+         {"id":"gemini","name":"Google Gemini","category":"gemini","configured":true,"source":"config","env_var":"GEMINI_API_KEY"},
+         {"id":"openrouter","name":"OpenRouter","category":"open_net","configured":false,"source":"none","env_var":"OPENROUTER_API_KEY"}]}
+        """
+        if let data = hiddenKeysJSON.data(using: .utf8),
+           let list = try? JSONDecoder().decode(RouterClient.APIKeyList.self, from: data) {
+            checks["key_list_decodes"] = list.providers.count == 2
+            checks["key_list_value_absent_by_default"] = list.providers.allSatisfy { $0.value == nil }
+            checks["key_list_row_id_qualified"] = list.providers[0].rowID == "gemini:gemini"
+            checks["key_list_env_var"] = list.providers[1].envVar == "OPENROUTER_API_KEY"
+        } else {
+            checks["key_list_decodes"] = false
+        }
 
         checks["scan_default_enabled"] = ModelEndpointDiscovery.isScanEnabled(environment: [:])
         checks["scan_disabled_env"] = !ModelEndpointDiscovery.isScanEnabled(

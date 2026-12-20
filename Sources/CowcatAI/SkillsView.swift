@@ -40,11 +40,15 @@ struct SkillsView: View {
     @StateObject private var store: SkillStore
     @StateObject private var editor = SkillEditor()
     private let workspaceURL: URL?
+    /// Embedded in the Settings sheet (its own tab) rather than a standalone
+    /// sheet: no sheet title, no Close button, no fixed minimum size.
+    private let embedded: Bool
     @State private var showFinder = false
 
-    init(workspaceURL: URL? = nil) {
+    init(workspaceURL: URL? = nil, embedded: Bool = false) {
         _store = StateObject(wrappedValue: SkillStore(workspaceURL: workspaceURL))
         self.workspaceURL = workspaceURL
+        self.embedded = embedded
     }
 
     /// Online installs land in the workspace's `skills/` so they stay reviewable
@@ -65,7 +69,7 @@ struct SkillsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
+            if embedded { embeddedHeader } else { header }
             Divider().overlay(AppTheme.border)
             HStack(spacing: 0) {
                 List(selection: $store.selection) {
@@ -85,7 +89,7 @@ struct SkillsView: View {
                 detail
             }
         }
-        .frame(minWidth: 940, minHeight: 600)
+        .frame(minWidth: embedded ? 0 : 940, minHeight: embedded ? 0 : 600)
         .background(AppTheme.surface)
         .tint(AppTheme.accent)
         .onAppear { store.reload() }
@@ -100,24 +104,40 @@ struct SkillsView: View {
     private var header: some View {
         HStack(spacing: 10) {
             SheetTitle(systemImage: "wand.and.stars", title: "Skills")
-            Text(verbatim: TechnicalFormat.count(store.skills.count) + " installed")
-                .font(AppTheme.Text.body)
-                .opacity(0.7)
-            Button {
-                showFinder = true
-            } label: {
-                Label("Find skills…", systemImage: "globe")
-            }
-            .help("Search the web for SKILL.md files and install one")
-            .accessibilityIdentifier("skills.find")
-            if let error = store.errorText {
-                Text(error).font(AppTheme.Text.label).foregroundStyle(AppTheme.danger)
-            }
+            headerControls
             Spacer()
             Button("Refresh") { store.reload() }
             Button("Close") { dismiss() }
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
+    }
+
+    /// In the Settings tab the sheet already has its title and Close button,
+    /// so only the controls and the count remain.
+    private var embeddedHeader: some View {
+        HStack(spacing: 10) {
+            headerControls
+            Spacer()
+            Button("Refresh") { store.reload() }
+        }
+        .padding(.horizontal, 2).padding(.vertical, 2)
+    }
+
+    @ViewBuilder
+    private var headerControls: some View {
+        Text(verbatim: TechnicalFormat.count(store.skills.count) + " installed")
+            .font(AppTheme.Text.body)
+            .opacity(0.7)
+        Button {
+            showFinder = true
+        } label: {
+            Label("Find skills…", systemImage: "globe")
+        }
+        .help("Search the web for SKILL.md files and install one")
+        .accessibilityIdentifier("skills.find")
+        if let error = store.errorText {
+            Text(error).font(AppTheme.Text.label).foregroundStyle(AppTheme.danger)
+        }
     }
 
     /// Home-relative display: a user's home path must never appear on screen
@@ -288,7 +308,7 @@ struct SkillFinderSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             SheetTitle(systemImage: "globe", title: "Find skills")
             Text("Skills are instructions injected into the model's context. Review before installing; nothing executes "
-                 + "automatically. Only SKILL.md is installed — referenced scripts and data files are not.")
+                 + "automatically. Only SKILL.md is installed; referenced scripts and data files are not.")
                 .font(AppTheme.Text.label)
                 .foregroundStyle(AppTheme.textSecondary)
 
@@ -458,7 +478,7 @@ struct SecondaryFilesApproval: View {
                 Button("Cancel", role: .cancel) { onCancel() }
                     .keyboardShortcut(.cancelAction)
                 Spacer()
-                Button("Install anyway — I trust these") { onApprove() }
+                Button("Install anyway: I trust these") { onApprove() }
                     .keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("skills.find.approve-secondary")
             }
