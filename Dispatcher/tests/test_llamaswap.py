@@ -148,7 +148,7 @@ class GatingTest(unittest.TestCase):
         mod, tmp = fresh_router()  # no llamaswap config
         self.assertFalse(mod.llamaswap_enabled())
         self.assertEqual(mod.sync_llamaswap_inventory(force=True),
-                         {"changed": False, "count": 0})
+                         {"changed": False, "count": 0, "stale": []})
         reg = {"x": 1}
         self.assertEqual(mod.registry_with_llamaswap(reg), reg)
         shutil.rmtree(tmp, ignore_errors=True)
@@ -212,6 +212,109 @@ class InventoryTest(unittest.TestCase):
             self.assertEqual(len(ids), 8)
             self.assertEqual(servers, {"a", "b"})
             shutil.rmtree(tmp, ignore_errors=True)
+
+
+class InventoryRetentionTest(unittest.TestCase):
+    """A server that blips must not erase the models it contributed yesterday.
+
+    Regression: one failed catalogue fetch rewrote the overlay without that
+    server, `dispatch` then saw no LAN candidates, and queued jobs died with
+    unknown_model while both servers were answering again seconds later.
+    """
+
+    def tearDown(self):
+        os.environ.pop("MODEL_ROUTER_HOME", None)
+
+    def _cfg(self, mod_tmp, servers):
+        path = os.path.join(mod_tmp, "config.json")
+        with open(path) as fh:
+            cfg = json.load(fh)
+        cfg["llamaswap"] = {"servers": servers}
+        cfg["llamaswap_keys"] = {s["id"]: "sekret" for s in servers if s.get("id")}
+        with open(path, "w") as fh:
+            json.dump(cfg, fh)
+
+    def test_unreachable_server_keeps_last_known_entries(self):
+        with Stub() as a:
+            mod, tmp = fresh_router({
+                "servers": [{"id": "a", "base_url": a.base()}],
+                "llamaswap_keys": {"a": "sekret"}})
+            first = mod.sync_llamaswap_inventory(force=True)
+            self.assertEqual(first["count"], 4)
+            self.assertEqual(first["stale"], [])
+            base_url = a.base()
+        # server is down now
+        res = mod.sync_llamaswap_inventory(force=True)
+        self.assertEqual(res["count"], 4)
+        self.assertEqual(res["stale"], ["a"])
+        overlay = mod.llamaswap_inventory_overlay()
+        self.assertEqual({e["server"] for e in overlay}, {"a"})
+        self.assertEqual(mod.llamaswap_inventory_stale(), ["a"])
+        self.assertTrue(base_url)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_total_outage_never_wipes_the_overlay(self):
+        with Stub() as a, Stub() as b:
+            mod, tmp = fresh_router({
+                "servers": [{"id": "a", "base_url": a.base()},
+                             {"id": "b", "base_url": b.base()}],
+                "llamaswap_keys": {"a": "sekret", "b": "sekret"}})
+            self.assertEqual(mod.sync_llamaswap_inventory(force=True)["count"], 8)
+        res = mod.sync_llamaswap_inventory(force=True)
+        self.assertEqual(res["count"], 8)
+        self.assertEqual(res["stale"], ["a", "b"])
+        self.assertEqual(len(mod.llamaswap_inventory_overlay()), 8)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_recovered_server_replaces_cached_entries(self):
+        with Stub() as a:
+            mod, tmp = fresh_router({
+                "servers": [{"id": "a", "base_url": a.base()}],
+                "llamaswap_keys": {"a": "sekret"}})
+            mod.sync_llamaswap_inventory(force=True)
+            url = a.base()
+            self.assertEqual(mod.sync_llamaswap_inventory(force=True)["stale"], [])
+            # simulate a stale cache from the same server, then a healthy fetch
+            overlay_path = mod.LLAMASWAP_INVENTORY_PATH
+            data = json.load(open(overlay_path))
+            data["entries"].append(dict(data["entries"][0], id="llamaswap:a:ghost"))
+            data["stale_servers"] = ["a"]
+            json.dump(data, open(overlay_path, "w"))
+            mod._LLAMASWAP_SYNC_AT["at"] = None
+            res = mod.sync_llamaswap_inventory(force=True)
+            ids = {e["id"] for e in mod.llamaswap_inventory_overlay()}
+            self.assertNotIn("llamaswap:a:ghost", ids)
+            self.assertEqual(res["count"], 4)
+            self.assertTrue(url)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_unreadable_config_never_wipes_the_overlay(self):
+        """A truncated config is a write accident, not a removal."""
+        with Stub() as a:
+            mod, tmp = fresh_router({
+                "servers": [{"id": "a", "base_url": a.base()}],
+                "llamaswap_keys": {"a": "sekret"}})
+            self.assertEqual(mod.sync_llamaswap_inventory(force=True)["count"], 4)
+            with open(os.path.join(tmp, "config.json"), "w") as fh:
+                fh.write('{"api_key": "du')  # mid-write
+            mod._LLAMASWAP_SYNC_AT["at"] = None
+            res = mod.sync_llamaswap_inventory(force=True)
+            self.assertEqual(res["count"], 4)
+            self.assertEqual(len(mod.llamaswap_inventory_overlay()), 4)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_removed_server_entries_are_dropped(self):
+        with Stub() as a:
+            mod, tmp = fresh_router({
+                "servers": [{"id": "a", "base_url": a.base()}],
+                "llamaswap_keys": {"a": "sekret"}})
+            self.assertEqual(mod.sync_llamaswap_inventory(force=True)["count"], 4)
+            self._cfg(tmp, [])
+            mod._LLAMASWAP_SYNC_AT["at"] = None
+            res = mod.sync_llamaswap_inventory(force=True)
+            self.assertEqual(res["count"], 0)
+            self.assertEqual(mod.llamaswap_inventory_overlay(), [])
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 class ReachTest(unittest.TestCase):
