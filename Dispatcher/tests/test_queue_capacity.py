@@ -89,6 +89,20 @@ class ContextErrorTest(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+class WorkerTimeoutTest(unittest.TestCase):
+    def tearDown(self):
+        os.environ.pop("MODEL_ROUTER_HOME", None)
+
+    def test_worker_timeout_is_a_typed_error(self):
+        """A worker timeout used to sit in the job record as bare text."""
+        mod, tmp = fresh_router()
+        try:
+            self.assertEqual(mod._is_capacity_error('{"error": "worker_timeout"}'), False)
+            self.assertEqual(mod._is_unreachable_error('{"error": "worker_timeout"}'), False)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 class AttachedRunnerTest(unittest.TestCase):
     """macOS Local Network permission follows the responsible process, so a
     detached runner cannot reach LAN servers while an attached one can."""

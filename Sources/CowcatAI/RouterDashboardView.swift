@@ -404,7 +404,7 @@ struct RouterDashboardView: View {
                             if state == "queued" || state == "running" {
                                 Button("Cancel") {
                                     Task {
-                                        try? await RouterClient()?.queueCancel(id: id)
+                                        try? await RouterClient()?.queueCancel(id: id, force: true)
                                         await model.refresh()
                                     }
                                 }.font(AppTheme.Text.micro)

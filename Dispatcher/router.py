@@ -2708,6 +2708,19 @@ def mobile_mode(args=None, environment=None):
         "1", "true", "yes", "on")
 
 
+def _empty_reply_kind(reply, finish):
+    """Name an empty answer so the queue can rotate instead of reporting success.
+
+    Gemini reasoning models can stop on MAX_TOKENS while they are still thinking
+    and emit no text at all. The OpenAI path already fails these; this keeps the
+    Gemini path honest too."""
+    if (reply or "").strip():
+        return None
+    if str(finish or "").upper() in ("MAX_TOKENS", "MAX_OUTPUT_TOKENS"):
+        return "truncated"
+    return "empty_reply"
+
+
 def cmd_call(args):
     if sensitive_mode():
         fail(EXIT_POLICY, "privacy_domain",
@@ -2960,6 +2973,17 @@ def cmd_call(args):
     usage = data.get("usageMetadata", {}) or {}
     in_tok = int(usage.get("promptTokenCount") or 0)
     out_tok = int(usage.get("candidatesTokenCount") or 0)
+    empty_kind = _empty_reply_kind(reply, finish)
+    if empty_kind:
+        settle_failed(rid, "provider returned no text (%s)" % empty_kind)
+        if idem_key:
+            idem_finish(idem_key, "failed", note=empty_kind)
+        fail(EXIT_FAIL, empty_kind,
+             "provider returned no message content"
+             + (" (stopped at the output-token limit while reasoning)"
+                if empty_kind == "truncated" else ""),
+             finish_reason=finish,
+             usage={"prompt_tokens": in_tok, "completion_tokens": out_tok})
     duration = round(time.time() - t0, 2)
     actual_model = data.get("modelVersion") or model
     actual_family = family_of(actual_model)
@@ -7308,7 +7332,11 @@ def _queue_run_job(job):
     detail = (err or out or "job failed").strip()[:2000]
     if timed_out:
         rc = -1
-        detail = "queue worker timeout after %ss" % timeout
+        # Same envelope as a provider failure so callers can classify it; the
+        # text alone left tooling with an untyped error.
+        detail = json.dumps({"error": "worker_timeout", "code": 1,
+                             "detail": "queue worker stopped the attempt after %ss"
+                                       % timeout})
     else:
         rc = proc.returncode
     if rc == 0:
@@ -7830,16 +7858,54 @@ def cmd_queue_get(args):
     return 0
 
 
+def _queue_operator(args=None, env=None):
+    """True when the caller may act across workspaces (the node's operator).
+
+    The dispatcher is shared by every agent in the mesh, so a job belongs to the
+    workspace that submitted it. Only that workspace, or an explicit operator
+    override, may cancel, retry or purge it."""
+    env = os.environ if env is None else env
+    return bool(getattr(args, "force", False)) or env.get("COWCAT_AI_OPERATOR") == "1"
+
+
+def _queue_assert_owner(job, action, args=None):
+    """Refuse cross-workspace queue mutation, and leave an audit event."""
+    owner = (job.get("workspace") or "").strip()
+    caller = (workspace_label() or "").strip()
+    if not owner or owner == caller or _queue_operator(args):
+        return
+    detail = ("job %s belongs to workspace %r; %r may not %s it "
+              "(operator override: --force or COWCAT_AI_OPERATOR=1)"
+              % (job.get("id"), owner, caller, action))
+    try:
+        job.setdefault("events", []).append({
+            "ts": now_iso(), "state": job.get("status", "?"),
+            "message": "refused %s by workspace %r" % (action, caller),
+            "error": {"error": "queue_not_owner", "detail": detail}})
+        queue_save(job)
+    except Exception:  # noqa: BLE001 - the refusal itself must not crash
+        pass
+    fail(EXIT_TASK, "queue_not_owner", detail, owner=owner, caller=caller)
+
+
 def cmd_queue_cancel(args):
     with state_lock():
         job = queue_load(args.id)
         if not job:
             fail(EXIT_TASK, "queue_not_found", "no queue job '%s'" % args.id)
+        _queue_assert_owner(job, "cancel", args)
         if _queue_terminal(job):
             print("job %s is already %s" % (args.id, job["status"]))
             return 0
         job["cancel_requested"] = True
+        job["cancel_requested_by"] = workspace_label()
         job["updated"] = now_iso()
+        job["events"] = list(job.get("events") or []) + [{
+            "ts": job["updated"], "state": job.get("status", "queued"),
+            "message": "cancel requested by workspace %r%s"
+                       % (workspace_label(),
+                          " (operator)" if _queue_operator(args) else ""),
+            "error": None}]
         queue_save(job)
         pid = job.get("pid")
     if job.get("status") == "queued":
@@ -8188,6 +8254,7 @@ def cmd_queue_retry(args):
         job = queue_load(args.id)
         if not job:
             fail(EXIT_TASK, "queue_not_found", "no queue job '%s'" % args.id)
+        _queue_assert_owner(job, "retry", args)
         if job.get("status") not in ("failed", "cancelled"):
             fail(EXIT_FAIL, "queue", "only failed/cancelled jobs can be retried")
         handoff = job.get("handoff")
@@ -8263,6 +8330,10 @@ def cmd_queue_purge(args):
     with state_lock():
         for job in queue_all():
             if job.get("status") not in ("succeeded", "failed", "cancelled"):
+                continue
+            owner = (job.get("workspace") or "").strip()
+            if owner and owner != (workspace_label() or "").strip() \
+                    and not _queue_operator(args):
                 continue
             try:
                 updated = datetime.fromisoformat(job.get("updated", "")).timestamp()
@@ -10483,8 +10554,10 @@ def main():
     qp.add_argument("--json", action="store_true")
     qp.set_defaults(func=cmd_queue_get)
 
-    qp = qs.add_parser("cancel", help="cancel a queued/running job")
+    qp = qs.add_parser("cancel", help="cancel a queued/running job (own workspace only)")
     qp.add_argument("--id", required=True)
+    qp.add_argument("--force", action="store_true",
+                    help="operator override: act across workspaces")
     qp.set_defaults(func=cmd_queue_cancel)
 
     qp = qs.add_parser("wait", help="wait for a job result")
@@ -10497,8 +10570,11 @@ def main():
     qp.add_argument("--json", action="store_true")
     qp.set_defaults(func=cmd_queue_status)
 
-    qp = qs.add_parser("retry", help="requeue a failed/cancelled job")
+    qp = qs.add_parser("retry", help="requeue a failed/cancelled job (own workspace only)")
     qp.add_argument("--id", required=True)
+    qp.add_argument("--force", action="store_true",
+                    help="operator override: act across workspaces")
+
     qp.add_argument("--workers", type=int, default=4)
     qp.add_argument("--no-start", action="store_true")
     qp.add_argument("--attach-runner", dest="attach_runner", action="store_true",
@@ -10506,8 +10582,11 @@ def main():
                          "models on macOS; it exits when the session ends)")
     qp.set_defaults(func=cmd_queue_retry)
 
-    qp = qs.add_parser("purge", help="remove old terminal jobs")
+    qp = qs.add_parser("purge", help="remove old terminal jobs (own workspace only)")
     qp.add_argument("--days", type=int, default=7)
+    qp.add_argument("--force", action="store_true",
+                    help="operator override: act across workspaces")
+
     qp.set_defaults(func=cmd_queue_purge)
 
     qp = qs.add_parser("updates", help="read incremental job events")
