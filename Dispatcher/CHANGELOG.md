@@ -3,6 +3,12 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.14.8 — **2026-12-20**
+### Fixed
+- `_lan_peer_sanitize_snapshot` round-trips the capped snapshot through
+  `json.dumps(..., allow_nan=False)` and refuses it on `TypeError`/`ValueError`,
+  so a truncated peer record that cannot be decoded is never persisted.
+
 ## v0.14.7 — **2026-12-20**
 ### Fixed
 - Signal deaths (negative exit codes) are retryable transport failures. A

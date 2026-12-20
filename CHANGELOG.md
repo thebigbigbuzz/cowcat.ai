@@ -4,6 +4,14 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.9.35 — 2026-12-20
+### Fixed
+- **LAN peer snapshots are validated after truncation.** A reduced snapshot is
+  round-tripped through JSON with NaN/infinity rejected before it is stored, so
+  a peer can never leave an undecodable record in the local cache.
+- **Security note:** `docs/SENSITIVE.md` now states that Sensitive mode governs
+  model traffic, not the mobile bridge's `run_command` shell tool, which runs
+  authenticated commands in its workspace root by design.
 ## v0.72.9.34 — 2026-12-20
 ### Fixed
 - A queue worker killed by a signal (runner restart, supervisor kill) is now
