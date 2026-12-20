@@ -483,6 +483,67 @@ class RouterTest(unittest.TestCase):
             self.assertEqual(payload["model"], "models/gemini-3.5-flash")
             self.assertEqual(server.count, 2)
 
+    def test_month_spend_is_not_pruned_on_read(self):
+        spec = importlib.util.spec_from_file_location("router_mod", self.router)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        os.makedirs(mod.STATE_DIR, exist_ok=True)
+        days = {}
+        for day in range(1, 11):
+            days["2026-12-%02d" % day] = {
+                "families": {"gemini-flash": {"cost_usd": 0.5}},
+                "decisions": []}
+        with open(mod.STATE_PATH, "w") as f:
+            json.dump({"version": 1, "days": days}, f)
+        state = mod.load_state()
+        self.assertEqual(len(state["days"]), 10,
+                         "load_state must not prune the month's ledger")
+        self.assertAlmostEqual(mod.month_spend(state, "2026-12-20"), 5.0,
+                               places=4)
+
+    def test_blacklist_matches_registry_prefix(self):
+        add = self.run_router("blacklist", "--add", "--model",
+                              "gemini-flash-latest")
+        self.assertEqual(add.returncode, 0, add.stderr)
+        d = self.run_router("dispatch", "--task", "hello", "--json")
+        self.assertEqual(d.returncode, 0, d.stderr)
+        payload = json.loads(d.stdout)
+        self.assertNotEqual(payload["primary"]["model"],
+                            "models/gemini-flash-latest")
+        self.assertEqual(payload["rejected"].get("models/gemini-flash-latest"),
+                         "blacklisted")
+
+    def test_llamaswap_size_classification_uses_boundaries(self):
+        spec = importlib.util.spec_from_file_location("router_mod", self.router)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        self.assertEqual(mod.llswap_meta("qwen2.5-13b-instruct")
+                         ["capability_class"], "standard")
+        self.assertEqual(mod.llswap_meta("qwen2.5-3b-instruct")
+                         ["capability_class"], "lite")
+        self.assertEqual(mod.llswap_meta("qwen3-30b-a3b")
+                         ["capability_class"], "strong")
+
+    def test_manifest_reports_token_exhaustion(self):
+        spec = importlib.util.spec_from_file_location("router_mod", self.router)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        os.makedirs(mod.STATE_DIR, exist_ok=True)
+        today = mod.pacific_today()
+        with open(mod.STATE_PATH, "w") as f:
+            json.dump({"version": 1, "days": {today: {
+                "families": {"gemini-flash": {"requests": 1,
+                                              "input_tokens": 2000000}},
+                "decisions": []}}}, f)
+        p = self.run_router("capabilities", "--json")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        manifest = json.loads(p.stdout)
+        row = next(m for m in manifest["models"]
+                   if m["id"] == "models/gemini-flash-latest")
+        self.assertFalse(row["available"])
+        self.assertIn("daily_token_quota_exhausted",
+                      row["unavailable_reasons"])
+
     def test_queue_autoswitch_rerank_on_model_error(self):
         """A retryable model error re-dispatches the payload to a new model
         immediately (no backoff wait), records the switch and keeps the job."""

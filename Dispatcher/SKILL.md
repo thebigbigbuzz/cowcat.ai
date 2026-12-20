@@ -532,7 +532,8 @@ forwarding disabled. WAN hostnames are refused before any lookup.
 What is shared:
 
 - **Models** — ids, `api_model`, context, capabilities, class/privacy/speed,
-  device/server names. Never local file paths or URLs.
+  server label. Never LM Link device names, local file paths or URLs: device
+  names identify a user's hardware and are dropped from the snapshot.
 - **Statistics** — per-family usage totals (requests, tokens, cost/notional),
   decayed fitness per model + task class (n, success, empty/truncation rates,
   retries, p50/p95 latency), and queue counts.

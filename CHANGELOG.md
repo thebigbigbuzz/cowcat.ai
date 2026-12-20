@@ -4,6 +4,27 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.9.30 — 2026-12-20
+### Fixed
+- **Review fixes across the dispatcher core** (dispatcher 0.14.4): the monthly
+  spend cap no longer collapses to seven days (the ledger is not pruned on
+  read); quota/bounds refusals happen before a reservation exists, so a refused
+  call cannot leak a pending reservation; embeddings enforce the paid toggle;
+  llama-swap can no longer follow a redirect with its bearer key; a blacklist
+  entry now matches the registry's `models/` form; llama-swap size classes use
+  size boundaries (13B is no longer "lite"); the capability manifest reports
+  token exhaustion; `_registry_model` resolves `api_model`; `interact` fails
+  closed when a privacy domain cannot be verified; peer snapshots no longer
+  ship LM Link device names; `lms link status` gets a 4 s startup budget;
+  retried jobs own their payload files; naive/unreadable holds are never
+  claimed early; malformed prices no longer crash dispatch; `authorize` checks
+  and books under one lock; and the auto-review never grades the same model
+  under a different device prefix.
+- **Timer bar layout.** The deep-research lamp and dispatcher timers moved from
+  a centered overlay into the row's layout, between two flexible spacers, so
+  they can no longer overlap the dropdowns or each other. Chips are fixed-size
+  and the compact bar shows one timer plus a "+N" chip.
+
 ## v0.72.9.29 — 2026-12-20
 ### Added
 - **Autoswitch.** When a queued job's model returns a retryable error, the

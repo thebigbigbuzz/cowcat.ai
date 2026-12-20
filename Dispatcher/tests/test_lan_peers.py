@@ -197,9 +197,10 @@ class SanitizeSnapshotTest(unittest.TestCase):
         out = self.mod._lan_peer_sanitize_snapshot(payload)
         self.assertIsNotNone(out)
         model = out["models"][0]
-        for banned in ("path", "base_url", "api_key"):
+        # `device` identifies a user's hardware, so the allowlist omits it
+        # entirely rather than truncating it.
+        for banned in ("path", "base_url", "api_key", "device"):
             self.assertNotIn(banned, model)
-        self.assertLessEqual(len(model["device"]), 100)
         self.assertNotIn("by_ws", out["statistics"]["usage"]["gemini-flash"])
         self.assertNotIn("call_times", out["statistics"]["usage"]["gemini-flash"])
         self.assertNotIn("extra", out["statistics"]["queue"])
