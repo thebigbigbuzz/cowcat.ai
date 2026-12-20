@@ -1273,15 +1273,6 @@ struct ChatPaneView: View {
         .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: AppTheme.Radius.card))
         .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.card)
             .stroke(AppTheme.separator, lineWidth: 1))
-        // Deep-research lamp plus the active dispatcher timers, centered on
-        // the row independent of how wide the left and right control groups
-        // are. Timers sit beside the lamp so the lamp keeps the centre.
-        .overlay(alignment: .center) {
-            HStack(spacing: 10) {
-                ResearchActivityIndicator()
-                DispatcherActivityTimers()
-            }
-        }
         .onAppear { DispatcherActivityStore.shared.retain() }
         .onDisappear { DispatcherActivityStore.shared.release() }
     }
@@ -1292,6 +1283,15 @@ struct ChatPaneView: View {
             sessionMenu(compact: compact)
             modelPickerMenu(compact: compact)
 
+            // Status lives in the row, between two flexible spacers, so the
+            // lamp and timers can never overlap the menus: they take real
+            // layout width instead of sitting in a centered overlay.
+            Spacer(minLength: 8)
+            HStack(spacing: 8) {
+                ResearchActivityIndicator()
+                DispatcherActivityTimers(maxChips: compact ? 1 : 3)
+            }
+            .layoutPriority(2)
             Spacer(minLength: 8)
 
             // Per-pane settings: thinking effort (the cowcat) and tool

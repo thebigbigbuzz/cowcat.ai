@@ -447,7 +447,10 @@ def link_clients(force=False, environment=None):
     if (not force and cached is not None
             and now - _LINK_CLIENTS["at"] < LINK_REFRESH_SECONDS):
         return cached
-    link = _run_lms_json(["link", "status", "--json"], environment) or {}
+    # `lms` can take seconds when LM Studio is busy; startup elucidation must
+    # not add that to every short CLI command.
+    link = _run_lms_json(["link", "status", "--json"], environment,
+                         timeout=4) or {}
     peers = {}
     for peer in link.get("peers") or []:
         if not isinstance(peer, dict):
@@ -943,9 +946,14 @@ def llswap_meta(api_model):
         base["strengths"] = ["code", "reasoning", "chat"]
         base["capability_class"] = "strong"
         base["specialty"] = "code"
-    if any(t in low for t in ("30b", "32b", "34b", "35b", "40b", "70b", "72b")):
+    # Size tokens with boundaries: `3b` inside `13b` used to make a 13B model
+    # lite, and a path segment like `130b-old` matched `30b`.
+    sizes = [float(m.group(1)) for m in
+             re.finditer(r"(?<![0-9.])([0-9]+(?:\.[0-9]+)?)b(?![0-9a-z])", low)]
+    largest = max(sizes) if sizes else None
+    if largest is not None and largest >= 30:
         base["capability_class"] = "strong"
-    elif any(t in low for t in ("0.5b", "1.5b", "2b", "3b", "4b")) \
+    elif largest is not None and largest <= 4 \
             and base["capability_class"] != "strong":
         base["capability_class"] = "lite"
     if "vl" in low or "vision" in low or "llava" in low:
@@ -1313,6 +1321,16 @@ def state_lock():
 
 # ---------- quota / cost ----------
 
+def model_tail(model_name):
+    """Trailing identity of a model id: `local:dev:owner/name` -> `name`.
+
+    Two ids that differ only by device/provider prefix can still be the same
+    weights on disk; identity checks (autoreview self-judging) compare this.
+    """
+    ident = canonical_model(model_name)
+    return ident.rsplit(":", 1)[-1].rsplit("/", 1)[-1].strip().lower()
+
+
 def canonical_model(model_name):
     return (model_name or "").replace("models/", "").strip()
 
@@ -1372,11 +1390,11 @@ def load_state():
     state = load_json(STATE_PATH, {"version": 1, "days": {}})
     if not isinstance(state, dict) or not isinstance(state.get("days"), dict):
         state = {"version": 1, "days": {}}
-    today = pacific_today()
-    days = state.setdefault("days", {})
-    for d in sorted(days.keys())[:-7]:
-        if d != today:
-            del days[d]
+    # No pruning here: the monthly spend cap and `cost --days N` read this
+    # map, and dropping days on read silently turned a calendar-month cap into
+    # a rolling week. Retention belongs to an explicit compaction, not to every
+    # ledger read.
+    state.setdefault("days", {})
     return state
 
 
@@ -2310,10 +2328,11 @@ def _model_manifest_entry(reg, state, rt, provider, m, excluded):
     fam = m.get("family") or family_of(ident)
     tier = m.get("tier", "free")
     caps = m.get("capabilities") or {"text": True}
-    blacklisted = {b.get("model") for b in rt.get("blacklist", [])}
+    blacklisted = {canonical_model(b.get("model"))
+                   for b in rt.get("blacklist", []) if b.get("model")}
     circuit = circuit_open(ident)
     reasons = []
-    if ident in blacklisted:
+    if canonical_model(ident) in blacklisted:
         reasons.append("blacklisted")
     if circuit:
         reasons.append("circuit_open")
@@ -2326,11 +2345,17 @@ def _model_manifest_entry(reg, state, rt, provider, m, excluded):
         eff = effective_limits(reg, fam)
         used = day_family(state, pacific_today(), fam)["requests"]
         rpd = eff.get("rpd")
-        quota_today = {"requests": used, "rpd": rpd}
+        used_tok = int(day_family(state, pacific_today(), fam)
+                       .get("input_tokens") or 0)
+        tpd = eff.get("tpd_input")
+        quota_today = {"requests": used, "rpd": rpd,
+                       "input_tokens": used_tok, "tpd_input": tpd}
         if rpd == 0:
             reasons.append("zero_quota")
         elif rpd is not None and used >= rpd:
             reasons.append("daily_quota_exhausted")
+        elif tpd is not None and int(used_tok) >= int(tpd):
+            reasons.append("daily_token_quota_exhausted")
     price = price_for(reg, ident, fam) or {}
     return {
         "id": ident, "provider": provider,
@@ -2730,6 +2755,15 @@ def cmd_call(args):
 
     lim = effective_limits(reg, fam)
 
+    # Admission refuses before anything is reserved, so a refusal can never
+    # leak a pending reservation (which would later settle as unknown and burn
+    # an RPD slot). Quota is checked first so its message (rate/token window)
+    # wins over the coarser configured bounds.
+    pre_ok, pre_reason, pre_retry = check_quota(
+        load_state(), fam, lim, input_tokens=estimated_input)
+    if not pre_ok and (pre_retry <= 0 or not args.wait):
+        fail(EXIT_QUOTA, "quota", pre_reason, family=fam)
+    enforce_bounds(fam, estimated_input)
     # Atomic admission: reserve under lock before any network I/O.
     rid = None
     for _ in range(5):
@@ -2768,7 +2802,6 @@ def cmd_call(args):
         fail(EXIT_QUOTA, "quota",
              "still over per-minute limit after retries", family=fam)
 
-    enforce_bounds(fam)
     _install_termination_handler()
     url = "%s/%s:generateContent" % (API_BASE, urllib.parse.quote(model))
     attempt = 0
@@ -2962,6 +2995,13 @@ def cmd_stream(args):
         fail(EXIT_FAIL, "api_key", "No Gemini API key (GEMINI_API_KEY env or config.json).")
 
     lim = effective_limits(reg, fam)
+    # Admission before reservation (see cmd_call): quota first for its message,
+    # then configured bounds, both read-only.
+    pre_ok, pre_reason, pre_retry = check_quota(
+        load_state(), fam, lim, input_tokens=estimated_input)
+    if not pre_ok and (pre_retry <= 0 or not args.wait):
+        fail(EXIT_QUOTA, "quota", pre_reason, family=fam)
+    enforce_bounds(fam, estimated_input)
     rid = None
     for _ in range(5):
         with state_lock():
@@ -2994,7 +3034,6 @@ def cmd_stream(args):
         fail(EXIT_QUOTA, "quota",
              "still over per-minute limit after retries", family=fam)
 
-    enforce_bounds(fam)
     _install_termination_handler()
     url = "%s/%s:streamGenerateContent?alt=sse" % (
         API_BASE, urllib.parse.quote(model))
@@ -3193,7 +3232,9 @@ def _registry_model(reg, selector):
             if provider == "open-net" and not open_net_selectable(reg, m):
                 continue
             ident = (m.get("name") or m.get("id") or "").replace("models/", "")
-            if ident == bare or (m.get("id") or "") == selector:
+            api_model = (m.get("api_model") or "").replace("models/", "")
+            if ident == bare or (m.get("id") or "") == selector \
+                    or (api_model and api_model == bare):
                 return provider, m
     return None, None
 
@@ -3443,12 +3484,16 @@ def cmd_openai_call(args):
              % (args.model, entry.get("kind")), model=args.model)
     if provider in ("lmstudio-cloud", "lmstudio-local"):
         wake_local()  # the OpenAI adapter needs the server up; JIT loads
+    fam = entry.get("family") or provider
+    api_model = entry.get("api_model") or args.model.split(":", 1)[-1]
+    # Paid gate for every provider. `billing_active` and approval polls are
+    # Gemini-tier controls (they describe the Gemini free/paid split), so they
+    # are not applied to LM Studio Cloud credits or open-network billing; the
+    # shared paid toggle is the gate those providers answer to.
     if entry.get("tier") in ("paid", "gated") and not paid_enabled():
         fail(EXIT_POLICY, "paid_disabled",
              "paid models are disabled (shared toggle defaults off; enable from "
              "the Router Dashboard or: router.py paid enable)", model=args.model)
-    fam = entry.get("family") or provider
-    api_model = entry.get("api_model") or args.model.split(":", 1)[-1]
     klass = model_class(provider, entry,
                         _llamaswap_server_by_id(entry.get("server"))
                         if provider == "llamaswap" else None)
@@ -3557,9 +3602,10 @@ def cmd_openai_call(args):
         req = urllib.request.Request(
             url, data=json.dumps(body).encode("utf-8"), headers=headers)
         try:
-            response = (_NO_REDIRECT_OPENER.open(req, timeout=args.timeout)
-                        if provider == "open-net"
-                        else urllib.request.urlopen(req, timeout=args.timeout))
+            # Never follow a redirect: every provider request carries a key
+            # (open-network bearer, llama-swap server key, or none for local),
+            # and urllib would replay the Authorization header to the target.
+            response = _NO_REDIRECT_OPENER.open(req, timeout=args.timeout)
             with response as resp:
                 data = json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
@@ -3695,6 +3741,12 @@ def cmd_embed(args):
     if not inputs:
         fail(EXIT_FAIL, "input", "Provide --input or --input-file")
     api_model = entry.get("api_model") or entry.get("id")
+    # Embeddings had no paid check at all; the shared toggle is the gate for
+    # open-network billing (Gemini's billing_active does not describe it).
+    if entry.get("tier") in ("paid", "gated") and not paid_enabled():
+        fail(EXIT_POLICY, "paid_disabled",
+             "paid embedding models are disabled (enable the shared paid toggle)",
+             model=getattr(args, "model", None))
     body = {"model": api_model,
             "input": inputs[0] if len(inputs) == 1 else inputs,
             "encoding_format": "float"}
@@ -4386,7 +4438,11 @@ def cmd_dispatch(args):
     rt = load_runtime()
     mine = args.workspace or workspace_label()
     primary = _primary_model_ident()
-    blacklisted = {b.get("model") for b in rt.get("blacklist", [])}
+    # Blacklist entries are written in whatever form the caller used (often a
+    # bare name); registry ids carry `models/`. Canonicalize both sides or a
+    # blacklisted model stays selectable.
+    blacklisted = {canonical_model(b.get("model"))
+                   for b in rt.get("blacklist", []) if b.get("model")}
     # Autoswitch passes the models a job has already tried; they must never win
     # the re-rank that picks the replacement.
     excluded_models = {canonical_model(part.strip())
@@ -4452,7 +4508,7 @@ def cmd_dispatch(args):
             if provider == "open-net" and not open_net_selectable(reg, m):
                 continue
             ident = m.get("name") or m.get("id")
-            if ident in blacklisted:
+            if canonical_model(ident) in blacklisted:
                 rejected[ident] = "blacklisted"
                 continue
             if excluded_models and canonical_model(ident) in excluded_models:
@@ -4569,11 +4625,7 @@ def cmd_dispatch(args):
             if tier in ("gated", "paid") and provider == "gemini":
                 score += 20.0
                 rationale.append("PAID: approval poll required")
-            if args.complexity == "high" and tier == "paid" \
-                    and policy_name in ("balanced", "best_quality", "high_stakes"):
-                score = -10.0
-                rationale.append("complex task: paid cloud preferred")
-            elif args.complexity in ("low", "medium") and tier == "paid":
+            if args.complexity in ("low", "medium") and tier == "paid":
                 score += 15.0 * float(weights.get("cost", 1.0))
                 rationale.append("%s complexity: free-first" % args.complexity)
             lat = day_family(state, pacific_today(), fam).get("lat") or {}
@@ -4591,8 +4643,14 @@ def cmd_dispatch(args):
             if avg_lat is not None:
                 score += min(10.0, avg_lat / 10.0) * float(weights.get("latency", 0.6))
             entry = price_for(reg, ident, fam)
+            rate = None
             if entry and entry.get("in_per_mtok") is not None:
-                rate = float(entry["in_per_mtok"]) + float(entry.get("out_per_mtok") or 0) / 4.0
+                try:
+                    rate = (float(entry["in_per_mtok"])
+                            + float(entry.get("out_per_mtok") or 0) / 4.0)
+                except (TypeError, ValueError):
+                    rate = None   # malformed price is unknown, not fatal
+            if rate is not None:
                 if provider == "gemini" and not billing_active:
                     rate = 0.0
                 score += min(10.0, rate) * float(weights.get("cost", 1.0))
@@ -5063,7 +5121,8 @@ def auto_review_pick(reg, job, primary=None):
                 continue
             ident = m.get("name") or m.get("id") or ""
             key = canonical_model(ident)
-            if not key or key == judged:
+            if not key or key == judged \
+                    or model_tail(key) == model_tail(judged):
                 continue
             if primary and _is_primary(ident, primary):
                 continue
@@ -6653,10 +6712,18 @@ def _queue_claim():
         for job in queue_all():
             if job.get("status") != "queued":
                 continue
-            try:
-                ready = datetime.fromisoformat(job.get("run_after", "")) <= now
-            except (TypeError, ValueError):
-                ready = True
+            raw_run = (job.get("run_after") or "").strip()
+            if not raw_run:
+                ready = True   # legacy job: no hold recorded
+            else:
+                try:
+                    parsed_run = datetime.fromisoformat(raw_run)
+                except (TypeError, ValueError):
+                    ready = False   # unreadable hold: never claim early
+                else:
+                    if parsed_run.tzinfo is None:
+                        parsed_run = parsed_run.replace(tzinfo=PACIFIC)
+                    ready = parsed_run <= now
             if ready:
                 jobs.append(job)
         if not jobs:
@@ -7850,6 +7917,7 @@ def cmd_queue_retry(args):
                          started=None, finished=None, heartbeat=None, pid=None,
                          attempts=0, error=None, result=None,
                          cancel_requested=False, run_after=ts,
+                         tried_models=[], autoswitches=0,
                          retry_of=args.id,
                          handoff={"controller": handoff.get("controller", ""),
                                   "requested_delivery":
@@ -7858,6 +7926,19 @@ def cmd_queue_retry(args):
                                   "delivered_via": None,
                                   "events": [{"ts": ts, "kind": "retry_of",
                                               "detail": args.id}]})
+            # The clone owns its own payload files: purging the original job
+            # must not unlink a retried job's prompt/body.
+            for key, suffix in (("prompt_file", ".prompt"),
+                                ("body_file", ".json")):
+                source = job.get(key)
+                if not source:
+                    continue
+                dest = os.path.join(QUEUE_BODIES_DIR, new_id + suffix)
+                try:
+                    shutil.copy2(source, dest)
+                    clone[key] = dest
+                except OSError:
+                    pass
             queue_save(clone)
             retry_id = new_id
         else:
@@ -7946,6 +8027,12 @@ def cmd_interact(args):
     if args.model:
         if sensitive or privacy_domain != "wan-allowed":
             provider, _entry = _registry_model(load_registry_strict(), args.model)
+            if not provider or not _entry:
+                # Fail closed: a domain we cannot verify is not a domain we
+                # may send this model's prompts to.
+                fail(EXIT_POLICY, "unknown_model",
+                     "cannot verify the privacy domain for unrecognized model: %s"
+                     % args.model, model=args.model)
             if provider:
                 if sensitive and privacy_domain != "this-device":
                     allowed_here = _sensitive_allows(provider, _entry)
@@ -8380,16 +8467,16 @@ def cmd_authorize(args):
              "entry: %r" % model, model=model)
     snap = enforce_bounds(family, args.tokens or 0, klass=klass)
     limits = (reg.get("quota_limits") or {}).get(family)
-    if limits:
-        with state_lock():
-            ok, reason, retry = check_quota(load_state(), family, limits,
-                                            input_tokens=args.tokens or 0)
-        if not ok:
-            fail(EXIT_QUOTA, "quota", reason, family=family, retry_after_s=retry)
-    # Book the request at admission: bounds must bind on the attempt, not only
-    # after a completion that a runaway loop might never reach.
+    # Check and book under one lock: two concurrent sessions that each pass the
+    # headroom check separately can over-admit the same cap.
     with state_lock():
         st = load_state()
+        if limits:
+            ok, reason, retry = check_quota(st, family, limits,
+                                            input_tokens=args.tokens or 0)
+            if not ok:
+                fail(EXIT_QUOTA, "quota", reason, family=family,
+                     retry_after_s=retry)
         record_call(st, family, 0, 0, klass=klass)
         save_json(STATE_PATH, st)
     now = datetime.now(PACIFIC)
@@ -8589,10 +8676,12 @@ def _lan_peer_sanitize_model(entry):
     if not model_id:
         return None
     out = {"id": model_id}
+    # `device` is deliberately absent: LM Link device names identify a user's
+    # hardware and are not needed to route a peer's work.
     for key, limit in (("api_model", 200), ("name", 200),
                        ("provider", 40), ("capability_class", 30),
                        ("speed", 30), ("privacy", 30), ("tier", 30),
-                       ("device", 100), ("server", 64), ("class", 30)):
+                       ("server", 64), ("class", 30)):
         value = _lan_peer_str(entry.get(key), limit)
         if value:
             out[key] = value
@@ -9697,6 +9786,8 @@ def main():
     sp.add_argument("--body-file")
     sp.add_argument("--max-output-tokens", type=int)
     sp.add_argument("--timeout", type=int, default=600)
+    sp.add_argument("--approval-topic")
+    sp.add_argument("--allow-self-approval", action="store_true")
     sp.add_argument("--workspace")
     sp.add_argument("--json", action="store_true")
     sp.add_argument("--mobile", action="store_true",
@@ -9709,6 +9800,8 @@ def main():
                     help="file with text: a JSON string array or newline-separated lines")
     sp.add_argument("--model", help="embedding model id (default: auto-select by metadata)")
     sp.add_argument("--timeout", type=int, default=120)
+    sp.add_argument("--approval-topic")
+    sp.add_argument("--allow-self-approval", action="store_true")
     sp.add_argument("--json", action="store_true")
     sp.add_argument("--workspace")
     sp.set_defaults(func=cmd_embed)

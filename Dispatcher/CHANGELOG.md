@@ -3,6 +3,31 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.14.4 — **2026-12-20**
+### Fixed
+- **Ledger:** `load_state` no longer prunes days, so `bounds.monthly_spend_usd`
+  (and `cost --days N`) see the calendar month instead of a rolling week.
+- **Admission:** quota and configured bounds are evaluated before a reservation
+  is written; a refusal can no longer leave a pending reservation that settles
+  as unknown and burns an RPD slot. `authorize` checks and books under one lock.
+- **Gates:** embeddings enforce the shared paid toggle. LM Studio Cloud and
+  open-network paid models answer to that toggle, not to Gemini's
+  `billing_active`/approval-poll controls.
+- **Security:** `openai-call` uses the no-redirect opener for every provider, so
+  a llama-swap bearer key cannot be replayed to a redirect target.
+- **Routing:** blacklist matching is canonical (`models/` insensitive) in
+  `dispatch` and the manifest; `_registry_model` resolves `api_model`;
+  llama-swap size classes use number boundaries (13B is not "lite"); the
+  manifest reports `daily_token_quota_exhausted`; `interact` fails closed when a
+  private domain cannot be verified; malformed prices are treated as unknown
+  instead of crashing `dispatch`.
+- **Queue:** a retried job copies its prompt/body files (purging the original no
+  longer breaks it); an unreadable or naive `run_after` is never claimed early.
+- **Peers/review:** snapshots drop LM Link `device` names; auto-review compares
+  the trailing model identity so the same weights under another device prefix
+  cannot grade themselves; `lms link status` at startup uses a 4 s budget.
+
+
 ## v0.14.3 — **2026-12-20**
 ### Added
 - **Autoswitch on model errors.** A retryable failure no longer re-runs the

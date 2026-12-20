@@ -193,11 +193,15 @@ final class DispatcherActivityStore: ObservableObject {
 }
 
 /// Active dispatcher timers, centered in the pane bar beside the deep-research
-/// lamp. Hidden when the queue is idle.
+/// lamp. Hidden when the queue is idle. `maxChips` keeps the row fitting: a
+/// compact bar shows one timer and a "+N" chip instead of pushing the menus.
 struct DispatcherActivityTimers: View {
     @ObservedObject private var store = DispatcherActivityStore.shared
+    var maxChips: Int = 3
 
-    private var visible: [DispatcherJobTimer] { Array(store.jobs.prefix(3)) }
+    private var visible: [DispatcherJobTimer] {
+        Array(store.jobs.prefix(max(1, maxChips)))
+    }
     private var overflow: Int { max(0, store.jobs.count - visible.count) }
 
     var body: some View {
@@ -215,6 +219,7 @@ struct DispatcherActivityTimers: View {
                         .padding(.vertical, 3)
                         .background(Capsule().fill(AppTheme.canvas))
                         .overlay(Capsule().stroke(AppTheme.border, lineWidth: 1))
+                        .fixedSize()
                         .help(overflowHelp)
                         .accessibilityLabel("\(overflow) more dispatcher jobs")
                 }
@@ -245,6 +250,7 @@ struct DispatcherActivityTimers: View {
                                   ? AppTheme.accent.opacity(0.65)
                                   : AppTheme.border,
                                   lineWidth: 1))
+        .fixedSize(horizontal: true, vertical: false)
         .help(job.help(now: store.now))
         .accessibilityLabel(job.isRunning
                             ? "Dispatcher job running"
