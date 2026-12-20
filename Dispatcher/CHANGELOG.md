@@ -3,6 +3,14 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.14.9 — **2026-12-20**
+### Fixed
+- `_manifest_prompt` scopes model naming to actual handoffs, tells the model to
+  answer direct questions directly, forbids routing/model/policy talk for
+  undelegated work, and forbids printing dispatcher JSON or tool syntax as
+  text. Fixes models that echoed a fake `{"tasks":[...]}` call or discussed
+  model choice instead of answering.
+
 ## v0.14.8 — **2026-12-20**
 ### Fixed
 - `_lan_peer_sanitize_snapshot` round-trips the capped snapshot through
