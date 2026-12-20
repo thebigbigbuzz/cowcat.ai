@@ -4,7 +4,7 @@ import Foundation
 /// the repository `VERSION` file by `scripts/bump_version.sh` and is surfaced
 /// in the cowcat.ai status strip.
 public enum DispatcherCoreInfo {
-    public static let version = "0.12.0"
+    public static let version = "0.13.0"
 }
 
 /// Thin Swift bridge to the dispatcher (`Dispatcher/router.py`).
@@ -381,6 +381,33 @@ public struct RouterClient: Sendable {
                      costUSD: obj["cost_usd"] as? Double,
                      notionalUSD: obj["notional_usd"] as? Double,
                      reconciled: obj["reconciled"] as? Bool ?? false)
+    }
+
+    /// Blocking call for any OpenAI-compatible provider (open-network, LM
+    /// Studio cloud/local, llama-swap). Every hosted provider runs through the
+    /// dispatcher with the same admission, key, and accounting rules.
+    public func openaiCall(model: String, body: [String: Any],
+                           maxOutputTokens: Int? = nil) async throws -> Reply {
+        let bodyFile = try writeBody(body)
+        defer { try? FileManager.default.removeItem(at: bodyFile) }
+        var args = ["openai-call", "--model", model,
+                    "--body-file", bodyFile.path, "--json"]
+        if let maxOutputTokens {
+            args += ["--max-output-tokens", String(maxOutputTokens)]
+        }
+        let data = try await run(args)
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let text = obj["reply"] as? String else {
+            throw Failure(code: 1, kind: "decode",
+                          detail: "openai-call output missing reply")
+        }
+        return Reply(model: obj["model"] as? String ?? model,
+                     family: obj["family"] as? String ?? model,
+                     requestedFamily: model, text: text,
+                     usage: obj["usage"] as? [String: Any] ?? [:],
+                     costUSD: obj["cost_usd"] as? Double,
+                     notionalUSD: obj["notional_usd"] as? Double,
+                     reconciled: false)
     }
 
     /// Streams text deltas from `router.py stream` (Gemini SSE passthrough).

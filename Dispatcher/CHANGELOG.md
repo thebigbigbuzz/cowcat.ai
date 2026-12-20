@@ -3,6 +3,49 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.13.0 — 2026-12-19
+### Added
+- **LAN dispatcher node sharing (`peers`).** `router.py peers
+  status|sync|snapshot|ingest|watch` shares sanitized model inventory,
+  statistics (usage totals, decayed fitness, queue counts) and reviews
+  (ratings/outcomes) between dispatcher nodes on the LAN, in the background.
+- Transport is **SSH remote-exec only** (stdin JSON / stdout JSON); no
+  dispatcher port is bound. Targets are LAN-only by construction: LAN-only name
+  or private literal, resolved to a LAN address, pinned with `HostName=` and
+  `ProxyCommand=none` / `ProxyJump=none` / forwarding disabled; WAN hostnames
+  are refused before any name lookup.
+- Snapshots are allowlist-sanitized on both send and receive; received
+  snapshots live in `state/lan_peers.json` and never mutate local registry,
+  inventory, usage, evals or routing. Config `lan_peers` + `COWCAT_AI_LAN_PEERS=0`.
+- `status --json` carries `lan_peers`; the background watcher auto-starts from
+  the installed app home (never from a checkout/test home) and backs off failed
+  hosts for 15 minutes.
+### Changed
+- `fitness_stats` computation factored into `_fitness_stats_entry` (same results).
+
+## v0.12.1 — 2026-12-19
+### Added
+- **Per-provider classes.** `model_class()` returns `local`, `lan`, `gemini`,
+  `lmstudio-cloud`, or the open-network endpoint id (`huggingface`,
+  `openrouter`, `nvidia`, `groq`, …). HF is no longer singled out as `hf` and
+  other endpoints are no longer pooled as `provider`. Legacy `this-mac` usage
+  remains recognised as the local class.
+- **Uniform `connector-status` schema 2.** A `providers` array reports the same
+  fields (`id`, `name`, `class`, `kind`, `configured`, `has_key`, `enabled`,
+  `probe`, `models`, `available`) for Local, LAN, Gemini, LM Studio Cloud and
+  every open-network endpoint; the old aggregate keys stay for compatibility.
+- `list --provider` accepts a provider family or a provider class
+  (`huggingface`, `openrouter`, `gemini`, …); `log --class` accepts any
+  provider class.
+### Changed
+- Hosted providers share one default dispatch rank; model score decides
+  between them.
+- Queue worker environments forward open-network `key_env` variables and
+  `COWCAT_AI_ENABLE_OPEN_NET`, matching the Gemini and llama-swap key paths.
+### Fixed
+- HF/open-network model counts in `connector-status` were always 0; they now
+  count the registry's selectable models per endpoint.
+
 ## v0.12.0 — 2026-12-19
 ### Added
 - **Sensitive mode (`COWCAT_AI_SENSITIVE=1`).** A hard privacy boundary set by

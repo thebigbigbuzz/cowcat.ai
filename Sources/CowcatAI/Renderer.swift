@@ -134,7 +134,7 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
                 from: NSRange(location: attr.length - 700_000, length: 700_000))
             let marker = NSMutableAttributedString(
                 string: "... earlier context trimmed ...\n\n",
-                attributes: [.font: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular),
+                attributes: [.font: NSFont.monospacedSystemFont(ofSize: 13.2, weight: .regular),
                              .foregroundColor: NSColor(calibratedWhite: 0.70, alpha: 1.0)])
             marker.append(tail)
             pendingTranscript = marker

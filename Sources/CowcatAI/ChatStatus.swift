@@ -36,12 +36,12 @@ enum ChatActivity: String, Equatable {
     var color: Color {
         switch self {
         case .ready: return AppTheme.accent
-        case .connecting: return .yellow
+        case .connecting: return AppTheme.warn
         case .thinking: return AppTheme.accent
-        case .usingTool: return .yellow
-        case .approval: return .yellow
-        case .error: return .red
-        case .offline: return .orange
+        case .usingTool: return AppTheme.warn
+        case .approval: return AppTheme.warn
+        case .error: return AppTheme.danger
+        case .offline: return AppTheme.warn
         }
     }
 }

@@ -11,5 +11,12 @@
       }
     ]
   },
-  "llamaswap_keys": {}
+  "llamaswap_keys": {},
+  "lan_peers": {
+    "enabled": true,
+    "hosts": [],
+    "auto_discover": true,
+    "interval_seconds": 60,
+    "name": ""
+  }
 }

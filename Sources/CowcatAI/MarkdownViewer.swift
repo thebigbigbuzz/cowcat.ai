@@ -84,8 +84,8 @@ final class MarkdownLibrary: ObservableObject {
         } catch {
             current = NSAttributedString(
                 string: "Could not read file: \(error.localizedDescription)",
-                attributes: [.font: NSFont.systemFont(ofSize: 14),
-                             .foregroundColor: NSColor.systemRed])
+                attributes: [.font: NSFont.systemFont(ofSize: 16.8),
+                             .foregroundColor: NSColor(hex: 0xF26D6D)])
             errorText = error.localizedDescription
         }
     }
@@ -129,7 +129,7 @@ struct MarkdownViewerView: View {
                 Button("Close") { dismiss() }
             }
             .padding(.horizontal, 16).padding(.vertical, 12)
-            Divider().overlay(Color.white.opacity(0.2))
+            Divider().overlay(AppTheme.border)
             HStack(spacing: 0) {
                 List(selection: $library.selection) {
                     ForEach(library.files) { file in
@@ -137,20 +137,20 @@ struct MarkdownViewerView: View {
                             Text(file.name).font(AppTheme.Text.bodyStrong)
                             Text(file.url.deletingLastPathComponent().lastPathComponent)
                                 .font(AppTheme.Text.label)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(AppTheme.textSecondary)
                         }
                         .tag(file.id)
                     }
                 }
                 .frame(minWidth: 190, maxWidth: 260)
-                Divider().overlay(Color.white.opacity(0.2))
+                Divider().overlay(AppTheme.border)
                 Group {
                     if let attributed = library.current {
                         MarkdownTextView(attributed: attributed)
                     } else {
                         Text("No markdown files in this workspace.\nUse Open... to pick one.")
                             .multilineTextAlignment(.center)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(AppTheme.textSecondary)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
@@ -174,12 +174,16 @@ struct MarkdownTextView: NSViewRepresentable {
         scrollView.autohidesScrollers = true
         scrollView.verticalScroller?.controlSize = .small
         scrollView.drawsBackground = true
-        scrollView.backgroundColor = .black
+        scrollView.backgroundColor = NSColor(hex: 0x141311)
         let textView = NSTextView()
         textView.isEditable = false
         textView.isSelectable = true
         textView.drawsBackground = true
-        textView.backgroundColor = .black
+        textView.backgroundColor = NSColor(hex: 0x141311)
+        textView.selectedTextAttributes = [
+            .backgroundColor: NSColor(hex: 0xFFB000, alpha: 0.28),
+            .foregroundColor: NSColor(hex: 0xF5F1E8),
+        ]
         textView.textContainerInset = NSSize(width: 14, height: 10)
         textView.textContainer?.widthTracksTextView = true
         textView.isHorizontallyResizable = false

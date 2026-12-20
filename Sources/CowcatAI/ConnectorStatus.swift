@@ -1,26 +1,10 @@
 import SwiftUI
 
-enum ConnectorID: String, CaseIterable, Identifiable {
-    // One chip per ModelClass: this mac, LAN, HF (aggregator), provider. The
-    // old seven mixed vendors (Gemini), transports (SSH, Remote) and mechanisms
-    // (Link, Open) in one row — see ModelTaxonomy for the review behind this.
-    case thisMac, lan, hf, provider
-    var id: String { rawValue }
-
-    var modelClass: ModelClass {
-        switch self {
-        case .thisMac: return .thisMac
-        case .lan: return .lan
-        case .hf: return .hf
-        case .provider: return .provider
-        }
-    }
-
-    var shortLabel: String { modelClass.title }
-}
-
+/// One bottom-strip indicator. Its id is a `ModelClass.id`, so the strip and
+/// the model picker share one per-provider taxonomy (local, lan, gemini,
+/// huggingface, openrouter, nvidia, groq, …).
 struct ConnectorStatus: Identifiable {
-    let id: ConnectorID
+    let id: String
     let label: String
     let short: String
     let available: Bool
@@ -50,38 +34,33 @@ final class ConnectorStatusStore: ObservableObject {
         if let client = RouterClient(), let data = try? await client.connectorStatus() {
             snapshot = data
         }
-        let gem = snapshot["gemini"] as? [String: Any] ?? [:]
-        let cloud = snapshot["lmstudio-cloud"] as? [String: Any] ?? [:]
-        let open = snapshot["open-net"] as? [String: Any] ?? [:]
-        let openOK = (open["ok"] as? [String]) ?? []
-        let openAuth = (open["auth"] as? [String]) ?? []
-        let openOther = (open["other"] as? [String: Any]) ?? [:]
-        let cloudModels = cloud["models"] as? Int ?? 0
-        let gemKey = gem["key"] as? Bool ?? false
-        let gemModels = gem["models"] as? Int ?? 0
-        let billing = gem["billing"] as? Bool ?? false
+        let rawProviders = (snapshot["providers"] as? [[String: Any]]) ?? []
+        let byID = Dictionary(uniqueKeysWithValues: rawProviders.compactMap {
+            provider -> (String, [String: Any])? in
+            guard let id = provider["id"] as? String else { return nil }
+            return (id, provider)
+        })
 
         let activeChat = panes.primary
         let (provider, name) = AppModel.parse(activeChat.selectedModel)
         let selected = activeChat.models.first { $0.id == activeChat.selectedModel }
-        let cls = ModelTaxonomy.classify(provider: provider, name: name,
-                                         origin: selected?.origin)
-        let active: ConnectorID
-        switch cls {
-        case .thisMac: active = .thisMac
-        case .lan: active = .lan
-        case .hf: active = .hf
-        case .provider: active = .provider
-        }
+        let activeClass = ModelTaxonomy.classify(provider: provider, name: name,
+                                                 origin: selected?.origin)
+        let activeID = activeClass.id
 
         let peers = modelServer.link?.peers ?? []
         let connectedPeers = peers.filter {
             ($0.status ?? "").lowercased() == "connected"
         }
-        let remoteCount = activeChat.workspaces.filter { $0.kind == .remoteHTTP }.count
+        let remotePrivate = activeChat.workspaces.filter {
+            $0.kind == .remoteHTTP && ModelTaxonomy.isPrivateHost(
+                URL(string: $0.baseURL)?.host ?? "")
+        }.count
         let sshCount = activeChat.workspaces.filter { $0.kind == .ssh }.count
+        let lanWorkspaces = sshCount + remotePrivate
         let localModels = modelServer.models.count
         let loaded = modelServer.loaded.count
+        let lanRouterModels = byID[ModelClass.lan.id]?["models"] as? Int ?? 0
         let checked = Date()
 
         let peerReport = peers.isEmpty
@@ -89,68 +68,101 @@ final class ConnectorStatusStore: ObservableObject {
             : peers.map { p in
                 "\(p.deviceName): \(p.status ?? "unknown")"
             }.joined(separator: " · ")
-        let openReport = "\(openOK.count) reachable: \(openOK.joined(separator: ", "))"
-            + " · \(openAuth.count) need keys: \(openAuth.joined(separator: ", "))"
-            + (openOther.isEmpty ? "" : " · other: " + openOther.map { "\($0.key)=\($0.value)" }.joined(separator: ", "))
-        // Open LLM models are hidden behind the Settings toggle — off by
-        // default — so the chip reflects the switch, not just reachability.
-        let openNetOn = RouterControlSettings.shared.openNetModelsEnabled
 
-        let remotePrivate = activeChat.workspaces.filter {
-            $0.kind == .remoteHTTP && ModelTaxonomy.isPrivateHost(
-                URL(string: $0.baseURL)?.host ?? "")
-        }.count
-        let lanWorkspaces = sshCount + remotePrivate
-        let connectedPeerCount = connectedPeers.count
-        let hfReachable = openOK.contains("huggingface")
-        let hfCount = hfReachable
-            ? (openOther["huggingface"] as? Int ?? 0) : 0
-        let providerEndpoints = openOK.filter { $0 != "huggingface" }
-        let providerCount = providerEndpoints.count + (gemKey ? 1 : 0)
-            + (cloudModels > 0 ? 1 : 0)
-        // Computed before interpolation: a multi-line ternary inside one breaks
-        // the string parser.
-        let providerEndpointList = providerEndpoints.isEmpty
-            ? "no other endpoint reachable"
-            : providerEndpoints.joined(separator: ", ")
+        let localStatus = ConnectorStatus(
+            id: ModelClass.local.id,
+            label: "Local — this Mac",
+            short: ModelClass.local.title,
+            available: modelServer.isRunning,
+            active: activeID == ModelClass.local.id,
+            detail: modelServer.isRunning ? "\(localModels) models" : "server off",
+            report: "Server \(modelServer.isRunning ? "running" : "off") · "
+                + "\(localModels) models · \(loaded) loaded · free · works offline",
+            error: modelServer.errorText
+                ?? (modelServer.isRunning ? nil : "LM Studio server is not running."),
+            checkedAt: checked)
 
-        statuses = [
-            ConnectorStatus(id: .thisMac, label: "This Mac", short: ConnectorID.thisMac.shortLabel,
-                            available: modelServer.isRunning, active: active == .thisMac,
-                            detail: modelServer.isRunning ? "\(localModels) models" : "server off",
-                            report: "Server \(modelServer.isRunning ? "running" : "off") · "
-                                + "\(localModels) models · \(loaded) loaded · free · works offline",
-                            error: modelServer.errorText
-                                ?? (modelServer.isRunning ? nil : "LM Studio server is not running."),
-                            checkedAt: checked),
-            ConnectorStatus(id: .lan, label: "LAN — your hardware", short: ConnectorID.lan.shortLabel,
-                            available: connectedPeerCount > 0 || lanWorkspaces > 0,
-                            active: active == .lan,
-                            detail: "\(connectedPeerCount) peer(s) · \(lanWorkspaces) workspace(s)",
-                            report: "Trusted network · \(peerReport) · "
-                                + "\(lanWorkspaces) private-address workspace(s) · free · works offline",
-                            error: (connectedPeerCount > 0 || lanWorkspaces > 0) ? nil
-                                : "No linked peer or private-address workspace is reachable.",
-                            checkedAt: checked),
-            ConnectorStatus(id: .hf, label: "HF — aggregator wallet", short: ConnectorID.hf.shortLabel,
-                            available: hfReachable && openNetOn, active: active == .hf,
-                            detail: hfReachable ? "\(hfCount) models" : "unreachable",
-                            report: "Pays from your HF credits · upstream provider chosen per request "
-                                + "· a third party sees every prompt · needs internet",
-                            error: openNetOn ? nil
-                                : "Open-network models are hidden; enable them in Settings > Dispatcher behaviour.",
-                            checkedAt: checked),
-            ConnectorStatus(id: .provider, label: "Provider — first-party APIs",
-                            short: ConnectorID.provider.shortLabel,
-                            available: providerCount > 0, active: active == .provider,
-                            detail: "\(providerCount) endpoint(s)",
-                            report: "\(gemKey ? "Gemini key set" : "Gemini key missing") · "
-                                + "\(cloudModels) LM Studio cloud models · "
-                                + providerEndpointList
-                                + " · your key · metered · needs internet",
-                            error: providerCount == 0 ? "No provider endpoint is configured." : nil,
-                            checkedAt: checked),
-        ]
+        let lanAvailable = connectedPeers.count > 0 || lanWorkspaces > 0
+            || lanRouterModels > 0
+        let lanStatus = ConnectorStatus(
+            id: ModelClass.lan.id,
+            label: "LAN — your hardware",
+            short: ModelClass.lan.title,
+            available: lanAvailable,
+            active: activeID == ModelClass.lan.id,
+            detail: "\(connectedPeers.count) peer(s) · \(lanWorkspaces) workspace(s)",
+            report: "Trusted network · \(peerReport) · "
+                + "\(lanWorkspaces) private-address workspace(s) · "
+                + "\(lanRouterModels) router LAN model(s) · free · works offline",
+            error: lanAvailable ? nil
+                : "No linked peer, private workspace, or LAN server is reachable.",
+            checkedAt: checked)
+
+        var remoteStatuses: [ConnectorStatus] = []
+        for p in rawProviders {
+            guard let id = p["id"] as? String,
+                  id != ModelClass.local.id, id != ModelClass.lan.id else { continue }
+            let cls = ModelClass.named(id)
+            let label = (p["name"] as? String) ?? cls.title
+            let kind = p["kind"] as? String ?? "api"
+            let configured = p["configured"] as? Bool ?? false
+            let hasKey = p["has_key"] as? Bool ?? false
+            let enabled = p["enabled"] as? Bool ?? true
+            let probe = p["probe"] as? String
+            let models = p["models"] as? Int ?? 0
+            let available = p["available"] as? Bool ?? false
+            // One rule for every provider: show it when it is configured,
+            // reachable, or has models. No vendor gets a special chip.
+            guard configured || models > 0 || probe == "ok" else { continue }
+
+            let detail: String
+            if !enabled {
+                detail = "disabled"
+            } else if kind == "hosted" {
+                detail = "\(models) models"
+            } else if !hasKey {
+                detail = "no key"
+            } else if models > 0 {
+                detail = "\(models) models"
+            } else if let probe, probe != "ok" {
+                detail = probe
+            } else {
+                detail = "ready"
+            }
+
+            var error: String?
+            if !enabled {
+                error = "Open-network models are hidden; enable them in Settings > Dispatcher behaviour."
+            } else if kind != "hosted" && !hasKey {
+                error = "No API key configured for \(label)."
+            } else if let probe, probe != "ok" {
+                error = "Probe: \(probe)"
+            } else if models == 0 {
+                error = "No selectable models yet."
+            }
+
+            var report: String
+            if kind == "hosted" {
+                report = "\(label) · \(models) model(s) · served through LM Studio"
+                    + " · needs internet"
+            } else {
+                report = "\(label) · \(hasKey ? "key present" : "no key")"
+                    + " · \(models) model(s)"
+                if let probe { report += " · probe \(probe)" }
+                report += " · your key · metered · needs internet"
+            }
+
+            remoteStatuses.append(ConnectorStatus(
+                id: id, label: label, short: cls.title,
+                available: available, active: activeID == id,
+                detail: detail, report: report, error: error, checkedAt: checked))
+        }
+        remoteStatuses.sort { a, b in
+            let ra = ModelClass.rank(ModelClass.named(a.id))
+            let rb = ModelClass.rank(ModelClass.named(b.id))
+            return ra != rb ? ra < rb : a.id < b.id
+        }
+        statuses = [localStatus, lanStatus] + remoteStatuses
     }
 }
 
@@ -164,26 +176,40 @@ private func tokenLabel(_ value: Int) -> String {
 private struct ConnectorChip: View {
     let status: ConnectorStatus
 
+    private var dot: some View {
+        // Shape + colour: a filled disc means available, a hollow ring means
+        // unavailable, so the state never depends on red/green alone.
+        Group {
+            if status.available {
+                Circle().fill(status.active ? AppTheme.ok : AppTheme.ok.opacity(0.7))
+            } else {
+                Circle().stroke(AppTheme.danger, lineWidth: 1.2)
+            }
+        }
+        .frame(width: 6, height: 6)
+    }
+
     var body: some View {
         HStack(spacing: 3) {
-            Circle()
-                .fill(status.available
-                      ? (status.active ? Color.green : Color.green.opacity(0.65))
-                      : Color.red.opacity(0.7))
-                .frame(width: 5, height: 5)
+            dot
             Text(status.short)
                 .font(status.active ? AppTheme.Text.microStrong
                                     : AppTheme.Text.micro)
-                .foregroundStyle(status.active
-                                 ? AppTheme.accent
-                                 : .white.opacity(status.available ? 0.72 : 0.42))
+                .lineLimit(1)
+                // Unavailable labels use textSecondary (9.1:1 on surface),
+                // not a low-opacity white that fails the 4.5:1 floor.
+                .foregroundStyle(status.active ? AppTheme.accent
+                                               : AppTheme.textSecondary)
         }
         .padding(.horizontal, 5).padding(.vertical, 2)
-        .background(status.active ? AppTheme.accent.opacity(0.15) : .white.opacity(0.04),
+        .background(status.active ? AppTheme.selection : .white.opacity(0.04),
                     in: Capsule())
+        .overlay(Capsule().stroke(status.active ? AppTheme.selectionEdge
+                                                : .clear,
+                                  lineWidth: AppTheme.selectionEdgeWidth))
         .help(status.tooltip)
         .accessibilityLabel(status.tooltip)
-        .accessibilityIdentifier("connector.\(status.id.rawValue)")
+        .accessibilityIdentifier("connector.\(status.id)")
     }
 }
 
@@ -191,71 +217,50 @@ struct StatusStripView: View {
     @ObservedObject var chat: ChatModel
     @ObservedObject var modelServer: LMSServerStore
     @ObservedObject var panes: PaneStore
-    let onOpenModels: () -> Void
     @StateObject private var connectors = ConnectorStatusStore()
+    @State private var cloudLimit = CloudContextLimit.stored()
+
+    private var contextRatio: Double {
+        Double(chat.contextEstimate) / Double(max(1, chat.selectedModelContextLength))
+    }
 
     private var contextColor: Color {
-        let ratio = Double(chat.contextEstimate) / Double(max(1, chat.selectedModelContextLength))
-        if ratio >= 0.9 { return .red }
-        if ratio >= 0.7 { return .orange }
-        return .white.opacity(0.7)
+        if contextRatio >= 0.9 { return AppTheme.danger }
+        if contextRatio >= 0.7 { return AppTheme.warn }
+        return AppTheme.textSecondary
+    }
+
+    /// Shape cue for the threshold so the meter does not rely on colour alone.
+    private var contextIcon: String {
+        if contextRatio >= 0.9 { return "exclamationmark.octagon.fill" }
+        if contextRatio >= 0.7 { return "exclamationmark.triangle.fill" }
+        return "text.alignleft"
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 8) {
-                VersionStatusBadge()
-                HStack(spacing: 4) {
-                    Image(systemName: "text.alignleft").font(AppTheme.Text.micro)
-                    // Fixed columns: "9" -> "9.4k" must not shove the meter sideways.
-                    HStack(spacing: 1) {
-                        Text(tokenLabel(chat.contextEstimate))
-                            .frame(width: 32, alignment: .trailing)
-                        Text("/").foregroundStyle(AppTheme.textTertiary)
-                        Text(tokenLabel(chat.selectedModelContextLength))
-                            .frame(width: 32, alignment: .trailing)
-                    }
-                    .font(AppTheme.Text.micro)
-                    .monospacedDigit()
-                    .fixedSize()
-                    ProgressView(value: min(1, Double(chat.contextEstimate)
-                                            / Double(max(1, chat.selectedModelContextLength))))
-                        .controlSize(.mini)
-                        .frame(width: 42)
+        // All provider chips stay visible; when the window is too narrow, the
+        // row scrolls horizontally and the right-hand stats (RAM, etc.) move
+        // offside rather than the providers being hidden or truncated.
+        GeometryReader { geo in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    SensitiveModeButton(lan: chat.sensitiveLANSelected)
+                    verticalRule
+                    Text("PROVIDERS")
+                        .font(AppTheme.Text.microStrong)
+                        .foregroundStyle(AppTheme.textTertiary)
+                        .fixedSize()
+                    providerChips
+                    Spacer(minLength: 8)
+                    verticalRule
+                    rightStats
                 }
-                .foregroundStyle(contextColor)
-                .help("Context used: \(chat.contextEstimate) of \(chat.selectedModelContextLength) tokens")
-                .accessibilityIdentifier("status.context")
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .frame(minWidth: geo.size.width, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            // Bottom-centre Sensitive control: muted red at rest, lit red on.
-            SensitiveModeButton(lan: chat.sensitiveLANSelected)
-            HStack(spacing: 8) {
-                ForEach(connectors.statuses) { status in
-                    ConnectorChip(status: status)
-                }
-                Button(action: onOpenModels) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "square.stack.3d.up")
-                            .font(AppTheme.Text.micro)
-                        Text("Models")
-                            .font(AppTheme.Text.microStrong)
-                    }
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(.white.opacity(0.06), in: Capsule())
-                    .overlay(Capsule().stroke(AppTheme.controlBorder, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-                .help("Available models — This Mac & LM Link (Shift+Cmd+L)")
-                .accessibilityLabel("Available models on This Mac and LM Link")
-                .accessibilityIdentifier("status.models")
-                ModelMemoryBadge(server: modelServer)
-                MemoryStatusBadge()
-            }
-            .frame(maxWidth: .infinity, alignment: .trailing)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 4)
+        .frame(height: 32)
         .background(AppTheme.surface)
         .overlay(alignment: .top) {
             Rectangle().fill(AppTheme.separator).frame(height: 1)
@@ -277,6 +282,111 @@ struct StatusStripView: View {
             for: RouterControlSettings.openNetModelsDidChange)) { _ in
             Task { await refresh() }
         }
+    }
+
+    private var verticalRule: some View {
+        Rectangle()
+            .fill(AppTheme.separator)
+            .frame(width: 1, height: 16)
+            .fixedSize()
+    }
+
+    private var providerChips: some View {
+        HStack(spacing: 8) {
+            ForEach(connectors.statuses) { status in
+                ConnectorChip(status: status)
+            }
+        }
+        .fixedSize()
+    }
+
+    private var rightStats: some View {
+        HStack(spacing: 8) {
+            // Telemetry: context use + cloud cap. Metadata (memory) follows
+            // after a rule so the strip reads as controls | providers |
+            // telemetry | metadata.
+            contextMeter
+            cloudContextMenu
+            verticalRule
+            ModelMemoryBadge(server: modelServer)
+        }
+        .fixedSize()
+    }
+
+    /// Small pulldown that caps the context sent to cloud models. It changes
+    /// the real prompt budget (`ChatModel.promptBudget(for:)`), not just the
+    /// meter; local and LAN models are untouched.
+    private var cloudContextMenu: some View {
+        Menu {
+            ForEach(CloudContextLimit.options, id: \.tokens) { option in
+                Button {
+                    CloudContextLimit.set(option.tokens)
+                    cloudLimit = option.tokens
+                } label: {
+                    if option.tokens == cloudLimit {
+                        Label(option.label, systemImage: "checkmark")
+                    } else {
+                        Text(option.label)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: "cloud")
+                    .font(AppTheme.Text.micro)
+                Text("ctx \(CloudContextLimit.label(for: cloudLimit))")
+                    .monospacedDigit()
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 7, weight: .semibold))
+            }
+            .font(AppTheme.Text.micro)
+            .foregroundStyle(cloudLimit > 0
+                             ? AppTheme.accent : AppTheme.textSecondary)
+        }
+        .menuStyle(.borderlessButton)
+        .capsuleChrome()
+        .fixedSize()
+        .help("Cloud context limit — caps how many prompt tokens are sent to "
+              + "cloud models (Gemini, LM Studio Cloud, HF, OpenRouter…). "
+              + "Older messages are trimmed to fit. Local and LAN models are "
+              + "unaffected.")
+        .accessibilityLabel("Cloud context limit")
+        .accessibilityValue(CloudContextLimit.label(for: cloudLimit))
+        .accessibilityIdentifier("status.cloudContext")
+    }
+
+    private var contextMeter: some View {
+        HStack(spacing: 4) {
+            Image(systemName: contextIcon).font(AppTheme.Text.micro)
+            // Fixed columns: "9" -> "9.4k" must not shove the meter sideways.
+            HStack(spacing: 1) {
+                Text(tokenLabel(chat.contextEstimate))
+                    .frame(width: 40, alignment: .trailing)
+                Text("/").foregroundStyle(AppTheme.textTertiary)
+                Text(tokenLabel(chat.selectedModelContextLength))
+                    .frame(width: 40, alignment: .trailing)
+            }
+            .font(AppTheme.Text.micro)
+            .monospacedDigit()
+            .fixedSize()
+            ProgressView(value: min(1, Double(chat.contextEstimate)
+                                    / Double(max(1, chat.selectedModelContextLength))))
+                .controlSize(.mini)
+                .frame(width: 50)
+        }
+        .foregroundStyle(contextColor)
+        .help(contextHelp)
+        .accessibilityIdentifier("status.context")
+    }
+
+    private var contextHelp: String {
+        let used = chat.contextEstimate
+        let limit = chat.selectedModelContextLength
+        if chat.isCloudModel(chat.selectedModel), cloudLimit > 0 {
+            return "Context used: \(used) of \(limit) tokens"
+                + " (cloud limit \(CloudContextLimit.label(for: cloudLimit)))"
+        }
+        return "Context used: \(used) of \(limit) tokens"
     }
 
     private func refresh() async {

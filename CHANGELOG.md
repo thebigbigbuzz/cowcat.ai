@@ -4,6 +4,372 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.0 — 2026-12-19 — "Sensitive" (alpha)
+### Added
+- **Sensitive mode.** One click on the bottom-strip **Sensitive** button (muted
+  red at rest, lit red while engaged) keeps both the dispatcher and the primary
+  agent on **This Mac** or a **fully LAN-only** server, blocking every WAN API
+  and model: Gemini, LM Studio Cloud, open-network providers, public endpoints
+  and LM Link. A LAN model is allowed with a visible warning. Settings carries
+  the same toggle; Data Mining is restricted to on-device or LAN-only sources.
+  `docs/SENSITIVE.md` defines what Sensitive mode blocks, allows, and does not
+  do from a security standpoint; a dedicated Sensitive GitHub page is planned.
+- **Sensitive button tooltip** stating what it does in one line per state.
+- **Cloud context limit.** A bottom-strip pulldown (Auto / 8k / 16k / 32k /
+  64k / 128k) caps prompt tokens sent to cloud models by trimming older
+  messages through the real request budget. Local, LM Link and private-LAN
+  models are unaffected.
+- **LAN dispatcher node sharing.** Dispatcher nodes on the same LAN share
+  sanitized model information, usage/fitness statistics and model reviews in
+  the background over SSH remote-exec only (no port bound; WAN refused before
+  lookup; snapshots exclude prompts, task text, notes, API keys and paths).
+  `router.py peers status|sync|snapshot|ingest|watch`.
+- **Version tab in Settings.** Shows the app version, build stamp and
+  dispatcher core version, each with Copy. The bottom-strip version chip is
+  gone.
+### Changed
+- **Provider parity.** One taxonomy per provider (Local, LAN, Gemini, HF,
+  OpenRouter, NVIDIA, Groq, Cerebras, Together, Mistral, GitHub, LM Studio
+  Cloud); HF is no longer a special class and open-network providers are no
+  longer lumped into a catch-all bucket. The bottom strip shows one
+  availability chip per provider, and every hosted provider shares one ranking
+  tier in the dispatcher, with its key and open-network flag forwarded to
+  workers. Open-provider chat calls the dispatcher's `openai-call`.
+- **Tuxedo-cat identity.** The app icon, app-bar mark, thinking-effort cats,
+  Single/Dispatch menu glyphs, tool-policy cats and the inline thinking
+  indicator all share a black/white/green-eyed tuxedo palette.
+- **Reviewed palette.** Warm near-black surfaces and off-white reading text,
+  amber reserved for interactive/active/focus, unified status tokens, soft CRT
+  transcript as the default (full amber CRT optional), amber selection wash
+  and a keyboard-focus ring on the composer.
+- **Reviewed layout.** Top-bar workspace · chat anchor; second bar balanced
+  with icon-only thinking cat and tool-policy cat; Sensitive left of the
+  provider chips under a **PROVIDERS** tag; provider chips stay visible while
+  telemetry scrolls; empty-pane cues; Send active state with the resend arrow
+  beside it; agent-id banner shows the current primary model.
+- **Readable UI.** Default text is 20% larger across the app (terminals
+  exempt) and explanatory copy was tightened for technical users; no em dashes
+  in menus; menu rows aligned.
+- Dual-pane chat removed; duplicate far-right chat menu removed; the large
+  welcome title removed; the app RAM chip, top-bar offline badge and
+  conversation pane status line removed.
+- Dispatcher core is now **0.13.0** (LAN peers, uniform provider status
+  schema 2, provider-class accounting).
+### Fixed
+- **Dispatch stays Dispatch.** The primary-model/Dispatch invariant is
+  enforced whenever the primary changes (session restore, refresh, Sensitive
+  switch), not only in the picker; turning Sensitive off refreshes the cloud
+  model catalog immediately.
+- **HF / open-network models reach the picker again** (`list --provider
+  open-net` was rejected by argparse), and the dispatcher reports the HF model
+  count correctly.
+- **Settings text-size picker** updates immediately after a selection.
+- Remote HTTP workspaces are classified by endpoint host, so LAN servers land
+  under **LAN**; dispatcher legacy-home migration runs after `load_json`.
+### Tests
+- Dispatcher `SensitiveModeTest`, `SensitiveLlamaswapTest`, `test_lan_peers.py`,
+  and `--model-selection-test` cover Sensitive clamping, LAN-only routing, LAN
+  peer sanitization, and the dispatch invariant.
+
+
+## v0.71.25 — 2026-12-19 — "Settings Size Picker" (alpha)
+### Fixed
+- **Text size dropdown in Settings kept showing the old size.** The Settings
+  sheet observes `PaneStore`, not the chat model, so the size `Picker` did
+  not re-render after a selection — the value persisted and the pane rebuilt,
+  but the control still displayed the size it opened with. Each of the three
+  pickers (Conversation pane, Dispatcher pane, Thinking & tools) is now its
+  own view observing `ChatModel` (`PaneSizePicker`), and displays an
+  unexpected stored value instead of an empty control.
+
+## v0.71.24 — 2026-12-19 — "Thinking Cowcat" (alpha)
+### Changed
+- **Cowcat thinking indicator in the agent id bar.** While a reply streams,
+  the Agent mode banner now shows the tuxedo cat at the pane's current
+  thinking effort (the same cat as the thinking-effort dropdown), breathing
+  gently inline in the bar, in place of the generic system spinner. The
+  Dispatcher and Thinking & tools banners use the same cowcat indicator while
+  active. Holds still under Reduce Motion; hidden from accessibility (the
+  banner label already announces the state).
+
+## v0.71.23 — 2026-12-19 — "Quiet Sensitive, Aligned Menus" (alpha)
+### Changed
+- **Sensitive is quieter when inactive.** The resting button drops to a
+  recessed rose (#8A5252 on #1B1010) with a faint 0.75 pt border, so the lit
+  red engaged state is the only thing that draws attention in the strip.
+- **No em dashes in menus.** All menu rows and section headers now use a
+  colon: "EXECUTION: primary vs dispatcher", "THINKING EFFORT: reasoning
+  budget", "Single: primary executes all work", "Dispatch: delegate subtasks
+  via dispatcher", "TOOL EXECUTION: automatic or approval first", "TOOL CALLS:
+  transcript visibility", "Sensitive · LAN model: stays on your local
+  network", and the app menu "Models: This Mac & LM Link...".
+- **Menus aligned.** Single and Dispatch rows now carry tuxedo-cat glyphs
+  (plain cat, cat with a branch badge) like the thinking-effort rows, and
+  explanatory notes use an info icon so every row's text starts at the same
+  column in both dropdowns.
+
+## v0.71.22 — 2026-12-19 — "Dispatch Stays Dispatch" (alpha)
+### Fixed
+- **Dispatch shows as unavailable after turning Sensitive on.** The primary-model
+  / Dispatch invariant (a Gemini or open-network primary cannot call dispatcher
+  tools) was only enforced in `selectModel`, so a model restored from a
+  session, auto-picked by a refresh, or switched by Sensitive's reconciliation
+  could leave Dispatch "on" behind a non-tool primary — the cowcat menu then
+  rendered Dispatch as a checked-but-disabled ("unavailable") row until some
+  later action repainted the model. `selectedModel` now enforces the invariant
+  in its `didSet` (`primarySupportsDispatch`), the menu reads that same flag,
+  and the Sensitive toggle reconciles the model synchronously in the same turn
+  as the click. Turning Sensitive off now also refreshes the model catalog so
+  Gemini / open-network rows return to the picker immediately, and entering
+  Sensitive on This Mac with a non-loopback server URL clears the blocked
+  selection instead of leaving it in place.
+### Tests
+- `--model-selection-test`: covers `gemini_primary_drops_dispatch`,
+  `open_primary_drops_dispatch`, `local_primary_keeps_dispatch`, and the
+  inline Sensitive switch (`sensitive_switch_replaces_gemini_inline`,
+  `sensitive_switch_dispatch_capable`).
+
+## v0.71.21 — 2026-12-19 — "Tool Cat" (alpha)
+### Changed
+- **Tool settings match the thinking dropdown.** The tool-execution menu on
+  the second bar is now the same kind of control as the thinking cat: an
+  icon-only capsule (`fixedSize` + `capsuleChrome`) showing a tuxedo cat with
+  a badge for the active policy (amber `shield.slash.fill` automatic, blue
+  `hand.raised.fill` ask every time, blue `checkmark.shield.fill` model
+  check). Menu rows are Toggles with 16 pt cat glyphs instead of plain
+  Buttons with checkmark circles, sections use the same CAPS dash headers
+  (TOOL EXECUTION / TOOL CALLS), and the control exposes an accessibility
+  value naming the current policy. Policy rows read "Automatic: run tools
+  without asking", "Ask every time: approve each call", "Model check: a
+  model reviews each call".
+
+## v0.71.20 — 2026-12-19 — "Reviewed Layout" (alpha)
+### Changed
+- **Top bar context anchor.** The middle of the top bar now shows the current
+  workspace and chat (dim workspace · brighter chat) instead of empty space —
+  it updates live on workspace/chat switches, is non-interactive, and never
+  overlaps the app mark or right-hand icons.
+- **Second bar rebalanced.** Session scope stays left (This Mac → chat → model);
+  thinking effort (the cowcat) and tool-execution settings moved to the far
+  right. At narrow widths the machine and chat menus collapse to icon-only
+  capsules (`ViewThatFits`).
+- **Empty panes are no longer black voids.** Each pane shows a subtle centered
+  cue when idle: conversation "Awaiting input", Dispatcher "Dispatcher is off"
+  / "Waiting for dispatch" with the next step, Thinking & tools "No activity
+  yet" (with the offline hint when the server is down). Cues are non-blocking
+  and hidden from accessibility; the banner already announces state.
+- **Pane headers.** Clearer status dot (6 pt), slightly stronger idle banner
+  contrast for Dispatcher/Agent mode, and banners aligned to the control inset.
+- **Composer.** Send is now a custom control with a distinct active state
+  (amber fill, dark text, soft glow) driven by its own observer so it enables
+  on the first keystroke; the resend arrow is hidden in an empty chat; the
+  placeholder is dimmer.
+- **Bottom strip grouping.** A rule now separates telemetry (context meter +
+  cloud cap) from metadata (memory pill), completing the controls | providers |
+  telemetry | metadata reading order.
+
+## v0.71.19 — 2026-12-19 — "LAN Nodes" (alpha)
+### Added
+- **LAN dispatcher node sharing.** Dispatcher nodes on the same LAN share
+  sanitized model information, usage/fitness statistics and model quality
+  reviews in the background. Transport is SSH remote-exec only (stdin/stdout
+  JSON) — no port is bound. Targets are LAN-only by construction: a
+  loopback/private literal or LAN-only name, resolved to a LAN address, pinned
+  as `HostName=` with ProxyCommand/ProxyJump/forwarding disabled; WAN hostnames
+  are refused before any lookup. Snapshots exclude prompts, task text, workspace
+  labels, task ids, notes, API keys and file paths; received snapshots are
+  re-sanitized and isolated in `state/lan_peers.json`.
+- `router.py peers status|sync|snapshot|ingest|watch`; `status --json` includes a
+  `lan_peers` summary. Config: `lan_peers.enabled/hosts/auto_discover/
+  interval_seconds/name`; `COWCAT_AI_LAN_PEERS=0` disables.
+- Peers come from explicit `lan_peers.hosts` plus plain-shell `~/.ssh/config`
+  Host aliases that resolve to LAN addresses. The background watcher
+  auto-starts for the installed app and syncs every 60 s (15 min backoff on
+  failed hosts).
+- Dispatcher core bumped to 0.13.0.
+
+## v0.71.18 — 2026-12-19 — "Version Tab" (alpha)
+### Changed
+- **Version moved to Settings.** The bottom-strip version chip
+  (`vX.Y.Z · dX.Y.Z`) is gone; Settings now has two tabs — **General** (the
+  existing settings) and **Version** — showing the cowcat.ai version, build
+  stamp and dispatcher core version, each with a Copy button.
+
+
+## v0.71.17 — 2026-12-19 — "Tidy Bar" (alpha)
+### Changed
+- **Thinking dropdown is now an icon.** The `Thinking: …` capsule is replaced
+  by an icon-only Menu showing the cowcat, with a different cat for each
+  effort level: Off is asleep (dimmed, closed eyes + Z), Auto is the plain
+  tuxedo, Low has a wink and one amber idea spark, Medium wears round glasses
+  with two sparks, and High adds a graduation cap + amber tassel and sparks.
+  The dropdown rows still spell out each level and show its cat.
+- **Resend arrow moved next to Send.** The ↺ Regenerate button (Stop while
+  streaming) now sits to the right of Send in the composer instead of the far
+  right of the pane bar.
+- **Composer focus ring** restored: white outer + amber inner rings when the
+  message field is focused; resting edge uses the control border.
+### Removed
+- **App RAM chip** from the bottom strip (cowcat.ai's own process footprint).
+  The MDL chip for memory held by loaded models stays. The app RAM pill used to
+  sit beside MDL; it is gone to keep the strip focused on model/provider data.
+
+
+## v0.71.16 — 2026-12-19 — "Reviewed Palette" (alpha)
+### Changed
+- **Colour scheme revision** (from the vision-model review): warm near-black
+  surfaces widened (#0B0B0A / #141311 / #211E19, overlay #2A2620), warm
+  off-white reading text (#F5F1E8 / #BDB5A6 / #8C8578), amber kept for
+  interactive/active/focus, control border #766F60 (>=3.3:1 on every surface).
+- **Sensitive button**: resting muted rose #C86E6E on #2A1414 (4.9:1, was
+  1.96:1); engaged white on lit red #CC3B3B (4.9:1) with glow.
+- **Status tokens** `ok/warn/danger/info` replace raw system colours across
+  the app; provider chips use a filled/hollow dot shape plus textSecondary
+  labels, and the context meter swaps to a warning glyph at its thresholds.
+- **Soft CRT transcript** is the default: warm off-white body with amber
+  headings/links and dim amber code; the thinking pane uses a calmer green.
+  **Full amber CRT** remains selectable in Settings → Appearance.
+- **Selection** is an amber 28% wash plus a 2 px amber edge; the composer has
+  a white outer + amber inner keyboard-focus ring; the main window pins dark
+  appearance (`.preferredColorScheme(.dark)`).
+- Decorative dividers/panel edges use the border token; text selection in the
+  Markdown viewer uses the amber wash.
+
+
+## v0.71.15 — 2026-12-19 — "Cloud Context Cap" (alpha)
+### Added
+- **Cloud context limit pulldown** in the bottom strip, beside the context
+  meter: Auto / 8k / 16k / 32k / 64k / 128k. It caps the prompt tokens actually
+  sent to cloud models (Gemini, LM Studio Cloud, HF, OpenRouter, public remote
+  endpoints) by trimming older messages through the real request budget;
+  local, LM Link and private-LAN models are unaffected. The context meter
+  reflects the active cap for cloud models.
+
+
+## v0.71.14 — 2026-12-19 — "Sensitive Clarity" (alpha)
+### Added
+- **Sensitive mode security definition** (`docs/SENSITIVE.md`): spells out what
+  Sensitive mode blocks, what it allows, and what it does not do — not a
+  firewall, does not block `web_search`/approved shell commands, hostname-based
+  LAN classification, no encryption at rest.
+- README/SECURITY/roadmap notes for a dedicated **Sensitive** page to be
+  published on GitHub, plus a slot in the roadmap.
+### Changed
+- **Sensitive button tooltip** tightened to one brief line per state.
+
+## v0.71.13 — 2026-12-19 — "Tuxedo Cat" (alpha)
+### Changed
+- **Tuxedo cat icons.** The app icon, the app-bar mark, and the
+  thinking-effort cat now use a tuxedo cat palette: black fur, white blaze
+  and muzzle, green eyes. Effort states remain distinct by silhouette and eye
+  shape; Off is dimmed and High adds a green spark.
+
+## v0.71.12 — 2026-12-19 — "Agent Banner" (alpha)
+### Changed
+- **Conversation pane banner.** The pane header now reads **Agent mode** with
+  the current primary model name, matching the Dispatcher and Thinking & tools
+  banners.
+### Removed
+- **Welcome splash text.** The large `cowcat.ai` title and its agent-mode
+  subtitle were removed from an empty conversation; the pane starts blank.
+
+## v0.71.11 — 2026-12-19 — "Provider First" (alpha)
+### Changed
+- **Sensitive** is slightly smaller, with a darker muted-red inactive state and
+  a brighter white-on-red glow when engaged.
+- **All provider chips stay visible.** The bottom strip scrolls horizontally only
+  when the window is too narrow; the right-hand stats (version, context, MDL,
+  RAM) move offside instead of providers being truncated or scrolled away.
+### Removed
+- **Conversation pane status line.** The idle `Status · LM Studio offline …`
+  banner above the conversation is gone; right-pane banners still show live
+  Dispatcher / Thinking & tools activity.
+
+## v0.71.10 — 2026-12-19 — "No Stale Status" (alpha)
+### Removed
+- **Top-bar Offline status badge.** Provider availability already lives in the
+  bottom-strip provider chips; the chat banner still shows live activity.
+
+## v0.71.9 — 2026-12-19 — "Bottom Strip Tidy" (alpha)
+### Changed
+- **Sensitive moved to the bottom strip**, left of the provider chips, followed
+  by a **PROVIDERS** tag naming the list.
+- Bottom strip layout: provider chips scroll horizontally with a trailing fade
+  instead of truncating labels; vertical rules separate Sensitive, providers
+  and the right-hand stats (version, context, MDL, RAM).
+- Chat bar: capsule widths and status badge fit at the 980 pt minimum width;
+  status and the response action are grouped on the right.
+- Settings: removed the stale reference to the deleted More menu.
+
+## v0.71.8 — 2026-12-19 — "Single Chat Menu" (alpha)
+### Removed
+- **Duplicate far-right chat menu.** The ellipsis actions menu in the chat bar
+  is gone; its unique actions were folded into the chat selector menu.
+### Changed
+- The **Chat** menu now holds the chat list, **New chat** (⌘N), **Delete this
+  chat…**, **Add workspace on …**, and **Show/Hide activity** (⇧⌘A).
+- Text size remains in Settings → Appearance for each pane.
+
+## v0.71.7 — 2026-12-19 — "Composer Layout" (alpha)
+### Changed
+- **Sensitive selector moved under the message box.** The Sensitive button now
+  sits centred directly beneath the composer inside the chat pane, keeping its
+  muted-red at rest and lit-red while engaged states.
+- **Bottom strip regrouped.** Version, context meter, model memory (MDL) and
+  RAM are grouped on the right; provider status chips stay on the left.
+### Removed
+- **Duplicate Models button.** The bottom-strip Models button is gone; the app
+  bar's Models button remains the single entry point.
+
+## v0.71.6 — 2026-12-19 — "Readable UI" (alpha)
+### Changed
+- **20% larger default text.** The SwiftUI chrome type scale (metadata, labels,
+  body, headings, titles), Markdown/document base size (16 → 19.2 pt), and the
+  conversation/thinking default (20 → 24 pt; welcome text and trim markers
+  follow) are all 1.2×. Terminal output is deliberately exempt: the remote
+  workspace shell and command output, the Dispatcher protocol trace (default
+  12 pt), tool output in Thinking & tools, and the remote file editor keep
+  their fixed sizes.
+- **Sensitive button enlarged.** The bottom-centre Sensitive selector is ~20%
+  larger (icon, label, padding, border and engaged glow) while keeping its
+  muted-red → lit-red states.
+- **Explanatory copy tightened for technical users.** Settings notes, model
+  and thinking menus, tool/approval help, Discover, Router dashboard, Skills,
+  Models, Mobile, Data Mining and LmStudio import prose were rewritten to be
+  shorter and more precise; every explanatory note remains in place.
+- Bar controls and fixed-width columns (machine, chat, model and thinking
+  menus, Router dashboard pickers, Settings labels, context meter, pane banner)
+  were widened to fit the larger type.
+
+## v0.71.5 — 2026-12-19 — "Provider Parity" (alpha)
+### Added
+- **One class per provider.** HF is no longer a special aggregator class and no
+  hosted API is lumped into a catch-all **Provider** bucket. The model picker
+  and model facts now use the same per-provider taxonomy as the dispatcher:
+  Local, LAN, Gemini, HF, OpenRouter, NVIDIA, Groq, Cerebras, Together, Mistral,
+  GitHub, LM Studio Cloud. Local and LAN keep their machine/vendor submenus.
+- **Per-provider bottom-strip indicators.** The four class chips are replaced
+  by one chip per provider (Local, LAN, HF, Gemini, OpenRouter, NVIDIA, Groq,
+  …), each showing availability, active state, model count, key state and
+  probe in its tooltip. Every provider follows the same configured/reachable
+  display rule.
+- **Dispatcher 0.12.1 uniform provider status.** `connector-status --json`
+  reports a `providers` array (schema 2) with the same fields for every
+  provider, fixing the HF model count (previously always 0). `list --provider`
+  accepts either a family or a provider class (`huggingface`, `openrouter`,
+  `gemini`, …), and each model row carries its per-provider `class`.
+### Changed
+- **Equal dispatcher parity.** All hosted providers share one ranking tier in
+  `dispatch`; worker environments forward every provider's `key_env` (e.g.
+  `OPENROUTER_API_KEY`, `HF_TOKEN`) and the open-network toggle, not just the
+  Gemini key.
+- Per-provider accounting uses the provider class (`local`, `lan`, `gemini`,
+  `huggingface`, `openrouter`, …); legacy `this-mac` state remains exempt.
+### Fixed
+- **Open-provider chat now calls the dispatcher's `openai-call`.** The app was
+  sending `open:<endpoint>:<model>` to the Gemini-only `call` command, so HF
+  and other open-network models listed correctly but could not run.
+
 ## v0.71.4 — 2026-12-19 — "Sensitive Mode" (alpha)
 ### Added
 - **Sensitive mode.** The **Sensitive** button sits at the bottom centre of

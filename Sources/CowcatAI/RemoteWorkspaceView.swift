@@ -150,7 +150,7 @@ struct RemoteWorkspaceView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider().overlay(Color.white.opacity(0.2))
+            Divider().overlay(AppTheme.border)
             HStack(spacing: 0) {
                 List(selection: $browser.selection) {
                     ForEach(browser.entries) { entry in
@@ -164,10 +164,10 @@ struct RemoteWorkspaceView: View {
                 .onChange(of: browser.selection) { _, newValue in
                     if let path = newValue { browser.open(path) }
                 }
-                Divider().overlay(Color.white.opacity(0.2))
+                Divider().overlay(AppTheme.border)
                 editorPane
             }
-            Divider().overlay(Color.white.opacity(0.2))
+            Divider().overlay(AppTheme.border)
             runner
         }
         .frame(minWidth: 920, minHeight: 580)
@@ -212,12 +212,12 @@ struct RemoteWorkspaceView: View {
             if let error = browser.errorText {
                 Text(error)
                     .font(AppTheme.Text.label)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(AppTheme.danger)
             }
             EditableTextView(text: $browser.fileText)
-                .background(Color.black)
+                .background(AppTheme.canvas)
                 .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.chip)
-                    .stroke(Color.white.opacity(0.2), lineWidth: 1))
+                    .stroke(AppTheme.border, lineWidth: 1))
         }
         .padding(10)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -229,6 +229,7 @@ struct RemoteWorkspaceView: View {
                 TextField("Run a command in the remote workspace root...",
                           text: $browser.command)
                     .textFieldStyle(.roundedBorder)
+                    .font(AppTheme.TerminalText.label)
                     .onSubmit { browser.runCommand() }
                 Button("Run") { browser.runCommand() }
                     .disabled(browser.command.trimmingCharacters(
@@ -236,14 +237,14 @@ struct RemoteWorkspaceView: View {
             }
             ScrollView {
                 Text(browser.commandOutput.isEmpty ? " " : browser.commandOutput)
-                    .font(AppTheme.Text.label)
+                    .font(AppTheme.TerminalText.label)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
             }
             .frame(height: 110)
-            .background(Color.black, in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip))
+            .background(AppTheme.canvas, in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip))
             .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.chip)
-                .stroke(Color.white.opacity(0.15), lineWidth: 1))
+                .stroke(AppTheme.border, lineWidth: 1))
         }
         .padding(10)
     }

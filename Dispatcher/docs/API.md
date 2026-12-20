@@ -45,7 +45,7 @@ Keychain, then `config.json` — the app passes no key and never reads one.
 ## 2. CLI commands
 
 ```text
-router.py list status blacklist note-running call stream http log cost
+router.py list status connector-status blacklist note-running call stream http log cost
           optimize dispatch announce decision feedback quality compact
           refresh sync-local capabilities key paid probe-open-net openai-call
           interact queue
@@ -55,7 +55,8 @@ router.py list status blacklist note-running call stream http log cost
 
 | Command | Purpose |
 |---|---|
-| `list [--provider P] [--tier T] [--name S] [--all] [--json]` | Unified model catalog and quota headroom |
+| `list [--provider P] [--tier T] [--name S] [--all] [--json]` | Unified model catalog and quota headroom; `P` is a family (`open-net`, `llamaswap`, …) or a provider class (`huggingface`, `gemini`, `openrouter`, …); each row carries its provider `class` |
+| `connector-status [--json]` | Uniform per-provider availability snapshot (schema 2 `providers` array: local, lan, gemini, lmstudio-cloud, and every open-network endpoint with key/probe/model counts) |
 | `status [--workspace W] [--json]` | Quota, workspaces, tasks, reservations, queue, circuits |
 | `capabilities [--json|--prompt] [--model M]` | Dispatcher capability manifest |
 | `refresh` | Refresh Gemini model cache |
@@ -334,6 +335,43 @@ scan at runner startup and on every inbox read rebuilds missing ones from
 canonical jobs; corrupt job files warn and skip (fail closed). Queue
 idempotency keys are controller-scoped.
 
+### LAN dispatcher peers (`peers`)
+
+SSH-only, LAN-only sharing between dispatcher nodes. No listening port.
+
+```bash
+router.py peers status [--full] [--json]
+router.py peers sync [--host H] [--json]
+router.py peers snapshot [--json]
+router.py peers ingest --json < snapshot.json
+router.py peers watch [--once]
+```
+
+- `snapshot` prints this node's schema-1 `cowcat-lan-peer/1` snapshot: model
+  inventory (`id`, `api_model`, `context`, `capabilities`, `provider`,
+  `capability_class`, `device`/`server`), statistics (`statistics.usage`
+  per-family totals, `statistics.fitness` decayed per model + task class,
+  `statistics.queue` counts) and `reviews` (`ts`, `model`, `task_class`,
+  `success`, `quality`). Prompts, notes, workspace labels, task ids, API keys
+  and file paths are never included.
+- `ingest` validates `schema`/`protocol`, re-sanitizes to the allowlist, caps
+  lists and bytes (`512 KiB`), drops this node's own snapshot, and stores the
+  peer in `state/lan_peers.json`. It never mutates any other state file.
+- `sync` resolves each candidate from `config.json` `lan_peers.hosts` plus
+  plain-shell `~/.ssh/config` aliases whose hostname is a LAN name/literal and
+  resolves to a LAN address. It runs `ssh` with `BatchMode=yes`,
+  `StrictHostKeyChecking=yes`, `HostName=<validated LAN IP>`,
+  `HostKeyAlias=<hostname>`, `ProxyCommand=none`, `ProxyJump=none`,
+  `ClearAllForwardings=yes`, `ForwardAgent=no`, `RequestTTY=no`,
+  `RemoteCommand=none`. A WAN hostname is refused before any name lookup.
+- `watch` is the background loop (default 60 s; config
+  `lan_peers.enabled/interval_seconds/auto_discover`; env `COWCAT_AI_LAN_PEERS=0`
+  disables). It auto-starts for the installed app home and never in a checkout
+  or test home.
+- `status --json` is included in `router.py status --json` under `lan_peers`.
+
+---
+
 ## 7. State
 
 | Path | Contents |
@@ -352,6 +390,10 @@ idempotency keys are controller-scoped.
 | `state/cache/` | Response/idempotency cache |
 | `state/queue/` | Queue index, jobs, bodies, runner log |
 | `state/gemini_models.json` | Refreshed Gemini catalog |
+| `state/lan_peers.json` | Received LAN peer snapshots + host sync status |
+| `state/lan_peer_node.json` | Stable opaque id for this dispatcher node |
+| `state/lan_peer_node.tmp` / `lan_peers.lock` / `lan_peers.pid` | Atomic node id / watcher singleton / watcher pid |
+| `state/lan_peers.log` | Background watcher log (stderr) |
 
 Writes are serialized with `flock`; files use temp-file + `fsync` + atomic rename and mode `0600`.
 
@@ -431,4 +473,10 @@ Session introspection ergonomics: `wait_for_session` requires
 - Proton/Lumo is not supported.
 - Dispatcher capability manifests contain no credentials.
 - Queue and calls are local to the machine sharing `state/`.
+- **LAN peer sharing is SSH remote-exec only and LAN-only**: no socket is ever
+  bound, WAN hostnames fail before any lookup, and SSH connects only to the
+  validated LAN IP with proxies, jumps and forwarding disabled. Shared
+  snapshots are allowlist-sanitized on both send and receive, and received
+  snapshots are isolated in `state/lan_peers.json` — they never change local
+  routing, usage or evals.
 

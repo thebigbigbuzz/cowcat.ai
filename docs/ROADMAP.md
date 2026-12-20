@@ -1,7 +1,7 @@
 # Status and roadmap
 
-Current version: **0.71.3** (dispatcher **0.11.1**); latest published release is
-**v0.71.3-alpha.1** (app 0.71.3, dispatcher 0.11.1; alpha). The release contains the
+Current version: **0.72.0** (dispatcher **0.13.0**); latest published release is
+**v0.72.0** (app 0.72.0, dispatcher 0.13.0; alpha). The release contains the
 Developer ID-signed and notarized app archive; no DMG is published. The app is
 self-contained — it bundles its own Python runtime. LM Studio is optional —
 models can come from any OpenAI-compatible server on the network, found
@@ -144,6 +144,7 @@ strict host-key checking; no LAN bind; `tailscale serve` not required.
 
 | Item | State | Notes |
 | --- | --- | --- |
+| Sensitive button GitHub page | Note to generate | Publish [`docs/SENSITIVE.md`](SENSITIVE.md) as a dedicated GitHub page (Pages/wiki) and swap the README's planned-page note for the live link. The page is the canonical statement of what Sensitive mode can and cannot do from a security standpoint. |
 | Notarized distribution | Deferred | Ad-hoc signing; first launch needs right-click Open. Developer ID + notarytool when ready |
 | Peer workspace access | Not started | Read-only browse and chat between cowcat.ai instances over the LAN; design and plan written |
 | Native macOS UI | Spec + plan written; U0 ready | U0–U5 replace the custom shell with a native toolbar/sidebar/inspector, Settings window, tool windows, and accessible content; plan `docs/superpowers/plans/2026-12-18-macos-native-gui.md` |
@@ -163,3 +164,9 @@ reached outbound (SSH tunnels; Tailscale, when enabled, is ACL-restricted). No
 telemetry, no idle network traffic. State and the dispatcher's key file live
 under `~/Library/Application Support/cowcat.ai` (owner-only 0700/0600); the app
 never reads the key.
+
+**Sensitive mode** is an application-level egress policy for cowcat.ai's own
+model and dispatcher traffic only — not a firewall, VPN, or OS sandbox. It does
+not block the agent's `web_search` tool or shell commands you approve, other
+apps, or LM Studio itself. See [`docs/SENSITIVE.md`](SENSITIVE.md) for the full
+can/cannot definition.

@@ -55,13 +55,13 @@ struct RouterApprovalSheet: View {
             if billingActive == false {
                 Text("The router reports billing_active=false. You can record a poll, but paid calls will still be refused until billing is verified in registry.json.")
                     .font(AppTheme.Text.micro)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(AppTheme.warn)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if proDisabled {
                 Text("Gemini Pro is currently disabled by router policy (quota rpd=0 and blacklisted). Approval will not make pro calls succeed until the registry directive is lifted.")
                     .font(AppTheme.Text.micro)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(AppTheme.danger)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -71,7 +71,7 @@ struct RouterApprovalSheet: View {
                 if let billingActive {
                     Text(billingActive ? "router billing: active" : "router billing: inactive")
                         .font(AppTheme.Text.micro)
-                        .foregroundStyle(billingActive ? .green : .orange)
+                        .foregroundStyle(billingActive ? AppTheme.ok : AppTheme.warn)
                 }
                 Spacer()
                 Button("Use approval") {
@@ -84,7 +84,7 @@ struct RouterApprovalSheet: View {
 
             Text(status)
                 .font(AppTheme.Text.labelStrong)
-                .foregroundStyle(approvals >= 2 && approvals > denials ? .green : .white.opacity(0.75))
+                .foregroundStyle(approvals >= 2 && approvals > denials ? AppTheme.ok : AppTheme.textSecondary)
             if !details.isEmpty {
                 ScrollView {
                     Text(details)
@@ -99,7 +99,7 @@ struct RouterApprovalSheet: View {
         .padding(18)
         .frame(minWidth: 620, minHeight: 420)
         .background(AppTheme.surface)
-        .foregroundStyle(.white)
+        .foregroundStyle(AppTheme.textPrimary)
         .preferredColorScheme(.dark)
         .tint(AppTheme.accent)
         .onChange(of: topic) { _, _ in

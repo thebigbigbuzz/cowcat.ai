@@ -36,37 +36,14 @@ enum MemoryFootprint {
         return result == KERN_SUCCESS ? info.phys_footprint : 0
     }
 
-    static func formatted() -> String {
-        let bytes = currentBytes()
-        guard bytes > 0 else { return "-" }
-        return MemoryFormat.compact(Int64(bytes))
-    }
-}
-
-/// Bottom-right memory readout. Refreshes every 3 s (cheap; no continuous loop).
-struct MemoryStatusBadge: View {
-    var body: some View {
-        TimelineView(.periodic(from: .now, by: 3)) { _ in
-            StatusPill {
-                // "RAM 176 MB" and "RAM 1.2 GB" are different lengths; the pill
-                // reserves the wider one so the strip never reflows.
-                Text("RAM " + MemoryFootprint.formatted())
-                    .frame(width: 84, alignment: .leading)
-            }
-        }
-        .allowsHitTesting(false)
-        .help("Physical memory footprint of cowcat.ai")
-        .accessibilityIdentifier("status.memory")
-    }
 }
 
 /// Memory held by models this application (through `lms`) has loaded.
 ///
-/// Shown beside the app's own footprint so the two are never confused: the RAM
-/// pill is cowcat.ai the process, this pill is the models it asked LM Studio to
-/// load. Weights come from `lms ps --json`; on Apple silicon unified memory that
+/// Weights come from `lms ps --json`; on Apple silicon unified memory that
 /// figure is RAM and VRAM at once, and a load on a linked device is that peer's
-/// memory, which the tooltip names.
+/// memory, which the tooltip names. The app-process RAM chip was removed from
+/// the bottom strip; only the model memory this app asked for stays.
 struct ModelMemoryBadge: View {
     @ObservedObject var server: LMSServerStore
 

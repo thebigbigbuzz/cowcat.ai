@@ -45,7 +45,7 @@ struct ShortcutsView: View {
                                 HStack(spacing: 12) {
                                     Text(shortcut.0)
                                         .font(AppTheme.Text.labelStrong)
-                                        .foregroundStyle(.white)
+                                        .foregroundStyle(AppTheme.textPrimary)
                                         .frame(width: 72, alignment: .leading)
                                     Text(shortcut.1)
                                         .font(AppTheme.Text.body)
@@ -67,7 +67,7 @@ struct ShortcutsView: View {
         }
         .frame(minWidth: 520, minHeight: 460)
         .background(AppTheme.surface)
-        .foregroundStyle(.white)
+        .foregroundStyle(AppTheme.textPrimary)
         .preferredColorScheme(.dark)
         .tint(AppTheme.accent)
     }

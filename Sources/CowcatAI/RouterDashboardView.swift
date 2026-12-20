@@ -113,7 +113,7 @@ struct RouterDashboardView: View {
         }
         .frame(minWidth: 760, minHeight: 580)
         .background(AppTheme.surface)
-        .foregroundStyle(.white)
+        .foregroundStyle(AppTheme.textPrimary)
         .preferredColorScheme(.dark)
         .tint(AppTheme.accent)
         .task { await model.refresh() }
@@ -136,8 +136,8 @@ struct RouterDashboardView: View {
                 }
                 if routerControl.mobileDispatcher {
                     Label("mobile routing", systemImage: "iphone")
-                        .font(AppTheme.Text.micro).chip(color: .cyan)
-                        .help("Dispatcher calls route for speed and cap output at 700 tokens.")
+                        .font(AppTheme.Text.micro).chip(color: AppTheme.info)
+                        .help("Latency-biased routing; 700-token output cap.")
                 }
                 if routerControl.wakeLocalModels {
                     Label("wakes models", systemImage: "moon.zzz")
@@ -145,7 +145,7 @@ struct RouterDashboardView: View {
                 }
                 if model.paidEnabled {
                     Label("paid allowed", systemImage: "creditcard")
-                        .font(AppTheme.Text.micro).chip(color: .orange)
+                        .font(AppTheme.Text.micro).chip(color: AppTheme.warn)
                 }
                 Spacer(minLength: 8)
                 if let date = model.status["date"] as? String {
@@ -159,11 +159,8 @@ struct RouterDashboardView: View {
                 .disabled(model.loading)
             }
             Text(routerControl.enabled
-                 ? "Your chosen model stays the conversation partner. Independent "
-                   + "work is split into subtasks and routed free first - free, "
-                   + "then free-complex, then paid only when allowed."
-                 : "The chosen model executes everything itself. Turn on Dispatch "
-                   + "to let it split independent work across the model fleet.")
+                 ? "Primary keeps the conversation; independent subtasks route free first, then paid if allowed."
+                 : "Primary executes every step. Enable Dispatch to split independent work across the fleet.")
                 .font(AppTheme.Text.label)
                 .foregroundStyle(AppTheme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -177,7 +174,7 @@ struct RouterDashboardView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 190)
+                .frame(width: 228)
                 .font(AppTheme.Text.micro)
                 Picker("Policy", selection: $routerControl.policy) {
                     ForEach(RouterControlSettings.policies, id: \.self) { policy in
@@ -185,23 +182,19 @@ struct RouterDashboardView: View {
                     }
                 }
                 .labelsHidden()
-                .frame(width: 120)
+                .frame(width: 144)
                 .disabled(!routerControl.enabled)
                 Toggle("Mobile routing", isOn: $routerControl.mobileDispatcher)
                     .toggleStyle(.switch).controlSize(.mini)
-                    .help("Route for speed and cap output at 700 tokens. The mobile "
-                          + "chat sets this for itself; this switch applies it to "
-                          + "every dispatcher call from this Mac.")
+                    .help("Latency-biased routing and a 700-token output cap for every dispatcher call from this Mac.")
                 Toggle("Wake models", isOn: $routerControl.wakeLocalModels)
                     .toggleStyle(.switch).controlSize(.mini)
-                    .help("Start the LM Studio server when the dispatcher needs "
-                          + "local or LM Link models.")
+                    .help("Start LM Studio's server when dispatch needs local or LM Link models.")
                 Toggle("Paid", isOn: Binding(
                     get: { model.paidEnabled },
                     set: { newValue in Task { await model.setPaid(newValue) } }))
                     .toggleStyle(.switch).controlSize(.mini)
-                    .help("One switch for every cowcat.ai instance on this Mac. Off "
-                          + "by default: free models are tried first.")
+                    .help("Global paid-model switch for this Mac. Free models are tried first when off.")
                 Toggle("Task text", isOn: $showTaskText)
                     .toggleStyle(.checkbox)
                 Spacer(minLength: 4)
@@ -227,17 +220,17 @@ struct RouterDashboardView: View {
                 if let key = model.status["gemini_key_present"] as? Bool {
                     Text(key ? "key: present" : "key: missing")
                         .font(AppTheme.Text.micro)
-                        .foregroundStyle(key ? .green : .orange)
+                        .foregroundStyle(key ? AppTheme.ok : AppTheme.warn)
                 }
                 if let billing = model.status["billing_active"] as? Bool {
                     Text(billing ? "billing: active" : "billing: inactive")
                         .font(AppTheme.Text.micro)
-                        .foregroundStyle(billing ? .green : .white.opacity(0.62))
+                        .foregroundStyle(billing ? AppTheme.ok : AppTheme.textTertiary)
                 }
                 if let pro = model.status["gemini_pro_disabled"] as? Bool, pro {
                     Text("pro: disabled")
                         .font(AppTheme.Text.micro)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(AppTheme.danger)
                 }
                 Spacer(minLength: 8)
                 Button("Close") { dismiss() }
@@ -434,10 +427,10 @@ struct RouterDashboardView: View {
 
     private func queueColor(_ state: String) -> Color {
         switch state {
-        case "queued": return .orange
-        case "running": return .cyan
-        case "succeeded": return .green
-        case "failed": return .red
+        case "queued": return AppTheme.warn
+        case "running": return AppTheme.info
+        case "succeeded": return AppTheme.ok
+        case "failed": return AppTheme.danger
         default: return .white.opacity(0.62)
         }
     }
@@ -504,7 +497,7 @@ struct RouterDashboardView: View {
     }
 
     private var privacyNote: some View {
-        Text("Task text is hidden by default because the router ledger is shared across projects. Research tasks are announced privately; only ids and fingerprints cross workspace boundaries.")
+        Text("Task text is hidden by default: the router ledger is shared across projects. Research tasks announce only IDs and fingerprints across workspaces.")
             .font(AppTheme.Text.micro)
             .foregroundStyle(AppTheme.textTertiary)
     }
@@ -512,16 +505,16 @@ struct RouterDashboardView: View {
     private func warning(_ text: String) -> some View {
         Text(text)
             .font(AppTheme.Text.label)
-            .foregroundStyle(.orange)
+            .foregroundStyle(AppTheme.warn)
             .fixedSize(horizontal: false, vertical: true)
             .textSelection(.enabled)
             .help(text)
     }
 
     private func percentColor(_ percent: Int) -> Color {
-        if percent >= 90 { return .red }
-        if percent >= 70 { return .orange }
-        return .green
+        if percent >= 90 { return AppTheme.danger }
+        if percent >= 70 { return AppTheme.warn }
+        return AppTheme.ok
     }
 }
 

@@ -32,6 +32,7 @@ import shutil
 import random
 import secrets
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -1456,7 +1457,7 @@ def apply_usage(fe, in_tokens=0, out_tokens=0, duration_s=None,
                 klass=None):
     """Accumulate usage into a family entry; never touches requests/call_times.
 
-    `klass` (ModelTaxonomy: this-mac | lan | hf | provider) keeps the local tier
+    `klass` (ModelTaxonomy: one class per provider) keeps the local tier
     separable inside a shared family bucket: LAN models also live in
     `lmstudio-local`, and local must never be pooled with them."""
     fe["input_tokens"] += in_tokens
@@ -1914,7 +1915,14 @@ def cmd_list(args):
             # are refused with a privacy error instead of a silent omission).
             if sensitive_mode() and not _sensitive_allows(provider, m):
                 continue
-            if args.provider and provider != args.provider:
+            server = (_llamaswap_server_by_id(m.get("server"))
+                      if provider == "llamaswap" else None)
+            cls = model_class(provider, m, server)
+            # `--provider` accepts either a registry family (open-net,
+            # llamaswap, ...) or a per-provider class (huggingface, gemini,
+            # openrouter, ...): every provider is addressable the same way.
+            if args.provider and provider != args.provider \
+                    and cls != args.provider:
                 continue
             if args.tier and m.get("tier") != args.tier:
                 continue
@@ -1928,16 +1936,13 @@ def cmd_list(args):
                 head = "%d/%d rpd" % (used, lim["rpd"])
             elif lim.get("rpd") == 0:
                 head = "paid-only"
-            rows.append((provider, m, fam, head))
+            rows.append((provider, m, fam, head, cls))
     if args.json:
         print(json.dumps([{"provider": p, "model": m, "family": f, "quota_today": h,
-                           "class": model_class(
-                               p, m,
-                               _llamaswap_server_by_id(m.get("server"))
-                               if p == "llamaswap" else None)}
-                          for p, m, f, h in rows], indent=2))
+                           "class": c}
+                          for p, m, f, h, c in rows], indent=2))
         return 0
-    for provider, m, fam, head in rows:
+    for provider, m, fam, head, _cls in rows:
         q = ("  [quota %s]" % head) if head else ""
         note = ("  — %s" % m["note"]) if m.get("note") else ""
         print("%-15s %-8s %-62s (%s)%s%s"
@@ -1948,12 +1953,12 @@ def cmd_list(args):
 
 
 def cmd_connector_status(args):
-    """Compact connector availability snapshot for the app's status bar."""
+    """Uniform per-provider availability snapshot for the app's status bar."""
     reg = load_registry_strict()
     key = load_api_key()
     gem = reg.get("gemini") or {}
     cloud = reg.get("lmstudio-cloud") or {}
-    probe = load_json(os.path.join(STATE_DIR, "open_net_probe.json"), {})
+    probe = load_json(OPEN_NET_PROBE_PATH, {})
     results = probe.get("results") or {}
     ok, auth, other = [], [], {}
     if isinstance(results, dict):
@@ -1965,21 +1970,75 @@ def cmd_connector_status(args):
                 auth.append(endpoint)
             else:
                 other[endpoint] = kind
+    open_on = open_net_enabled()
+    counts = {}
+    for family in ("gemini", "lmstudio-cloud", "lmstudio-local", "open-net",
+                   "llamaswap"):
+        for m in (reg.get(family) or {}).get("models", []) or []:
+            if not isinstance(m, dict):
+                continue
+            server = (_llamaswap_server_by_id(m.get("server"))
+                      if family == "llamaswap" else None)
+            cls = model_class(family, m, server)
+            counts[cls] = counts.get(cls, 0) + 1
+    gem_models = len(gem.get("models") or [])
+    cloud_models = len(cloud.get("models") or [])
+    # One row per provider, same shape for every provider: the bottom strip
+    # renders these directly instead of special-casing HF, Gemini, or a
+    # catch-all "provider" class.
+    providers = [
+        {"id": "local", "name": "Local", "class": "local", "kind": "local",
+         "configured": True, "has_key": True, "enabled": True,
+         "models": counts.get("local", 0), "available": True},
+        {"id": "lan", "name": "LAN", "class": "lan", "kind": "lan",
+         "configured": True, "has_key": True, "enabled": True,
+         "models": counts.get("lan", 0), "available": True},
+        {"id": "gemini", "name": "Gemini", "class": "gemini", "kind": "api",
+         "configured": bool(key), "has_key": bool(key), "enabled": True,
+         "probe": "ok" if key else "auth", "models": gem_models,
+         "available": bool(key and gem_models),
+         "billing": bool(reg.get("billing_active"))},
+        {"id": "lmstudio-cloud", "name": "LM Studio Cloud",
+         "class": "lmstudio-cloud", "kind": "hosted",
+         "configured": cloud_models > 0, "has_key": False, "enabled": True,
+         "models": cloud_models, "available": cloud_models > 0},
+    ]
+    for ep in open_net_endpoints(reg):
+        eid = (ep.get("id") or "").strip()
+        if not eid:
+            continue
+        kind = (results.get(eid) or {}).get("kind")
+        has_key = bool(_open_net_key(ep))
+        model_count = counts.get(eid, 0)
+        providers.append({
+            "id": eid,
+            "name": ep.get("name") or provider_label(eid),
+            "class": eid,
+            "kind": "api",
+            "configured": has_key,
+            "has_key": has_key,
+            "enabled": open_on,
+            "probe": kind,
+            "models": model_count,
+            "available": bool(open_on and has_key and model_count > 0),
+            "base_url": ep.get("base_url"),
+        })
     out = {
-        "schema": 1,
-        "gemini": {"key": bool(key),
-                   "models": len(gem.get("models") or []),
+        "schema": 2,
+        "providers": providers,
+        "gemini": {"key": bool(key), "models": gem_models,
                    "billing": bool(reg.get("billing_active"))},
-        "lmstudio-cloud": {"models": len(cloud.get("models") or [])},
+        "lmstudio-cloud": {"models": cloud_models},
         "open-net": {"ok": sorted(ok), "auth": sorted(auth), "other": other,
-                     "fetched": probe.get("fetched")},
+                     "fetched": probe.get("fetched"), "enabled": open_on},
     }
     if args.json:
         print(json.dumps(out, indent=2))
     else:
-        print("Gemini key: %s · cloud models: %d · open-net ok: %d, auth: %d"
-              % ("yes" if key else "no", out["lmstudio-cloud"]["models"],
-                 len(ok), len(auth)))
+        print("Providers: " + " · ".join(
+            "%s %s%s" % (p["name"], "ok" if p["available"] else "off",
+                          " (%d)" % p["models"] if p.get("models") else "")
+            for p in providers))
     return 0
 
 
@@ -2040,6 +2099,7 @@ def cmd_status(args):
             "reservations": {"pending": pend, "unknown": unk},
             "queue": queue_summary(),
             "circuits": circuit_snapshot(),
+            "lan_peers": lan_peer_status_summary(),
         }, indent=2))
         return 0
 
@@ -2095,6 +2155,11 @@ def cmd_status(args):
     circuits = circuit_snapshot()
     if circuits:
         print("Open circuits: %s" % ", ".join(sorted(circuits)))
+    lan_peers = lan_peer_status_summary()
+    if lan_peers.get("peers"):
+        print("LAN dispatcher nodes: " + ", ".join(
+            "%s (%d models)" % (p.get("name") or "?", p.get("models") or 0)
+            for p in lan_peers["peers"]))
     return 0
 
 
@@ -2134,28 +2199,61 @@ def _is_private_host(host):
     return parts[0] == 169 and parts[1] == 254
 
 
-def model_class(provider, m, server=None):
-    """One taxonomy for every surface: this-mac | lan | hf | provider.
+PROVIDER_CLASS_LABELS = {
+    "local": "Local",
+    "lan": "LAN",
+    "gemini": "Gemini",
+    "lmstudio-cloud": "LM Studio Cloud",
+    "huggingface": "HF",
+    "openrouter": "OpenRouter",
+    "nvidia": "NVIDIA",
+    "groq": "Groq",
+    "cerebras": "Cerebras",
+    "together": "Together",
+    "mistral": "Mistral",
+    "github": "GitHub",
+    "llamaswap": "llama-swap",
+    "provider": "Provider",
+}
+PROVIDER_CLASS_ORDER = (
+    "local", "lan", "gemini", "lmstudio-cloud", "huggingface",
+    "openrouter", "nvidia", "groq", "cerebras", "together", "mistral",
+    "github", "llamaswap", "provider",
+)
 
-    Ownership is the axis (whose hardware, whose bill); aggregators stand apart
-    because they own the wallet and see every prompt. Host privacy decides LAN
-    vs Endpoint, so a public-IP box is honestly not LAN.
+
+def provider_label(provider_id):
+    return PROVIDER_CLASS_LABELS.get(
+        provider_id, (provider_id or "provider").replace("-", " ").title())
+
+
+def model_class(provider, m, server=None):
+    """One taxonomy for every surface: one class per provider.
+
+    Local and LAN describe your own hardware; every hosted API gets its own
+    class (gemini, lmstudio-cloud, huggingface, openrouter, nvidia, groq, ...).
+    Open-network endpoints are not lumped together and none is singled out —
+    every provider has the same standing in listing, dispatch, accounting and
+    the bottom-bar indicators. Host privacy decides LAN vs the public fallback,
+    so a public-IP box is honestly not LAN.
     """
-    if provider in ("gemini", "lmstudio-cloud"):
-        return "provider"
+    if provider == "gemini":
+        return "gemini"
+    if provider == "lmstudio-cloud":
+        return "lmstudio-cloud"
     if provider == "lmstudio-local":
         device = (m.get("device") or "").strip()
         if device and device.lower() != "local":
             return "lan"
-        return "lan" if (m.get("privacy") or "").lower() == "remote" else "this-mac"
+        return "lan" if (m.get("privacy") or "").lower() == "remote" else "local"
     if provider == "open-net":
-        return "hf" if (m.get("endpoint") or "") == "huggingface" else "provider"
+        return (m.get("endpoint") or "").strip() or "provider"
     if provider == "llamaswap":
         url = ""
         if server:
             url = server.get("url") or server.get("base_url") or ""
         host = url.split("//")[-1].split("/")[0].split(":")[0]
-        return "lan" if _is_private_host(host) else "provider"
+        return "lan" if _is_private_host(host) else "llamaswap"
     return "provider"
 
 
@@ -3946,8 +4044,16 @@ def fitness_stats(model, task_class=None, min_weight=0.05):
     neutral priors so an unknown model is not punished for being new."""
     model = canonical_model(model)
     entry = fitness_load()["models"].get(model) or {}
-    events = [e for e in entry.get("events", [])
-              if not task_class or e.get("task_class") == task_class]
+    return _fitness_stats_entry(model, entry, task_class, min_weight=min_weight)
+
+
+def _fitness_stats_entry(model, entry, task_class=None, min_weight=0.05):
+    """Decayed stats from one already-loaded fitness entry (no file read)."""
+    model = canonical_model(model)
+    entry = entry if isinstance(entry, dict) else {}
+    events = [e for e in (entry.get("events") or [])
+              if isinstance(e, dict)
+              and (not task_class or e.get("task_class") == task_class)]
     weight = 0.0
     ok_w = 0.0
     empty_w = 0.0
@@ -4536,15 +4642,16 @@ def cmd_dispatch(args):
              "no eligible models after capability/quota/circuit filtering",
              task=args.task[:200], needs=sorted(needs),
              policy=policy_name, rejected=rejected)
-    # Default order: free before paid (the policy ladder), then models that are
-    # locally available through LM Studio (this Mac / linked devices), then LM
-    # Studio cloud, open networks, and finally Gemini. Score breaks ties.
+    # Default order: free before paid (the policy ladder), then your own
+    # hardware (LM Studio local / llama-swap) ahead of hosted providers. All
+    # hosted providers are peers: the model score decides between them, not
+    # which API family they belong to.
     tier_rank = {"free": 0, "paid": 1, "gated": 1}
     # Self-hosted llama.cpp servers (llama-swap hosts, LAN llama-servers) rank
     # alongside LM Studio local: they are your own hardware, so the model score
     # (capability/strength/specialty/price) decides between them, not provider.
     provider_rank = {"lmstudio-local": 0, "llamaswap": 0,
-                     "lmstudio-cloud": 1, "open-net": 2, "gemini": 3}
+                     "lmstudio-cloud": 1, "open-net": 1, "gemini": 1}
     cands.sort(key=lambda c: (tier_rank.get(c["tier"], 1),
                               provider_rank.get(c["provider"], 9),
                               c["score"], c["model"]))
@@ -6195,16 +6302,18 @@ _WORKER_ENV_KEYS = (
     "LMSTUDIO_BASE_URL", "LMSTUDIO_API_KEY",
     "BIONIC_PROJECTS_DIR", "BIONICMETAL_DEVICE_POLICY",
     "COWCAT_AI_DEVICE_POLICY", "COWCAT_AI_WORKSPACE",
+    "COWCAT_AI_ENABLE_OPEN_NET",
 )
 
 
 def worker_env(environment=None, workspace=None, sensitive=False):
     env = os.environ if environment is None else environment
     out = {k: env[k] for k in _WORKER_ENV_KEYS if k in env}
-    # llama-swap servers may authenticate via a per-server env var (key_env);
-    # those names must reach queue workers that run openai-call.
+    # Every provider authenticates the same way: its key_env var must reach
+    # queue workers that run openai-call (llama-swap servers and open-network
+    # endpoints alike — Gemini's GEMINI_API_KEY is in the fixed list above).
     try:
-        for name in _llamaswap_env_names():
+        for name in _llamaswap_env_names() | _open_net_env_names():
             if name in env:
                 out[name] = env[name]
     except Exception:  # noqa: BLE001 - never break the worker env
@@ -6220,6 +6329,12 @@ def worker_env(environment=None, workspace=None, sensitive=False):
 def _llamaswap_env_names():
     return {s.get("key_env") for s in _llamaswap_servers()
             if isinstance(s, dict) and s.get("key_env")}
+
+
+def _open_net_env_names():
+    reg = load_json(REGISTRY_PATH, {})
+    return {e.get("key_env") for e in open_net_endpoints(reg)
+            if e.get("key_env")}
 
 
 # Active workers of THIS runner process, for teardown on SIGTERM/SIGINT.
@@ -7444,7 +7559,9 @@ def month_spend(state, today=None):
     return round(total, 6)
 
 
-LOCAL_CLASS = "this-mac"
+LOCAL_CLASS = "local"
+LOCAL_CLASS_ALIASES = (LOCAL_CLASS, "this-mac")
+LOCAL_CLASSES = frozenset(LOCAL_CLASS_ALIASES)
 
 
 def _nonlocal_totals(fams):
@@ -7459,7 +7576,7 @@ def _nonlocal_totals(fams):
         by_class = f.get("by_class") or {}
         if by_class:
             for name, bucket in by_class.items():
-                if name == LOCAL_CLASS:
+                if name in LOCAL_CLASSES:
                     continue
                 req += int(bucket.get("requests") or 0)
                 tok += int(bucket.get("in") or 0) + int(bucket.get("out") or 0)
@@ -7477,7 +7594,7 @@ def bounds_snapshot(state, family, est_tokens=0, day=None, klass=None):
     fams = _day_families(state, day)
     fam = fams.get(family) or {}
     total_req, total_tok = _nonlocal_totals(fams)
-    local_only = klass == LOCAL_CLASS
+    local_only = klass in LOCAL_CLASSES
     if local_only:
         # Exempt by design: local is limited only by the model itself (context,
         # memory, throughput) — never by a shared request, token or spend cap.
@@ -7498,8 +7615,10 @@ def bounds_snapshot(state, family, est_tokens=0, day=None, klass=None):
     hourly = 0
     for name, f in fams.items():
         # Local turns are not counted against the shared hourly cap.
-        recent = (f.get("by_class") or {}).get(LOCAL_CLASS) or {}
-        local_recent = int(recent.get("requests") or 0)
+        bc = f.get("by_class") or {}
+        local_recent = sum(
+            int((bc.get(name) or {}).get("requests") or 0)
+            for name in LOCAL_CLASSES)
         stamps = 0
         for ts in f.get("call_times") or []:
             try:
@@ -7549,8 +7668,8 @@ def bounds_snapshot(state, family, est_tokens=0, day=None, klass=None):
 def enforce_bounds(family, est_tokens=0, klass=None):
     """Refuse the call when a hard bound is met. Exit 2, like quota.
 
-    `klass == "this-mac"` is exempt: local models answer to the model's own
-    context and throughput, nothing else."""
+    The local class (`local`, or legacy `this-mac`) is exempt: local models
+    answer to the model's own context and throughput, nothing else."""
     with state_lock():
         snap = bounds_snapshot(load_state(), family, est_tokens, klass=klass)
     if not snap["ok"]:
@@ -7584,11 +7703,13 @@ def cmd_bounds(args):
     local = {"requests": 0, "tokens": 0}
     with state_lock():
         for bucket in _day_families(load_state(), pacific_today()).values():
-            b = (bucket.get("by_class") or {}).get(LOCAL_CLASS) or {}
-            local["requests"] += int(b.get("requests") or 0)
-            local["tokens"] += int(b.get("in") or 0) + int(b.get("out") or 0)
+            bc = bucket.get("by_class") or {}
+            for name in LOCAL_CLASSES:
+                b = bc.get(name) or {}
+                local["requests"] += int(b.get("requests") or 0)
+                local["tokens"] += int(b.get("in") or 0) + int(b.get("out") or 0)
     print("  %-16s EXEMPT (own tier) — %d req, %d tok today — only the model's own "
-          "context/throughput limits apply" % ("this-mac", local["requests"], local["tokens"]))
+          "context/throughput limits apply" % (LOCAL_CLASS, local["requests"], local["tokens"]))
     for fam, snap in report["families"].items():
         caps, used = snap["caps"], snap["used"]
         print("  %-16s family %d/%s req  %d/%s tok   | global day %d/%s  hour %d/%s  spend $%.4f/$%s"
@@ -7693,6 +7814,1192 @@ def cmd_authorize(args):
     return 0
 
 
+# ---------- LAN dispatcher peers (SSH-only, LAN-only, background) ----------
+#
+# Dispatcher nodes on the same LAN share a sanitized snapshot of model
+# information, statistics and reviews. Transport is the configured SSH client
+# (stdin JSON in, stdout JSON out) — never a listening port. No dispatcher port
+# is ever bound to the LAN.
+#
+# Every connection is LAN-only by construction: before a socket is opened the
+# SSH target's hostname must be a loopback/private literal or a LAN-only name
+# (`.local`, `.lan`, `.home.arpa`), and it must resolve to at least one
+# loopback/RFC1918/link-local/ULA address. Only that LAN address is used — the
+# connection is pinned to it (`-o HostName=`), with ProxyCommand/ProxyJump/
+# forwarding disabled, so no WAN address (global IPv6, public DNS answer,
+# tunnel) can be selected. A WAN target or WAN-only name is refused before any
+# name lookup or connection.
+#
+# Nothing here contains prompts, task text, workspace names, API keys or file
+# paths. Incoming snapshots are sanitized to an allowlist and cached in their
+# own file (`lan_peers.json`): they never mutate local registry, inventory,
+# usage, evals or routing state.
+
+LAN_PEERS_PATH = os.path.join(STATE_DIR, "lan_peers.json")
+LAN_PEERS_NODE_PATH = os.path.join(STATE_DIR, "lan_peer_node.json")
+LAN_PEERS_LOCK_PATH = os.path.join(STATE_DIR, "lan_peers.lock")
+LAN_PEERS_PID_PATH = os.path.join(STATE_DIR, "lan_peers.pid")
+LAN_PEERS_LOG_PATH = os.path.join(STATE_DIR, "lan_peers.log")
+LAN_PEERS_PROTOCOL = "cowcat-lan-peer/1"
+LAN_PEERS_SCHEMA = 1
+LAN_PEERS_DEFAULT_INTERVAL = 60.0
+LAN_PEERS_FAIL_BACKOFF = 900.0
+LAN_PEERS_MAX_BYTES = 512 * 1024
+LAN_PEERS_MAX_MODELS = 200
+LAN_PEERS_MAX_FITNESS_MODELS = 100
+LAN_PEERS_MAX_REVIEWS = 200
+LAN_PEERS_MAX_PEERS = 32
+LAN_PEERS_TTL_SECONDS = 30 * 86400
+LAN_PEERS_SSH_BIN = "/usr/bin/ssh"
+LAN_PEERS_SYNC_LOCK = threading.Lock()
+
+
+
+def _lan_peers_option_bool(value, default=True):
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        low = value.strip().lower()
+        if low in ("1", "true", "yes", "on"):
+            return True
+        if low in ("0", "false", "no", "off"):
+            return False
+    return default
+
+
+def _lan_peers_config():
+    cfg = load_json(CONFIG_PATH, {})
+    lp = cfg.get("lan_peers") if isinstance(cfg, dict) else None
+    lp = lp if isinstance(lp, dict) else {}
+    enabled = _lan_peers_option_bool(lp.get("enabled", True))
+    if (os.environ.get("COWCAT_AI_LAN_PEERS") or "").strip().lower() in (
+            "0", "false", "no", "off"):
+        enabled = False
+    hosts = []
+    for h in (lp.get("hosts") or []):
+        if isinstance(h, str):
+            h = h.strip()
+            if h and not any(ch.isspace() for ch in h) and not h.startswith("-"):
+                if h not in hosts:
+                    hosts.append(h)
+    try:
+        interval = float(lp.get("interval_seconds", LAN_PEERS_DEFAULT_INTERVAL))
+    except (TypeError, ValueError):
+        interval = LAN_PEERS_DEFAULT_INTERVAL
+    interval = min(3600.0, max(5.0, interval))
+    name = lp.get("name")
+    name = name.strip()[:100] if isinstance(name, str) and name.strip() else None
+    return {"enabled": bool(enabled), "hosts": hosts,
+            "auto_discover": _lan_peers_option_bool(lp.get("auto_discover", True)),
+            "interval": interval, "name": name}
+
+
+def _lan_peer_self_node_id():
+    """Stable opaque node id in the dispatcher state (never a secret)."""
+    def valid(data):
+        return (isinstance(data, dict) and isinstance(data.get("id"), str)
+                and bool(re.fullmatch(r"[A-Za-z0-9_-]{8,64}", data["id"])))
+    data = load_json(LAN_PEERS_NODE_PATH, None)
+    if valid(data):
+        return data["id"]
+    candidate = {"id": secrets.token_hex(8), "created": now_iso()}
+    os.makedirs(STATE_DIR, exist_ok=True)
+    tmp = LAN_PEERS_NODE_PATH + ".%d.tmp" % os.getpid()
+    try:
+        fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(candidate, f)
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            os.link(tmp, LAN_PEERS_NODE_PATH)   # atomic create-if-absent
+        except FileExistsError:
+            pass
+    except OSError:
+        pass
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+    # Another process may have won the race; its complete file is authoritative.
+    for _ in range(20):
+        data = load_json(LAN_PEERS_NODE_PATH, None)
+        if valid(data):
+            return data["id"]
+        time.sleep(0.02)
+    try:
+        save_json(LAN_PEERS_NODE_PATH, candidate)
+    except OSError:
+        pass
+    return candidate["id"]
+
+
+def lan_peer_self_node():
+    cfg = _lan_peers_config()
+    name = cfg["name"] or socket.gethostname() or "dispatcher node"
+    return {"id": _lan_peer_self_node_id(), "name": name[:100]}
+
+
+def _lan_peer_app_version():
+    """App bundle CFBundleShortVersionString when running from cowcat.ai.app."""
+    try:
+        import plistlib
+        contents = os.path.dirname(os.path.dirname(SKILL_DIR))
+        if not contents.endswith(".app/Contents"):
+            return None
+        with open(os.path.join(contents, "Info.plist"), "rb") as fh:
+            info = plistlib.load(fh)
+        value = info.get("CFBundleShortVersionString")
+        return str(value)[:24] if value else None
+    except Exception:  # noqa: BLE001 - identity metadata is best-effort
+        return None
+
+
+# --- snapshot build (what this node shares) ---
+
+def _lan_peer_str(value, limit=200):
+    if isinstance(value, str):
+        value = value.strip()
+        if value:
+            return value[:limit]
+    return None
+
+
+def _lan_peer_num(value):
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)) and value == value and abs(value) != float("inf"):
+        return value
+    return None
+
+
+def _lan_peer_sanitize_model(entry):
+    """Allowlisted model fields only: no file paths, URLs, or credentials."""
+    if not isinstance(entry, dict):
+        return None
+    model_id = _lan_peer_str(entry.get("id"), 200)
+    if not model_id:
+        return None
+    out = {"id": model_id}
+    for key, limit in (("api_model", 200), ("name", 200),
+                       ("provider", 40), ("capability_class", 30),
+                       ("speed", 30), ("privacy", 30), ("tier", 30),
+                       ("device", 100), ("server", 64), ("class", 30)):
+        value = _lan_peer_str(entry.get(key), limit)
+        if value:
+            out[key] = value
+    context = _lan_peer_num(entry.get("context"))
+    if context is not None and context >= 0:
+        out["context"] = int(context)
+    mc = _lan_peer_num(entry.get("max_concurrency"))
+    if mc is not None and mc >= 0:
+        out["max_concurrency"] = int(mc)
+    caps = entry.get("capabilities")
+    if isinstance(caps, dict):
+        clean = {k: bool(caps[k]) for k in
+                 ("text", "vision", "tools", "json", "stream")
+                 if isinstance(caps.get(k), bool)}
+        if clean:
+            out["capabilities"] = clean
+    strengths = entry.get("strengths")
+    if isinstance(strengths, list):
+        clean = [s for s in (_lan_peer_str(v, 30) for v in strengths[:8]) if s]
+        if clean:
+            out["strengths"] = clean
+    return out
+
+
+def _lan_peer_local_models():
+    models = []
+    seen = set()
+    for entry in local_inventory_overlay():
+        if len(models) >= LAN_PEERS_MAX_MODELS:
+            break
+        if not isinstance(entry, dict):
+            continue
+        row = _lan_peer_sanitize_model(dict(entry, provider="lmstudio-local"))
+        if row and row["id"] not in seen:
+            seen.add(row["id"])
+            models.append(row)
+    for entry in llamaswap_inventory_overlay():
+        if len(models) >= LAN_PEERS_MAX_MODELS:
+            break
+        if not isinstance(entry, dict):
+            continue
+        row = _lan_peer_sanitize_model(dict(entry, provider="llamaswap"))
+        if row and row["id"] not in seen:
+            seen.add(row["id"])
+            models.append(row)
+    return models
+
+
+def _lan_peer_usage_stats():
+    """Per-family totals across the ledger's days. No workspace labels, no
+    per-call timestamps, no token-time series."""
+    state = load_json(STATE_PATH, {})
+    days = state.get("days") if isinstance(state, dict) else None
+    if not isinstance(days, dict):
+        return {}
+    out = {}
+    for day_key in sorted(k for k in days.keys() if isinstance(k, str))[-30:]:
+        day = days.get(day_key)
+        families = day.get("families") if isinstance(day, dict) else None
+        if not isinstance(families, dict):
+            continue
+        for fam, fe in families.items():
+            if not isinstance(fam, str) or fam.startswith("_") \
+                    or not isinstance(fe, dict):
+                continue
+            row = out.setdefault(fam[:60], {
+                "requests": 0, "input_tokens": 0, "output_tokens": 0,
+                "cost_usd": 0.0, "notional_usd": 0.0})
+            row["requests"] += int(_lan_peer_num(fe.get("requests")) or 0)
+            row["input_tokens"] += int(_lan_peer_num(fe.get("input_tokens")) or 0)
+            row["output_tokens"] += int(_lan_peer_num(fe.get("output_tokens")) or 0)
+            row["cost_usd"] = round(
+                row["cost_usd"] + float(_lan_peer_num(fe.get("cost_usd")) or 0), 6)
+            row["notional_usd"] = round(
+                row["notional_usd"] + float(_lan_peer_num(fe.get("notional_usd")) or 0), 6)
+    return out
+
+
+def _lan_peer_fitness_stats():
+    """Decayed per-model, per-task-class outcome statistics (aggregates)."""
+    d = fitness_load()
+    models = d.get("models") if isinstance(d, dict) else None
+    if not isinstance(models, dict):
+        return {}
+    ranked = sorted(
+        ((str(name), entry) for name, entry in models.items()
+         if isinstance(entry, dict)),
+        key=lambda kv: -len(kv[1].get("events") or []))[:LAN_PEERS_MAX_FITNESS_MODELS]
+    out = {}
+    for name, entry in ranked:
+        classes = []
+        for ev in entry.get("events") or []:
+            if not isinstance(ev, dict):
+                continue
+            tc = _lan_peer_str(ev.get("task_class") or "chat", 30)
+            if tc and tc not in classes:
+                classes.append(tc)
+        row = {}
+        for tc in classes[:12]:
+            stats = _fitness_stats_entry(canonical_model(name), entry, tc)
+            if not stats.get("n"):
+                continue
+            row[tc] = {k: stats.get(k) for k in
+                       ("n", "weight", "success", "empty_rate",
+                        "truncation_rate", "retries_per_job",
+                        "p50_latency", "p95_latency")}
+        if row:
+            out[canonical_model(name)[:200]] = row
+    return out
+
+
+def _lan_peer_queue_stats():
+    try:
+        counts = queue_summary()
+    except Exception:  # noqa: BLE001 - queue may be unreadable; share nothing
+        return {}
+    out = {}
+    for key in ("queued", "running", "succeeded", "failed", "cancelled", "total"):
+        value = _lan_peer_num(counts.get(key))
+        if value is not None:
+            out[key] = int(value)
+    return out
+
+
+def _lan_peer_reviews():
+    """Model quality reviews (evals): rating + outcome only. Never the
+    free-text note, workspace label, or task id."""
+    evals = load_json(EVALS_PATH, [])
+    if not isinstance(evals, list):
+        return []
+    out = []
+    for e in evals:
+        if not isinstance(e, dict):
+            continue
+        model = _lan_peer_str(canonical_model(e.get("model") or ""), 200)
+        if not model:
+            continue
+        row = {"model": model}
+        ts = _lan_peer_str(e.get("ts"), 40)
+        if ts:
+            row["ts"] = ts
+        tc = _lan_peer_str(e.get("task_class"), 30)
+        if tc:
+            row["task_class"] = tc
+        if isinstance(e.get("success"), bool):
+            row["success"] = e["success"]
+        q = e.get("quality")
+        if isinstance(q, int) and not isinstance(q, bool) and 1 <= q <= 5:
+            row["quality"] = q
+        out.append(row)
+    return out[-LAN_PEERS_MAX_REVIEWS:]
+
+
+def _lan_peer_cap_snapshot(snapshot):
+    """Bound a snapshot's size; returns None when it cannot fit."""
+    encoded = json.dumps(snapshot).encode("utf-8")
+    if len(encoded) <= LAN_PEERS_MAX_BYTES:
+        return snapshot
+    snapshot["reviews"] = snapshot.get("reviews", [])[-50:]
+    stats = snapshot.get("statistics")
+    if isinstance(stats, dict) and isinstance(stats.get("fitness"), dict):
+        stats["fitness"] = dict(list(stats["fitness"].items())[:50])
+    if len(json.dumps(snapshot).encode("utf-8")) <= LAN_PEERS_MAX_BYTES:
+        return snapshot
+    snapshot["models"] = snapshot.get("models", [])[:100]
+    if len(json.dumps(snapshot).encode("utf-8")) <= LAN_PEERS_MAX_BYTES:
+        return snapshot
+    return None
+
+
+def lan_peer_self_snapshot():
+    node = lan_peer_self_node()
+    node["dispatcher_version"] = _dispatcher_version()
+    app_version = _lan_peer_app_version()
+    if app_version:
+        node["app_version"] = app_version
+    snap = {
+        "schema": LAN_PEERS_SCHEMA,
+        "protocol": LAN_PEERS_PROTOCOL,
+        "node": node,
+        "generated": now_iso(),
+        "models": _lan_peer_local_models(),
+        "statistics": {
+            "usage": _lan_peer_usage_stats(),
+            "fitness": _lan_peer_fitness_stats(),
+            "queue": _lan_peer_queue_stats(),
+        },
+        "reviews": _lan_peer_reviews(),
+    }
+    return _lan_peer_cap_snapshot(snap) or snap
+
+
+def _lan_peer_sanitize_snapshot(payload):
+    """Validate + allowlist-sanitize a peer snapshot before it is stored."""
+    if not isinstance(payload, dict):
+        return None
+    if payload.get("schema") != LAN_PEERS_SCHEMA \
+            or payload.get("protocol") != LAN_PEERS_PROTOCOL:
+        return None
+    node = payload.get("node")
+    if not isinstance(node, dict):
+        return None
+    node_id = _lan_peer_str(node.get("id"), 64)
+    if not node_id or not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", node_id):
+        return None
+    clean_node = {"id": node_id,
+                  "name": _lan_peer_str(node.get("name"), 100) or "dispatcher node"}
+    for key, limit in (("dispatcher_version", 24), ("app_version", 24)):
+        value = _lan_peer_str(node.get(key), limit)
+        if value:
+            clean_node[key] = value
+    models = []
+    seen = set()
+    raw_models = payload.get("models")
+    for entry in (raw_models if isinstance(raw_models, list) else [])[:LAN_PEERS_MAX_MODELS]:
+        row = _lan_peer_sanitize_model(entry)
+        if row and row["id"] not in seen:
+            seen.add(row["id"])
+            models.append(row)
+    stats = payload.get("statistics") if isinstance(payload.get("statistics"), dict) else {}
+    usage = {}
+    raw_usage = stats.get("usage")
+    if isinstance(raw_usage, dict):
+        for fam, row in list(raw_usage.items())[:64]:
+            fam = _lan_peer_str(fam, 60)
+            if not fam or not isinstance(row, dict):
+                continue
+            usage[fam] = {k: (_lan_peer_num(row.get(k)) or 0) for k in
+                          ("requests", "input_tokens", "output_tokens",
+                           "cost_usd", "notional_usd")}
+    fitness = {}
+    raw_fit = stats.get("fitness")
+    if isinstance(raw_fit, dict):
+        for model, classes in list(raw_fit.items())[:LAN_PEERS_MAX_FITNESS_MODELS]:
+            model = _lan_peer_str(canonical_model(model), 200)
+            if not model or not isinstance(classes, dict):
+                continue
+            c_out = {}
+            for tc, vals in list(classes.items())[:12]:
+                tc = _lan_peer_str(tc, 30)
+                if not tc or not isinstance(vals, dict):
+                    continue
+                c_out[tc] = {k: _lan_peer_num(vals.get(k)) for k in
+                             ("n", "weight", "success", "empty_rate",
+                              "truncation_rate", "retries_per_job",
+                              "p50_latency", "p95_latency")}
+            if c_out:
+                fitness[model] = c_out
+    queue = {}
+    raw_q = stats.get("queue")
+    if isinstance(raw_q, dict):
+        for key in ("queued", "running", "succeeded", "failed",
+                    "cancelled", "total"):
+            value = _lan_peer_num(raw_q.get(key))
+            if value is not None:
+                queue[key] = int(value)
+    reviews = []
+    raw_reviews = payload.get("reviews")
+    for e in (raw_reviews if isinstance(raw_reviews, list) else [])[-LAN_PEERS_MAX_REVIEWS:]:
+        if not isinstance(e, dict):
+            continue
+        model = _lan_peer_str(canonical_model(e.get("model") or ""), 200)
+        if not model:
+            continue
+        row = {"model": model}
+        ts = _lan_peer_str(e.get("ts"), 40)
+        if ts:
+            row["ts"] = ts
+        tc = _lan_peer_str(e.get("task_class"), 30)
+        if tc:
+            row["task_class"] = tc
+        if isinstance(e.get("success"), bool):
+            row["success"] = e["success"]
+        q = e.get("quality")
+        if isinstance(q, int) and not isinstance(q, bool) and 1 <= q <= 5:
+            row["quality"] = q
+        reviews.append(row)
+    clean = {"schema": LAN_PEERS_SCHEMA, "protocol": LAN_PEERS_PROTOCOL,
+             "node": clean_node, "models": models,
+             "statistics": {"usage": usage, "fitness": fitness, "queue": queue},
+             "reviews": reviews}
+    generated = _lan_peer_str(payload.get("generated"), 40)
+    if generated:
+        clean["generated"] = generated
+    return _lan_peer_cap_snapshot(clean)
+
+
+# --- peer state (received snapshots in their own cache) ---
+
+def _lan_peers_state_load():
+    data = load_json(LAN_PEERS_PATH, None)
+    if not isinstance(data, dict):
+        data = {}
+    peers = data.get("peers") if isinstance(data.get("peers"), dict) else {}
+    hosts = data.get("hosts") if isinstance(data.get("hosts"), dict) else {}
+    return {"schema": 1, "updated": data.get("updated"),
+            "self": data.get("self") if isinstance(data.get("self"), dict) else {},
+            "peers": peers, "hosts": hosts}
+
+
+def _lan_peers_store_peer(state, snapshot, via):
+    node = snapshot.get("node") if isinstance(snapshot, dict) else None
+    if not isinstance(node, dict) or not node.get("id"):
+        return False
+    if node["id"] == _lan_peer_self_node_id():
+        return False
+    state["peers"][node["id"]] = {
+        "node": node,
+        "via": via or "ssh",
+        "seen": now_iso(),
+        "models": snapshot.get("models") or [],
+        "statistics": snapshot.get("statistics") or {},
+        "reviews": snapshot.get("reviews") or [],
+    }
+    return True
+
+
+def _lan_peers_prune(state):
+    cutoff = time.time() - LAN_PEERS_TTL_SECONDS
+    for pid in list(state["peers"]):
+        rec = state["peers"].get(pid)
+        seen = rec.get("seen") if isinstance(rec, dict) else None
+        try:
+            if datetime.fromisoformat(seen).timestamp() < cutoff:
+                state["peers"].pop(pid, None)
+        except (TypeError, ValueError):
+            state["peers"].pop(pid, None)
+    if len(state["peers"]) > LAN_PEERS_MAX_PEERS:
+        ordered = sorted(state["peers"].items(),
+                         key=lambda kv: (kv[1] or {}).get("seen") or "")
+        for pid, _ in ordered[:len(state["peers"]) - LAN_PEERS_MAX_PEERS]:
+            state["peers"].pop(pid, None)
+
+
+def _lan_peer_write_self(state):
+    node = lan_peer_self_node()
+    state["self"] = {"id": node["id"], "name": node["name"],
+                     "dispatcher_version": _dispatcher_version(),
+                     "updated": now_iso()}
+
+
+# --- SSH transport: LAN-only by construction ---
+
+def _lan_peer_ssh_available():
+    return os.path.isfile(LAN_PEERS_SSH_BIN) and os.access(LAN_PEERS_SSH_BIN, os.X_OK)
+
+
+def _lan_peer_ssh_env():
+    # Only what ssh needs to find config/keys. Never API keys or project env.
+    allow = ("PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG",
+             "LC_ALL", "LC_CTYPE", "SSH_AUTH_SOCK")
+    env = {k: os.environ[k] for k in allow if k in os.environ}
+    env.setdefault("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+    return env
+
+
+def _is_lan_ip_address(ip_text):
+    """True only for loopback/RFC1918/link-local/ULA literals (same ranges
+    as `_host_is_lan`; CGNAT/Tailscale 100.64/10 is WAN)."""
+    try:
+        ip = ipaddress.ip_address(str(ip_text).strip().strip("[]"))
+    except ValueError:
+        return False
+    mapped = getattr(ip, "ipv4_mapped", None)
+    if mapped is not None:
+        ip = mapped
+    return any(ip in net for net in _LAN_NETWORKS if net.version == ip.version)
+
+
+def _is_ip_literal(text):
+    try:
+        ipaddress.ip_address(str(text).strip().strip("[]"))
+        return True
+    except ValueError:
+        return False
+
+
+def _ssh_g(alias, timeout=5):
+    """Effective ssh config for an alias (`ssh -G` is local only: no network)."""
+    try:
+        proc = subprocess.run([LAN_PEERS_SSH_BIN, "-G", alias],
+                              stdin=subprocess.DEVNULL, capture_output=True,
+                              text=True, timeout=timeout,
+                              env=_lan_peer_ssh_env())
+    except Exception:  # noqa: BLE001
+        return None
+    if proc.returncode != 0:
+        return None
+    info = {"identityfile": []}
+    for line in proc.stdout.splitlines():
+        parts = line.strip().split(None, 1)
+        if len(parts) != 2:
+            continue
+        key, value = parts[0].lower(), parts[1].strip()
+        if key == "identityfile":
+            info["identityfile"].append(value)
+        elif key not in info:
+            info[key] = value
+    return info
+
+
+def _resolve_lan_ssh_target(candidate):
+    """Resolve an SSH alias/host to a validated LAN-only target.
+
+    Returns a target dict, or {"error": reason}. No socket is opened here,
+    and no DNS/mDNS lookup happens unless the configured hostname itself is a
+    LAN-only literal/suffix."""
+    if not _lan_peer_ssh_available():
+        return {"error": "ssh_unavailable"}
+    candidate = (candidate or "").strip()
+    if (not candidate or len(candidate) > 253 or candidate.startswith("-")
+            or any(ch in candidate for ch in " \t\r\n'\"\\;$&|`<>()")):
+        return {"error": "invalid_host"}
+    info = _ssh_g(candidate)
+    if not info:
+        return {"error": "ssh_config_unreadable"}
+    hostname = (info.get("hostname") or "").strip()
+    if not hostname:
+        return {"error": "no_hostname"}
+    # Refuse WAN hostnames BEFORE any name lookup.
+    if not _host_is_lan(hostname):
+        return {"error": "not_lan_host", "hostname": hostname}
+    if _is_ip_literal(hostname):
+        ips = [hostname.strip("[]")]
+    else:
+        try:
+            rows = socket.getaddrinfo(hostname, None, type=socket.SOCK_STREAM)
+        except OSError:
+            return {"error": "unresolvable", "hostname": hostname}
+        ips = []
+        for row in rows:
+            addr = str(row[4][0])
+            if addr not in ips:
+                ips.append(addr)
+    if not ips:
+        return {"error": "unresolvable", "hostname": hostname}
+    # Only a LAN address is ever connected to. mDNS also returns a host's
+    # global IPv6 addresses; those are dropped, never selected. A name that
+    # resolves to no LAN address at all is refused as WAN.
+    lan_ips = [ip for ip in ips if _is_lan_ip_address(ip)]
+    if not lan_ips:
+        return {"error": "resolved_wan", "hostname": hostname}
+    ordered = [ip for ip in lan_ips if ":" not in ip] \
+        + [ip for ip in lan_ips if ":" in ip]
+    try:
+        port = int(info.get("port") or 22)
+    except (TypeError, ValueError):
+        port = 22
+    if not (1 <= port <= 65535):
+        port = 22
+    user = _lan_peer_str(info.get("user"), 64)
+    return {"alias": candidate, "hostname": hostname, "ip": ordered[0],
+            "port": port, "user": user}
+
+
+def _lan_peer_ssh_options(target):
+    opts = [
+        "-o", "BatchMode=yes",
+        "-o", "StrictHostKeyChecking=yes",
+        "-o", "UserKnownHostsFile=" + os.path.expanduser("~/.ssh/known_hosts"),
+        "-o", "ConnectTimeout=4",
+        # Pin the connection to the validated LAN address, never re-resolve.
+        "-o", "HostName=" + target["ip"],
+        "-o", "HostKeyAlias=" + target["hostname"],
+        "-o", "Port=%d" % int(target["port"]),
+        # Nothing may relay, forward, or execute locally.
+        "-o", "ProxyCommand=none",
+        "-o", "ProxyJump=none",
+        "-o", "ControlMaster=no",
+        "-o", "ControlPath=none",
+        "-o", "ForwardAgent=no",
+        "-o", "ForwardX11=no",
+        "-o", "ClearAllForwardings=yes",
+        "-o", "PermitLocalCommand=no",
+        "-o", "RequestTTY=no",
+        "-o", "RemoteCommand=none",
+    ]
+    if target.get("user"):
+        opts += ["-o", "User=" + target["user"]]
+    return opts
+
+
+# Remote snippet is fixed text (no interpolation of external input): find a
+# python and the dispatcher router, then run one peer verb over stdin/stdout.
+_LAN_PEER_REMOTE_SNIPPET = (
+    'for PY in /Applications/cowcat.ai.app/Contents/Resources/python/bin/python3 '
+    '/opt/homebrew/bin/python3 /usr/local/bin/python3 /usr/bin/python3; do '
+    '[ -x "$PY" ] && break; done; '
+    'for R in /Applications/cowcat.ai.app/Contents/Resources/Dispatcher/router.py '
+    '"$HOME/cowcat.ai/Dispatcher/router.py" '
+    '"$HOME/.lmstudio/skills/dispatcher/router.py" '
+    '"$HOME/.lmstudio/skills/model-router/router.py"; do '
+    '[ -f "$R" ] && break; done; '
+    'if [ ! -x "$PY" ] || [ ! -f "$R" ]; then '
+    'echo "cowcat dispatcher router not found" >&2; exit 127; fi; '
+    'exec "$PY" -B "$R" peers %s --json'
+)
+
+
+def _lan_peer_remote_command(subcommand):
+    # `ssh host cmd` runs cmd through the remote user's login shell; jaspurr
+    # uses fish. The snippet is fixed text with no single quotes, so wrapping
+    # it in `sh -c '...'` makes any remote login shell run the POSIX script.
+    return "sh -c '" + (_LAN_PEER_REMOTE_SNIPPET % subcommand) + "'"
+
+
+def _ssh_peer_exec(target, remote_command, stdin_bytes=None, timeout=8.0):
+    """Run one SSH remote-exec call against a validated LAN target.
+
+    stdout must be a single JSON document, bounded by LAN_PEERS_MAX_BYTES."""
+    if not _is_lan_ip_address(target.get("ip")):
+        return {"ok": False, "error": "non_lan_target"}
+    cmd = [LAN_PEERS_SSH_BIN] + _lan_peer_ssh_options(target) \
+        + [target["alias"], remote_command]
+    kwargs = {"capture_output": True, "timeout": timeout,
+              "env": _lan_peer_ssh_env()}
+    try:
+        if stdin_bytes is not None:
+            proc = subprocess.run(cmd, input=stdin_bytes, **kwargs)
+        else:
+            proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, **kwargs)
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": "timeout"}
+    except OSError as exc:
+        return {"ok": False, "error": "ssh_spawn: %s" % exc}
+    if proc.returncode != 0:
+        err = proc.stderr.decode("utf-8", "replace").strip().replace("\n", " ")[:240]
+        return {"ok": False, "error": "ssh_%d: %s" % (proc.returncode, err)}
+    if len(proc.stdout) > LAN_PEERS_MAX_BYTES:
+        return {"ok": False, "error": "oversized_response"}
+    try:
+        return {"ok": True, "json": json.loads(proc.stdout.decode("utf-8"))}
+    except (ValueError, UnicodeDecodeError):
+        return {"ok": False, "error": "bad_json"}
+
+
+def _ssh_config_host_aliases():
+    """Unambiguous plain-shell Host aliases from ~/.ssh/config.
+
+    Wildcard patterns and aliases that define a proxy/jump/forward/RemoteCommand
+    (session launchers such as a mobile TTY) are skipped: they are not shell
+    hosts and must not be driven by a background sync."""
+    path = os.path.expanduser("~/.ssh/config")
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            lines = fh.readlines()
+    except OSError:
+        return []
+    aliases = []
+    current = []
+    blocked = False
+
+    def flush():
+        if current and not blocked:
+            for alias in current:
+                if alias not in aliases:
+                    aliases.append(alias)
+
+    for raw in lines:
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if re.match(r"^host\s+", line, re.I):
+            flush()
+            current = []
+            blocked = False
+            for token in line.split()[1:]:
+                if any(c in token for c in "*?!"):
+                    continue
+                if token.lower() in ("", "none"):
+                    continue
+                current.append(token)
+        elif re.match(r"^(remotecommand|proxyjump|proxycommand|localforward|"
+                      r"remoteforward|dynamicforward|include)\b", line, re.I):
+            blocked = True
+        elif re.match(r"^requesttty\s+(yes|force)\b", line, re.I):
+            blocked = True
+    flush()
+    return aliases
+
+
+def _lan_peer_candidates(cfg):
+    out = []
+
+    def add(host):
+        host = (host or "").strip()
+        if host and host not in out and not host.startswith("-"):
+            out.append(host)
+
+    for host in cfg.get("hosts") or []:
+        add(host)
+    if cfg.get("auto_discover"):
+        for alias in _ssh_config_host_aliases():
+            add(alias)
+    return out
+
+
+def _lan_peer_sync_target(target, our_snapshot):
+    """Pull the peer's snapshot and push ours over two short SSH calls."""
+    result = {"host": target["alias"], "hostname": target.get("hostname"),
+              "ip": target.get("ip"), "ok": False, "pulled": False,
+              "pushed": False, "error": None, "snapshot": None}
+    pull = _ssh_peer_exec(target, _lan_peer_remote_command("snapshot"))
+    if pull.get("ok"):
+        clean = _lan_peer_sanitize_snapshot(pull.get("json"))
+        if clean:
+            result["pulled"] = True
+            result["snapshot"] = clean
+        else:
+            result["error"] = "invalid_snapshot"
+    else:
+        result["error"] = pull.get("error") or "pull_failed"
+    payload = json.dumps(our_snapshot).encode("utf-8")
+    if len(payload) <= LAN_PEERS_MAX_BYTES:
+        push = _ssh_peer_exec(target, _lan_peer_remote_command("ingest"),
+                              stdin_bytes=payload)
+        if push.get("ok") and isinstance(push.get("json"), dict) \
+                and push["json"].get("stored"):
+            result["pushed"] = True
+        elif not result["error"]:
+            result["error"] = "push_failed: %s" % (push.get("error") or "rejected")
+    if result["pulled"]:
+        result["ok"] = True
+        result["error"] = None
+    elif result["pushed"]:
+        result["ok"] = True
+    return result
+
+
+def lan_peer_sync_once(force=False, hosts=None):
+    """One LAN peer sync pass. Never raises; network I/O happens outside
+    the state lock. Never opens a listening port."""
+    cfg = _lan_peers_config()
+    if not cfg["enabled"]:
+        return {"schema": 1, "enabled": False, "hosts": [], "peer_count": 0}
+    if not _lan_peer_ssh_available():
+        return {"schema": 1, "enabled": True, "ssh": False,
+                "hosts": [], "peer_count": 0}
+    if not LAN_PEERS_SYNC_LOCK.acquire(timeout=20 if force else 0):
+        return {"schema": 1, "enabled": True, "skipped": "busy",
+                "hosts": [], "peer_count": 0}
+    try:
+        our_snapshot = lan_peer_self_snapshot()
+        state = _lan_peers_state_load()
+        explicit = list(hosts) if hosts is not None else list(cfg["hosts"])
+        if hosts is not None:
+            # An explicit `--host` restricts this run to those hosts.
+            candidates = []
+            for host in hosts:
+                if host not in candidates:
+                    candidates.append(host)
+        else:
+            candidates = _lan_peer_candidates(cfg)
+        now = time.time()
+        results = []
+        to_try = []
+        local_user = (os.environ.get("USER") or "").strip()
+        for candidate in candidates:
+            target = _resolve_lan_ssh_target(candidate)
+            if "error" in target:
+                results.append({"host": candidate, "ok": False,
+                                "pulled": False, "pushed": False,
+                                "error": target.get("error"),
+                                "hostname": target.get("hostname")})
+                continue
+            # Auto-discovered aliases that log in as a different account
+            # (restricted model-only users) are not this node's dispatcher.
+            if candidate not in explicit and local_user \
+                    and target.get("user") and target["user"] != local_user:
+                continue
+            if not force and candidate not in explicit:
+                rec = state["hosts"].get(candidate)
+                if isinstance(rec, dict) and rec.get("ok") is False:
+                    try:
+                        last = datetime.fromisoformat(rec.get("last_attempt") or "").timestamp()
+                        if now - last < LAN_PEERS_FAIL_BACKOFF:
+                            continue
+                    except (TypeError, ValueError):
+                        pass
+            to_try.append(target)
+        if to_try:
+            workers = min(6, max(1, len(to_try)))
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+                futures = [pool.submit(_lan_peer_sync_target, t, our_snapshot)
+                           for t in to_try]
+                for fut in concurrent.futures.as_completed(futures):
+                    try:
+                        results.append(fut.result())
+                    except Exception as exc:  # noqa: BLE001 - one bad host never stops sync
+                        results.append({"host": "?", "ok": False, "error": str(exc)})
+        with state_lock():
+            state = _lan_peers_state_load()
+            _lan_peer_write_self(state)
+            for res in results:
+                host = res.get("host")
+                if not host or host == "?":
+                    continue
+                rec = state["hosts"].setdefault(host, {})
+                rec["last_attempt"] = now_iso()
+                if res.get("hostname"):
+                    rec["hostname"] = res.get("hostname")[:200]
+                if res.get("ip"):
+                    rec["ip"] = res.get("ip")[:64]
+                rec["ok"] = bool(res.get("ok"))
+                if res.get("ok"):
+                    rec["last_ok"] = rec["last_attempt"]
+                rec["error"] = (res.get("error") or "")[:200]
+                snap = res.get("snapshot")
+                if snap and _lan_peers_store_peer(state, snap, via=rec.get("alias") or host):
+                    rec["node_id"] = (snap.get("node") or {}).get("id")
+            _lan_peers_prune(state)
+            state["updated"] = now_iso()
+            save_json(LAN_PEERS_PATH, state)
+            peer_count = len(state["peers"])
+        public = [{"host": r.get("host"), "ok": bool(r.get("ok")),
+                   "pulled": bool(r.get("pulled")), "pushed": bool(r.get("pushed")),
+                   "error": r.get("error")} for r in results]
+        return {"schema": 1, "enabled": True, "synced": now_iso(),
+                "hosts": public, "peer_count": peer_count}
+    finally:
+        LAN_PEERS_SYNC_LOCK.release()
+
+
+def lan_peer_status_summary(full=False):
+    cfg = _lan_peers_config()
+    state = _lan_peers_state_load()
+    node = lan_peer_self_node()
+    peers = []
+    for pid, rec in sorted(state["peers"].items()):
+        if not isinstance(rec, dict):
+            continue
+        node_info = rec.get("node") if isinstance(rec.get("node"), dict) else {}
+        stats = rec.get("statistics") if isinstance(rec.get("statistics"), dict) else {}
+        models = rec.get("models") if isinstance(rec.get("models"), list) else []
+        reviews = rec.get("reviews") if isinstance(rec.get("reviews"), list) else []
+        item = {
+            "id": pid,
+            "name": node_info.get("name") or "dispatcher node",
+            "via": rec.get("via"),
+            "seen": rec.get("seen"),
+            "dispatcher_version": node_info.get("dispatcher_version"),
+            "app_version": node_info.get("app_version"),
+            "models": len(models),
+            "model_ids": [m.get("id") for m in models if isinstance(m, dict)],
+            "reviews": len(reviews),
+            "usage_families": len(stats.get("usage") or {}),
+            "fitness_models": len(stats.get("fitness") or {}),
+            "queue": stats.get("queue") or {},
+        }
+        if full:
+            item["snapshot"] = {"models": models, "statistics": stats,
+                                "reviews": reviews}
+        peers.append(item)
+    hosts = []
+    for host, rec in sorted(state["hosts"].items()):
+        if isinstance(rec, dict):
+            hosts.append({"host": host, "ok": rec.get("ok"),
+                          "hostname": rec.get("hostname"), "ip": rec.get("ip"),
+                          "last_attempt": rec.get("last_attempt"),
+                          "last_ok": rec.get("last_ok"),
+                          "error": rec.get("error") or ""})
+    return {"schema": 1, "protocol": LAN_PEERS_PROTOCOL,
+            "enabled": cfg["enabled"], "transport": "ssh-lan-only",
+            "mode": "background",
+            "self": {"id": node["id"], "name": node["name"],
+                     "watcher": _lan_peer_watcher_alive()},
+            "interval_seconds": cfg["interval"],
+            "last_sync": state.get("updated"),
+            "hosts": hosts, "peers": peers}
+
+
+# --- background watcher (auto-started; never binds a port) ---
+
+def _lan_peer_watcher_alive():
+    data = load_json(LAN_PEERS_PID_PATH, None)
+    if not isinstance(data, dict):
+        return False
+    try:
+        pid = int(data.get("pid"))
+    except (TypeError, ValueError):
+        return False
+    if pid <= 1 or pid == os.getpid():
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    # Guard against PID reuse: the process must still be our peers watcher.
+    try:
+        proc = subprocess.run(["/bin/ps", "-p", str(pid), "-o", "command="],
+                              stdin=subprocess.DEVNULL, capture_output=True,
+                              text=True, timeout=2,
+                              env=_lan_peer_ssh_env())
+        command = proc.stdout.strip()
+        if command and ("peers" not in command or "watch" not in command):
+            return False
+    except Exception:  # noqa: BLE001
+        pass
+    return True
+
+
+def _lan_peer_script_signature():
+    try:
+        st = os.stat(os.path.abspath(__file__))
+        return (st.st_ino, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def _lan_peer_ensure_watcher():
+    """Start the detached peer-sync watcher once (best-effort, non-blocking).
+
+    Only for the installed app home (~/.cowcat.ai/dispatcher): a repo checkout,
+    a test copy, and an explicit MODEL_ROUTER_HOME never spawn background
+    network work."""
+    if (os.environ.get("MODEL_ROUTER_HOME") or "").strip():
+        return False  # tests / explicit homes own themselves
+    if os.path.abspath(HOME_DIR) == os.path.abspath(SKILL_DIR):
+        return False  # checkout / test copy: never self-start background sync
+    cfg = _lan_peers_config()
+    if not cfg["enabled"] or not _lan_peer_ssh_available():
+        return False
+    if _lan_peer_watcher_alive():
+        return True
+    try:
+        os.makedirs(STATE_DIR, exist_ok=True)
+        try:
+            if os.path.exists(LAN_PEERS_LOG_PATH) \
+                    and os.path.getsize(LAN_PEERS_LOG_PATH) > 256 * 1024:
+                os.replace(LAN_PEERS_LOG_PATH, LAN_PEERS_LOG_PATH + ".1")
+        except OSError:
+            pass
+        log_fd = os.open(LAN_PEERS_LOG_PATH,
+                         os.O_CREAT | os.O_WRONLY | os.O_APPEND, 0o600)
+        try:
+            os.fchmod(log_fd, 0o600)
+        except OSError:
+            pass
+        log = os.fdopen(log_fd, "a", encoding="utf-8")
+        try:
+            subprocess.Popen(
+                [sys.executable, "-B", os.path.abspath(__file__), "peers", "watch"],
+                stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                start_new_session=True, env=_lan_peer_watcher_env())
+        finally:
+            log.close()
+        return True
+    except Exception:  # noqa: BLE001 - background sync must never break a command
+        return False
+
+
+def _lan_peer_watcher_env():
+    allow = ("PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG",
+             "LC_ALL", "LC_CTYPE", "PYTHONIOENCODING", "SSH_AUTH_SOCK")
+    env = {k: os.environ[k] for k in allow if k in os.environ}
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["MODEL_ROUTER_WORKSPACE"] = workspace_label()
+    return env
+
+
+# --- commands: peers ---
+
+def cmd_peers_snapshot(args):
+    snap = lan_peer_self_snapshot()
+    print(json.dumps(snap, indent=2))
+    return 0
+
+
+def cmd_peers_ingest(args):
+    raw = b""
+    try:
+        if not sys.stdin.isatty():
+            raw = sys.stdin.buffer.read(LAN_PEERS_MAX_BYTES + 1)
+    except Exception:  # noqa: BLE001
+        raw = b""
+    if len(raw) > LAN_PEERS_MAX_BYTES:
+        fail(EXIT_POLICY, "peer_share",
+             "snapshot exceeds %d bytes" % LAN_PEERS_MAX_BYTES)
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        fail(EXIT_FAIL, "peer_share", "snapshot is not valid JSON")
+    clean = _lan_peer_sanitize_snapshot(payload)
+    if not clean:
+        fail(EXIT_POLICY, "peer_share", "unsupported or invalid peer snapshot")
+    own_id = _lan_peer_self_node_id()
+    if clean["node"]["id"] == own_id:
+        out = {"schema": 1, "stored": False, "reason": "own_snapshot"}
+    else:
+        with state_lock():
+            state = _lan_peers_state_load()
+            _lan_peer_write_self(state)
+            stored = _lan_peers_store_peer(state, clean, via="ssh-push")
+            _lan_peers_prune(state)
+            state["updated"] = now_iso()
+            save_json(LAN_PEERS_PATH, state)
+        out = {"schema": 1, "stored": bool(stored),
+               "peer_id": clean["node"]["id"],
+               "peer_name": clean["node"]["name"]}
+    print(json.dumps(out))
+    return 0
+
+
+def cmd_peers_sync(args):
+    hosts = [h.strip() for h in (getattr(args, "host", None) or []) if h.strip()]
+    result = lan_peer_sync_once(force=True, hosts=hosts or None)
+    if getattr(args, "json", False):
+        print(json.dumps(result, indent=2))
+        return 0
+    print("LAN peers sync — %d peer(s) known" % result.get("peer_count", 0))
+    for h in result.get("hosts") or []:
+        line = "  %-24s %s" % (h.get("host"), "ok" if h.get("ok") else
+                                "fail: %s" % (h.get("error") or "?"))
+        if h.get("pulled"):
+            line += " pulled"
+        if h.get("pushed"):
+            line += " pushed"
+        print(line)
+    return 0
+
+
+def cmd_peers_status(args):
+    summary = lan_peer_status_summary(full=bool(getattr(args, "full", False)))
+    if getattr(args, "json", False):
+        print(json.dumps(summary, indent=2))
+        return 0
+    print("LAN dispatcher nodes — transport: %s (%s)" %
+          (summary["transport"], "enabled" if summary["enabled"] else "disabled"))
+    print("  this node: %s (%s) — background sync %s" %
+          (summary["self"]["name"], summary["self"]["id"],
+           "running" if summary["self"]["watcher"] else "not running"))
+    print("  last sync: %s" % (summary.get("last_sync") or "never"))
+    if summary["peers"]:
+        print("  peers:")
+        for p in summary["peers"]:
+            print("    %-24s via=%-16s models=%-3d reviews=%-3d seen=%s" %
+                  (p["name"], p.get("via") or "?", p["models"], p["reviews"],
+                   p.get("seen") or "?"))
+    else:
+        print("  peers: none shared yet")
+    if summary["hosts"]:
+        print("  hosts:")
+        for h in summary["hosts"]:
+            print("    %-24s %-4s %s%s" %
+                  (h["host"], "ok" if h.get("ok") else "fail",
+                   h.get("ip") or "",
+                   (" — " + h["error"]) if h.get("error") else ""))
+    return 0
+
+
+def cmd_peers_watch(args):
+    """Background peer-sync loop: SSH-only, no listening sockets."""
+    stop = threading.Event()
+
+    def _on_stop(signum, frame):
+        stop.set()
+
+    prev_term = signal.signal(signal.SIGTERM, _on_stop)
+    prev_int = signal.signal(signal.SIGINT, _on_stop)
+    lock_fd = None
+    try:
+        os.makedirs(STATE_DIR, exist_ok=True)
+        lock_fd = os.open(LAN_PEERS_LOCK_PATH, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return 0
+        if getattr(args, "once", False):
+            result = lan_peer_sync_once(force=True)
+            if getattr(args, "json", False):
+                print(json.dumps(result, indent=2))
+            return 0
+        if not _lan_peers_config()["enabled"]:
+            return 0
+        signature = _lan_peer_script_signature()
+        save_json(LAN_PEERS_PID_PATH, {"pid": os.getpid(), "started": now_iso(),
+                                       "script": os.path.abspath(__file__)})
+        while not stop.is_set():
+            cfg = _lan_peers_config()
+            if not cfg["enabled"]:
+                break
+            # A replaced bundle (upgrade) changes the script's identity: exit so
+            # the new version's first command starts a matching watcher.
+            if _lan_peer_script_signature() != signature:
+                break
+            try:
+                lan_peer_sync_once(force=False)
+            except Exception as exc:  # noqa: BLE001 - keep the loop alive
+                try:
+                    print("lan peers sync error: %s" % exc, file=sys.stderr, flush=True)
+                except Exception:  # noqa: BLE001
+                    pass
+            deadline = time.time() + max(5.0, cfg["interval"])
+            while not stop.is_set() and time.time() < deadline:
+                stop.wait(min(1.0, max(0.05, deadline - time.time())))
+        return 0
+    finally:
+        if lock_fd is not None:
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            finally:
+                os.close(lock_fd)
+        try:
+            pid = load_json(LAN_PEERS_PID_PATH, {})
+            if isinstance(pid, dict) and int(pid.get("pid") or 0) == os.getpid():
+                os.remove(LAN_PEERS_PID_PATH)
+        except Exception:  # noqa: BLE001
+            pass
+        signal.signal(signal.SIGTERM, prev_term)
+        signal.signal(signal.SIGINT, prev_int)
+
+
 def main():
     atexit.register(clear_link_clients)
     # Children (queue runner, interact) inherit this. Bytecode written into a
@@ -7703,8 +9010,10 @@ def main():
     sub = p.add_subparsers(dest="cmd", required=True)
 
     sp = sub.add_parser("list", help="show unified registry with quota headroom")
-    sp.add_argument("--provider", choices=["gemini", "lmstudio-cloud", "lmstudio-local",
-                                         "open-net", "llamaswap"])
+    sp.add_argument("--provider",
+                    help="filter by family (gemini, lmstudio-cloud, lmstudio-local, "
+                         "open-net, llamaswap) or provider class (local, "
+                         "huggingface, openrouter, nvidia, groq, ...)")
     sp.add_argument("--tier", choices=["free", "paid", "gated"])
     sp.add_argument("--name")
     sp.add_argument("--all", action="store_true", help="include blacklisted models")
@@ -7826,8 +9135,9 @@ def main():
     sp.add_argument("--tokens-only", action="store_true",
                     help="tokens only: the request was already counted by authorize")
     sp.add_argument("--class", dest="klass",
-                    choices=["this-mac", "lan", "hf", "provider"],
-                    help="model class for per-tier accounting")
+                    help="model class for per-tier accounting (local, lan, "
+                         "gemini, huggingface, openrouter, ...; legacy "
+                         "this-mac accepted)")
     sp.add_argument("--workspace")
     sp.add_argument("--json", action="store_true")
     sp.set_defaults(func=cmd_log)
@@ -8162,6 +9472,36 @@ def main():
     qp.add_argument("--idle-timeout", type=float, default=120)
     qp.set_defaults(func=cmd_queue_run)
 
+    sp = sub.add_parser(
+        "peers",
+        help="LAN dispatcher nodes: share models, statistics and reviews (SSH-only, LAN-only, background)")
+    sp.set_defaults(func=lambda a: fail(EXIT_FAIL, "usage", "peers needs a subcommand"))
+    prs = sp.add_subparsers(dest="peers_cmd", required=True)
+
+    pp = prs.add_parser("snapshot", help="print this node's shared snapshot as JSON")
+    pp.add_argument("--json", action="store_true")
+    pp.set_defaults(func=cmd_peers_snapshot)
+
+    pp = prs.add_parser("ingest", help="merge a peer snapshot from stdin (SSH-only)")
+    pp.add_argument("--json", action="store_true")
+    pp.set_defaults(func=cmd_peers_ingest)
+
+    pp = prs.add_parser("sync", help="pull/push snapshots with LAN peers now")
+    pp.add_argument("--host", action="append",
+                    help="SSH alias/host to sync with (repeatable; default: config + auto-discovery)")
+    pp.add_argument("--json", action="store_true")
+    pp.set_defaults(func=cmd_peers_sync)
+
+    pp = prs.add_parser("status", help="show known LAN dispatcher nodes")
+    pp.add_argument("--full", action="store_true")
+    pp.add_argument("--json", action="store_true")
+    pp.set_defaults(func=cmd_peers_status)
+
+    pp = prs.add_parser("watch", help="background LAN peer sync loop (auto-started)")
+    pp.add_argument("--once", action="store_true")
+    pp.add_argument("--json", action="store_true")
+    pp.set_defaults(func=cmd_peers_watch)
+
     args = p.parse_args()
     _LINK_COMMANDS = {"list", "status", "link", "dispatch", "interact",
                       "openai-call", "queue", "sync-local", "capabilities"}
@@ -8169,6 +9509,13 @@ def main():
         try:
             link_clients()
         except Exception:  # noqa: BLE001 - startup elucidation is best-effort
+            pass
+    if args.cmd != "peers":
+        try:
+            # Background LAN peer sharing: detached, SSH-only, LAN-only. Never
+            # blocks the command and never starts in tests (MODEL_ROUTER_HOME).
+            _lan_peer_ensure_watcher()
+        except Exception:  # noqa: BLE001 - background sync is best-effort
             pass
     code = args.func(args)
     for warning in WARNINGS:

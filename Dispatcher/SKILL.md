@@ -101,6 +101,8 @@ router.py http --method GET|POST --path v1beta/... [--body-file B] [--timeout S]
 router.py log --model M [--family F] [--tokens-in N --tokens-out N --requests N]
               [--duration-s S] [--workspace W] [--json]
 router.py list [--provider …] [--tier free|paid|gated] [--name S] [--all] [--json]
+              # --provider accepts a family or a provider class (huggingface, gemini, …)
+router.py connector-status [--json]  # uniform per-provider availability (schema 2)
 router.py status [--workspace W] [--json]  # usage, totals, feed, open tasks, reservations
 router.py cost [--days N] [--json]         # actual vs notional spend, cache hits, unpriced markers
 router.py optimize [--json]                # quota/latency/cache/reservation/dispatch recommendations
@@ -127,6 +129,11 @@ router.py llamaswap list [--json]             # list configurable llama-swap mod
                  # the chosen model before dispatch; unload is llama-swap TTL only.
 router.py embed --input TEXT [--input-file F] [--model M] [--json]
                  # open-net embeddings; auto-selects an embedding model by metadata
+router.py peers status [--full] [--json]   # LAN dispatcher nodes: known peers, counts, hosts
+router.py peers sync [--host H] [--json]   # one-shot pull+push with LAN peers (SSH-only)
+router.py peers snapshot [--json]          # this node's shareable snapshot (models/stats/reviews)
+router.py peers ingest --json < peer.json  # merge a snapshot from stdin (SSH-only path)
+router.py peers watch [--once]             # background sync loop (auto-started by the app)
 router.py capabilities [--json|--prompt] [--model M]
                                         # dispatcher protocol manifest
 router.py key status|set|clear [--json]
@@ -491,6 +498,47 @@ cowcat.ai must use `RouterClient.swift`, which launches this CLI with `MODEL_ROU
   `dispatch` block (`model`, `why`, `fallbacks`, `provider`), `interact` returns
   `why` alongside the model, and `dispatch` returns per-candidate rationale.
   Relay the model and reason to the user.
+
+## LAN dispatcher node sharing (`peers`)
+
+Dispatcher nodes on the same LAN share **model information, statistics and
+reviews** in the background. Transport is the user's SSH client only (stdin
+JSON in, stdout JSON out); **no dispatcher port is ever bound**, on LAN or
+otherwise. Every target must be a loopback/private literal or a LAN-only name
+(`.local`, `.lan`, `.home.arpa`), must resolve to a LAN address, and the
+connection is pinned to that validated IP with `ProxyCommand`/`ProxyJump`/
+forwarding disabled. WAN hostnames are refused before any lookup.
+
+What is shared:
+
+- **Models** — ids, `api_model`, context, capabilities, class/privacy/speed,
+  device/server names. Never local file paths or URLs.
+- **Statistics** — per-family usage totals (requests, tokens, cost/notional),
+  decayed fitness per model + task class (n, success, empty/truncation rates,
+  retries, p50/p95 latency), and queue counts.
+- **Reviews** — `evals.json` entries reduced to `ts`, `model`, `task_class`,
+  `success`, `quality`. Never the free-text note, workspace label or task id.
+
+Never shared: prompts, task text, conversation data, API keys, config values,
+file paths, per-call timestamps, workspace labels.
+
+Behaviour:
+
+- Peers come from `config.json` → `lan_peers.hosts` (explicit SSH aliases/hosts)
+  plus plain-shell `~/.ssh/config` `Host` aliases that resolve to LAN addresses
+  (`auto_discover`, default true). Aliases that define a proxy/jump/forward/
+  `RemoteCommand` and aliases that log in as another account are skipped.
+- A sync pulls each peer's snapshot and pushes this node's snapshot over the
+  same authenticated SSH channel. Received snapshots are re-sanitized to the
+  allowlist and cached in `state/lan_peers.json`; they never modify local
+  registry, inventory, usage, evals or routing state.
+- The watcher auto-starts when the dispatch runs from the installed app home
+  (`~/.cowcat.ai/dispatcher`), syncs every `lan_peers.interval_seconds`
+  (default 60), backs off failed hosts for 15 minutes, and exits if the bundle
+  is replaced or sharing is disabled. It never starts in a repo checkout, a
+  test home, or when `COWCAT_AI_LAN_PEERS=0`.
+- Config: `config.json` → `"lan_peers": {"enabled": true, "hosts": [],
+  "auto_discover": true, "interval_seconds": 60, "name": ""}`.
 
 ## Notes
 

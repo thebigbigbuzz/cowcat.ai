@@ -1,6 +1,16 @@
 import AppKit
 import CoreText
 
+extension NSColor {
+    /// sRGB colour from a 0xRRGGBB literal.
+    convenience init(hex: UInt32, alpha: CGFloat = 1) {
+        self.init(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
+                  green: CGFloat((hex >> 8) & 0xFF) / 255,
+                  blue: CGFloat(hex & 0xFF) / 255,
+                  alpha: alpha)
+    }
+}
+
 /// Colour palettes for rendered text. Colour only - no scanlines/effects.
 struct MarkdownTheme {
     var body: NSColor
@@ -14,19 +24,78 @@ struct MarkdownTheme {
         code: NSColor(calibratedRed: 0.55, green: 0.95, blue: 1.0, alpha: 1.0),
         accent: NSColor(calibratedRed: 0.30, green: 0.95, blue: 1.0, alpha: 1.0))
 
-    /// Amber phosphor - conversation panel.
-    static let amberCRT = MarkdownTheme(
-        body: NSColor(calibratedRed: 1.00, green: 0.69, blue: 0.00, alpha: 1.0),
-        dim: NSColor(calibratedRed: 0.72, green: 0.45, blue: 0.00, alpha: 1.0),
-        code: NSColor(calibratedRed: 1.00, green: 0.85, blue: 0.38, alpha: 1.0),
-        accent: NSColor(calibratedRed: 1.00, green: 0.55, blue: 0.10, alpha: 1.0))
+    /// Soft amber CRT (default): warm off-white body (#F5F1E8, 16.5:1 on
+    /// surface), amber headings/links (#FFB000), dim amber code (#C98A00),
+    /// warm grey metadata (#BDB5A6).
+    static let softAmberCRT = MarkdownTheme(
+        body: NSColor(hex: 0xF5F1E8),
+        dim: NSColor(hex: 0xBDB5A6),
+        code: NSColor(hex: 0xC98A00),
+        accent: NSColor(hex: 0xFFB000))
 
-    /// Green phosphor - thinking / tool panel.
+    /// Full amber phosphor - the original conversation body; code becomes warm
+    /// white so it pops against amber.
+    static let amberCRT = MarkdownTheme(
+        body: NSColor(hex: 0xFFB000),
+        dim: NSColor(hex: 0xC98A00),
+        code: NSColor(hex: 0xF5F1E8),
+        accent: NSColor(hex: 0xFFB000))
+
+    /// Full green phosphor - thinking / tool panel in Full amber style.
     static let greenCRT = MarkdownTheme(
         body: NSColor(calibratedRed: 0.22, green: 1.00, blue: 0.40, alpha: 1.0),
-        dim: NSColor(calibratedRed: 0.13, green: 0.62, blue: 0.26, alpha: 1.0),
+        dim: NSColor(calibratedRed: 0.25, green: 0.72, blue: 0.38, alpha: 1.0),
         code: NSColor(calibratedRed: 0.62, green: 1.00, blue: 0.70, alpha: 1.0),
-        accent: NSColor(calibratedRed: 0.00, green: 1.00, blue: 0.58, alpha: 1.0))
+        accent: NSColor(hex: 0x4FD18B))
+
+    /// Soft green CRT (default thinking / tool panel): calmer green body
+    /// (#7FD9A6, 10.9:1), tuxedo green-eye accent (#4FD18B), no glare.
+    static let softGreenCRT = MarkdownTheme(
+        body: NSColor(hex: 0x7FD9A6),
+        dim: NSColor(hex: 0x5FA37A),
+        code: NSColor(hex: 0xA6E6BE),
+        accent: NSColor(hex: 0x4FD18B))
+}
+
+/// Transcript colour style. Soft CRT is the default; Full amber keeps the
+/// original phosphor body as a user setting.
+enum CRTStyle: String, CaseIterable, Identifiable {
+    case soft
+    case fullAmber
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .soft: return "Soft CRT"
+        case .fullAmber: return "Full amber CRT"
+        }
+    }
+
+    static let defaultsKey = "CowcatAICRTStyle"
+
+    static var current: CRTStyle {
+        guard let raw = UserDefaults.standard.string(forKey: defaultsKey),
+              let style = CRTStyle(rawValue: raw) else { return .soft }
+        return style
+    }
+
+    static func set(_ style: CRTStyle) {
+        UserDefaults.standard.set(style.rawValue, forKey: defaultsKey)
+        NotificationCenter.default.post(name: .crtStyleDidChange, object: nil)
+    }
+
+    var conversation: MarkdownTheme {
+        self == .soft ? .softAmberCRT : .amberCRT
+    }
+
+    var activity: MarkdownTheme {
+        self == .soft ? .softGreenCRT : .greenCRT
+    }
+}
+
+extension Notification.Name {
+    static let crtStyleDidChange = Notification.Name("cowcat.ai.CRTStyleChanged")
 }
 
 /// Minimal hand-rolled Markdown -> NSAttributedString (no dependencies).
@@ -34,14 +103,15 @@ struct MarkdownTheme {
 /// quotes and paragraphs. Inline markup is intentionally NOT interpreted -
 /// `**bold**` renders literally. Base typeface is Atkinson Hyperlegible Mono.
 enum MarkdownRenderer {
-    static let bodyColor = MarkdownTheme.highContrast.body
-    static let dimColor = MarkdownTheme.highContrast.dim
-    static let codeColor = MarkdownTheme.highContrast.code
-    static let accentColor = MarkdownTheme.highContrast.accent
+    static let bodyColor = MarkdownTheme.softAmberCRT.body
+    static let dimColor = MarkdownTheme.softAmberCRT.dim
+    static let codeColor = MarkdownTheme.softAmberCRT.code
+    static let accentColor = MarkdownTheme.softAmberCRT.accent
 
     /// Default typeface + size for chat content and Markdown documents.
+    /// 20% larger than the original 16 pt base.
     static var familyName: String { FontPreferences.shared.familyName }
-    static let baseSize: CGFloat = 16
+    static let baseSize: CGFloat = 19.2
 
     /// Atkinson Hyperlegible Mono with a graceful fallback to the system
     /// monospaced face.
@@ -86,7 +156,7 @@ enum MarkdownRenderer {
     }
 
     static func attributed(from markdown: String, baseSize: CGFloat = baseSize,
-                           theme: MarkdownTheme = .highContrast,
+                           theme: MarkdownTheme = .softAmberCRT,
                            indent: CGFloat = 0) -> NSAttributedString {
         let out = NSMutableAttributedString()
         var inCode = false
@@ -139,7 +209,7 @@ enum MarkdownRenderer {
                                 theme: MarkdownTheme,
                                 indent: CGFloat = 0) -> NSAttributedString {
         attributedLine(text, font: mono(size, weight: weight),
-                       color: theme.body, indent: indent, spacing: 8)
+                       color: theme.accent, indent: indent, spacing: 8)
     }
 
 

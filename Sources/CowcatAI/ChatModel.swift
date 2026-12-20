@@ -129,7 +129,31 @@ final class ChatModel: ObservableObject {
     }
     @Published var models: [AppModel] = []
     @Published var selectedModel: String = "" {
-        didSet { RouterPrimaryModel.identifier = selectedModel }
+        didSet {
+            RouterPrimaryModel.identifier = selectedModel
+            enforceDispatchCapability()
+        }
+    }
+
+    /// True when the primary can call dispatcher tools on the chat path.
+    /// Gemini and open-network models cannot. An empty selection (models still
+    /// loading, or Sensitive mode found nothing allowed) leaves the user's mode
+    /// untouched until a model is chosen.
+    var primarySupportsDispatch: Bool {
+        guard !selectedModel.isEmpty else { return true }
+        return !(selectedModel.hasPrefix("open:")
+            || AppModel.parse(selectedModel).0 == .gemini)
+    }
+
+    /// Keep the Dispatch invariant wherever the model changes — picker,
+    /// session restore, Sensitive auto-switch, model refresh. Leaving Dispatch
+    /// on behind a Gemini/open primary made the cowcat menu show Dispatch as
+    /// a checked-but-disabled ("unavailable") row, and toggling Sensitive
+    /// again only repainted it because the delayed model switch finally ran.
+    private func enforceDispatchCapability() {
+        if !primarySupportsDispatch, RouterControlSettings.shared.enabled {
+            RouterControlSettings.shared.enabled = false
+        }
     }
     @Published var reasoning: String = "auto"
     @Published var serverURLString: String = AppSettings.serverURLString()
@@ -154,15 +178,8 @@ final class ChatModel: ObservableObject {
             return
         }
         selectedModel = id
-        // Invariant: only LM Studio models can call dispatcher tools on the
-        // chat path. A Gemini or open-network primary must never stay in
-        // Dispatch mode — the picker is disabled for both, but disabling the
-        // control alone leaves the mode value set if the user was already in
-        // Dispatch and then switched models. Dropping it here keeps the
-        // invariant whichever UI changed the model.
-        if AppModel.parse(id).0 == .gemini || id.hasPrefix("open:") {
-            RouterControlSettings.shared.enabled = false
-        }
+        // `selectedModel.didSet` drops Dispatch mode when the new primary
+        // cannot call dispatcher tools (Gemini / open-network).
     }
 
     /// Models the picker may offer: in Sensitive mode only on-device models
@@ -220,8 +237,16 @@ final class ChatModel: ObservableObject {
         if !SensitiveModePolicy.allowsWorkspace(activeWorkspace.kind,
                                                 baseURL: client.baseURL) {
             if isStreaming { stop() }
-            switchWorkspace("local")
-            status = "Sensitive mode: switched to This Mac (WAN endpoints and LM Link blocked)"
+            if activeWorkspaceID != "local" {
+                switchWorkspace("local")
+                status = "Sensitive mode: switched to This Mac (WAN endpoints and LM Link blocked)"
+                return
+            }
+            // Already on This Mac but its server URL is not loopback: nothing
+            // is allowed, and switching would be a no-op that left the old
+            // (WAN) model selected.
+            selectedModel = ""
+            status = "Sensitive mode: the model server must be on this Mac (WAN endpoints and LM Link are blocked)"
             return
         }
         if isStreaming && !isSensitiveLocalModel(selectedModel) {
@@ -296,7 +321,10 @@ final class ChatModel: ObservableObject {
         didSet { ChatModel.storeSize(dispatcherTextSize, "CowcatAIDispatcherFontSize")
                  rebuildDispatcherTranscript() }
     }
-    static let defaultTextSize: CGFloat = 20
+    /// Default reading size for conversation and thinking text: 20% larger
+    /// than the original 20 pt default. The Dispatcher protocol trace stays at
+    /// its terminal size unless the user changes it.
+    static let defaultTextSize: CGFloat = 24
     static let textSizes: [Int] = [10, 12, 14, 16, 18, 20, 22, 24, 28, 32]
 
     private static func storedSize(_ key: String,
@@ -308,8 +336,10 @@ final class ChatModel: ObservableObject {
     private static func storeSize(_ size: CGFloat, _ key: String) {
         UserDefaults.standard.set(Double(size), forKey: key)
     }
-    static let conversationTheme = MarkdownTheme.amberCRT
-    static let activityTheme = MarkdownTheme.greenCRT
+    /// Transcript themes follow the user's CRTStyle setting: Soft CRT (warm
+    /// off-white body, amber headings/links) by default, Full amber optional.
+    static var conversationTheme: MarkdownTheme { CRTStyle.current.conversation }
+    static var activityTheme: MarkdownTheme { CRTStyle.current.activity }
     private var transcriptCache = NSMutableAttributedString()
     private var messageEstimateCache: [Int] = []
     private var lastEstimateRefresh = Date.distantPast
@@ -366,8 +396,12 @@ final class ChatModel: ObservableObject {
     /// transcript window (~24k chars) and costs microseconds per flush.
     private func publishTranscript() {
         let out = NSMutableAttributedString(attributedString: transcriptCache)
-        out.append(Self.endMarker(size: conversationTextSize,
-                                  color: Self.conversationTheme.dim))
+        // An empty conversation stays blank; a lone end-of-output marker made
+        // the pane look failed rather than empty.
+        if !out.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            out.append(Self.endMarker(size: conversationTextSize,
+                                      color: Self.conversationTheme.dim))
+        }
         transcript = out
     }
 
@@ -406,8 +440,7 @@ final class ChatModel: ObservableObject {
     /// Internal (not private) so SelfTest can drive the streaming flush path.
     func refreshTranscript(force: Bool = false) {
         if messages.isEmpty {
-            transcriptCache = NSMutableAttributedString(
-                attributedString: TranscriptBuilder.welcome())
+            transcriptCache = NSMutableAttributedString()
             transcriptLastBlockRange = nil
             renderedMessageCount = 0
             publishTranscript()
@@ -726,7 +759,22 @@ final class ChatModel: ObservableObject {
         sensitiveCancellable = NotificationCenter.default.publisher(
             for: RouterControlSettings.sensitiveModeDidChange)
             .sink { [weak self] _ in
-                Task { @MainActor in self?.applySensitiveMode() }
+                // RouterControlSettings is @MainActor, so every post (and this
+                // sink) is on the main actor. Reconcile synchronously inside
+                // the toggle so the model capsule and the Dispatch row never
+                // render a half-switched state between the toggle and the
+                // follow-up task.
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if RouterControlSettings.sensitiveModeEnabled() {
+                        self.applySensitiveMode()
+                    } else {
+                        // A refresh while Sensitive was on left Gemini and
+                        // open-network rows out of the catalog; reload so the
+                        // picker offers them again the moment Sensitive is off.
+                        Task { await self.refreshModels() }
+                    }
+                }
             }
         // One-time move of the old Keychain item into the dispatcher's 0600
         // file. Deferred so the app is fully up before the explanation appears.
@@ -1011,17 +1059,54 @@ final class ChatModel: ObservableObject {
         contextMessageTokens + (input.isEmpty ? 0 : max(1, input.count / 4))
     }
 
-    /// Context window of the selected model, when known. Falls back to a
+    /// Context window reported for one model id, when known. Falls back to a
     /// conservative local window or the Gemini window.
-    var selectedModelContextLength: Int {
-        if let model = models.first(where: { $0.id == selectedModel }),
+    func modelContextLength(for modelID: String) -> Int {
+        if let model = models.first(where: { $0.id == modelID }),
            let context = model.contextLength, context > 0 {
             return context
         }
-        let (provider, name) = AppModel.parse(selectedModel)
+        let (provider, name) = AppModel.parse(modelID)
         if provider == .gemini { return 1_000_000 }
         if name.hasPrefix("cloud:") { return 131_072 }
         return 40_960
+    }
+
+    /// True for hosted providers (Gemini, LM Studio Cloud, HF, OpenRouter,
+    /// public remote endpoints). Local, LM Link, private-LAN, and
+    /// unknown-origin LM Studio models run on your own hardware and are not
+    /// cloud models.
+    func isCloudModel(_ modelID: String) -> Bool {
+        let (provider, name) = AppModel.parse(modelID)
+        if provider == .gemini { return true }
+        if name.hasPrefix("cloud:") || name.hasPrefix("open:") { return true }
+        if let model = models.first(where: { $0.id == modelID }),
+           case .remoteEndpoint(let host) = model.origin {
+            return !ModelTaxonomy.isPrivateHost(host)
+        }
+        return false
+    }
+
+    /// Prompt-token budget for one request. Cloud models obey the context-limit
+    /// pulldown (bounded by the model window); Auto and local/LAN models keep
+    /// the built-in defaults.
+    func promptBudget(for modelID: String) -> Int {
+        let (provider, _) = AppModel.parse(modelID)
+        let auto = provider == .gemini
+            ? AgentTuning.geminiPromptBudget : Self.localPromptBudget
+        guard isCloudModel(modelID) else { return auto }
+        return CloudContextLimit.cloudBudget(
+            auto: auto, limit: CloudContextLimit.stored(),
+            modelWindow: modelContextLength(for: modelID))
+    }
+
+    /// Context window shown by the meter. For a cloud model with an explicit
+    /// limit the limit replaces the window, so the meter matches what is sent.
+    var selectedModelContextLength: Int {
+        let window = modelContextLength(for: selectedModel)
+        guard isCloudModel(selectedModel) else { return window }
+        let limit = CloudContextLimit.stored()
+        return limit > 0 ? min(limit, window) : window
     }
 
     /// Sum of per-message token estimates, rebuilt with the transcript window.
@@ -1464,8 +1549,7 @@ final class ChatModel: ObservableObject {
             let rawHistory = messages.dropLast().map { chatMessage($0) }
             // Never send more than the model can hold: an over-long prompt
             // surfaces as a connection/HTTP error and loses the turn.
-            let promptBudget = provider == .gemini
-                ? AgentTuning.geminiPromptBudget : Self.localPromptBudget
+            let promptBudget = self.promptBudget(for: effectiveModelId)
             let window = PromptWindow.trim(rawHistory, budget: promptBudget)
             if window.droppedMessages > 0 || window.truncated {
                 NSLog("cowcat.ai: prompt trimmed to %d tokens (%d older messages dropped)",
@@ -2080,22 +2164,6 @@ final class ChatModel: ObservableObject {
 /// Builds transcript attributed strings for the Metal texture path.
 enum TranscriptBuilder {
     static let trimMarker = "... earlier context trimmed ...\n\n"
-
-    static func welcome() -> NSAttributedString {
-        let out = NSMutableAttributedString()
-        out.append(NSAttributedString(string: "cowcat.ai\n", attributes: [
-            .font: NSFont.boldSystemFont(ofSize: 28),
-            .foregroundColor: NSColor.white,
-        ]))
-        out.append(NSAttributedString(
-            string: "Agent mode - ask a question or request file/shell work. "
-                + "Tool execution follows the selected safety mode.\n",
-            attributes: [
-                .font: NSFont.monospacedSystemFont(ofSize: 13, weight: .regular),
-                .foregroundColor: NSColor(calibratedWhite: 0.80, alpha: 1.0),
-            ]))
-        return out
-    }
 
     static func marker(size: CGFloat = ChatModel.defaultTextSize) -> NSAttributedString {
         NSAttributedString(string: trimMarker, attributes: [

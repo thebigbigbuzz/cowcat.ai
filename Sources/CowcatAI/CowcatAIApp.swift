@@ -167,6 +167,10 @@ struct CowcatAIApp: App {
         WindowGroup("cowcat.ai") {
             ContentView()
                 .frame(minWidth: 760, minHeight: 520)
+                // Hard-coded dark surfaces: pin the whole window to dark so
+                // system controls, scroll indicators and sheets resolve dark
+                // on a Mac in Light Mode.
+                .preferredColorScheme(.dark)
         }
         .defaultSize(width: 960, height: 640)
         .commands {
@@ -187,7 +191,7 @@ struct CowcatAIApp: App {
                     NotificationCenter.default.post(name: .showSkillsViewer, object: nil)
                 }
                 .keyboardShortcut("k", modifiers: [.command, .shift])
-                Button("Models — This Mac & LM Link...") {
+                Button("Models: This Mac & LM Link...") {
                     NotificationCenter.default.post(name: .showModelServer, object: nil)
                 }
                 .keyboardShortcut("l", modifiers: [.command, .shift])
