@@ -431,7 +431,8 @@ class SyncOrchestrationTest(unittest.TestCase):
     def test_failed_auto_host_backs_off(self):
         target_result = {"alias": "peer-a", "hostname": "peer-a.local",
                          "ip": "192.168.1.50", "port": 22, "user": "dev"}
-        with mock.patch.object(self.mod, "_lan_peer_candidates",
+        with mock.patch.dict(os.environ, {"USER": "dev"}), \
+             mock.patch.object(self.mod, "_lan_peer_candidates",
                                return_value=["peer-a"]), \
              mock.patch.object(self.mod, "_lan_peers_config",
                                return_value={"enabled": True, "hosts": [],
