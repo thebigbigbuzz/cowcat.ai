@@ -258,6 +258,12 @@ queued/running → cancelled
 failed/cancelled → retry → queued
 ```
 
+A queued job is claimed only when its model has a free capacity slot
+(`max_concurrency`; four by default for LM Studio, one otherwise, and one shared
+slot per llama-swap server). A busy or loading server requeues the job without
+consuming an attempt. `queue batch --payload-dir DIR --model M --model N`
+enqueues one job per payload file per model in a single call.
+
 Jobs are durable JSON files. The runner is single-owner with a thread pool; interrupted jobs are requeued after restart or failed after `max_attempts`.
 
 **Silent post-job review (hardcoded).** When a job reaches `succeeded` with a

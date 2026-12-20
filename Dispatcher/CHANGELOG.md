@@ -3,6 +3,18 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.14.5 — **2026-12-20**
+### Added
+- **Capacity-aware queue.** `_queue_claim` respects per-model
+  `max_concurrency` (four by default for LM Studio, one for other providers)
+  and groups every model on one llama-swap server into a single slot. Batches
+  of payloads no longer exceed what a server can accept.
+- **`queue batch --payload-dir`** with repeatable `--model`: the dispatcher
+  fans a payload directory out across models itself.
+- A capacity wait (busy, loading, unreachable, 503) requeues with jittered
+  backoff and does not consume an attempt; after 60 waits it reverts to the
+  normal retry path. New `capacity_retries` field and events.
+
 ## v0.14.4 — **2026-12-20**
 ### Fixed
 - **Ledger:** `load_state` no longer prunes days, so `bounds.monthly_spend_usd`

@@ -333,6 +333,17 @@ The queue is a file-backed, multi-worker request broker under `state/queue/`:
   to N jobs concurrently. Each job runs in its own `router.py call` subprocess,
   so quota admission, paid gate, idempotency, cache, and cost settlement still
   apply.
+- **Capacity-aware claiming.** The runner claims a job only when its model has a
+  free slot: `max_concurrency` from the registry, defaulting to four for LM
+  Studio and one for everything else. Every model on one llama-swap server
+  shares a single slot, because the server serves one model at a time. A batch
+  of large payloads therefore spreads across models instead of stampeding a
+  single server.
+- **Capacity waits are not failed attempts.** A busy/loading/unreachable server
+  requeues the job after a short jittered delay and restores its attempt count;
+  after 60 waits it falls back to a normal retry.
+- `queue batch --payload-dir DIR --model M [--model M2]` enqueues one job per
+  payload file per model, so the dispatcher owns fan-out as well as capacity.
 - Jobs track `queued`, `running`, `succeeded`, `failed`, and `cancelled`,
   attempts, heartbeat, priority, run-after, and result/error.
 - Definite failures (gate/policy) are terminal. Quota/transport/unknown errors

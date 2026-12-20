@@ -4,6 +4,18 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.9.32 — 2026-12-20
+### Added
+- **Capacity-aware dispatcher queue.** The runner claims a job only when its
+  model has a free slot: `max_concurrency` from the registry, four by default
+  for LM Studio and one otherwise, with one shared slot per llama-swap server.
+  Large payload batches now spread across models instead of stampeding a
+  single-slot server.
+- **`queue batch`.** One call enqueues a directory of payloads against one or
+  more models, so fan-out belongs to the dispatcher rather than the caller.
+- Busy, loading or unreachable servers requeue a job after a short jittered
+  delay without consuming an attempt (60 waits, then normal retry).
+  Dispatcher core 0.14.5.
 ## v0.72.9.31 — 2026-12-20
 ### Added
 - **“What is the Dispatcher?”** An end-user guide at

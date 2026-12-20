@@ -20,6 +20,7 @@ Exit codes:
 """
 import argparse
 import atexit
+import glob
 import concurrent.futures
 import tempfile
 import fcntl
@@ -6705,9 +6706,34 @@ def queue_terminal(job_id, status, result=None, error=None, **extra):
     return _queue_update(job_id, **fields)
 
 
+def _capacity_key(reg, model):
+    """Capacity bucket and limit for a model.
+
+    A llama-swap server runs one model at a time on one slot, so every model on
+    that server shares a single bucket. LM Studio can serve several parallel
+    requests; its registry entry carries `max_concurrency`. Everything else is
+    treated as one slot unless the entry says otherwise."""
+    provider, entry = _registry_model(reg, model)
+    entry = entry or {}
+    limit = int(entry.get("max_concurrency") or 0)
+    if provider == "llamaswap":
+        server = str(entry.get("server") or entry.get("id") or "")
+        return "llamaswap:%s" % server, max(1, limit or 1)
+    if provider == "lmstudio-local" or provider == "lmstudio-cloud":
+        return ("model:%s" % canonical_model(model),
+                max(1, limit or 4))
+    return "model:%s" % canonical_model(model), max(1, limit or 1)
+
+
 def _queue_claim():
     with state_lock():
         now = datetime.now(PACIFIC)
+        reg = load_registry_strict()
+        running = {}
+        for job in queue_all():
+            if job.get("status") == "running":
+                key, _limit = _capacity_key(reg, job.get("model"))
+                running[key] = running.get(key, 0) + 1
         jobs = []
         for job in queue_all():
             if job.get("status") != "queued":
@@ -6730,7 +6756,15 @@ def _queue_claim():
             return None
         jobs.sort(key=lambda j: (0 if j.get("priority") == "high" else 1,
                                  j.get("created", "")))
-        job = jobs[0]
+        job = None
+        for candidate in jobs:
+            key, limit = _capacity_key(reg, candidate.get("model"))
+            if running.get(key, 0) >= limit:
+                continue   # that server or model is full; try the next job
+            job = candidate
+            break
+        if job is None:
+            return None
         job["status"] = "running"
         job["started"] = now_iso()
         job["heartbeat"] = now_iso()
@@ -7066,6 +7100,18 @@ class QueueWatcher:
             self._fd = None
 
 
+_CAPACITY_MARKERS = ("unreachable", "no slot", "busy", "at capacity",
+                     "queue full", "loading model", "model is loading",
+                     "temporarily unavailable", "http_503")
+
+
+def _is_capacity_error(detail):
+    """True when a failure means 'the server cannot take this now' rather than
+    'this request is wrong'. Those retry without consuming an attempt."""
+    low = (detail or "").lower()
+    return any(marker in low for marker in _CAPACITY_MARKERS)
+
+
 def _queue_run_job(job):
     job_id = job["id"]
     job_env = worker_env(workspace=job.get("workspace") or workspace_label(),
@@ -7144,6 +7190,22 @@ def _queue_run_job(job):
         return
     terminal = rc in (4, 5, 6)
     retryable = rc in (1, 2, 7, -1) or rc >= 500
+    # A server that is busy or still loading is not a failed attempt: queue the
+    # job again shortly and do not spend one of its attempts on the wait.
+    capacity_waits = int(job.get("capacity_retries", 0))
+    if retryable and not terminal and _is_capacity_error(detail) \
+            and capacity_waits < 60:
+        capacity_waits += 1
+        delay = 5 + min(30, capacity_waits * 2) + secrets.randbelow(5)
+        _queue_update(
+            job_id, expected_pid=proc.pid, status="queued", error=detail,
+            attempts=max(0, attempts - 1), capacity_retries=capacity_waits,
+            run_after=(datetime.now(PACIFIC)
+                       + timedelta(seconds=delay)).isoformat(),
+            pid=None, heartbeat=None,
+            event=("capacity wait %d: %s; retrying in %ds"
+                   % (capacity_waits, (detail or "")[:100], delay)))
+        return
     if retryable and not terminal and attempts < max_attempts:
         base = max(0.1, float(job.get("retry_backoff", 10)))
         delay = 60 if rc == 2 else (base / 2 if rc == 7 else min(120, base * attempts))
@@ -7507,6 +7569,66 @@ def cmd_queue_submit(args):
         print("queued %s → %s (%s)\n  why: %s%s"
               % (job_id, job["model"], provider, dispatch_note["why"],
                  "\n  fallbacks: " + ", ".join(fallback_models) if fallback_models else ""))
+    return 0
+
+
+def cmd_queue_batch(args):
+    """Enqueue one job per payload file per model.
+
+    The dispatcher owns the fan-out and the capacity: the runner claims a job
+    only when that model (or LAN server) has a free slot, so a batch of large
+    payloads no longer stampedes a single-slot server."""
+    _queue_dirs()
+    payload_dir = os.path.abspath(os.path.expanduser(args.payload_dir))
+    pattern = args.pattern or "*"
+    files = sorted(p for p in glob.glob(os.path.join(payload_dir, pattern))
+                   if os.path.isfile(p))
+    if not files:
+        fail(EXIT_FAIL, "payload_dir",
+             "no payload files matching %r in %s" % (pattern, payload_dir))
+    models = [m.strip() for m in (args.model or []) if m.strip()]
+    if not models:
+        fail(EXIT_FAIL, "batch", "--model is required (repeat it for each model)")
+    created = []
+    first = True
+    for model in models:
+        for path in files:
+            cmd = [sys.executable, "-B", os.path.abspath(__file__),
+                   "queue", "submit", "--model", model,
+                   "--prompt-file", path, "--json",
+                   "--priority", args.priority,
+                   "--max-attempts", str(args.max_attempts),
+                   "--timeout", str(args.timeout),
+                   "--retry-backoff", str(args.retry_backoff)]
+            if args.max_output_tokens is not None:
+                cmd += ["--max-output-tokens", str(args.max_output_tokens)]
+            if getattr(args, "privacy", None):
+                cmd += ["--privacy", args.privacy]
+            if getattr(args, "private_only", False):
+                cmd.append("--private-only")
+            if getattr(args, "no_autoswitch", False):
+                cmd.append("--no-autoswitch")
+            if getattr(args, "approval_topic", None):
+                cmd += ["--approval-topic", args.approval_topic]
+            cmd += ["--workspace", args.workspace or workspace_label()]
+            task = ((args.dispatch_task_prefix or "") + os.path.basename(path))[:300]
+            cmd += ["--dispatch-task", task]
+            if first:
+                cmd += ["--workers", str(args.workers)]
+                first = False
+            if args.no_start:
+                cmd.append("--no-start")
+            proc = subprocess.run(cmd, capture_output=True, text=True)
+            if proc.returncode != 0:
+                fail(EXIT_FAIL, "batch_submit",
+                     "%s: %s" % (os.path.basename(path),
+                                 (proc.stderr or proc.stdout).strip()[:300]))
+            created.append({"model": model,
+                            "payload": os.path.basename(path),
+                            "id": json.loads(proc.stdout)["id"]})
+    print(json.dumps({"schema": 1, "count": len(created),
+                      "payloads": len(files), "models": models,
+                      "jobs": created}, indent=2))
     return 0
 
 
@@ -10118,6 +10240,30 @@ def main():
                     help="how results reach the controller; unavailable modes fall back to notify")
     qp.add_argument("--json", action="store_true")
     qp.set_defaults(func=cmd_queue_submit)
+
+    qp = qs.add_parser("batch",
+                       help="enqueue one job per payload file per model")
+    qp.add_argument("--payload-dir", required=True)
+    qp.add_argument("--pattern", default="*",
+                    help="glob inside payload-dir (default: every file)")
+    qp.add_argument("--model", action="append", required=True,
+                    help="model id; repeat for each model that should review every payload")
+    qp.add_argument("--max-output-tokens", type=int)
+    qp.add_argument("--priority", choices=["normal", "high"], default="normal")
+    qp.add_argument("--max-attempts", type=int, default=3)
+    qp.add_argument("--timeout", type=int, default=900)
+    qp.add_argument("--retry-backoff", type=float, default=10)
+    qp.add_argument("--privacy", choices=list(_PRIVACY_DOMAINS))
+    qp.add_argument("--private-only", action="store_true")
+    qp.add_argument("--no-autoswitch", dest="no_autoswitch", action="store_true")
+    qp.add_argument("--approval-topic")
+    qp.add_argument("--dispatch-task-prefix", dest="dispatch_task_prefix",
+                    default="", help="prefix for each job's task descriptor")
+    qp.add_argument("--workspace")
+    qp.add_argument("--workers", type=int, default=4)
+    qp.add_argument("--no-start", action="store_true")
+    qp.add_argument("--json", action="store_true")
+    qp.set_defaults(func=cmd_queue_batch)
 
     qp = qs.add_parser("claim",
                        help="atomically claim a ready handoff for delivery")
