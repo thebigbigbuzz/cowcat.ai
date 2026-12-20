@@ -22,8 +22,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
   a `router.py openai-call` subprocess. The dispatcher route stays for LM Link
   models (it owns the device mapping) and for llama-swap/open-network models,
   and it is kept as the fallback whenever the workspace client is not a
-  loopback endpoint. The dispatcher lease gate still applies to the direct
-  path, so routing authorization is unchanged.
+  loopback endpoint.
+- **Local turns are dispatcher-authorized even with routing off.** The lease
+  gate (`router.py authorize`) now runs for every LM Studio chat against This
+  Mac whether or not "Dispatcher controls routing" is on, so choosing the local
+  OpenAI transport cannot become an authorization bypass. With routing on,
+  behaviour is unchanged and refusal is final; with it off, only models the
+  dispatcher can resolve are gated and an unknown local model is allowed, so
+  arbitrary OpenAI-compatible servers keep working. LM Studio Cloud (`cloud:`
+  ids) and non-loopback workspaces keep the toggle-only gate.
 
 ## v0.72.9.26 — 2026-12-20
 ### Changed
