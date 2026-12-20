@@ -2339,6 +2339,17 @@ enum SelfTest {
                 && AppModel.localAPIModel(
                     "local:lmstudio-community/Qwen3-14B-MLX-4bit")
                     == "lmstudio-community/Qwen3-14B-MLX-4bit"
+            // The local-first transport is still dispatcher-authorized: a
+            // loopback LM Studio turn asks for a lease even with the routing
+            // toggle off. Cloud ids and non-loopback servers keep the old
+            // toggle-only behaviour.
+            checks["local_lease_is_dispatcher_authorized"] =
+                DispatcherGate.requiresLeaseAlways(for: "qwen3-14b-mlx",
+                                                   baseURL: loopbackBase)
+                && !DispatcherGate.requiresLeaseAlways(for: "cloud:llama-3-8b",
+                                                       baseURL: loopbackBase)
+                && !DispatcherGate.requiresLeaseAlways(for: "qwen3-14b-mlx",
+                                                       baseURL: remoteBase)
             checks["routed_classify"] = ModelTaxonomy.classify(routedLAN) == .lan
                 && ModelTaxonomy.originGroup(for: routedLAN) == "gpu-a"
                 && ModelTaxonomy.menuTitle(for: routedLAN) == "Flint 1.1"

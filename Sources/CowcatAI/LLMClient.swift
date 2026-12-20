@@ -265,12 +265,17 @@ enum ClientError: Error, LocalizedError {
                                 "Sensitive mode is on - cloud and open-network models are blocked.")
                         }
                     }
-                    // Dispatch on => the dispatcher authorizes this turn and its
-                    // bounds apply. No lease is issued when a cap is met, and the
-                    // stream never opens.
+                    // The dispatcher authorizes this turn and its bounds apply.
+                    // No lease is issued when a cap is met, and the stream never
+                    // opens. Local turns on This Mac are gated even with the
+                    // routing toggle off, so preferring the local OpenAI
+                    // endpoint is a transport choice, never an authorization
+                    // bypass.
                     try await DispatcherGate.requireLease(
                         model: model,
-                        estimatedTokens: messages.reduce(0) { $0 + $1.content.count / 4 })
+                        estimatedTokens: messages.reduce(0) { $0 + $1.content.count / 4 },
+                        force: DispatcherGate.requiresLeaseAlways(for: model,
+                                                                  baseURL: baseURL))
                     var req = URLRequest(
                         url: baseURL.appendingPathComponent("chat/completions"))
                     req.httpMethod = "POST"
