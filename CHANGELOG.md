@@ -4,6 +4,20 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.9.37 — 2026-12-20
+### Changed
+- **Feature freeze.** cowcat.ai is frozen at this release. Only blocking bugs
+  (crash or hang in a core flow, data loss, security or privacy escape, wrong
+  spend or quota, unusable app or queue) may be fixed from here. No new
+  features, settings, UI, dispatcher capabilities, or speculative refactors.
+- Release packaging for 0.72.9.37 folds in the fixes since the published
+  0.72.9.10: the token-lean agent path and silent dispatcher reviews, local
+  OpenAI routing with an always-on dispatcher lease, dispatcher autoswitch and
+  capacity-aware queues with `queue batch`, pane-bar job timers, the end-user
+  dispatcher guide, the reviewed dispatcher hardening (monthly ledger,
+  reservation order, gate scope, no-redirect keys, canonical blacklist, size
+  classes, manifest token quota, peer snapshot validation), bounded workspace
+  ids, and the signal-retry fix for queue workers.
 ## v0.72.9.36 — 2026-12-20
 ### Fixed
 - Workspace state directories reject an empty or overlong sanitized id: the
