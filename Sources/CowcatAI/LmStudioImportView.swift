@@ -112,9 +112,9 @@ struct LmStudioImportView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider().overlay(Color.white.opacity(0.2))
+            Divider().overlay(AppTheme.border)
             content
-            Divider().overlay(Color.white.opacity(0.2))
+            Divider().overlay(AppTheme.border)
             footer
         }
         .frame(minWidth: 760, minHeight: 520)
@@ -130,7 +130,7 @@ struct LmStudioImportView: View {
                 .font(AppTheme.Text.body)
                 .opacity(0.7)
             if let error = model.errorText {
-                Text(error).font(AppTheme.Text.label).foregroundStyle(.red)
+                Text(error).font(AppTheme.Text.label).foregroundStyle(AppTheme.danger)
                     .lineLimit(2)
             }
             Spacer()
@@ -146,9 +146,8 @@ struct LmStudioImportView: View {
             if model.candidates.isEmpty && !model.isBusy {
                 VStack(spacing: 8) {
                     Text("No importable LmStudio sessions found")
-                        .foregroundStyle(.secondary)
-                    Text("LmStudio keeps visible chats in its project databases; "
-                         + "transient and temporary sessions are skipped.")
+                        .foregroundStyle(AppTheme.textSecondary)
+                    Text("LmStudio stores visible chats in project databases; transient and temporary sessions are skipped.")
                         .font(AppTheme.Text.label)
                         .opacity(0.7)
                 }
@@ -166,7 +165,7 @@ struct LmStudioImportView: View {
                                              + " - \(candidate.messageCount) messages"
                                              + (candidate.model.isEmpty ? "" : " - \(candidate.model)"))
                                             .font(AppTheme.Text.micro)
-                                            .foregroundStyle(.secondary)
+                                            .foregroundStyle(AppTheme.textSecondary)
                                     }
                                 }
                             }
@@ -194,11 +193,10 @@ struct LmStudioImportView: View {
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Reads LmStudio's databases read-only and writes only into "
-                 + "<workspace>/.cowcat.ai. Existing imported sessions are skipped; "
-                 + "nothing is deleted.")
+            Text("Reads LmStudio databases read-only; writes only to <workspace>/.cowcat.ai. "
+                 + "Skips already-imported sessions; deletes nothing.")
                 .font(AppTheme.Text.micro)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppTheme.textSecondary)
             if !model.reportText.isEmpty {
                 Text(model.reportText)
                     .font(AppTheme.Text.label)

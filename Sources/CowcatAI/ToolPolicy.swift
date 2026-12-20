@@ -34,6 +34,17 @@ enum ToolExecutionPolicy: String, CaseIterable, Identifiable {
         case .modelCheck: return "checkmark.shield.fill"
         }
     }
+
+    /// Menu row: the policy plus what picking it does. Same shape as
+    /// `CatGlyph.Effort.menuTitle`, because both menus share the capsule
+    /// dropdown convention on the second bar.
+    var menuTitle: String {
+        switch self {
+        case .automatic: return "Automatic: run tools without asking"
+        case .askEveryTime: return "Ask every time: approve each call"
+        case .modelCheck: return "Model check: a model reviews each call"
+        }
+    }
 }
 
 enum ToolCheckReview: Equatable {

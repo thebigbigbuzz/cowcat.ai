@@ -10,6 +10,12 @@ Shared model-dispatch layer used by the cowcat.ai app.
 - `Sources/CowcatAI/DispatcherClient.swift` — the Swift process bridge used by
   cowcat.ai for `call`, `stream`, `http`, `list`, `dispatch`, `announce`,
   `decision`, `status`, `cost`, blacklist and usage logging.
+- **LAN dispatcher node sharing (`peers`)** — nodes on the same LAN share
+  sanitized model inventory, statistics and quality reviews in the background.
+  SSH remote-exec only (stdin JSON / stdout JSON): no dispatcher port is bound
+  to any interface, targets must resolve to a loopback/private/LAN address and
+  the connection is pinned to that IP with relaying disabled. Shared snapshots
+  exclude prompts, task text, workspace labels, API keys and file paths.
 - Model-facing `capabilities` manifest (`--json` or `--prompt`) describing
   policies, requirements, gateway paths, limits, queue state, and every model's
   context/modality/tool/privacy/speed/cost capabilities.

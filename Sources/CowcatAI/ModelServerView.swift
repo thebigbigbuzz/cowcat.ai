@@ -95,7 +95,7 @@ struct ModelServerView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider().overlay(Color.white.opacity(0.18))
+            Divider().overlay(AppTheme.border)
             serverCard
                 .padding(.horizontal, 18)
                 .padding(.top, 16)
@@ -119,7 +119,7 @@ struct ModelServerView: View {
         }
         .frame(minWidth: 680, minHeight: 620)
         .background(AppTheme.surface)
-        .foregroundStyle(.white)
+        .foregroundStyle(AppTheme.textPrimary)
         .preferredColorScheme(.dark)
         .task {
             await store.refreshAll()
@@ -170,8 +170,8 @@ struct ModelServerView: View {
     }
 
     private var statusColor: Color {
-        guard store.server != nil else { return .gray }
-        return store.isRunning ? .green : .red
+        guard store.server != nil else { return AppTheme.textTertiary }
+        return store.isRunning ? AppTheme.ok : AppTheme.danger
     }
 
     private var serverCard: some View {
@@ -293,14 +293,14 @@ struct ModelServerView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 8) {
                             Image(systemName: device.connected ? "link.circle.fill" : "link")
-                                .foregroundStyle(device.connected ? .green : .secondary)
+                                .foregroundStyle(device.connected ? AppTheme.ok : AppTheme.textTertiary)
                             Text(device.name)
                                 .font(AppTheme.Text.bodyStrong)
                             Text(device.connected ? "Connected" : "Disconnected")
                                 .font(AppTheme.Text.microStrong)
-                                .foregroundStyle(device.connected ? .green : .secondary)
+                                .foregroundStyle(device.connected ? AppTheme.ok : AppTheme.textTertiary)
                                 .padding(.horizontal, 6).padding(.vertical, 2)
-                                .background((device.connected ? Color.green : Color.gray).opacity(0.14),
+                                .background((device.connected ? AppTheme.ok : AppTheme.textTertiary).opacity(0.14),
                                             in: Capsule())
                             Spacer()
                             Text(verbatim: "\(device.models.count) model\(device.models.count == 1 ? "" : "s")")
@@ -323,13 +323,12 @@ struct ModelServerView: View {
                     .padding(12)
                     .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: AppTheme.Radius.card))
                     .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.card)
-                        .stroke(.white.opacity(0.10), lineWidth: 1))
+                        .stroke(AppTheme.border, lineWidth: 1))
                 }
             }
             if lmsAvailable {
-                Text("Each device lists the models it reports as loaded, plus any inventory or running "
-                     + "record for that device. Load and unload over the LM Link bridge; downloads and "
-                     + "deletes still happen in LM Studio on the device.")
+                Text("Each device lists loaded models plus inventory and running records. Load/unload via the "
+                     + "LM Link bridge; downloads and deletes run in LM Studio on the device.")
                     .font(AppTheme.Text.micro)
                     .foregroundStyle(AppTheme.textTertiary)
             }
@@ -346,9 +345,9 @@ struct ModelServerView: View {
                     if item.loaded {
                         Text("LOADED")
                             .font(AppTheme.Text.microStrong)
-                            .foregroundStyle(.green)
+                            .foregroundStyle(AppTheme.ok)
                             .padding(.horizontal, 5).padding(.vertical, 1)
-                            .background(.green.opacity(0.12), in: Capsule())
+                            .background(AppTheme.ok.opacity(0.12), in: Capsule())
                     }
                 }
                 Text(itemDetails(item))
@@ -391,7 +390,7 @@ struct ModelServerView: View {
                 ForEach(remoteEndpoints) { workspace in
                     HStack(spacing: 10) {
                         Image(systemName: "arrow.up.right")
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(AppTheme.warn)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(workspace.name)
                                 .font(AppTheme.Text.bodyStrong)
@@ -402,7 +401,7 @@ struct ModelServerView: View {
                         Spacer()
                         Text(workspace.online == true ? "online" : "offline")
                             .font(AppTheme.Text.micro)
-                            .foregroundStyle(workspace.online == true ? .green : .red)
+                            .foregroundStyle(workspace.online == true ? AppTheme.ok : AppTheme.danger)
                         if let count = workspace.modelCount {
                             Text(verbatim: "- " + TechnicalFormat.count(count)
                                  + (count == 1 ? " model" : " models"))
@@ -441,7 +440,7 @@ struct ModelServerView: View {
                 }
             } label: {
                 Text("Resolve: \(preferredDeviceName)")
-                    .foregroundStyle(.cyan.opacity(0.8))
+                    .foregroundStyle(AppTheme.info.opacity(0.8))
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
@@ -473,7 +472,7 @@ struct ModelServerView: View {
             .padding(12)
             .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: AppTheme.Radius.card))
             .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.card)
-                .stroke(.white.opacity(0.16), lineWidth: 1))
+                .stroke(AppTheme.border, lineWidth: 1))
     }
 
     private func loadingRow(_ text: String) -> some View {
@@ -501,7 +500,7 @@ struct ModelServerView: View {
     private func noteBanner(_ text: String) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "info.circle.fill")
-                .foregroundStyle(.yellow)
+                .foregroundStyle(AppTheme.warn)
             Text(text)
                 .font(AppTheme.Text.label)
                 .foregroundStyle(AppTheme.textPrimary)
@@ -510,16 +509,16 @@ struct ModelServerView: View {
             Button("Dismiss") { note = nil }
         }
         .padding(.horizontal, 16).padding(.vertical, 8)
-        .background(Color.yellow.opacity(0.10))
+        .background(AppTheme.warn.opacity(0.10))
         .overlay(alignment: .top) {
-            Rectangle().fill(Color.yellow.opacity(0.5)).frame(height: 1)
+            Rectangle().fill(AppTheme.warn.opacity(0.5)).frame(height: 1)
         }
     }
 
     private func errorBanner(_ text: String) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.red)
+                .foregroundStyle(AppTheme.danger)
             Text(text)
                 .font(AppTheme.Text.label)
                 .foregroundStyle(AppTheme.textPrimary)
@@ -536,9 +535,9 @@ struct ModelServerView: View {
             .disabled(store.isBusy)
         }
         .padding(.horizontal, 16).padding(.vertical, 9)
-        .background(Color.red.opacity(0.12))
+        .background(AppTheme.danger.opacity(0.12))
         .overlay(alignment: .top) {
-            Rectangle().fill(Color.red.opacity(0.62)).frame(height: 1)
+            Rectangle().fill(AppTheme.danger.opacity(0.62)).frame(height: 1)
         }
     }
 
@@ -565,9 +564,9 @@ struct ModelServerView: View {
 
     private func originColor(_ origin: ModelOrigin) -> Color {
         switch origin {
-        case .local: return .cyan
-        case .lmLink: return .yellow
-        case .remoteEndpoint: return .orange
+        case .local: return AppTheme.info
+        case .lmLink: return AppTheme.warn
+        case .remoteEndpoint: return AppTheme.warn
         case .unknown: return .white.opacity(0.65)
         }
     }

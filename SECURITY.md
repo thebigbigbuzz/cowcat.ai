@@ -34,16 +34,38 @@ system. The security-relevant surfaces are:
   Bearer token only to a matching configured origin and refuses redirects.
 - **Optional remote workspaces** — LM Link, LAN endpoints, and SSH workspaces
   exchange data with the destination selected by the user.
-- **Sensitive mode** — the top-bar **Sensitive** button restricts the primary
-  agent and every dispatcher subprocess to on-device models or a fully LAN-only
-  server (every configured URL is loopback, private-range, or a `.local`/`.lan`/
-  `.home.arpa` name). WAN is never admitted: Gemini, LM Studio Cloud,
-  open-network providers, public endpoints, llama-swap servers with any tunnel
-  or public URL, and LM Link peers (which can relay over the internet) are
-  refused with `privacy_domain`. The app exports `COWCAT_AI_SENSITIVE=1` and
-  marks queued jobs sensitive so their workers keep the same boundary; the
+- **LAN dispatcher node sharing** — dispatcher nodes on the same LAN share
+  sanitized model inventory, usage/fitness statistics and quality reviews in the
+  background. Transport is SSH remote-exec only (stdin/stdout JSON): no
+  dispatcher port is ever bound. Targets must be a loopback/private literal or
+  a LAN-only name that resolves to a LAN address; the connection is pinned to
+  that IP with `ProxyCommand=none`, `ProxyJump=none` and forwarding disabled,
+  and a WAN hostname is refused before any name lookup. Shared snapshots never
+  include prompts, task text, conversation data, workspace labels, task ids,
+  notes, API keys or file paths. Received snapshots are allowlist-sanitized
+  and isolated in `state/lan_peers.json`; they never modify local registry,
+  inventory, usage, evals or routing. Disable with
+  `config.json` → `lan_peers.enabled: false` or `COWCAT_AI_LAN_PEERS=0`.
+- **Sensitive mode** — the bottom-strip **Sensitive** shield restricts the
+  primary agent and every dispatcher subprocess to on-device models or a fully
+  LAN-only server (every configured URL is loopback, private-range, or a
+  `.local`/`.lan`/`.home.arpa` name). WAN is never admitted: Gemini, LM Studio
+  Cloud, open-network providers, public endpoints, llama-swap servers with any
+  tunnel or public URL, and LM Link peers (which can relay over the internet)
+  are refused with `privacy_domain`. The app exports `COWCAT_AI_SENSITIVE=1`
+  and marks queued jobs sensitive so their workers keep the same boundary; the
   primary agent restricts its picker and streaming paths and warns when a LAN
   model is selected.
+
+  **What it does not do:** Sensitive mode is an application-level egress policy
+  for cowcat.ai's own model/dispatcher traffic, not a firewall, VPN, or OS
+  sandbox. It does **not** block the agent's `web_search` tool or shell
+  commands you approve (e.g. `curl`), other apps, or LM Studio itself; it does
+  not encrypt LAN traffic or data at rest; and “LAN-only” is a hostname policy
+  rather than a verified network path. See
+  [`docs/SENSITIVE.md`](docs/SENSITIVE.md) for the complete can/cannot
+  definition; that document is the source for a dedicated GitHub page (planned
+  in [ROADMAP](docs/ROADMAP.md)).
 
 ## Reporting a Vulnerability
 

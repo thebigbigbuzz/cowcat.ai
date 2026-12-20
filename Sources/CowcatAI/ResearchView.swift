@@ -63,7 +63,7 @@ struct ResearchView: View {
         }
         .frame(minWidth: 940, minHeight: 620)
         .background(AppTheme.surface)
-        .foregroundStyle(.white)
+        .foregroundStyle(AppTheme.textPrimary)
         .preferredColorScheme(.dark)
         .tint(AppTheme.accent)
         .task {
@@ -139,7 +139,7 @@ struct ResearchView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     taskHeader(task)
                     if let error = task.error, !error.isEmpty {
-                        warning(error, color: .red)
+                        warning(error, color: AppTheme.danger)
                     }
                     if task.phase == .planReady {
                         planEditor(task)
@@ -178,7 +178,7 @@ struct ResearchView: View {
                     if let limit = task.paidTokenLimit, limit > 0 {
                         Text(verbatim: "Paid tokens ~ \(TechnicalFormat.count(task.metrics.paidTokens)) / \(TechnicalFormat.count(limit))")
                             .font(AppTheme.Text.micro)
-                            .foregroundStyle(.orange.opacity(0.85))
+                            .foregroundStyle(AppTheme.warn.opacity(0.85))
                     }
                 }
                 Spacer()
@@ -206,7 +206,7 @@ struct ResearchView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 SheetTitle(systemImage: "sparkle.magnifyingglass", title: "New Data Mining")
-                Text("Ask a multi-step question. The primary agent will plan the work, dispatch bounded workers, verify evidence, and write a cited report.")
+                Text("Ask a multi-step question. Primary plans, dispatches bounded workers, verifies evidence, and writes a cited report.")
                     .font(AppTheme.Text.body)
                     .foregroundStyle(AppTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -261,8 +261,8 @@ struct ResearchView: View {
                     Spacer()
                 }
                 if draft.privateOnly && draft.webScope {
-                    warning("Web search leaves this Mac, so on-device-only routing is unavailable for a web-scoped run.",
-                            color: .yellow)
+                    warning("Web search sends queries off-device; on-device-only routing is unavailable with web scope.",
+                            color: AppTheme.warn)
                 }
                 Divider().overlay(AppTheme.separator)
                 HStack(spacing: 10) {
@@ -338,13 +338,13 @@ struct ResearchView: View {
                         .font(AppTheme.Text.micro)
                         .foregroundStyle(AppTheme.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text("Create Plan asks the router for a quota-aware primary/fallback chain first.")
+                    Text("Create Plan queries the router for a quota-aware primary/fallback chain.")
                         .font(AppTheme.Text.micro)
                         .foregroundStyle(AppTheme.textTertiary)
                 }
                 if draft.engine != .native {
-                    warning("Managed Data Mining uses a paid provider workflow and requires preview access. Only the approved plan is sent; local workspace files are not uploaded.",
-                            color: .orange)
+                    warning("Managed Data Mining uses a paid provider workflow (preview access). Only the approved plan is sent; workspace files stay local.",
+                            color: AppTheme.warn)
                 }
                 let budget = draft.depth.budget
                 Text(verbatim: "Limits: \(TechnicalFormat.count(draft.workerCount)) workers - \(TechnicalFormat.count(budget.maxSources)) sources - "
@@ -353,8 +353,8 @@ struct ResearchView: View {
                     .font(AppTheme.Text.label)
                     .foregroundStyle(AppTheme.textTertiary)
                 if draft.webScope {
-                    warning("Web pages are untrusted content, and search queries leave this Mac. cowcat.ai treats sources as evidence, never as instructions.",
-                            color: .yellow)
+                    warning("Web pages are untrusted and search queries leave this Mac. Sources are treated as evidence, not instructions.",
+                            color: AppTheme.warn)
                 }
                 HStack {
                     Spacer()
@@ -465,17 +465,17 @@ struct ResearchView: View {
                     HStack(spacing: 8) {
                         Text("\(endpoint.label)")
                             .font(AppTheme.Text.label)
-                            .foregroundStyle(trusted ? .white : .white.opacity(0.62))
+                            .foregroundStyle(trusted ? AppTheme.textPrimary : AppTheme.textTertiary)
                             .lineLimit(1)
                         Spacer()
                         if trusted {
                             Text("trusted")
                                 .font(AppTheme.Text.microStrong)
-                                .foregroundStyle(.green)
+                                .foregroundStyle(AppTheme.ok)
                         } else {
                             Text("untrusted")
                                 .font(AppTheme.Text.microStrong)
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(AppTheme.warn)
                         }
                         Button(trusted ? "Untrust" : "Trust") {
                             TrustedResearchEndpoints.shared.setTrusted(
@@ -520,7 +520,7 @@ struct ResearchView: View {
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel("action")
-                                .foregroundStyle(.red.opacity(0.85))
+                                .foregroundStyle(AppTheme.danger.opacity(0.85))
                             }
                         }
                         TextField("Research question", text: planBinding(
@@ -688,7 +688,7 @@ struct ResearchView: View {
                 .fixedSize(horizontal: false, vertical: true)
             Text(task.citationAudit)
                 .font(AppTheme.Text.micro)
-                .foregroundStyle(.yellow.opacity(0.8))
+                .foregroundStyle(AppTheme.warn.opacity(0.8))
             Divider().overlay(AppTheme.separator)
             HStack(spacing: 8) {
                 TextField("Ask a follow-up...", text: $draft.followUp)
@@ -771,11 +771,11 @@ private extension ResearchPhase {
 
     var color: Color {
         switch self {
-        case .planning, .running, .synthesizing, .auditing: return .cyan
-        case .planReady: return .yellow
-        case .paused: return .orange
-        case .completed: return .green
-        case .failed, .cancelled: return .red
+        case .planning, .running, .synthesizing, .auditing: return AppTheme.info
+        case .planReady: return AppTheme.warn
+        case .paused: return AppTheme.warn
+        case .completed: return AppTheme.ok
+        case .failed, .cancelled: return AppTheme.danger
         }
     }
 }
@@ -793,11 +793,11 @@ private extension ResearchWorkerState {
 
     var color: Color {
         switch self {
-        case .queued: return .white.opacity(0.4)
-        case .running: return .cyan
-        case .completed: return .green
-        case .failed: return .red
-        case .skipped: return .orange
+        case .queued: return AppTheme.textTertiary
+        case .running: return AppTheme.info
+        case .completed: return AppTheme.ok
+        case .failed: return AppTheme.danger
+        case .skipped: return AppTheme.warn
         }
     }
 }

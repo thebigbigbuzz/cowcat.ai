@@ -149,7 +149,7 @@ struct DiscoverySection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Find models on the network").font(.subheadline).bold()
+                Text("Find models on the network").font(AppTheme.Text.heading)
                 Spacer()
                 Button(discovery.scanning ? "Scanning..." : "Scan") {
                     Task { await discovery.scan(panes: panes) }
@@ -160,8 +160,7 @@ struct DiscoverySection: View {
                    isOn: $routerControl.fullScanOnLaunch)
                 .toggleStyle(.switch)
                 .accessibilityIdentifier("settings.discovery.fullScanOnLaunch")
-            SettingsNote("At launch: check API keys, refresh local models and LM Link peers, "
-                         + "and scan this Mac and the LAN for model servers.")
+            SettingsNote("At launch: validate API keys, refresh local models and LM Link peers, scan This Mac and LAN.")
             if let keys = discovery.keyCheck {
                 Text(DiscoveryPresentation.keySummary(keys))
                     .font(AppTheme.Text.micro)
@@ -172,19 +171,18 @@ struct DiscoverySection: View {
                     .foregroundStyle(AppTheme.textTertiary)
             }
             if discovery.scanning {
-                Text("Looking for OpenAI-compatible servers on this Mac and the LAN...")
+                Text("Probing This Mac and LAN for OpenAI-compatible servers...")
                     
                     .font(AppTheme.Text.micro)
                     .foregroundStyle(AppTheme.textTertiary)
             } else if discovery.lastScan == nil {
-                Text("Scans this Mac and your LAN on the standard ports of LM Studio, "
-                     + "Ollama, llama.cpp, vLLM, text-generation-webui, KoboldCpp, and Jan.")
+                Text("Probes This Mac and LAN on standard ports for LM Studio, Ollama, llama.cpp, "
+                     + "vLLM, text-generation-webui, KoboldCpp, and Jan.")
                     
                     .font(AppTheme.Text.micro)
                     .foregroundStyle(AppTheme.textTertiary)
             } else if rows.isEmpty {
-                Text("Nothing found. Start a model server on this network, "
-                     + "or add its URL under Add remote.")
+                Text("No servers found. Start one on the LAN or add its URL under Add remote.")
                     
                     .font(AppTheme.Text.micro)
                     .foregroundStyle(AppTheme.textTertiary)
@@ -196,7 +194,7 @@ struct DiscoverySection: View {
                                 .font(AppTheme.Text.body)
                             Text(verbatim: modelDetail(endpoint))
                                 .font(AppTheme.Text.label)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(AppTheme.textSecondary)
                         }
                         Spacer()
                         Button("Use") { use(endpoint) }

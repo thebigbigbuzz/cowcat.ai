@@ -34,13 +34,12 @@ struct MobileView: View {
             if let error = session.lastError {
                 Text(error)
                     .font(AppTheme.Text.label)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(AppTheme.danger)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            Text("One session system-wide, held by a lock in ~/.wsk. The chat "
-                 + "runs in a detached screen window, so it survives quitting "
-                 + "cowcat.ai. Type @mobile in the chat to stop it.")
+            Text("Single session system-wide (lock in ~/.wsk). Runs in a detached screen session and "
+                 + "survives app quit. Type @mobile in chat to stop it.")
                 .font(AppTheme.Text.micro)
                 .foregroundStyle(AppTheme.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -64,7 +63,7 @@ struct MobileView: View {
     private var statusRow: some View {
         HStack(spacing: 8) {
             Circle()
-                .fill(running ? Color.green : AppTheme.textTertiary)
+                .fill(running ? AppTheme.ok : AppTheme.textTertiary)
                 .frame(width: 8, height: 8)
             Text(running ? "Running" : "Stopped")
                 .font(AppTheme.Text.heading)
@@ -118,15 +117,14 @@ struct MobileView: View {
         VStack(alignment: .leading, spacing: 4) {
             detail("folder", workspace.path)
             if !workspaceIsLocal {
-                Text("The active workspace is not on this Mac. Switch to a "
-                     + "local workspace to serve it to your phone.")
+                Text("Active workspace is remote. Switch to a local workspace to serve it.")
                     .font(AppTheme.Text.label)
                     .foregroundStyle(AppTheme.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             } else if !session.isAvailable {
                 Text("Mobile/wsk.py is missing from this build.")
                     .font(AppTheme.Text.label)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(AppTheme.danger)
             }
         }
     }
@@ -140,7 +138,7 @@ struct MobileView: View {
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 340)
                 .disabled(running)
-            Text("Leave blank to use the model already saved for this folder.")
+            Text("Blank uses the folder's saved model.")
                 .font(AppTheme.Text.micro)
                 .foregroundStyle(AppTheme.textTertiary)
         }

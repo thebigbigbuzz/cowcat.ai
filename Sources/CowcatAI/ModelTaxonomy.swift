@@ -1,69 +1,121 @@
 import Foundation
 
-/// Where a model runs — one axis: whose hardware, whose bill.
+/// Where a model runs — one class per provider.
 ///
-/// Chosen after review by three high-reasoning models, which independently
-/// converged on this cut: four classes, an aggregator standing as its own class
-/// because it owns the wallet and sees every prompt, and trust carried as a
-/// per-endpoint attribute rather than a rival axis.
-///
-/// The old vocabulary is retired: "Cloud" meant three different things and
-/// "Remote" described transport, not ownership.
-enum ModelClass: String, CaseIterable, Identifiable {
-    case thisMac, lan, hf, provider
+/// Local and LAN describe your own hardware; every hosted API is its own
+/// class (Gemini, HF, OpenRouter, NVIDIA, Groq, …). No vendor is singled out
+/// as an "aggregator" class and no hosted API is lumped into a catch-all
+/// "Provider" bucket: every provider has equal standing in the picker, the
+/// bottom strip, and the dispatcher.
+struct ModelClass: Hashable, Identifiable {
+    let id: String
+    let title: String
+    let subtitle: String
+    let offlineCapable: Bool
+    let keyCustody: String
+    let cost: String
+    let trust: String
 
-    var id: String { rawValue }
+    static func == (lhs: ModelClass, rhs: ModelClass) -> Bool { lhs.id == rhs.id }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
 
-    /// Section and chip title. Ownership-first, per the review.
-    var title: String {
-        switch self {
-        case .thisMac: return "This Mac"
-        case .lan: return "LAN"
-        case .hf: return "HF"
-        case .provider: return "Provider"
+    static let local = ModelClass(
+        id: "local", title: "Local", subtitle: "runs on this Mac",
+        offlineCapable: true, keyCustody: "no key", cost: "free",
+        trust: "on-device only")
+    static let lan = ModelClass(
+        id: "lan", title: "LAN", subtitle: "your hardware, private network",
+        offlineCapable: true, keyCustody: "your key, your box", cost: "free",
+        trust: "trusted network")
+    static let gemini = ModelClass(
+        id: "gemini", title: "Gemini", subtitle: "Google Gemini API, your key",
+        offlineCapable: false, keyCustody: "your key", cost: "metered",
+        trust: "Google sees prompts")
+    static let lmStudioCloud = ModelClass(
+        id: "lmstudio-cloud", title: "LM Studio Cloud",
+        subtitle: "hosted models served by LM Studio",
+        offlineCapable: false, keyCustody: "your key", cost: "metered",
+        trust: "vendor sees prompts")
+    static let huggingFace = ModelClass(
+        id: "huggingface", title: "HF",
+        subtitle: "Hugging Face inference API, your key",
+        offlineCapable: false, keyCustody: "your key", cost: "metered",
+        trust: "Hugging Face sees prompts")
+    static let openRouter = ModelClass(
+        id: "openrouter", title: "OpenRouter",
+        subtitle: "OpenRouter API, your key",
+        offlineCapable: false, keyCustody: "your key", cost: "metered",
+        trust: "OpenRouter sees prompts")
+    static let nvidia = ModelClass(
+        id: "nvidia", title: "NVIDIA", subtitle: "NVIDIA NIM API, your key",
+        offlineCapable: false, keyCustody: "your key", cost: "metered",
+        trust: "NVIDIA sees prompts")
+    static let groq = ModelClass(
+        id: "groq", title: "Groq", subtitle: "Groq API, your key",
+        offlineCapable: false, keyCustody: "your key", cost: "metered",
+        trust: "Groq sees prompts")
+    static let cerebras = ModelClass(
+        id: "cerebras", title: "Cerebras",
+        subtitle: "Cerebras API, your key",
+        offlineCapable: false, keyCustody: "your key", cost: "metered",
+        trust: "Cerebras sees prompts")
+    static let together = ModelClass(
+        id: "together", title: "Together",
+        subtitle: "Together API, your key",
+        offlineCapable: false, keyCustody: "your key", cost: "metered",
+        trust: "Together sees prompts")
+    static let mistral = ModelClass(
+        id: "mistral", title: "Mistral", subtitle: "Mistral API, your key",
+        offlineCapable: false, keyCustody: "your key", cost: "metered",
+        trust: "Mistral sees prompts")
+    static let github = ModelClass(
+        id: "github", title: "GitHub",
+        subtitle: "GitHub Models API, your key",
+        offlineCapable: false, keyCustody: "your key", cost: "metered",
+        trust: "GitHub sees prompts")
+    static let provider = ModelClass(
+        id: "provider", title: "Provider",
+        subtitle: "third-party API, your key",
+        offlineCapable: false, keyCustody: "your key", cost: "metered",
+        trust: "vendor sees prompts")
+
+    /// Display order: your hardware first, then hosted providers, then the
+    /// fallback for any unlisted endpoint.
+    static let allCases: [ModelClass] = [
+        .local, .lan, .gemini, .lmStudioCloud, .huggingFace, .openRouter,
+        .nvidia, .groq, .cerebras, .together, .mistral, .github, .provider
+    ]
+
+    static func named(_ raw: String) -> ModelClass {
+        switch raw.lowercased() {
+        case "local", "this-mac": return .local
+        case "lan": return .lan
+        case "gemini": return .gemini
+        case "lmstudio-cloud": return .lmStudioCloud
+        case "hf", "huggingface": return .huggingFace
+        case "openrouter": return .openRouter
+        case "nvidia": return .nvidia
+        case "groq": return .groq
+        case "cerebras": return .cerebras
+        case "together": return .together
+        case "mistral": return .mistral
+        case "github": return .github
+        case "", "provider": return .provider
+        default:
+            let title = raw.split(separator: "-").map { part -> String in
+                let s = String(part)
+                return s.prefix(1).uppercased() + String(s.dropFirst())
+            }.joined(separator: " ")
+            return ModelClass(
+                id: raw.lowercased(), title: title.isEmpty ? "Provider" : title,
+                subtitle: "third-party API, your key", offlineCapable: false,
+                keyCustody: "your key", cost: "metered",
+                trust: "vendor sees prompts")
         }
     }
 
-    /// One line answering the question the class answers.
-    var subtitle: String {
-        switch self {
-        case .thisMac: return "runs in this process"
-        case .lan: return "your hardware, private network"
-        case .hf: return "aggregator wallet, upstream provider hidden"
-        case .provider: return "first-party API, your key"
-        }
-    }
-
-    /// Does it still work with the internet down?
-    var offlineCapable: Bool { self == .thisMac || self == .lan }
-
-    /// Who holds the credential, per the review: this was invisible before.
-    var keyCustody: String {
-        switch self {
-        case .thisMac: return "no key"
-        case .lan: return "your key, your box"
-        case .hf: return "their wallet"
-        case .provider: return "your key"
-        }
-    }
-
-    var cost: String {
-        switch self {
-        case .thisMac, .lan: return "free"
-        case .hf: return "credits"
-        case .provider: return "metered"
-        }
-    }
-
-    /// Sensitive-data posture. `thisMac`/`lan` are the only classes the
-    /// priority-1 rule allows real material on.
-    var trust: String {
-        switch self {
-        case .thisMac: return "on-device only"
-        case .lan: return "trusted network"
-        case .hf: return "third party sees prompts"
-        case .provider: return "vendor sees prompts"
-        }
+    static func rank(_ cls: ModelClass) -> Int {
+        allCases.firstIndex(of: cls) ?? allCases.count
     }
 }
 
@@ -86,19 +138,19 @@ enum ModelTaxonomy {
         }
     }
 
-    /// Class of one model row. Open-network ids carry the endpoint, which is how
-    /// an aggregator is told apart from a first-party provider.
+    /// Class of one model row: one provider per class. Open-network ids carry
+    /// the endpoint, so every endpoint is its own provider (HF is not special).
     static func classify(provider: Provider,
                          name: String,
                          origin: ModelOrigin?) -> ModelClass {
-        if provider == .gemini { return .provider }
-        guard provider == .lmstudio else { return .provider }
-        if name.hasPrefix("cloud:") { return .provider }        // LM Studio cloud
+        if provider == .gemini { return .gemini }
+        if name.hasPrefix("cloud:") { return .lmStudioCloud }
         if name.hasPrefix("open:") {
-            return name.hasPrefix("open:huggingface:") ? .hf : .provider
+            let parts = name.split(separator: ":", maxSplits: 2)
+            return .named(parts.count > 1 ? String(parts[1]) : "")
         }
         switch origin {
-        case .local, .none: return .thisMac
+        case .local, .none: return .local
         case .lmLink: return .lan
         case .remoteEndpoint(let host):
             return isPrivateHost(host) ? .lan : .provider
@@ -126,33 +178,21 @@ enum ModelTaxonomy {
             + "\(cls.keyCustody) · \(cls.trust)"
     }
 
-    /// The vendor or machine a row belongs to, written without dashes: menus
-    /// put it in a submenu title so each leaf is just the model's name.
+    /// The machine a local/LAN row belongs to. Hosted providers are already
+    /// named by their class, so they collapse to it (no redundant submenu).
     static func originGroup(for model: AppModel) -> String {
-        if model.provider == .gemini { return "Google" }
-        if model.name.hasPrefix("cloud:") { return "LM Studio Cloud" }
-        let openName = taxonomyName(model)
-        if openName.hasPrefix("open:") {
-            let parts = openName.split(separator: ":", maxSplits: 2)
-            let endpoint = parts.count > 1 ? String(parts[1]) : "open"
-            switch endpoint {
-            case "huggingface": return "Hugging Face"
-            case "openrouter": return "OpenRouter"
-            case "groq": return "Groq"
-            case "nvidia": return "NVIDIA"
-            case "cerebras": return "Cerebras"
-            case "together": return "Together"
-            case "mistral": return "Mistral"
-            case "github": return "GitHub Models"
-            default: return endpoint.capitalized
+        let cls = classify(model)
+        switch cls.id {
+        case ModelClass.local.id:
+            return cls.title
+        case ModelClass.lan.id:
+            switch model.origin {
+            case .lmLink(let name), .remoteEndpoint(let name): return name
+            case .local: return "This Mac"
+            default: return "LAN"
             }
-        }
-        switch model.origin {
-        case .local: return "This Mac"
-        case .lmLink(let name): return name
-        case .remoteEndpoint(let name): return name
-        case .unknown: return "LM Studio"
-        @unknown default: return "LM Studio"
+        default:
+            return cls.title
         }
     }
 
@@ -194,12 +234,18 @@ enum ModelTaxonomy {
         return "\(cls.title): \(only)"
     }
 
-    /// Stable grouping order for menus: local first, hosted last.
+    /// Stable grouping order for menus: local first, then each hosted provider
+    /// in display order, then any unlisted provider sorted by name.
     static func grouped(_ models: [AppModel]) -> [(cls: ModelClass, models: [AppModel])] {
-        ModelClass.allCases.compactMap { cls in
-            let rows = models.filter { classify($0) == cls }
-            return rows.isEmpty ? nil : (cls, rows)
+        var byClass: [ModelClass: [AppModel]] = [:]
+        for model in models {
+            byClass[classify(model), default: []].append(model)
         }
+        let ordered = byClass.keys.sorted { a, b in
+            let ra = ModelClass.rank(a), rb = ModelClass.rank(b)
+            return ra != rb ? ra < rb : a.title < b.title
+        }
+        return ordered.map { ($0, byClass[$0] ?? []) }
     }
 }
 

@@ -2,9 +2,9 @@
 
 | | |
 | --- | --- |
-| App version | 0.71.4 (dispatcher 0.12.0) |
-| Latest release | v0.71.3-alpha.1 (alpha) |
-| Guide revision | 52 |
+| App version | 0.72.0 (dispatcher 0.13.0) |
+| Latest release | v0.72.0 (alpha) |
+| Guide revision | 74 |
 | Updated | 2026-12-19 |
 
 ## Welcome
@@ -30,15 +30,15 @@ and smart model routing on top. This guide explains how to use it.
 ## Install
 
 The latest published release is
-[cowcat.ai v0.71.3-alpha.1](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.71.3-alpha.1).
-It is an **alpha pre-release**. The app is signed and notarized by Apple; the DMG is not
-separately signed. It is intended for evaluation, not important production work.
+[cowcat.ai v0.72.0](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.0).
+It is an **alpha pre-release**. The app is signed and notarized by Apple; the `.pkg`
+is not separately signed, so install from the zip. It is intended for evaluation, not important production work.
 
-1. Download [cowcat.ai-0.71.3.zip](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.71.3-alpha.1/cowcat.ai-0.71.3.zip),
-   [cowcat.ai-0.71.3.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.71.3-alpha.1/cowcat.ai-0.71.3.sha256),
-   and [cowcat.ai-0.71.3.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.71.3-alpha.1/cowcat.ai-0.71.3.txt).
+1. Download [cowcat.ai-0.72.0.zip](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.0/cowcat.ai-0.72.0.zip),
+   [cowcat.ai-0.72.0.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.0/cowcat.ai-0.72.0.sha256),
+   and [cowcat.ai-0.72.0.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.0/cowcat.ai-0.72.0.txt).
 2. Verify the download with
-   `shasum -a 256 -c cowcat.ai-0.71.3.sha256`.
+   `shasum -a 256 -c cowcat.ai-0.72.0.sha256`.
 3. Read the release notes. Only continue if you are comfortable installing
    pre-release software.
 4. Extract the ZIP, drag `cowcat.ai.app` to Applications, then launch cowcat.ai.
@@ -66,16 +66,17 @@ The model list refreshes automatically when you start the server or load a model
   device, or a remote server — and lists that machine's workspaces, with
   **Add workspace on …** at the end of each machine's submenu.
 - The **chat menu**, immediately to its right, shows the open chat's title and
-  lists this workspace's chats with a checkmark on the open one. **New chat…**
-  starts a fresh one and **Add workspace on …** sits at the bottom. A machine
-  with a single workspace skips the middle level instead of making you click
-  through a menu of one.
+  lists this workspace's chats with a checkmark on the open one. It also holds
+  **New chat** (⌘N), **Delete this chat…**, **Add workspace on …**, and
+  **Show/Hide activity** (⇧⌘A). A machine with a single workspace skips the
+  middle level instead of making you click through a menu of one.
 - The **model menu** groups models by where they live: this Mac, a linked
   device, or a remote server. Cloud models get their own sections — Gemini's
   free tier, and LM Studio cloud models when the server offers them. Because
   the machine menu already names the origin, a model's row shows just the model.
-- **Sensitive** is the shield button at the bottom centre of the window — muted
-  red at rest, lit red while engaged. While it is on, both the
+- **Sensitive** is the shield button at the left of the bottom strip, before
+  the **PROVIDERS** list — dark muted red at rest, bright lit red with a glow
+  while engaged. While it is on, both the
   primary agent and the dispatcher use **This Mac** models or a **fully
   LAN-only** server — a llama-swap box whose every configured address is a
   loopback, private-range, or LAN-only (`.local`, `.lan`, `.home.arpa`) address.
@@ -87,7 +88,13 @@ The model list refreshes automatically when you start the server or load a model
   but stay on your local network. A public or LM Link workspace switches to
   This Mac, Data Mining is limited to on-device or LAN-only models and
   workspace sources, and the dispatcher receives `COWCAT_AI_SENSITIVE=1` so no
-  tool can widen the boundary. Click the button again to turn it off.
+  dispatcher call can widen the model boundary. Click the button again to turn
+  it off. Hover the button for a one-line reminder of what it does.
+  Sensitive mode is not a firewall: the agent's `web_search` tool and shell
+  commands you approve (e.g. `curl`) can still reach the internet, and other
+  apps or LM Studio itself are unaffected. See
+  [docs/SENSITIVE.md](docs/SENSITIVE.md) for the complete security definition
+  (source for the dedicated GitHub page planned in the roadmap).
 - **Single / Dispatch** live in the **thinking menu** under the **EXECUTION**
   heading — both answer “how is this reply produced”, so they sit together in
   one explainable place instead of a bare icon.
@@ -96,28 +103,43 @@ The model list refreshes automatically when you start the server or load a model
   choice, durable queue, retries — and keep chatting while it runs. The
   dispatcher's policy and its **Dispatcher controls routing** switch live in
   the Dispatcher dashboard (⇧⌘D).
+- **LAN dispatcher nodes** share sanitized model information, statistics
+  (usage totals, decayed fitness, queue counts) and quality reviews with other
+  cowcat.ai dispatchers on the same network, in the background. This is
+  SSH-only (no port is opened), LAN-only by construction (a LAN hostname that
+  resolves to a LAN address, pinned with relaying disabled; WAN targets are
+  refused before any lookup), and never includes prompts, task text,
+  workspace labels, notes, API keys or file paths. Inspect with
+  `router.py peers status`; choose peers in `config.json` → `lan_peers.hosts`
+  (or relay on `~/.ssh/config` LAN aliases); disable with
+  `"lan_peers": {"enabled": false}` or `COWCAT_AI_LAN_PEERS=0`.
 - The dispatcher's model list can be refreshed on request: ask the assistant
   to update its models (it uses the registry-refresh tool), or run
   `refresh --probe --update-registry` in the dispatcher folder. It adds new
   models, retires ones Google no longer serves, and asks a working free model
   to categorise the additions. Use it occasionally, not every turn.
-- The **thinking menu** — the cat — sets how much the model reasons before
-  answering, and the cat shows the state without reading the label:
+- The **thinking menu** — the tuxedo cat — sets how much the model reasons
+  before answering. The dropdown itself is the cowcat icon (black fur, white
+  blaze and muzzle, green eyes), and the cowcat changes as thinking increases:
 
-  | State | Cat | Colour |
+  | State | Cowcat | Meaning |
   | --- | --- | --- |
-  | Auto | eyes calm | amber (the model or provider decides) |
-  | Off | eyes closed | grey, dimmed (answer immediately) |
-  | Low | one eye winking | green (a quick check) |
-  | Medium | both eyes open | yellow (balanced) |
-  | High | wide eyes, spark | orange (deepest, slowest) |
+  | Auto | plain tuxedo, calm eyes | the model or provider decides |
+  | Off | dimmed, closed eyes + Z | asleep (answer immediately) |
+  | Low | wink + one amber spark | a quick check |
+  | Medium | round glasses + two sparks | balanced |
+  | High | glasses + graduation cap + sparks | deepest, slowest |
 
   The menu is headed **THINKING EFFORT — how long the model reasons**, and each
   row says what it does, so the control explains itself.
-- **Send** submits your message; **Stop** ends a reply that's still streaming;
-  the **↺** button regenerates the last answer.
-- A status badge shows what's happening: Ready, Connecting, Thinking, Tool,
-  Approval, Error, or Offline.
+- **Send** submits your message; the **↺** resend arrow sits next to it on the
+  right and regenerates the last answer, becoming **Stop** while a reply is
+  streaming.
+- Provider availability is shown by the status dots on the bottom-strip
+  provider chips. Each pane has a header line: **Agent mode** with the primary
+  model name over the conversation, **Dispatcher** over the protocol trace,
+  and **Thinking & tools** over the right-hand activity pane. All three show
+  live activity while a reply streams.
 - Very long conversations keep the most recent part and show an "earlier context
   trimmed" marker where older messages were dropped.
 - The transcript splits into two panes: the **conversation** (with tool
@@ -131,8 +153,7 @@ The model list refreshes automatically when you start the server or load a model
 
 ## The Models window
 
-Open it from the **Models** button in the top bar, the **Models** button in the
-bottom strip, or `⇧⌘L`. It lists every model available to the app:
+Open it from the **Models** button in the top bar or `⇧⌘L`. It lists every model available to the app:
 
 - **This Mac — available models** — loaded local models first, then the rest of
   the downloaded local LLMs. **Load** a model (with context length, GPU offload,
@@ -153,29 +174,33 @@ device**, or **Remote endpoint · workspace**.
 
 ## Where a model runs
 
-Every model belongs to exactly one class — whose hardware, whose bill:
+Every model belongs to exactly one provider class — your hardware or a named
+hosted provider. Every provider has equal standing; none is lumped into a
+catch-all "Provider" class and HF is not treated as a special aggregator class:
 
 | Class | What it is | Cost | Works offline | Who sees your prompt |
 | --- | --- | --- | --- | --- |
-| **This Mac** | runs in this process | free | yes | nobody else |
+| **Local** | runs on this Mac | free | yes | nobody else |
 | **LAN** | your hardware on a private network: linked peers, self-hosted inference servers, SSH boxes | free | yes | nobody else |
-| **HF** | an aggregator: one wallet of credits, upstream provider chosen per request | credits | no | the aggregator **and** its provider |
-| **Provider** | a first-party API called with your own key (Gemini, LM Studio Cloud, Groq, …) | metered | no | that vendor |
+| **Gemini** | Google Gemini API, your key | metered | no | Google |
+| **HF** | Hugging Face inference API, your key | metered | no | Hugging Face |
+| **OpenRouter / NVIDIA / Groq / Cerebras / Together / Mistral / GitHub** | each provider's API, your key | metered | no | that vendor |
+| **LM Studio Cloud** | hosted models served by LM Studio | metered | no | LM Studio |
 
-The model menu nests as **class → machine/vendor → model**: a section per class,
-a submenu only when that class holds more than one origin, and leaves that are
-the model's own name — no `machine - vendor - model` prefixes, so no ragged left
-edges. A class with a single origin names it in the section header instead
-("LAN: dev-mini.lan"). Menu copy uses colons, never em dashes: "High:
-deepest, slowest", "Thinking: Auto".
+The model menu nests as **class → machine/vendor → model**: a section per
+provider (Local, LAN, Gemini, HF, OpenRouter, …), a submenu only when a class
+holds more than one origin (LAN devices), and leaves that are the model's own
+name — no `machine - vendor - model` prefixes. A class with a single origin
+names it in the section header instead ("LAN: dev-mini.lan"). Menu copy
+uses colons, never em dashes: "High: deepest, slowest", "Thinking: Auto".
 
-The status strip has one chip per class, and
-the tooltip on a model row answers the three questions people actually ask:
-*will it cost me, does it work offline, is my data safe*. The words “Cloud” and
-“Remote” are gone: they described hosting and transport, not ownership, which is
-why the same model could be called both.
+The status strip has one chip per provider — Local, LAN, HF, Gemini, OpenRouter,
+NVIDIA, Groq, … — shown when configured or reachable, and the tooltip on a model
+row answers the three questions people actually ask: *will it cost me, does it
+work offline, is my data safe*. Every provider is listed, dispatched, and
+accounted through the same dispatcher path.
 
-Only **This Mac** and **LAN** may carry real material — see the priority rule on
+Only **Local** and **LAN** may carry real material — see the priority rule on
 hosted models.
 
 ## Strict bounds (Dispatch on)
@@ -431,11 +456,13 @@ Good to know:
   as part of normal use.
 - Cloud models receive the prompts you send. Review prompts before sending
   anything sensitive, and keep backups of important work.
-- Use the bottom-centre **Sensitive** button for sensitive work: it keeps the
-  primary agent and the dispatcher on on-device or fully LAN-only models and
-  blocks every WAN API and WAN model — cloud, open-network, LM Link, public
-  endpoints, and llama-swap servers with any tunnel or public URL. A LAN model
-  is allowed with a visible warning.
+- Use the left-of-bottom-strip **Sensitive** button for sensitive work: it
+  keeps the primary agent and the dispatcher on on-device or fully LAN-only
+  models and blocks every WAN model and API used by cowcat.ai — cloud,
+  open-network, LM Link, public endpoints, and llama-swap servers with any
+  tunnel or public URL. A LAN model is allowed with a visible warning. It does
+  not block agent tools such as `web_search` or shell commands you approve,
+  and it is not a firewall; read [docs/SENSITIVE.md](docs/SENSITIVE.md).
 
 ## Troubleshooting
 
@@ -490,12 +517,16 @@ Good to know:
 | `⌘N` | New chat |
 | `⇧⌘A` | Show or hide the activity panel |
 
-The bottom strip reads left to right: version, context meter, the four model
-classes, **Models** (opens the Models window), **MDL** (memory the loaded
-models occupy, from `lms ps`: this Mac first,
-then `+N GB LAN` for a load on a linked device — hover for a per-model
-breakdown), and **RAM** (cowcat.ai' own footprint). On Apple silicon a local load's
-RAM and VRAM are the same unified memory, so one number covers both.
+The bottom strip starts with **Sensitive**, then the **PROVIDERS** tag and one
+chip per provider — all providers stay visible, and the strip scrolls
+horizontally only when the window is too narrow. The right side groups
+**context meter**, **cloud ctx** (the cloud context-limit pulldown:
+Auto / 8k / 16k / 32k / 64k / 128k; caps prompt tokens sent to cloud models,
+local and LAN models are unaffected), **MDL** (memory the loaded models occupy, from
+`lms ps`: this Mac first, then `+N GB LAN` for a load on a linked device —
+hover for a per-model breakdown); on a narrow window those stats move offside
+before any provider chip is lost. On Apple silicon a local load's RAM and VRAM
+are the same unified memory, so one number covers both.
 
 ## Keyboard and accessibility
 
@@ -510,9 +541,8 @@ apply to a desktop chat app. Nothing here needs a configuration flag.
   announce a name instead of “button”.
 - **State by two channels.** The thinking cat changes shape *and* colour, so the
   effort level is readable with colour-blindness or with VoiceOver off.
-- **Text size.** **More actions (⋯) → Text size → Larger / Smaller** scales the
-  conversation, dispatcher, and activity panes together (WCAG 1.4.4) from 10 to
-  30 points. Settings → Appearance keeps separate per-pane sizes if you prefer.
+- **Text size.** Settings → Appearance scales the conversation, dispatcher,
+  and activity panes independently (WCAG 1.4.4) from 10 to 32 points.
 - **Target size.** Icon controls are at least 24×24 points (WCAG 2.5.8).
 - **One type scale, one corner scale.** Every label picks from the same
   six-step monospaced scale (micro, label, body, heading, title) and every
@@ -520,17 +550,28 @@ apply to a desktop chat app. Nothing here needs a configuration flag.
   window read as one product instead of a dozen near-misses.
 - **Quiet empty states.** A pane with nothing in it stays empty; the banner
   above it already says what it is, so no "nothing here yet" lines.
-- **Contrast.** Theme text is at least 7.3:1 on its background and control
-  borders are at least 3:1, so controls stay visible without relying on colour
-  alone (WCAG 1.4.3, 1.4.11). The separator line is decorative.
+- **Colour roles.** Amber is for interactive, active and focused controls and
+  the terminal identity; warm off-white carries reading text; status uses the
+  dark-tuned `ok`/`warn`/`danger`/`info` tokens. Selection is an amber wash plus
+  a 2 px amber edge; separators are decorative, controls use a ≥3:1 border.
+- **Transcript style.** Settings → Appearance switches between **Soft CRT**
+  (warm off-white body, amber headings/links; the default) and **Full amber CRT**
+  (the original phosphor body).
+- **Versions.** Settings has **General** and **Version** tabs; the Version tab
+  lists the cowcat.ai version, build stamp and dispatcher core version, each
+  with a Copy button.
+- **Contrast.** Body and UI text are at least 4.5:1 on their surface (long-form
+  reading text is 7:1 or better). Control borders are at least 3.3:1, so
+  controls stay visible without relying on colour alone (WCAG 1.4.3, 1.4.11).
+  The separator line is decorative.
 - **Status by two channels.** Idle, thinking, waiting for approval, and error
   states differ in icon and wording, not only in colour.
 - **Calmer motion.** The activity panel can be hidden (⇧⌘A) when streaming text
   is distracting.
 
 **Manual check.** With VoiceOver (⌘F5), the bar should announce “Machine”,
-“Chat”, “Model”, “Thinking effort”, “Tool execution settings”, and “More
-actions”, each followed by its hint.
+“Chat”, “Model”, “Thinking effort”, and “Tool execution settings”, each
+followed by its hint.
 
 ## Revision history
 
@@ -588,3 +629,25 @@ actions”, each followed by its hint.
 | 50 | 0.71.2 | 2026-12-18 | "Bootstrap": skills marketplace (open-web search, GitHub resolution, allowlist, caps, hash + provenance), cowcat.ai skill library in ~/Documents/cowcat.ai/Skills, LM Studio read-only courtesy with an offered copy, blocking modal for secondary files. |
 | 51 | 0.71.3 | 2026-12-19 | "Models & Keys" (alpha): API-key-aware network scans, optional full scan at launch, Models window listing This Mac and LM Link available models, keyed remote-workspace auth, pre-rename key-home migration. |
 | 52 | 0.71.4 | 2026-12-19 | "Sensitive Mode" (alpha): bottom-centre Sensitive button keeps the dispatcher and primary agent on on-device or fully LAN-only models, with a LAN warning; every WAN API and WAN model (including LM Link) is blocked. Dispatcher 0.12.0. |
+| 53 | 0.71.5 | 2026-12-19 | Provider parity: one model class and one bottom-strip chip per provider (Local, LAN, Gemini, HF, OpenRouter, NVIDIA, Groq, …); the dispatcher lists, routes, and reports every provider uniformly, and open-provider chat now calls `openai-call` instead of the Gemini-only `call`. Dispatcher 0.12.1. |
+| 54 | 0.71.6 | 2026-12-19 | "Readable UI": default text is 20% larger across the app (terminal windows and output-only traces keep fixed sizes), the Sensitive selector is ~20% larger, and explanatory notes were tightened for technical readers. |
+| 55 | 0.71.7 | 2026-12-19 | Composer layout: Sensitive selector moved directly under the message box; version, context and memory grouped on the right of the bottom strip; duplicate bottom-strip Models button removed. |
+| 56 | 0.71.8 | 2026-12-19 | Single chat menu: the duplicate far-right ellipsis actions menu was removed and its unique actions folded into the Chat menu. |
+| 57 | 0.71.9 | 2026-12-19 | Bottom strip tidy: Sensitive moved left of the provider list with a PROVIDERS tag; chips scroll with a trailing fade; chat bar fits the 980 pt minimum width; status and response action grouped on the right. |
+| 58 | 0.71.10 | 2026-12-19 | Removed the top-bar Offline status badge; provider status is on the bottom-strip chips and live activity is in the pane banner. |
+| 59 | 0.71.11 | 2026-12-19 | Provider first: all provider chips stay visible with the bottom strip scrolling only when narrow; Sensitive is smaller, darker when idle and brighter when engaged; removed the conversation pane's idle Status line. |
+| 60 | 0.71.12 | 2026-12-19 | Agent banner: the empty-chat welcome splash was removed and the conversation pane header now shows Agent mode plus the primary model name. |
+| 61 | 0.71.13 | 2026-12-19 | Tuxedo cat icons: black fur, white blaze and muzzle, green eyes across the app icon, app-bar mark, and thinking-effort cat. |
+| 62 | 0.71.14 | 2026-12-19 | Sensitive clarity: brief Sensitive button tooltip; new docs/SENSITIVE.md with a strict can/cannot security definition; README/SECURITY pointers and a roadmap note to publish the Sensitive page on GitHub. |
+| 63 | 0.71.15 | 2026-12-19 | Cloud context cap: bottom-strip pulldown (Auto / 8k / 16k / 32k / 64k / 128k) caps prompt tokens sent to cloud models by trimming older messages; local/LAN models unaffected; the context meter reflects the active cap. |
+| 64 | 0.71.16 | 2026-12-19 | Reviewed palette: wider warm-black surfaces, warm off-white text, amber reserved for interactive/active/focus, dark-tuned status tokens, shape cues on provider chips and context meter, Soft CRT transcript default with Full amber CRT in Settings, Sensitive resting/engaged contrast fix, selection wash + edge, composer double focus ring, app-wide dark appearance. |
+| 65 | 0.71.17 | 2026-12-19 | Tidy bar: app RAM chip removed from the bottom strip; resend arrow moved next to Send on the right; thinking dropdown is an icon-only cowcat that gains intelligence (sleeping Z → plain → spark → glasses → graduation cap + sparks). |
+| 66 | 0.71.18 | 2026-12-19 | Version tab: removed the bottom-strip version chip; Settings now has General and Version tabs, with app version, build stamp and dispatcher core version (each copyable) on the Version tab. |
+| 67 | 0.71.19 | 2026-12-19 | "LAN Nodes": dispatcher nodes on the same LAN share sanitized model information, statistics and reviews in the background over SSH remote-exec only (no port bound, LAN-only targets pinned to a validated LAN IP, WAN refused before lookup). Dispatcher 0.13.0. |
+| 68 | 0.71.20 | 2026-12-19 | "Reviewed Layout": top-bar workspace · chat anchor; second bar balanced (scope left, thinking cat + tool settings right, icon-only compact menus when narrow); centered empty-pane cues; clearer pane banner dots; Send active state, hidden resend in empty chat, dimmer placeholder; bottom-strip telemetry/metadata rule. |
+| 69 | 0.71.21 | 2026-12-19 | "Tool Cat": tool settings dropdown follows the thinking dropdown conventions — icon-only capsule with a badged tuxedo cat, Toggle rows with 16 pt cat glyphs, CAPS dash section headers, accessibility value naming the current policy. |
+| 70 | 0.71.22 | 2026-12-19 | "Dispatch Stays Dispatch": the Dispatch invariant is enforced whenever the primary model changes (session restore, refresh, Sensitive switch), not only in the picker; Sensitive reconciliation is synchronous inside the toggle; turning Sensitive off refreshes the cloud model catalog; entering Sensitive with a non-loopback server URL clears the blocked selection. |
+| 71 | 0.71.23 | 2026-12-19 | "Quiet Sensitive, Aligned Menus": Sensitive resting state recessed to a faint rose; all menus use colons instead of em dashes; menu rows aligned (Single/Dispatch cat glyphs, info icons on notes). |
+| 72 | 0.71.24 | 2026-12-19 | "Thinking Cowcat": pane banners show a cowcat thinking indicator while streaming (Agent mode banner uses the cat for the current thinking effort) instead of the system spinner. |
+| 73 | 0.71.25 | 2026-12-19 | "Settings Size Picker": the Appearance text-size dropdowns update immediately after a selection (each picker observes ChatModel) and show an unexpected stored size instead of a blank control. |
+| 74 | 0.72.0 | 2026-12-19 | "Sensitive": Sensitive mode (device or fully LAN-only, WAN blocked), cloud context cap, LAN peer sharing (Dispatcher 0.13.0), per-provider parity, tuxedo-cat identity, reviewed palette and layout, Settings Version tab, dispatch-invariant and HF listing fixes. |

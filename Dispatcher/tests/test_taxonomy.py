@@ -27,21 +27,27 @@ class PrivateHostTest(unittest.TestCase):
 
 class ModelClassTest(unittest.TestCase):
     def test_classes(self):
-        self.assertEqual(router.model_class("gemini", {}), "provider")
-        self.assertEqual(router.model_class("lmstudio-cloud", {}), "provider")
-        self.assertEqual(router.model_class("lmstudio-local", {}), "this-mac")
+        # One class per provider: HF is not singled out and no hosted API is
+        # lumped into a catch-all class.
+        self.assertEqual(router.model_class("gemini", {}), "gemini")
+        self.assertEqual(router.model_class("lmstudio-cloud", {}), "lmstudio-cloud")
+        self.assertEqual(router.model_class("lmstudio-local", {}), "local")
         self.assertEqual(router.model_class("lmstudio-local", {"device": "Mini.lan"}), "lan")
         self.assertEqual(router.model_class("lmstudio-local", {"privacy": "remote"}), "lan")
         self.assertEqual(
-            router.model_class("open-net", {"endpoint": "huggingface"}), "hf")
+            router.model_class("open-net", {"endpoint": "huggingface"}),
+            "huggingface")
         self.assertEqual(
-            router.model_class("open-net", {"endpoint": "groq"}), "provider")
+            router.model_class("open-net", {"endpoint": "groq"}), "groq")
+        self.assertEqual(
+            router.model_class("open-net", {"endpoint": "openrouter"}),
+            "openrouter")
 
     def test_llamaswap_follows_host(self):
         lan = {"url": "http://192.168.1.20:8080"}
         wan = {"url": "https://box.example.com"}
         self.assertEqual(router.model_class("llamaswap", {}, lan), "lan")
-        self.assertEqual(router.model_class("llamaswap", {}, wan), "provider")
+        self.assertEqual(router.model_class("llamaswap", {}, wan), "llamaswap")
 
 
 class LiveModelTest(unittest.TestCase):
@@ -75,9 +81,13 @@ class LocalExemptionTest(unittest.TestCase):
         }}}}
 
     def test_local_is_exempt(self):
-        snap = router.bounds_snapshot(self._state(), "lmstudio-local", klass="this-mac")
+        snap = router.bounds_snapshot(self._state(), "lmstudio-local", klass="local")
         self.assertTrue(snap["ok"])
         self.assertEqual(snap.get("exempt"), "local")
+        # Legacy state/accounting class id stays exempt too.
+        legacy = router.bounds_snapshot(self._state(), "lmstudio-local", klass="this-mac")
+        self.assertTrue(legacy["ok"])
+        self.assertEqual(legacy.get("exempt"), "local")
 
     def test_local_usage_not_counted_against_shared_caps(self):
         req, tok = router._nonlocal_totals(self._state()["days"]["2026-12-18"]["families"])

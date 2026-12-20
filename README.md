@@ -4,7 +4,7 @@
 already use, give an agent a job, run cited research, and route background work—
 without an Electron shell or a Chromium runtime getting in the way.
 
-[Download v0.71.3-alpha.1](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.71.3-alpha.1) ·
+[Download v0.72.0](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.0) ·
 [User guide](GUIDE.md) · [Build from source](#build-from-source) ·
 [GPL-2.0](LICENSE)
 
@@ -19,12 +19,15 @@ without an Electron shell or a Chromium runtime getting in the way.
 - **Your models, your choice.** Connect to LM Studio on your Mac, LM Link devices,
   an OpenAI-compatible server, or optional Gemini cloud models. You can start or
   stop the local server and load or unload models without switching apps.
-- **Sensitive mode when it matters.** One click on the bottom-centre
+- **Sensitive mode when it matters.** One click on the bottom-strip
   **Sensitive** button (muted red at rest, lit red while engaged) keeps both
-  the primary agent and the dispatcher on this Mac or a
-  fully LAN-only server, and blocks every WAN API and WAN model — Gemini,
-  cloud, open-network, public endpoints, and LM Link. A LAN model is flagged
-  with a warning so you always know where the prompt runs.
+  the primary agent and the dispatcher on This Mac or a fully LAN-only server,
+  and blocks every WAN model and API used by cowcat.ai — Gemini, cloud,
+  open-network, public endpoints, and LM Link. A LAN model is flagged with a
+  warning so you always know where the prompt runs. **Note:** a dedicated
+  **Sensitive** page will be generated and published on GitHub; its source is
+  [docs/SENSITIVE.md](docs/SENSITIVE.md), which states clearly what Sensitive
+  mode can and cannot do from a security standpoint.
 - **An agent that works where you choose.** Ask it to read files, draft changes,
   or run commands inside a project workspace. Writes and commands require
   approval under the default policy, and workspace boundaries block file escapes.
@@ -71,19 +74,19 @@ and manage optional providers from one settings window.
 ### Download
 
 The latest published GitHub release is
-[cowcat.ai v0.71.3-alpha.1](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.71.3-alpha.1).
+[cowcat.ai v0.72.0](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.0).
 
-- [cowcat.ai-0.71.3.zip](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.71.3-alpha.1/cowcat.ai-0.71.3.zip)
-- [cowcat.ai-0.71.3.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.71.3-alpha.1/cowcat.ai-0.71.3.sha256)
-- [cowcat.ai-0.71.3.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.71.3-alpha.1/cowcat.ai-0.71.3.txt)
+- [cowcat.ai-0.72.0.zip](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.0/cowcat.ai-0.72.0.zip)
+- [cowcat.ai-0.72.0.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.0/cowcat.ai-0.72.0.sha256)
+- [cowcat.ai-0.72.0.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.0/cowcat.ai-0.72.0.txt)
 
 **This release is a pre-release alpha.** The app is signed and notarized by Apple; the
-DMG is not separately signed. It is for evaluation, not important production
+`.pkg` is not separately signed, so install from the zip. It is for evaluation, not important production
 work. Read its release notes, verify the checksum, and only install it if you
 are comfortable running pre-release software.
 
 ```sh
-shasum -a 256 -c cowcat.ai-0.71.3.sha256
+shasum -a 256 -c cowcat.ai-0.72.0.sha256
 ```
 
 For the newest development code, build the app yourself instead.
@@ -125,7 +128,12 @@ require llmster; cowcat.ai detects it but does not bundle it.
 - For sensitive work, turn on **Sensitive** mode: the primary agent and the
   dispatcher are restricted to LM Studio models on This Mac or a fully
   LAN-only server (with a warning when the model is on your LAN); every WAN
-  API and WAN model is blocked.
+  model and API used by cowcat.ai is blocked. Sensitive mode is **not** a
+  firewall: it does not block the agent's `web_search` tool or shell commands
+  you approve (e.g. `curl`), other apps, or LM Studio itself. Read
+  [Sensitive mode — what it does and doesn't do](docs/SENSITIVE.md) for the
+  full security definition; a dedicated GitHub page is planned (see
+  [Roadmap](docs/ROADMAP.md)).
 - The optional Gemini key is stored by the dispatcher in an owner-only file,
   outside the app bundle and process arguments.
 - There is no telemetry and no cowcat.ai account system.
@@ -143,6 +151,7 @@ review approvals, and cross-check answers before relying on them.
 ## Documentation
 
 - [User guide](GUIDE.md) — everyday features, keyboard shortcuts, and troubleshooting
+- [Sensitive mode](docs/SENSITIVE.md) — what the Sensitive button does and doesn't do (security definition; source for the planned GitHub page)
 - [Changelog](CHANGELOG.md) — what changed in each version
 - [Developing](docs/DEVELOPING.md) — architecture, build, and test instructions
 - [Roadmap](docs/ROADMAP.md) — planned and completed work

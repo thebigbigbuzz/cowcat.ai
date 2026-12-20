@@ -1,5 +1,52 @@
 import Foundation
 
+/// User-selectable ceiling on the context sent to cloud models.
+///
+/// `0` means Auto: each provider's built-in prompt budget is used (200k for
+/// Gemini, 20k for the other hosted routes). Any other value caps the prompt
+/// budget for cloud requests at that many tokens (never above the model's own
+/// window). Local and LAN models are unaffected.
+enum CloudContextLimit {
+    static let defaultsKey = "CowcatAICloudContextLimit"
+
+    /// Pulldown entries: label + tokens (0 = Auto).
+    static let options: [(label: String, tokens: Int)] = [
+        ("Auto", 0),
+        ("8k", 8_000),
+        ("16k", 16_000),
+        ("32k", 32_000),
+        ("64k", 64_000),
+        ("128k", 128_000),
+    ]
+
+    static func stored(defaults: UserDefaults = .standard) -> Int {
+        let value = defaults.integer(forKey: defaultsKey)
+        return options.contains { $0.tokens == value } ? value : 0
+    }
+
+    static func set(_ tokens: Int, defaults: UserDefaults = .standard) {
+        guard options.contains(where: { $0.tokens == tokens }) else { return }
+        if tokens == 0 {
+            defaults.removeObject(forKey: defaultsKey)
+        } else {
+            defaults.set(tokens, forKey: defaultsKey)
+        }
+    }
+
+    static func label(for tokens: Int) -> String {
+        options.first { $0.tokens == tokens }?.label ?? "Auto"
+    }
+
+    /// The prompt budget a cloud request may use. `auto` is the provider's
+    /// built-in budget; an explicit limit replaces it but is still bounded by
+    /// the model's own window so a small-window model is never overfilled.
+    static func cloudBudget(auto: Int, limit: Int, modelWindow: Int) -> Int {
+        guard limit > 0 else { return auto }
+        let window = modelWindow > 0 ? modelWindow : limit
+        return min(limit, window)
+    }
+}
+
 /// Fits a chat request into a model's context window.
 ///
 /// The app keeps the full conversation for display/history, but a request must

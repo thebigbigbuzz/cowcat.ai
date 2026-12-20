@@ -425,7 +425,11 @@ enum ClientError: Error, LocalizedError {
             ]
             let task = Task {
                 do {
-                    let reply = try await router.call(model: routerModel, body: body)
+                    // Open-provider models run through `openai-call`, the same
+                    // dispatcher path the queue uses. `call` is Gemini-only and
+                    // would reject every open:<endpoint>:<model> id.
+                    let reply = try await router.openaiCall(model: routerModel,
+                                                            body: body)
                     if !reply.text.isEmpty { continuation.yield(.text(reply.text)) }
                     continuation.finish()
                 } catch {

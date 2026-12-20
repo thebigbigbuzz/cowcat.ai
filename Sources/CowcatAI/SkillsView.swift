@@ -66,7 +66,7 @@ struct SkillsView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider().overlay(Color.white.opacity(0.2))
+            Divider().overlay(AppTheme.border)
             HStack(spacing: 0) {
                 List(selection: $store.selection) {
                     ForEach(store.skills) { skill in
@@ -75,13 +75,13 @@ struct SkillsView: View {
                                 .font(AppTheme.Text.bodyStrong)
                             Text(skill.name + " - " + skill.source)
                                 .font(AppTheme.Text.micro)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(AppTheme.textSecondary)
                         }
                         .tag(skill.id)
                     }
                 }
                 .frame(minWidth: 230, maxWidth: 300)
-                Divider().overlay(Color.white.opacity(0.2))
+                Divider().overlay(AppTheme.border)
                 detail
             }
         }
@@ -111,7 +111,7 @@ struct SkillsView: View {
             .help("Search the web for SKILL.md files and install one")
             .accessibilityIdentifier("skills.find")
             if let error = store.errorText {
-                Text(error).font(AppTheme.Text.label).foregroundStyle(.red)
+                Text(error).font(AppTheme.Text.label).foregroundStyle(AppTheme.danger)
             }
             Spacer()
             Button("Refresh") { store.reload() }
@@ -144,7 +144,7 @@ struct SkillsView: View {
                 Image(systemName: "info.circle")
                     .foregroundStyle(AppTheme.textTertiary)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Read from LM Studio as a courtesy. cowcat.ai never modifies or removes it.")
+                    Text("LM Studio source (read-only; cowcat.ai never modifies or deletes it).")
                         .font(AppTheme.Text.micro)
                         .foregroundStyle(AppTheme.textTertiary)
                     HStack(spacing: 8) {
@@ -158,7 +158,7 @@ struct SkillsView: View {
                         .accessibilityIdentifier("skills.copy-to-cowcat_ai")
                         if !compatible {
                             Text("not compatible").font(AppTheme.Text.micro)
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(AppTheme.warn)
                         }
                     }
                 }
@@ -192,7 +192,7 @@ struct SkillsView: View {
                     Text(skill.displayName).font(AppTheme.Text.title)
                     Text(shortPath(skill.id))
                         .font(AppTheme.Text.label)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppTheme.textSecondary)
                         .textSelection(.enabled)
 
                     Text(skill.description)
@@ -201,25 +201,25 @@ struct SkillsView: View {
 
                     courtesyNotice(skill)
 
-                    Divider().overlay(Color.white.opacity(0.15))
+                    Divider().overlay(AppTheme.border)
 
                     Toggle("Agent auto-invocation", isOn: Binding(
                         get: { !skill.disableModelInvocation },
                         set: { store.setModelInvocation(skill, enabled: $0) }))
-                    Text("When off, agents only use this skill when explicitly triggered.")
-                        .font(AppTheme.Text.micro).foregroundStyle(.secondary)
+                    Text("Off: models invoke this skill only when explicitly triggered.")
+                        .font(AppTheme.Text.micro).foregroundStyle(AppTheme.textSecondary)
                     Toggle("User-invocable (@name)", isOn: Binding(
                         get: { skill.userInvocable },
                         set: { store.setUserInvocable(skill, enabled: $0) }))
-                    Text("Controls whether the skill can be triggered manually with @.")
-                        .font(AppTheme.Text.micro).foregroundStyle(.secondary)
+                    Text("Allows manual invocation with @.")
+                        .font(AppTheme.Text.micro).foregroundStyle(AppTheme.textSecondary)
 
-                    Divider().overlay(Color.white.opacity(0.15))
+                    Divider().overlay(AppTheme.border)
 
                     if skill.configFiles.isEmpty {
                         Text("No editable JSON settings for this skill.")
                             .font(AppTheme.Text.body)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(AppTheme.textSecondary)
                     } else {
                         HStack {
                             Text("Settings file").font(AppTheme.Text.labelStrong)
@@ -246,17 +246,17 @@ struct SkillsView: View {
                         if !editor.message.isEmpty {
                             Text(editor.message)
                                 .font(AppTheme.Text.label)
-                                .foregroundStyle(editor.message.hasPrefix("Error") ? .red : .green)
+                                .foregroundStyle(editor.message.hasPrefix("Error") ? AppTheme.danger : AppTheme.ok)
                         }
                         EditableTextView(text: $editor.text)
                             .frame(minHeight: 260)
                             .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.chip)
-                                .stroke(Color.white.opacity(0.2), lineWidth: 1))
-                        Text("JSON is validated before writing; invalid edits are rejected.")
-                            .font(AppTheme.Text.micro).foregroundStyle(.secondary)
+                                .stroke(AppTheme.border, lineWidth: 1))
+                        Text("Validated before write; invalid JSON is rejected.")
+                            .font(AppTheme.Text.micro).foregroundStyle(AppTheme.textSecondary)
                     }
                 } else {
-                    Text("Select a skill").foregroundStyle(.secondary)
+                    Text("Select a skill").foregroundStyle(AppTheme.textSecondary)
                 }
             }
             .padding(.horizontal, 14)
@@ -287,9 +287,8 @@ struct SkillFinderSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             SheetTitle(systemImage: "globe", title: "Find skills")
-            Text("A skill is instructions a model will follow. Read it before installing; nothing here runs "
-                 + "automatically. Only SKILL.md is installed — a skill that needs bundled scripts or data "
-                 + "files will not have them.")
+            Text("Skills are instructions injected into the model's context. Review before installing; nothing executes "
+                 + "automatically. Only SKILL.md is installed — referenced scripts and data files are not.")
                 .font(AppTheme.Text.label)
                 .foregroundStyle(AppTheme.textSecondary)
 
@@ -304,7 +303,7 @@ struct SkillFinderSheet: View {
             }
 
             if !message.isEmpty {
-                Text(message).font(AppTheme.Text.label).foregroundStyle(.red)
+                Text(message).font(AppTheme.Text.label).foregroundStyle(AppTheme.danger)
             }
 
             List(candidates) { candidate in
@@ -366,7 +365,7 @@ struct SkillFinderSheet: View {
             Button("Install") { install(candidate) }
             Button("Cancel", role: .cancel) { pending = nil }
         } message: { candidate in
-            Text("Source: \(candidate.rawURL.absoluteString)\nSHA-256: \(candidate.sha256.prefix(16))…\n\nOnly install skills you trust: a skill is text a model will follow.")
+            Text("Source: \(candidate.rawURL.absoluteString)\nSHA-256: \(candidate.sha256.prefix(16))…\n\nA skill is instructions a model will follow; install only trusted sources.")
         }
     }
 
@@ -427,12 +426,12 @@ struct SecondaryFilesApproval: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(AppTheme.warn)
                 Text("This skill expects \(candidate.secondary.count) more file\(candidate.secondary.count == 1 ? "" : "s")")
                     .font(AppTheme.Text.heading)
             }
-            Text("The instructions reference files that are **not** part of this download. "
-                 + "They will not be installed, and the model may try to find or fetch them later.")
+            Text("Instructions reference files not included in this download. They are not installed; "
+                 + "the model may attempt to fetch them later.")
                 .font(AppTheme.Text.label)
                 .foregroundStyle(AppTheme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)

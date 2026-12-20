@@ -260,48 +260,98 @@ struct MetalView: NSViewRepresentable {
     }
 }
 
-/// The bottom-centre Sensitive control: muted red at rest, lit red while
-/// engaged. One click forces the dispatcher and the primary agent to on-device
-/// or LAN-only models and blocks all WAN APIs.
+/// The bottom-strip Sensitive control (left of the provider chips): dark muted
+/// red at rest, bright lit red with a glow while engaged. One click forces the
+/// dispatcher and the primary agent to on-device or LAN-only models and blocks
+/// all WAN APIs.
 struct SensitiveModeButton: View {
     @ObservedObject private var routerControl = RouterControlSettings.shared
     /// True when the selected model runs on a LAN-only workspace in Sensitive mode.
     var lan: Bool = false
 
-    /// Muted red at rest; lit red with a glow while engaged.
-    private static let muteRed = Color(red: 0.66, green: 0.30, blue: 0.30)
-    private static let litRed = Color(red: 1.0, green: 0.19, blue: 0.19)
-
+    /// Resting: recessed rose #8A5252 on #1B1010 with a faint border, so it
+    /// stays quiet in the strip until engaged. Engaged: white on lit red
+    /// #CC3B3B (4.9:1) with a red glow.
     var body: some View {
         let on = routerControl.sensitiveMode
-        let tint = on ? Self.litRed : Self.muteRed
         Button {
             routerControl.sensitiveMode.toggle()
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: on ? "lock.shield.fill" : "lock.shield")
+                    .font(.system(size: 13, weight: .semibold))
                 Text(on && lan ? "Sensitive · LAN" : "Sensitive")
                     .font(AppTheme.Text.microStrong)
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 3)
-            .background(tint.opacity(on ? 0.26 : 0.10), in: Capsule())
-            .overlay(Capsule().stroke(tint, lineWidth: on ? 1.25 : 1))
-            .foregroundStyle(tint)
-            .shadow(color: on ? Self.litRed.opacity(0.6) : .clear,
-                    radius: on ? 7 : 0)
+            .background(on ? AppTheme.sensitiveEngagedFill
+                          : AppTheme.sensitiveRestingFill, in: Capsule())
+            .overlay(Capsule().stroke(on ? AppTheme.sensitiveEngagedFill
+                                        : AppTheme.sensitiveRestingText.opacity(0.45),
+                                      lineWidth: on ? 1.6 : 0.75))
+            .foregroundStyle(on ? AppTheme.sensitiveEngagedText
+                                : AppTheme.sensitiveRestingText)
+            .shadow(color: on ? AppTheme.sensitiveEngagedFill.opacity(0.85) : .clear,
+                    radius: on ? 9 : 0)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .animation(.easeOut(duration: 0.15), value: on)
         .help(on
               ? (lan
-                 ? "Sensitive mode is ON: the selected model runs on your LAN, not on this Mac. WAN APIs and WAN models are blocked. Click to turn off."
-                 : "Sensitive mode is ON: dispatcher and primary agent use on-device or LAN-only models; WAN APIs and WAN models are blocked. Click to turn off.")
-              : "Sensitive mode: force the dispatcher and primary agent to on-device or LAN-only models and block all WAN APIs.")
+                 ? "Sensitive on (LAN) — WAN blocked; prompts stay on your local network. Click to turn off."
+                 : "Sensitive on — WAN blocked; This Mac and LAN-only models. Click to turn off.")
+              : "Sensitive off — click to block all WAN models and APIs.")
         .accessibilityLabel(on && lan ? "Sensitive mode, LAN model" : "Sensitive mode")
         .accessibilityValue(on ? "On" : "Off")
         .accessibilityIdentifier("status.sensitive")
+    }
+}
+
+/// Send + resend controls. Observes the composer directly so typing updates
+/// the Send button's active state immediately (the panes stay untouched).
+private struct ComposerActions: View {
+    @ObservedObject var chat: ChatModel
+    @ObservedObject var composer: ChatModel.Composer
+
+    private var canSend: Bool {
+        !chat.isStreaming
+            && !composer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button { chat.send() } label: {
+                Text("Send")
+                    .font(AppTheme.Text.labelStrong)
+                    .foregroundStyle(canSend ? AppTheme.accentOnDark
+                                             : AppTheme.textTertiary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+                    .background(canSend ? AppTheme.accent : AppTheme.elevated,
+                                in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6)
+                        .stroke(canSend ? AppTheme.accent : AppTheme.controlBorder,
+                                lineWidth: 1))
+                    .shadow(color: canSend ? AppTheme.accent.opacity(0.35) : .clear,
+                            radius: canSend ? 5 : 0)
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut(.return, modifiers: [.command])
+            .disabled(!canSend)
+            .help(canSend ? "Send message (Cmd+Return)" : "Type a message to send")
+            .accessibilityIdentifier("send")
+            // Resend sits next to Send on the right; hidden in an empty chat
+            // (nothing to regenerate). While streaming it becomes Stop.
+            if chat.isStreaming {
+                AppBarAction(icon: "stop.fill", help: "Stop response",
+                             identifier: "pane.stop") { chat.stop() }
+            } else if !chat.messages.isEmpty {
+                AppBarAction(icon: "arrow.counterclockwise", help: "Regenerate response",
+                             identifier: "pane.regenerate") { chat.regenerate() }
+            }
+        }
     }
 }
 
@@ -426,6 +476,9 @@ private struct PaneBanner<Trailing: View>: View {
     let title: String
     var detail: String = ""
     var active: Bool = false
+    /// Reasoning effort the cowcat thinking indicator wears while the banner
+    /// is active. `nil` shows the neutral auto cat.
+    var thinkingEffort: CatGlyph.Effort? = nil
     var color: Color = .white.opacity(0.62)
     var identifier: String? = nil
     var onLatest: (() -> Void)? = nil
@@ -434,9 +487,11 @@ private struct PaneBanner<Trailing: View>: View {
     var body: some View {
         HStack(spacing: 6) {
             if active {
-                ProgressView().controlSize(.mini).scaleEffect(0.65)
+                // Cowcat-themed thinking indicator inline in the banner, in
+                // place of the generic system spinner.
+                ThinkingCatIndicator(effort: thinkingEffort ?? .auto, size: 14)
             } else {
-                Circle().fill(color.opacity(0.75)).frame(width: 5, height: 5)
+                Circle().fill(color.opacity(0.9)).frame(width: 6, height: 6)
             }
             Text(title)
                 .font(AppTheme.Text.micro)
@@ -461,8 +516,8 @@ private struct PaneBanner<Trailing: View>: View {
             Spacer(minLength: 0)
             trailing
         }
-        .padding(.horizontal, 8)
-        .frame(maxWidth: .infinity, minHeight: 20)
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, minHeight: 24)
         .background(AppTheme.elevated.opacity(0.35))
         .overlay(alignment: .bottom) {
             Rectangle().fill(AppTheme.separator).frame(height: 1)
@@ -595,8 +650,7 @@ struct ContentView: View {
     }
 
     private var statusStrip: some View {
-        StatusStripView(chat: panes.primary, modelServer: modelServer, panes: panes,
-                        onOpenModels: { ui.showModelServer = true })
+        StatusStripView(chat: panes.primary, modelServer: modelServer, panes: panes)
     }
 
     /// First-launch environment check. LM Studio is optional (models can come
@@ -628,7 +682,7 @@ struct ContentView: View {
             .frame(maxWidth: 460)
             .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: AppTheme.Radius.card))
             .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.card)
-                .stroke(.white.opacity(0.15), lineWidth: 1))
+                .stroke(AppTheme.border, lineWidth: 1))
         }
         .transition(.opacity)
     }
@@ -656,7 +710,8 @@ struct ContentView: View {
                 title: "Models",
                 help: "Models — This Mac & LM Link (Shift+Cmd+L)",
                 badge: modelServer.server == nil
-                    ? .gray : (modelServer.isRunning ? .green : .red),
+                    ? AppTheme.textTertiary
+                    : (modelServer.isRunning ? AppTheme.ok : AppTheme.danger),
                 identifier: "appbar.models"
             ) {
                 ui.showModelServer = true
@@ -669,9 +724,34 @@ struct ContentView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .background(AppTheme.surface)
+        // The centered workspace · chat anchor fills the toolbar's middle
+        // without stealing clicks from the controls on either side.
+        .overlay { AppBarContextTitle(chat: panes.primary) }
         .overlay(alignment: .bottom) {
             Rectangle().fill(AppTheme.separator).frame(height: 1)
         }
+    }
+}
+
+/// Centered top-bar context: workspace · current chat. Observes the chat
+/// directly so renaming/switching a chat updates the title immediately.
+private struct AppBarContextTitle: View {
+    @ObservedObject var chat: ChatModel
+
+    var body: some View {
+        let workspace = chat.activeWorkspace.name
+        let session = ChatTitle.short(
+            chat.sessions.first { $0.id == chat.currentSessionId }?.title ?? "New Chat")
+        (Text(workspace).foregroundStyle(AppTheme.textTertiary)
+         + Text("  ·  ").foregroundStyle(AppTheme.textTertiary)
+         + Text(session).foregroundStyle(AppTheme.textSecondary))
+            .font(AppTheme.Text.label)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .frame(maxWidth: 380)
+            .allowsHitTesting(false)
+            .accessibilityLabel("Workspace \(workspace), chat \(session)")
+            .accessibilityIdentifier("appbar.context")
     }
 }
 
@@ -729,6 +809,7 @@ struct ChatPaneView: View {
     /// Width of the right-hand activity panel; drag the divider to resize.
     @State private var activityWidth: CGFloat = 420
     @State private var showActivity = true
+    @FocusState private var composerFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Opens Settings (owned by the sheet host, not the pane) for workspace
     /// management from the pane bar's workspace chooser.
@@ -757,29 +838,6 @@ struct ChatPaneView: View {
         chat.followsOutput ? nil : { chat.jumpToLatest() }
     }
 
-    private var statusTitle: String {
-        let raw = chat.status.lowercased()
-        if raw.hasPrefix("error") { return "Error" }
-        if chat.isStreaming { return "Thinking" }
-        return "Status"
-    }
-
-    private var statusDetail: String {
-        let raw = chat.status.trimmingCharacters(in: .whitespacesAndNewlines)
-        if raw.lowercased().hasPrefix("error") {
-            return raw.replacingOccurrences(of: "error: ", with: "")
-        }
-        if chat.isStreaming { return activity == .thinking ? "" : activity.label }
-        if raw.isEmpty { return "Ready" }
-        return raw.prefix(1).uppercased() + String(raw.dropFirst())
-    }
-
-    private var statusColor: Color {
-        if chat.status.lowercased().hasPrefix("error") { return .red }
-        if chat.isStreaming { return AppTheme.accent }
-        return .white.opacity(0.62)
-    }
-
     var body: some View {
         VStack(spacing: 6) {
             paneBar
@@ -788,18 +846,30 @@ struct ChatPaneView: View {
             // scroll independently; the divider resizes them.
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
-                    PaneBanner(title: statusTitle, detail: statusDetail,
-                               active: chat.isStreaming, color: statusColor,
+                    PaneBanner(title: "Agent mode",
+                               detail: modelTitle,
+                               active: chat.isStreaming,
+                               thinkingEffort: effort,
+                               color: chat.isStreaming
+                                   ? AppTheme.accent : AppTheme.textSecondary,
                                identifier: "banner.conversation",
                                onLatest: latestAction,
                                trailing: EmptyView())
-                    MetalView(transcript: chat.transcript,
-                              isStreaming: chat.isStreaming,
-                              scrollFraction: chat.scrollFraction,
-                              followsOutput: chat.followsOutput,
-                              onUserScroll: { chat.noteUserScroll($0) },
-                              label: "Conversation")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    ZStack {
+                        MetalView(transcript: chat.transcript,
+                                  isStreaming: chat.isStreaming,
+                                  scrollFraction: chat.scrollFraction,
+                                  followsOutput: chat.followsOutput,
+                                  onUserScroll: { chat.noteUserScroll($0) },
+                                  label: "Conversation")
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        if chat.transcript.length == 0 && !chat.isStreaming {
+                            paneHint(symbol: "text.bubble",
+                                     title: "Awaiting input",
+                                     detail: "Type a message below to start.")
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if showActivity {
@@ -814,17 +884,28 @@ struct ChatPaneView: View {
                                    ? (chat.isStreaming ? "live" : "armed") : "off",
                                active: routerControl.enabled && chat.isStreaming,
                                color: routerControl.enabled
-                                   ? AppTheme.accent : .white.opacity(0.4),
+                                   ? AppTheme.accent : AppTheme.textSecondary,
                                identifier: "banner.dispatcher",
                                onLatest: latestAction,
                                trailing: EmptyView())
-                    MetalView(transcript: chat.dispatcherTranscript,
-                              isStreaming: chat.isStreaming,
-                              scrollFraction: chat.scrollFraction,
-                              followsOutput: chat.followsOutput,
-                              onUserScroll: { chat.noteUserScroll($0) },
-                              label: "Dispatcher")
-                        .frame(maxHeight: .infinity)
+                    ZStack {
+                        MetalView(transcript: chat.dispatcherTranscript,
+                                  isStreaming: chat.isStreaming,
+                                  scrollFraction: chat.scrollFraction,
+                                  followsOutput: chat.followsOutput,
+                                  onUserScroll: { chat.noteUserScroll($0) },
+                                  label: "Dispatcher")
+                            .frame(maxHeight: .infinity)
+                        if chat.dispatcherTranscript.length == 0 && !chat.isStreaming {
+                            paneHint(symbol: "arrow.triangle.branch",
+                                     title: routerControl.enabled
+                                         ? "Waiting for dispatch" : "Dispatcher is off",
+                                     detail: routerControl.enabled
+                                         ? "Protocol trace appears here when a subtask runs."
+                                         : "Turn on Dispatch in the cowcat menu.")
+                        }
+                    }
+                    .frame(maxHeight: .infinity)
                     // One character of breathing room above and below the
                     // horizontal divider between the two right panes.
                     Rectangle()
@@ -839,13 +920,23 @@ struct ChatPaneView: View {
                                identifier: "banner.activity",
                                onLatest: latestAction,
                                trailing: EmptyView())
-                    MetalView(transcript: chat.activityTranscript,
-                              isStreaming: chat.isStreaming,
-                              scrollFraction: chat.scrollFraction,
-                              followsOutput: chat.followsOutput,
-                              onUserScroll: { chat.noteUserScroll($0) },
-                              label: "Thinking & tools")
-                        .frame(maxHeight: .infinity)
+                    ZStack {
+                        MetalView(transcript: chat.activityTranscript,
+                                  isStreaming: chat.isStreaming,
+                                  scrollFraction: chat.scrollFraction,
+                                  followsOutput: chat.followsOutput,
+                                  onUserScroll: { chat.noteUserScroll($0) },
+                                  label: "Thinking & tools")
+                            .frame(maxHeight: .infinity)
+                        if chat.activityTranscript.length == 0 && !chat.isStreaming {
+                            paneHint(symbol: "sparkles",
+                                     title: "No activity yet",
+                                     detail: activity == .offline
+                                         ? "The model server is offline — start it or pick another model."
+                                         : "Model reasoning and tool output appear here while a reply runs.")
+                        }
+                    }
+                    .frame(maxHeight: .infinity)
                 }
                 .frame(width: activityWidth)
                 .frame(maxHeight: .infinity)
@@ -882,6 +973,9 @@ struct ChatPaneView: View {
         .onReceive(NotificationCenter.default.publisher(for: .fontPreferencesChanged)) { _ in
             chat.applyFontChange()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .crtStyleDidChange)) { _ in
+            chat.applyFontChange()
+        }
     }
 
     /// Title of the open chat, shown in the pane bar so the active conversation
@@ -894,13 +988,6 @@ struct ChatPaneView: View {
     /// Chat titles are capped at 20 characters in the pane bar and menu.
     private func shortTitle(_ title: String) -> String {
         ChatTitle.short(title)
-    }
-
-    /// UDL / WCAG 1.4.4: one control scales all three reading panes.
-    private func bumpTextSize(_ delta: CGFloat) {
-        chat.conversationTextSize = min(30, max(10, chat.conversationTextSize + delta))
-        chat.dispatcherTextSize = min(30, max(10, chat.dispatcherTextSize + delta))
-        chat.activityTextSize = min(30, max(10, chat.activityTextSize + delta))
     }
 
     // MARK: Machine → workspace → chat
@@ -916,7 +1003,7 @@ struct ChatPaneView: View {
 
     /// Top of the path: where the work runs. Picking a workspace here switches
     /// the pane to it; adding one goes to workspace management.
-    private var machineMenu: some View {
+    private func machineMenu(compact: Bool = false) -> some View {
         Menu {
             ForEach(chat.workspaces.machineGroups) { group in
                 Menu(group.name) {
@@ -941,17 +1028,24 @@ struct ChatPaneView: View {
             Button("Refresh devices") { Task { await panes.refreshAll() } }
             Button("Manage workspaces…") { onManageWorkspaces() }
         } label: {
-            HStack(spacing: 4) {
+            if compact {
                 Image(systemName: "desktopcomputer")
-                Text(currentMachine?.name ?? chat.activeWorkspace.name)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                    .font(AppTheme.Text.label)
+                    .foregroundStyle(AppTheme.textPrimary)
+            } else {
+                HStack(spacing: 4) {
+                    Image(systemName: "desktopcomputer")
+                    Text(currentMachine?.name ?? chat.activeWorkspace.name)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .font(AppTheme.Text.label)
+                .foregroundStyle(AppTheme.textPrimary)
             }
-            .font(AppTheme.Text.label)
-            .foregroundStyle(AppTheme.textPrimary)
         }
         .menuStyle(.borderlessButton)
-        .frame(width: 130, alignment: .leading)
+        .frame(width: compact ? 44 : 128,
+               alignment: compact ? .center : .leading)
         .capsuleChrome()
         .help("Machine that runs this conversation's models")
         .accessibilityLabel("Machine")
@@ -962,7 +1056,7 @@ struct ChatPaneView: View {
     /// Next step of the path: this machine's workspaces, each opening onto its
     /// chats, plus "New chat". One machine with one workspace collapses the
     /// middle level instead of making the user click through a menu of one.
-    private var sessionMenu: some View {
+    private func sessionMenu(compact: Bool = false) -> some View {
         Menu {
             if let machine = currentMachine {
                 if machine.workspaces.count == 1 {
@@ -973,28 +1067,65 @@ struct ChatPaneView: View {
                     }
                 }
                 Divider()
+                Button("New chat") { chat.newSession() }
+                    .keyboardShortcut("n", modifiers: .command)
+                if chat.sessions.contains(where: { $0.id == chat.currentSessionId }) {
+                    Button("Delete this chat…", role: .destructive) {
+                        sessionPendingDelete = chat.sessions.first {
+                            $0.id == chat.currentSessionId
+                        }
+                    }
+                }
+                Divider()
                 Button("Add workspace on \(machine.name)…") { onManageWorkspaces() }
             } else {
                 Text("No workspaces on this machine yet")
                 Button("Add workspace…") { onManageWorkspaces() }
             }
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "bubble.left.and.bubble.right")
-                Text(currentChatTitle)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+            Divider()
+            Button(showActivity ? "Hide activity" : "Show activity") {
+                showActivity.toggle()
             }
-            .font(AppTheme.Text.label)
-            .foregroundStyle(AppTheme.textPrimary)
+            .keyboardShortcut("a", modifiers: [.command, .shift])
+        } label: {
+            if compact {
+                Image(systemName: "bubble.left.and.bubble.right")
+                    .font(AppTheme.Text.label)
+                    .foregroundStyle(AppTheme.textPrimary)
+            } else {
+                HStack(spacing: 4) {
+                    Image(systemName: "bubble.left.and.bubble.right")
+                    Text(currentChatTitle)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .font(AppTheme.Text.label)
+                .foregroundStyle(AppTheme.textPrimary)
+            }
         }
         .menuStyle(.borderlessButton)
-        .frame(width: 170, alignment: .leading)
+        .frame(width: compact ? 44 : 164,
+               alignment: compact ? .center : .leading)
         .capsuleChrome()
-        .help("Chats in this workspace — open one, or start a new one")
+        .help("Chats — switch, create, delete, or toggle activity")
         .accessibilityLabel("Chat")
         .accessibilityHint("Choose a chat in this workspace, or start a new chat.")
         .accessibilityIdentifier("pane.session")
+        .confirmationDialog(
+            "Delete \u{201C}\(sessionPendingDelete?.title ?? "session")\u{201D}?",
+            isPresented: Binding(
+                get: { sessionPendingDelete != nil },
+                set: { if !$0 { sessionPendingDelete = nil } })) {
+            Button("Delete", role: .destructive) {
+                if let session = sessionPendingDelete {
+                    chat.deleteSession(session.id)
+                }
+                sessionPendingDelete = nil
+            }
+            Button("Cancel", role: .cancel) { sessionPendingDelete = nil }
+        } message: {
+            Text("Deletes this chat and its transcript permanently.")
+        }
     }
 
     @ViewBuilder
@@ -1016,8 +1147,6 @@ struct ChatPaneView: View {
                 }
             }
         }
-        Divider()
-        Button("New chat…") { openSession(ws, sessionID: nil) }
     }
 
     private func openSession(_ ws: Workspace, sessionID: String?) {
@@ -1046,213 +1175,14 @@ struct ChatPaneView: View {
         CatGlyph.Effort(rawValue: chat.reasoning) ?? .auto
     }
 
+    /// Second bar: session scope on the left (machine → workspace → chat →
+    /// model) and per-pane settings on the right (thinking effort, tool
+    /// execution). Control-left / status-right balances the bar; at narrow
+    /// widths the machine and chat menus collapse to icon-only capsules.
     private var paneBar: some View {
-        let selectableModels = chat.selectableModels
-        return HStack(spacing: 8) {
-            // Scope flows left → right exactly as it is chosen: machine →
-            // workspace → chat → model → dispatch. The machine capsule names
-            // where the work runs; the session capsule, immediately to its
-            // right, opens that machine's workspaces and their chats.
-            machineMenu
-            sessionMenu
-
-            // The user always picks the primary interaction model; Dispatch
-            // mode only changes which tools that model has (delegation).
-            Menu {
-                    // Sensitive mode restricts the picker to on-device and
-                    // LAN-only models (WAN is blocked).
-                    if selectableModels.isEmpty {
-                        Text(routerControl.sensitiveMode
-                             ? "No on-device or LAN-only models available"
-                             : "No models available")
-                    }
-                    if routerControl.sensitiveMode && chat.sensitiveLANSelected {
-                        Text("Sensitive · LAN model — stays on your local network")
-                    }
-                    // Sections are the four classes from ModelTaxonomy — this
-                    // mac, LAN, HF (aggregator), provider — so a row never
-                    // mixes a vendor name with a transport name again.
-                    ForEach(ModelTaxonomy.menuGroups(selectableModels), id: \.cls) { group in
-                        Section {
-                            if group.origins.count == 1 {
-                                ForEach(group.origins[0].models) { model in
-                                    Button(ModelTaxonomy.menuTitle(for: model)) {
-                                        chat.selectModel(model.id)
-                                    }
-                                    .help(ModelTaxonomy.facts(for: model))
-                                }
-                            } else {
-                                ForEach(group.origins, id: \.name) { origin in
-                                    Menu(origin.name) {
-                                        ForEach(origin.models) { model in
-                                            Button(ModelTaxonomy.menuTitle(for: model)) {
-                                                chat.selectModel(model.id)
-                                            }
-                                            .help(ModelTaxonomy.facts(for: model))
-                                        }
-                                    }
-                                }
-                            }
-                        } header: {
-                            // Name the machine when the class holds exactly one,
-                            // so a single peer is not anonymous and no row needs
-                            // a prefix to say where it lives.
-                            Text(ModelTaxonomy.sectionTitle(cls: group.cls,
-                                                            origins: group.origins.map(\.name)))
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "cpu")
-                        Text(modelTitle)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    .font(AppTheme.Text.label)
-                    .foregroundStyle(AppTheme.textPrimary)
-                }
-                .menuStyle(.borderlessButton)
-                .frame(width: 200, alignment: .leading)
-                .capsuleChrome()
-                .help("Model that answers in this pane")
-                .accessibilityLabel("Model")
-                .accessibilityHint("Choose the model for this pane.")
-                .accessibilityIdentifier("pane.model")
-
-            Menu {
-                Section {
-            // Dispatcher control belongs on the chat page: it decides which
-            // model serves the next message, so it must be visible/toggleable
-            // where the model is picked. It is disabled for Gemini primaries:
-            // only LM Studio models can call dispatcher tools on this path, so
-            // enabling Dispatch on a Gemini model would silently send it tool
-            // calls it cannot make. The model menu labels cloud choices, so the
-            // grey-out plus this help text is the affordance.
-            // Gemini and open-network models cannot call dispatcher tools on the
-            // chat path, so Dispatch is disabled for both.
-            let noToolsPrimary = chat.selectedModel.hasPrefix("open:")
-                || AppModel.parse(chat.selectedModel).0 == .gemini
-            // Toggles, not a Picker: any Picker style inside a menu collapses
-            // to its selected row, which made Dispatch unreachable. Two radio
-            // rows each carry their own explanation.
-            Toggle(isOn: Binding(
-                get: { !routerControl.enabled },
-                set: { if $0 { routerControl.enabled = false } })) {
-                Text("Single — this model does everything")
-            }
-            .help("The chosen model executes everything itself.")
-            Toggle(isOn: Binding(
-                get: { routerControl.enabled },
-                set: { if $0 { routerControl.enabled = true } })) {
-                Text("Dispatch — split the work through the dispatcher")
-            }
-            .disabled(noToolsPrimary)
-            .help(noToolsPrimary
-                  ? "Dispatch tools require an LM Studio model; pick one from the model menu."
-                  : "The chosen model stays your conversation partner and can split the task into parallel subtasks through the dispatcher.")
-            .accessibilityLabel("Dispatcher control")
-            if noToolsPrimary {
-                Text("Dispatch needs an LM Studio model")
-            }
-            if routerControl.sensitiveMode {
-                Text("Sensitive mode: dispatcher uses on-device and LAN-only models (WAN blocked)")
-            }
-                } header: {
-                    Text("EXECUTION — who runs the work")
-                }
-
-                Divider()
-
-                Section {
-                    ForEach(CatGlyph.Effort.allCases) { level in
-                        Toggle(isOn: Binding(
-                            get: { chat.reasoning == level.rawValue },
-                            set: { if $0 { chat.reasoning = level.rawValue } })) {
-                            Text(level.menuTitle)
-                        }
-                    }
-                } header: {
-                    Text("THINKING EFFORT — how long the model reasons")
-                }
-            } label: {
-                Label {
-                    Text("Thinking: \(effort.shortLabel)")
-                } icon: {
-                    Image(nsImage: CatGlyph.menuImage(effort: effort, size: 15))
-                }
-                .font(AppTheme.Text.label)
-                .foregroundStyle(AppTheme.textPrimary)
-            }
-            .menuStyle(.borderlessButton)
-            .frame(width: 160, alignment: .leading)
-            .capsuleChrome()
-            .help("Thinking effort: how long the model reasons before it answers")
-            .accessibilityLabel("Thinking effort")
-            .accessibilityHint("Choose how much reasoning the model spends before answering.")
-            .accessibilityIdentifier("pane.reasoning")
-
-            // Per-pane text sizes live in Settings > Appearance: they are a
-            // once-in-a-while adjustment and were crowding the working bar.
-            toolModeMenu
-
-            // Activity is shown by the banner above the conversation while a
-            // reply streams; the badge covers the other states only.
-            if !chat.isStreaming {
-                statusBadge
-            }
-            Menu {
-                Button("New chat") { chat.newSession() }
-                    .keyboardShortcut("n", modifiers: .command)
-                if chat.sessions.contains(where: { $0.id == chat.currentSessionId }) {
-                    Button("Delete this chat…", role: .destructive) {
-                        sessionPendingDelete = chat.sessions.first {
-                            $0.id == chat.currentSessionId
-                        }
-                    }
-                }
-                Divider()
-                Menu("Text size") {
-                    Button("Larger") { bumpTextSize(2) }
-                    Button("Smaller") { bumpTextSize(-2) }
-                }
-                Button(showActivity ? "Hide activity" : "Show activity") {
-                    showActivity.toggle()
-                }
-                .keyboardShortcut("a", modifiers: [.command, .shift])
-            } label: {
-                Image(systemName: "ellipsis")
-            }
-            .menuStyle(.borderlessButton)
-            .frame(width: AppTheme.hitTarget, height: AppTheme.hitTarget)
-            .help("More actions")
-            .accessibilityLabel("More actions")
-            .accessibilityHint("New or delete a chat, change text size, or show activity.")
-            .accessibilityIdentifier("pane.more")
-            .confirmationDialog(
-                "Delete \u{201C}\(sessionPendingDelete?.title ?? "session")\u{201D}?",
-                isPresented: Binding(
-                    get: { sessionPendingDelete != nil },
-                    set: { if !$0 { sessionPendingDelete = nil } })) {
-                Button("Delete", role: .destructive) {
-                    if let session = sessionPendingDelete {
-                        chat.deleteSession(session.id)
-                    }
-                    sessionPendingDelete = nil
-                }
-                Button("Cancel", role: .cancel) { sessionPendingDelete = nil }
-            } message: {
-                Text("This permanently removes the conversation from disk.")
-            }
-            Spacer(minLength: 4)
-            // Same icon-button affordance (and 28 pt hit target) as the app bar:
-            // these two used to be bare glyphs a few pixels wide.
-            if chat.isStreaming {
-                AppBarAction(icon: "stop.fill", help: "Stop response",
-                             identifier: "pane.stop") { chat.stop() }
-            } else {
-                AppBarAction(icon: "arrow.counterclockwise", help: "Regenerate response",
-                             identifier: "pane.regenerate") { chat.regenerate() }
-            }
+        ViewThatFits(in: .horizontal) {
+            paneBarRow(compact: false)
+            paneBarRow(compact: true)
         }
         .padding(8)
         .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: AppTheme.Radius.card))
@@ -1260,61 +1190,220 @@ struct ChatPaneView: View {
             .stroke(AppTheme.separator, lineWidth: 1))
     }
 
-    private var toolModeMenu: some View {
+    private func paneBarRow(compact: Bool) -> some View {
+        HStack(spacing: 8) {
+            machineMenu(compact: compact)
+            sessionMenu(compact: compact)
+            modelPickerMenu(compact: compact)
+
+            Spacer(minLength: 8)
+
+            // Per-pane settings: thinking effort (the cowcat) and tool
+            // execution. Kept at the far right so the bar is not left-heavy.
+            reasoningMenu
+            toolModeMenu
+        }
+    }
+
+    /// The user always picks the primary interaction model; Dispatch mode only
+    /// changes which tools that model has (delegation).
+    private func modelPickerMenu(compact: Bool) -> some View {
+        let selectableModels = chat.selectableModels
+        return Menu {
+            // Sensitive mode restricts the picker to on-device and LAN-only
+            // models (WAN is blocked).
+            if selectableModels.isEmpty {
+                Text(routerControl.sensitiveMode
+                     ? "No on-device or LAN-only models available"
+                     : "No models available")
+            }
+            if routerControl.sensitiveMode && chat.sensitiveLANSelected {
+                Text("Sensitive · LAN model: stays on your local network")
+            }
+            // Sections are one per provider from ModelTaxonomy — Local, LAN,
+            // Gemini, HF, OpenRouter, … — so every provider has equal standing
+            // and a row never mixes vendor/transport.
+            ForEach(ModelTaxonomy.menuGroups(selectableModels), id: \.cls) { group in
+                Section {
+                    if group.origins.count == 1 {
+                        ForEach(group.origins[0].models) { model in
+                            Button(ModelTaxonomy.menuTitle(for: model)) {
+                                chat.selectModel(model.id)
+                            }
+                            .help(ModelTaxonomy.facts(for: model))
+                        }
+                    } else {
+                        ForEach(group.origins, id: \.name) { origin in
+                            Menu(origin.name) {
+                                ForEach(origin.models) { model in
+                                    Button(ModelTaxonomy.menuTitle(for: model)) {
+                                        chat.selectModel(model.id)
+                                    }
+                                    .help(ModelTaxonomy.facts(for: model))
+                                }
+                            }
+                        }
+                    }
+                } header: {
+                    // Name the machine when the class holds exactly one, so a
+                    // single peer is not anonymous and no row needs a prefix.
+                    Text(ModelTaxonomy.sectionTitle(cls: group.cls,
+                                                    origins: group.origins.map(\.name)))
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "cpu")
+                Text(modelTitle)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .font(AppTheme.Text.label)
+            .foregroundStyle(AppTheme.textPrimary)
+        }
+        .menuStyle(.borderlessButton)
+        .frame(width: compact ? 150 : 200, alignment: .leading)
+        .capsuleChrome()
+        .help("Model that answers in this pane")
+        .accessibilityLabel("Model")
+        .accessibilityHint("Choose the model for this pane.")
+        .accessibilityIdentifier("pane.model")
+    }
+
+    /// Execution + thinking menu: the icon-only cowcat changes costume as
+    /// thinking increases — asleep (z) → plain/auto → one spark → glasses +
+    /// two sparks → graduation cap + sparks.
+    private var reasoningMenu: some View {
         Menu {
-            Section("Automatic tool running") {
-                ForEach(ToolExecutionPolicy.allCases) { policy in
-                    Button {
-                        toolPrefs.executionPolicy = policy
-                    } label: {
-                        HStack(spacing: 6) {
-                            // Selection marker: an icon at the micro size, not
-                            // a text character (0.38 theme rule).
-                            Image(systemName: toolPrefs.executionPolicy == policy
-                                  ? "checkmark.circle.fill" : "circle")
-                                .font(AppTheme.Text.micro)
-                                .frame(width: AppTheme.hitTarget / 2)
-                            Label(policy.label, systemImage: policy.icon)
+            Section {
+                // Dispatcher control belongs on the chat page: it decides which
+                // model serves the next message. Gemini and open-network models
+                // cannot call dispatcher tools on the chat path, so Dispatch is
+                // disabled for both. The model is the single source of truth so
+                // the row cannot disagree with the actual Dispatch state.
+                let noToolsPrimary = !chat.primarySupportsDispatch
+                Toggle(isOn: Binding(
+                    get: { !routerControl.enabled },
+                    set: { if $0 { routerControl.enabled = false } })) {
+                    Label {
+                        Text("Single: primary executes all work")
+                    } icon: {
+                        Image(nsImage: ExecutionGlyph.menuImage(dispatch: false, size: 16))
+                    }
+                }
+                .help("Primary executes every step itself.")
+                Toggle(isOn: Binding(
+                    get: { routerControl.enabled },
+                    set: { if $0 { routerControl.enabled = true } })) {
+                    Label {
+                        Text("Dispatch: delegate subtasks via dispatcher")
+                    } icon: {
+                        Image(nsImage: ExecutionGlyph.menuImage(dispatch: true, size: 16))
+                    }
+                }
+                .disabled(noToolsPrimary)
+                .help(noToolsPrimary
+                      ? "Dispatch tools require an LM Studio model."
+                      : "Primary keeps the conversation; independent subtasks run through the dispatcher.")
+                .accessibilityLabel("Dispatcher control")
+                if noToolsPrimary {
+                    Label("Dispatch requires an LM Studio model",
+                          systemImage: "info.circle")
+                }
+                if routerControl.sensitiveMode {
+                    Label("Sensitive: dispatcher limited to This Mac and LAN-only models",
+                          systemImage: "info.circle")
+                }
+            } header: {
+                Text("EXECUTION: primary vs dispatcher")
+            }
+
+            Divider()
+
+            Section {
+                ForEach(CatGlyph.Effort.allCases) { level in
+                    Toggle(isOn: Binding(
+                        get: { chat.reasoning == level.rawValue },
+                        set: { if $0 { chat.reasoning = level.rawValue } })) {
+                        Label {
+                            Text(level.menuTitle)
+                        } icon: {
+                            Image(nsImage: CatGlyph.menuImage(effort: level, size: 16))
                         }
                     }
                 }
-            }
-            Text(toolPrefs.executionPolicy.detail)
-            if toolPrefs.executionPolicy == .automatic {
-                Text("Warning: write and shell tools run without confirmation.")
-            }
-            if !chat.toolsEnabled {
-                Text("Tools are unavailable in HTTP-only workspaces.")
-            }
-            Divider()
-            Toggle(isOn: $toolPrefs.showToolCalls) {
-                Label("Show tool calls", systemImage: "eye")
+            } header: {
+                Text("THINKING EFFORT: reasoning budget")
             }
         } label: {
-            Image(systemName: toolPrefs.executionPolicy.icon)
-                .foregroundStyle(toolPrefs.executionPolicy == .automatic ? .orange : .cyan)
+            Image(nsImage: CatGlyph.menuImage(effort: effort, size: 22))
         }
         .menuStyle(.borderlessButton)
-        .frame(width: AppTheme.hitTarget, height: AppTheme.hitTarget)
-        .help("Tool execution: \(toolPrefs.executionPolicy.label)")
-        .accessibilityLabel("Tool execution settings")
-        .accessibilityHint("Choose whether tools run automatically or ask first.")
-        .accessibilityIdentifier("pane.tools")
+        .fixedSize()
+        .capsuleChrome()
+        .help("Thinking effort: \(effort.menuTitle)")
+        .accessibilityLabel("Thinking effort")
+        .accessibilityValue(effort.shortLabel)
+        .accessibilityHint("Choose how much reasoning the model spends before answering.")
+        .accessibilityIdentifier("pane.reasoning")
     }
 
-    private var statusBadge: some View {
-        HStack(spacing: 4) {
-            Image(systemName: activity.icon)
-            Text(activity.label)
-                .fontWeight(.semibold)
+    /// Tool settings menu: same capsule dropdown convention as the thinking
+    /// dropdown above — icon-only cowcat (wearing the policy's badge), rows as
+    /// Toggles with 16 pt glyphs, CAPS section headers, and an accessibility
+    /// value that names the current choice.
+    private var toolModeMenu: some View {
+        Menu {
+            Section {
+                ForEach(ToolExecutionPolicy.allCases) { policy in
+                    Toggle(isOn: Binding(
+                        get: { toolPrefs.executionPolicy == policy },
+                        set: { if $0 { toolPrefs.executionPolicy = policy } })) {
+                        Label {
+                            Text(policy.menuTitle)
+                        } icon: {
+                            Image(nsImage: ToolGlyph.menuImage(policy: policy, size: 16))
+                        }
+                    }
+                }
+            } header: {
+                Text("TOOL EXECUTION: automatic or approval first")
+            }
+
+            Label(toolPrefs.executionPolicy.detail, systemImage: "info.circle")
+            if toolPrefs.executionPolicy == .automatic {
+                Label("Write and shell tools execute without confirmation.",
+                      systemImage: "info.circle")
+            }
+            if !chat.toolsEnabled {
+                Label("Tools are disabled for HTTP-only workspaces.",
+                      systemImage: "info.circle")
+            }
+
+            Divider()
+
+            Section {
+                Toggle(isOn: $toolPrefs.showToolCalls) {
+                    Label {
+                        Text("Show tool calls")
+                    } icon: {
+                        Image(nsImage: CatGlyph.menuImage(effort: .auto, size: 16))
+                    }
+                }
+            } header: {
+                Text("TOOL CALLS: transcript visibility")
+            }
+        } label: {
+            Image(nsImage: ToolGlyph.menuImage(policy: toolPrefs.executionPolicy, size: 19))
         }
-        .font(AppTheme.Text.micro)
-        .foregroundStyle(activity.color)
-        .padding(.horizontal, 6).padding(.vertical, 3)
-        .background(activity.color.opacity(0.10), in: Capsule())
-        .overlay(Capsule().stroke(activity.color.opacity(0.35), lineWidth: 1))
-        .help(chat.status)
-        .accessibilityLabel(activity.label)
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .capsuleChrome()
+        .help("Tool execution: \(toolPrefs.executionPolicy.label)")
+        .accessibilityLabel("Tool execution settings")
+        .accessibilityValue(toolPrefs.executionPolicy.label)
+        .accessibilityHint("Choose whether tools run automatically or ask first.")
+        .accessibilityIdentifier("pane.tools")
     }
 
 
@@ -1328,7 +1417,7 @@ struct ChatPaneView: View {
             if let reason = pending.reviewReason {
                 Text(reason)
                     .font(AppTheme.Text.body)
-                    .foregroundStyle(.yellow.opacity(0.9))
+                    .foregroundStyle(AppTheme.warn.opacity(0.9))
             }
             ScrollView {
                 Text(pending.call.arguments)
@@ -1345,14 +1434,14 @@ struct ChatPaneView: View {
                 Button("Deny") { chat.deny() }
                     .keyboardShortcut(.cancelAction)
                 Button("Always allow \(pending.call.name)") { chat.approveAlways() }
-                    .help("Approve now and never ask again for this tool")
+                    .help("Allow this tool without further prompts")
                 Button("Approve") { chat.approve() }
             }
         }
         .padding(12)
         .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: AppTheme.Radius.card))
         .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.card)
-            .stroke(Color.yellow.opacity(0.85), lineWidth: 1))
+            .stroke(AppTheme.warn.opacity(0.85), lineWidth: 1))
         .frame(maxWidth: 560)
     }
 
@@ -1360,32 +1449,66 @@ struct ChatPaneView: View {
     /// view observing the object whose @Published value changed).
     private struct ComposerField: View {
         @ObservedObject var composer: ChatModel.Composer
+        var focus: FocusState<Bool>.Binding
         let onSubmit: () -> Void
 
         var body: some View {
-            TextField("Message…", text: $composer.text)
+            TextField("Message…", text: $composer.text,
+                      prompt: Text("Message…")
+                        .foregroundStyle(AppTheme.textTertiary.opacity(0.7)))
                 .textFieldStyle(.plain)
                 .font(AppTheme.Text.bodyLarge)
+                .focused(focus)
                 .accessibilityIdentifier("composer")
                 .onSubmit(onSubmit)
         }
     }
 
+    /// Subtle centered cue for an empty pane. It confirms the pane is live and
+    /// idle rather than a broken black rectangle; hidden from accessibility
+    /// because the pane banner already announces the state.
+    private func paneHint(symbol: String, title: String, detail: String) -> some View {
+        VStack(spacing: 5) {
+            Image(systemName: symbol)
+                .font(.system(size: 18, weight: .regular))
+                .foregroundStyle(AppTheme.textTertiary.opacity(0.55))
+            Text(title)
+                .font(AppTheme.Text.label)
+                .foregroundStyle(AppTheme.textSecondary)
+            Text(detail)
+                .font(AppTheme.Text.micro)
+                .foregroundStyle(AppTheme.textTertiary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: 260)
+        .padding(.horizontal, 12)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
     private var inputBar: some View {
         HStack(spacing: 8) {
-            ComposerField(composer: chat.composer, onSubmit: { chat.send() })
-            // Context usage lives in the bottom bar as one meter; repeating a
-            // second, differently formatted count here only added clutter.
-            Button("Send") { chat.send() }
-                .keyboardShortcut(.return, modifiers: [.command])
-                .disabled(chat.isStreaming || chat.input.isEmpty)
-                .accessibilityIdentifier("send")
+            ComposerField(composer: chat.composer, focus: $composerFocused,
+                          onSubmit: { chat.send() })
+            // Send + resend live in their own view observing the composer so
+            // the Send button enables (and lights up) on the first keystroke
+            // without re-rendering the panes.
+            ComposerActions(chat: chat, composer: chat.composer)
         }
         .padding(10)
         .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: AppTheme.Radius.card))
+        // Keyboard focus is a white outer ring + amber inner ring, so it can
+        // never be mistaken for an active amber chip. A drop target gets the
+        // amber edge instead.
         .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.card)
-            .stroke(dropActive ? AppTheme.focus.opacity(0.8) : AppTheme.separator,
-                    lineWidth: dropActive ? 2 : 1))
+            .stroke(composerFocused ? AppTheme.focusRing
+                    : (dropActive ? AppTheme.accent : AppTheme.controlBorder),
+                    lineWidth: composerFocused || dropActive ? 2 : 1))
+        .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.card)
+            .inset(by: 3)
+            .stroke(composerFocused ? AppTheme.focusRingInner : .clear,
+                    lineWidth: 1.5))
         // Files dropped on the input are added to the prompt as workspace
         // paths, so the agent can read them (requested on the launch thread).
         .onDrop(of: [.fileURL], isTargeted: $dropActive) { providers in
@@ -1425,8 +1548,20 @@ enum SettingsTool {
     case remoteFiles
 }
 
+/// Tabs in the Settings sheet. General holds the existing settings sections;
+/// Version holds the app / build / dispatcher-core versions that used to live
+/// in the bottom-strip chip.
+private enum SettingsTab: String, CaseIterable, Identifiable {
+    case general = "General"
+    case version = "Version"
+
+    var id: String { rawValue }
+}
+
 private struct SettingsView: View {
     @State private var apiKeyField = ""
+    @State private var tab: SettingsTab = .general
+    @State private var crtStyle = CRTStyle.current
     @State private var keyStatus: APIKeyStore.Status?
     @State private var canImportKey = false
     @ObservedObject private var toolPrefs = ToolPreferences.shared
@@ -1460,8 +1595,22 @@ private struct SettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SheetTitle(systemImage: "gearshape", title: "Settings")
-                .padding(.bottom, 12)
+            HStack(alignment: .center, spacing: 12) {
+                SheetTitle(systemImage: "gearshape", title: "Settings")
+                Spacer()
+                Picker("", selection: $tab) {
+                    ForEach(SettingsTab.allCases) { item in
+                        Text(item.rawValue).tag(item)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .frame(width: 190)
+                .accessibilityLabel("Settings tab")
+                .accessibilityIdentifier("settings.tab")
+            }
+            .padding(.bottom, 12)
+            if tab == .general {
             // Settings outgrew a laptop screen; the sections scroll so the
             // footer (Cancel / Save & Reconnect) is always reachable.
             ScrollView {
@@ -1479,7 +1628,7 @@ private struct SettingsView: View {
                             }
                             Button("Choose…") { chooseFolder() }
                         }
-                        SettingsNote("Sessions and the agent sandbox live in this folder.")
+                        SettingsNote("Stores chat sessions and the agent sandbox root.")
                     }
                     // Per-pane text sizes: a once-in-a-while adjustment that used to
                     // sit in the working bar of every chat pane.
@@ -1496,25 +1645,38 @@ private struct SettingsView: View {
                             Spacer(minLength: 0)
                         }
                         SettingsRow(label: "Conversation pane") {
-                            sizePicker(Binding(get: { chat.conversationTextSize },
-                                               set: { chat.conversationTextSize = $0 }),
-                                       identifier: "settings.size.conversation")
+                            PaneSizePicker(chat: chat,
+                                           keyPath: \.conversationTextSize,
+                                           identifier: "settings.size.conversation")
                             Spacer(minLength: 0)
                         }
                         SettingsRow(label: "Dispatcher pane") {
-                            sizePicker(Binding(get: { chat.dispatcherTextSize },
-                                               set: { chat.dispatcherTextSize = $0 }),
-                                       identifier: "settings.size.dispatcher")
+                            PaneSizePicker(chat: chat,
+                                           keyPath: \.dispatcherTextSize,
+                                           identifier: "settings.size.dispatcher")
                             Spacer(minLength: 0)
                         }
                         SettingsRow(label: "Thinking & tools") {
-                            sizePicker(Binding(get: { chat.activityTextSize },
-                                               set: { chat.activityTextSize = $0 }),
-                                       identifier: "settings.size.activity")
+                            PaneSizePicker(chat: chat,
+                                           keyPath: \.activityTextSize,
+                                           identifier: "settings.size.activity")
                             Spacer(minLength: 0)
                         }
-                        SettingsNote("Sizes apply immediately. Each pane also has a size "
-                                     + "menu in its header for quick changes.")
+                        SettingsRow(label: "Transcript") {
+                            Picker("", selection: $crtStyle) {
+                                ForEach(CRTStyle.allCases) { style in
+                                    Text(style.label).tag(style)
+                                }
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.segmented)
+                            .frame(width: 260)
+                            .onChange(of: crtStyle) { _, style in
+                                CRTStyle.set(style)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        SettingsNote("Applies immediately to each pane. Soft CRT uses warm off-white body text with amber headings and links; Full amber keeps the phosphor body.")
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         SettingsSectionHeader(title: "Model server")
@@ -1525,8 +1687,7 @@ private struct SettingsView: View {
                                 .frame(width: 400)
                             Spacer(minLength: 0)
                         }
-                        SettingsNote("Any OpenAI-compatible server: LM Studio on this Mac, "
-                                     + "a LAN host, or an https endpoint.")
+                        SettingsNote("OpenAI-compatible /v1 base URL: LM Studio, LAN host, or HTTPS endpoint.")
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         SettingsSectionHeader(title: "Cloud provider")
@@ -1560,8 +1721,7 @@ private struct SettingsView: View {
                             Text(keyStatusText)
                         }
                         .font(AppTheme.Text.label)
-                        SettingsNote("The key is stored in a 0600 file owned by the "
-                                     + "dispatcher, outside the app bundle.")
+                        SettingsNote("Stored by the dispatcher in ~/.cowcat.ai/dispatcher/config.json (mode 0600).")
                     }
                     .onAppear { refreshKeyState() }
                     Divider()
@@ -1570,37 +1730,23 @@ private struct SettingsView: View {
                         Toggle("Wake local models before dispatch",
                                isOn: $routerControl.wakeLocalModels)
                             .toggleStyle(.switch)
-                        SettingsNote("Starts the model server when the dispatcher needs "
-                                     + "local or LM Link models; they load just in time "
-                                     + "on first use.")
+                        SettingsNote("Starts LM Studio's server and JIT-loads local or LM Link models on demand during dispatch.")
                         Toggle("Treat dispatcher calls as mobile",
                                isOn: $routerControl.mobileDispatcher)
                             .toggleStyle(.switch)
                             .padding(.top, 4)
-                        SettingsNote("Routes for speed and caps output at 700 tokens with "
-                                     + "terse replies. The mobile chat sets this for "
-                                     + "itself; this switch does it for every dispatcher "
-                                     + "call from this Mac.")
+                        SettingsNote("Latency-biased routing, 700-token output cap, terse system prompt. Applies to every dispatcher call from this Mac.")
                         Toggle("Open-network models",
                                isOn: $routerControl.openNetModelsEnabled)
                             .toggleStyle(.switch)
                             .disabled(routerControl.sensitiveMode)
                             .padding(.top, 4)
-                        SettingsNote("Show HuggingFace, OpenRouter, NVIDIA, Groq and other "
-                                     + "open providers. Off by default — they stay hidden "
-                                     + "even when no API key is required until you explicitly "
-                                     + "enable them here.")
+                        SettingsNote("Enables open-network endpoints (Hugging Face, OpenRouter, NVIDIA, Groq, …). Off by default; a configured key is also required.")
                         Toggle("Sensitive mode — on-device and LAN-only",
                                isOn: $routerControl.sensitiveMode)
                             .toggleStyle(.switch)
                             .padding(.top, 4)
-                        SettingsNote("Forces the dispatcher and the primary agent to use "
-                                     + "LM Studio models on This Mac or a fully LAN-only "
-                                     + "llama-swap server. LAN models are flagged with a "
-                                     + "warning. Every WAN API and WAN model — Gemini, "
-                                     + "cloud, open-network, public endpoints, and "
-                                     + "LM Link (which can relay over the internet) — "
-                                     + "is blocked while this is on.")
+                        SettingsNote("Restricts the app and dispatcher to This Mac and fully LAN-only llama-swap servers. Blocks all WAN providers and LM Link; LAN selections are flagged.")
                     }
                     Divider()
                     VStack(alignment: .leading, spacing: 8) {
@@ -1608,7 +1754,7 @@ private struct SettingsView: View {
                             title: "Always-allowed tools ("
                                 + TechnicalFormat.count(toolPrefs.alwaysAllowed.count) + ")")
                         if toolPrefs.alwaysAllowed.isEmpty {
-                            SettingsNote("None - every tool asks first.")
+                            SettingsNote("None. Every tool prompts.")
                         } else {
                             ForEach(toolPrefs.alwaysAllowed.sorted(), id: \.self) { tool in
                                 HStack {
@@ -1641,7 +1787,7 @@ private struct SettingsView: View {
                                         .font(AppTheme.Text.labelStrong)
                                     Text(ws.subtitle)
                                         .font(AppTheme.Text.label)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(AppTheme.textSecondary)
                                 }
                                 Spacer()
                                 if ws.id != chat.activeWorkspaceID {
@@ -1674,7 +1820,7 @@ private struct SettingsView: View {
                            preview != draft.wsURL.trimmingCharacters(in: .whitespaces) {
                             Text("saves as \(preview)")
                                 .font(AppTheme.Text.label)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(AppTheme.textSecondary)
                         }
                         HStack(spacing: 6) {
                             TextField("Name", text: $draft.sshName).frame(width: 90)
@@ -1700,9 +1846,7 @@ private struct SettingsView: View {
                                 draft.sshRoot = "~"
                             }
                         }
-                        SettingsNote("SSH: enable Remote Login on the other Mac, then "
-                                     + "user@host. Agent tools run remotely inside that "
-                                     + "path.")
+                        SettingsNote("Requires Remote Login on the target host. Agent tools execute remotely under the given path.")
                     }
                     Divider()
                     VStack(alignment: .leading, spacing: 8) {
@@ -1714,7 +1858,7 @@ private struct SettingsView: View {
                             Button("Remote Workspace Files…") { openTool(.remoteFiles) }
                                 .disabled(chat.activeWorkspace.sshConfig == nil)
                         }
-                        SettingsNote("Remote files are available in SSH workspaces.")
+                        SettingsNote("Remote Workspace Files requires an active SSH workspace.")
                     }
                     Divider()
                     DiscoverySection(panes: panes, discovery: discovery)
@@ -1722,6 +1866,11 @@ private struct SettingsView: View {
                 .padding(.trailing, 2)
             }
             .frame(maxHeight: 540)
+            } else {
+                versionPane
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: 540, alignment: .topLeading)
+            }
             Divider()
                 .padding(.top, 8)
             HStack {
@@ -1742,18 +1891,49 @@ private struct SettingsView: View {
         .onAppear { draft.url = chat.serverURLString }
     }
 
-    /// One size picker for every pane, so the three lists cannot drift apart.
-    private func sizePicker(_ value: Binding<CGFloat>, identifier: String) -> some View {
-        Picker("", selection: Binding(
-            get: { Int(value.wrappedValue) },
-            set: { value.wrappedValue = CGFloat($0) })) {
-            ForEach(ChatModel.textSizes, id: \.self) { size in
-                Text(verbatim: "\(size) pt").tag(size)
+    /// Settings → Version tab: the version numbers that used to sit in the
+    /// bottom-strip chip, with copy buttons.
+    private var versionPane: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                SettingsSectionHeader(title: "Version")
+                SettingsRow(label: "cowcat.ai") {
+                    Text(AppVersionInfo.display)
+                        .font(AppTheme.Text.body)
+                        .textSelection(.enabled)
+                    Spacer(minLength: 8)
+                    Button("Copy") { copyToPasteboard(AppVersionInfo.display) }
+                        .accessibilityIdentifier("settings.version.app")
+                }
+                SettingsRow(label: "Build") {
+                    Text(AppVersionInfo.build.isEmpty ? "—" : AppVersionInfo.build)
+                        .font(AppTheme.Text.body)
+                        .textSelection(.enabled)
+                    Spacer(minLength: 8)
+                    Button("Copy") {
+                        if !AppVersionInfo.build.isEmpty {
+                            copyToPasteboard(AppVersionInfo.build)
+                        }
+                    }
+                    .disabled(AppVersionInfo.build.isEmpty)
+                }
+                SettingsRow(label: "Dispatcher core") {
+                    Text(DispatcherCoreInfo.version)
+                        .font(AppTheme.Text.body)
+                        .textSelection(.enabled)
+                    Spacer(minLength: 8)
+                    Button("Copy") { copyToPasteboard(DispatcherCoreInfo.version) }
+                        .accessibilityIdentifier("settings.version.dispatcher")
+                }
+                SettingsNote("The app version is stamped into the bundle at build time; the dispatcher core version is compiled into cowcat.ai and shown in the dispatcher protocol trace.")
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .labelsHidden()
-        .frame(width: 90)
-        .accessibilityIdentifier(identifier)
+    }
+
+    private func copyToPasteboard(_ value: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
     }
 
     private func chooseFolder() {
@@ -1764,6 +1944,36 @@ private struct SettingsView: View {
         panel.directoryURL = chat.workspaceURL
         guard panel.runModal() == .OK, let url = panel.url else { return }
         panes.changeWorkspaceFolder(url)
+    }
+}
+
+/// One per-pane text-size picker for the Settings sheet.
+///
+/// It observes `ChatModel` itself: `SettingsView` holds only `PaneStore`, so
+/// a `Picker` built directly in the sheet did not re-render when the size
+/// changed — the value persisted and the pane rebuilt, but the control kept
+/// showing the size it opened with. Observing the model here fixes the display.
+private struct PaneSizePicker: View {
+    @ObservedObject var chat: ChatModel
+    let keyPath: ReferenceWritableKeyPath<ChatModel, CGFloat>
+    let identifier: String
+
+    var body: some View {
+        let current = Int(chat[keyPath: keyPath])
+        // Keep an unexpected stored value visible instead of an empty control.
+        let options = ChatModel.textSizes.contains(current)
+            ? ChatModel.textSizes
+            : (ChatModel.textSizes + [current]).sorted()
+        Picker("", selection: Binding(
+            get: { Int(chat[keyPath: keyPath]) },
+            set: { chat[keyPath: keyPath] = CGFloat($0) })) {
+            ForEach(options, id: \.self) { size in
+                Text(verbatim: "\(size) pt").tag(size)
+            }
+        }
+        .labelsHidden()
+        .frame(width: 90)
+        .accessibilityIdentifier(identifier)
     }
 }
 

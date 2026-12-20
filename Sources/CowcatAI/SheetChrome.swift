@@ -1,54 +1,132 @@
 import SwiftUI
 
-/// Default scheme: amber phosphor on a very dark, almost-black grey.
+/// UI type scale factor: the default text across the app is 20% larger than
+/// the original compact 10-16 pt scale. Terminal output opts out explicitly.
+private func scaledTypeSize(_ size: CGFloat) -> CGFloat { size * 1.2 }
+
+extension Color {
+    /// sRGB colour from a 0xRRGGBB literal — keeps the reviewed token sheet
+    /// readable next to each name.
+    init(hex: UInt32) {
+        self.init(.sRGB,
+                  red: Double((hex >> 16) & 0xFF) / 255,
+                  green: Double((hex >> 8) & 0xFF) / 255,
+                  blue: Double(hex & 0xFF) / 255,
+                  opacity: 1)
+    }
+}
+
+/// Default scheme: warm near-black surfaces with amber CRT identity.
+///
+/// Tokens and contrast floors follow the reviewed colour scheme: body/UI text
+/// >=4.5:1 (>=7:1 preferred for long-form), non-text state indicators >=3:1,
+/// no colour-only meaning, explicit dark appearance. Measured against the
+/// surface (#141311) unless noted.
 enum AppTheme {
-    static let canvas = Color(red: 11 / 255, green: 11 / 255, blue: 10 / 255)
-    static let surface = Color(red: 16 / 255, green: 15 / 255, blue: 13 / 255)
-    static let elevated = Color(red: 27 / 255, green: 25 / 255, blue: 21 / 255)
-    static let separator = Color(red: 1.0, green: 0.69, blue: 0.0).opacity(0.18)
-    /// WCAG 1.4.11: control boundary >=3:1 vs both the capsule fill and surface.
-    static let controlBorder = Color.white.opacity(0.5)
-    static let accent = Color(red: 1.0, green: 0.69, blue: 0.0)          // #FFB000
+    // MARK: Surfaces (widened steps: canvas < surface < elevated)
+    /// #0B0B0A
+    static let canvas = Color(hex: 0x0B0B0A)
+    /// #141311
+    static let surface = Color(hex: 0x141311)
+    /// #211E19
+    static let elevated = Color(hex: 0x211E19)
+    /// #2A2620 — hover / pressed on an elevated surface.
+    static let overlay = Color(hex: 0x2A2620)
+
+    // MARK: Lines
+    /// #3A352C — decorative panel edge / rule; never a meaningful boundary.
+    static let border = Color(hex: 0x3A352C)
+    /// #241F18 — decorative separator inside a surface.
+    static let separator = Color(hex: 0x241F18)
+    /// WCAG 1.4.11: interactive control boundary >=3:1 vs surface (3.7:1),
+    /// elevated (3.3:1) and canvas (4.0:1).
+    static let controlBorder = Color(hex: 0x766F60)
+
+    // MARK: Accent (amber) — interactive / selected / focus / identity
+    /// #FFB000 — 10.1:1 on surface.
+    static let accent = Color(hex: 0xFFB000)
+    /// #C98A00 — dimmed amber for code and secondary terminal text (6.3:1).
+    static let accentDim = Color(hex: 0xC98A00)
+    /// #1A1200 — text on a solid amber fill (10.1:1).
+    static let accentOnDark = Color(hex: 0x1A1200)
     static let focus = accent
-    /// Selection is shown by highlight, not by marker characters.
-    static let selection = Color(red: 1.0, green: 0.69, blue: 0.0).opacity(0.22)
 
-    /// Text tones with a contrast floor: informational text never drops below
-    /// ~0.62 white, which keeps amber-on-near-black legible (the old 0.45
-    /// values failed comfortably-contrast checks).
-    static let textPrimary = Color.white
-    static let textSecondary = Color.white.opacity(0.78)
-    static let textTertiary = Color.white.opacity(0.62)
+    // MARK: Selection & focus
+    /// Selection = amber wash + a 2 px accent edge (the wash alone is 1.8:1;
+    /// the edge carries the >=3:1 state cue).
+    static let selection = Color(hex: 0xFFB000).opacity(0.28)
+    static let selectionEdge = accent
+    static let selectionEdgeWidth: CGFloat = 2
+    /// Keyboard focus: white outer ring + amber inner ring, so it never reads
+    /// as an active amber chip.
+    static let focusRing = Color.white
+    static let focusRingInner = accent
 
-    /// One type scale for the whole chrome. Monospaced, sized for a compact
-    /// desktop UI: micro is metadata, label is controls, body is reading,
-    /// heading is section titles.
+    // MARK: Status tokens (dark-tuned; never raw system .green/.red/.orange)
+    /// Tuxedo green-eye tone — 9.6:1 on surface.
+    static let ok = Color(hex: 0x4FD18B)
+    /// #F5A524 — 9.1:1.
+    static let warn = Color(hex: 0xF5A524)
+    /// #F26D6D — 6.4:1.
+    static let danger = Color(hex: 0xF26D6D)
+    /// #6BB6FF — 8.6:1, the one cool hue in the palette.
+    static let info = Color(hex: 0x6BB6FF)
+
+    // MARK: Sensitive pair
+    /// Resting: recessed rose — barely there until engaged, so the lit red
+    /// state is the only thing that draws the eye. #8A5252 on #1B1010.
+    static let sensitiveRestingFill = Color(hex: 0x1B1010)
+    static let sensitiveRestingText = Color(hex: 0x8A5252)
+    /// Engaged: white on lit red #CC3B3B (4.9:1) plus a red glow.
+    static let sensitiveEngagedFill = Color(hex: 0xCC3B3B)
+    static let sensitiveEngagedText = Color.white
+
+    // MARK: Text (warm off-white reading tones)
+    /// #F5F1E8 — 16.5:1 on surface.
+    static let textPrimary = Color(hex: 0xF5F1E8)
+    /// #BDB5A6 — 9.1:1.
+    static let textSecondary = Color(hex: 0xBDB5A6)
+    /// #8C8578 — 5.1:1 (placeholders, captions, unavailable labels).
+    static let textTertiary = Color(hex: 0x8C8578)
+
+    /// One type scale for the whole chrome: 1.2x the original compact size.
+    /// micro is metadata, label is controls, body is reading, heading is
+    /// section titles. Terminal output uses `TerminalText` instead.
     enum Text {
         /// Metadata, badges, counts.
-        static let micro = Font.system(size: 10, weight: .regular,
+        static let micro = Font.system(size: scaledTypeSize(10), weight: .regular,
                                        design: .monospaced)
         /// Badges and all-caps section labels.
-        static let microStrong = Font.system(size: 10, weight: .semibold,
+        static let microStrong = Font.system(size: scaledTypeSize(10), weight: .semibold,
                                              design: .monospaced)
         /// Control labels and menu rows.
-        static let label = Font.system(size: 11, weight: .regular,
+        static let label = Font.system(size: scaledTypeSize(11), weight: .regular,
                                        design: .monospaced)
-        static let labelStrong = Font.system(size: 11, weight: .semibold,
+        static let labelStrong = Font.system(size: scaledTypeSize(11), weight: .semibold,
                                              design: .monospaced)
         /// Reading text and prose in sheets.
-        static let body = Font.system(size: 12, weight: .regular,
+        static let body = Font.system(size: scaledTypeSize(12), weight: .regular,
                                       design: .monospaced)
-        static let bodyStrong = Font.system(size: 12, weight: .semibold,
+        static let bodyStrong = Font.system(size: scaledTypeSize(12), weight: .semibold,
                                             design: .monospaced)
         /// Writing surfaces (the composer) and lead paragraphs.
-        static let bodyLarge = Font.system(size: 14, weight: .regular,
+        static let bodyLarge = Font.system(size: scaledTypeSize(14), weight: .regular,
                                            design: .monospaced)
         /// Section titles inside a sheet.
-        static let heading = Font.system(size: 13, weight: .semibold,
+        static let heading = Font.system(size: scaledTypeSize(13), weight: .semibold,
                                          design: .monospaced)
         /// Sheet and panel titles.
-        static let title = Font.system(size: 16, weight: .bold,
+        static let title = Font.system(size: scaledTypeSize(16), weight: .bold,
                                        design: .monospaced)
+    }
+
+    /// Fixed type for output-only terminal windows (remote shell output).
+    /// Intentionally not scaled with the rest of the UI.
+    enum TerminalText {
+        static let label = Font.system(size: 11, weight: .regular,
+                                       design: .monospaced)
+        static let body = Font.system(size: 12, weight: .regular,
+                                      design: .monospaced)
     }
 
     /// One corner scale: chips and rows, then cards and panels. Numeric radii
@@ -68,7 +146,7 @@ enum AppTheme {
     /// Used as the layout gutter: a character of breathing room on either side
     /// of every pane divider and at the top/bottom of the viewport, with all
     /// remaining space handed to the panes.
-    static let charWidth: CGFloat = 10
+    static let charWidth: CGFloat = 12
 }
 
 struct SheetTitle: View {
@@ -130,7 +208,7 @@ struct SettingsNote: View {
 /// Label + control row with one fixed label column, so every picker and field
 /// in the sheet lines up instead of stair-stepping.
 struct SettingsRow<Content: View>: View {
-    static var labelWidth: CGFloat { 150 }
+    static var labelWidth: CGFloat { 180 }
 
     let label: String
     @ViewBuilder let content: Content

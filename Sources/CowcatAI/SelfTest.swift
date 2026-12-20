@@ -687,25 +687,29 @@ enum SelfTest {
 
         // Connector chips: every chip must explain itself on hover, including
         // the failing case, and must name the last check time.
-        func chip(_ id: ConnectorID, available: Bool, active: Bool = false,
+        func chip(_ cls: ModelClass, available: Bool, active: Bool = false,
                   report: String = "ok", error: String? = nil) -> ConnectorStatus {
-            ConnectorStatus(id: id, label: "Label \(id.rawValue)", short: id.rawValue,
+            ConnectorStatus(id: cls.id, label: "Label \(cls.id)", short: cls.title,
                             available: available, active: active, detail: "",
                             report: report, error: error, checkedAt: Date())
         }
-        let chips = ConnectorID.allCases.enumerated().map { index, id in
-            chip(id, available: index.isMultiple(of: 2), active: index == 1,
+        let chips = ModelClass.allCases.enumerated().map { index, cls in
+            chip(cls, available: index.isMultiple(of: 2), active: index == 1,
                  error: index == 0 ? "No key configured." : nil)
         }
-        // Four class chips, one per ModelClass — the old seven mixed vendors,
-        // transports and mechanisms in a single row.
-        checks["connector_all_cases"] = ConnectorID.allCases.count == 4
-        let shortLabels = ConnectorID.allCases.map(\.shortLabel)
+        // One chip per provider — Local, LAN, Gemini, HF, OpenRouter, … — not
+        // a four-class scheme that singled out HF into an aggregator class.
+        checks["connector_all_cases"] = ModelClass.allCases.count >= 8
+        let shortLabels = ModelClass.allCases.map(\.title)
         checks["connector_short_labels_unique"] = Set(shortLabels).count == shortLabels.count
         checks["connector_short_labels_nonempty"] = shortLabels.allSatisfy { !$0.isEmpty }
-        // Acronyms stay acronyms: "HF" and "LAN", not "Hf"/"Lan".
+        // Acronyms stay acronyms: "HF" and "LAN", not "Hf"/"Lan"; every
+        // provider has its own indicator.
         checks["connector_short_label_acronyms"] = shortLabels.contains("HF")
             && shortLabels.contains("LAN")
+            && shortLabels.contains("Local")
+            && shortLabels.contains("Gemini")
+            && shortLabels.contains("OpenRouter")
         checks["connector_tooltip_present"] = chips.allSatisfy {
             $0.tooltip.split(separator: "\n").count >= 4
         }
@@ -1379,12 +1383,19 @@ enum SelfTest {
                                            endpoint: "huggingface", name: "foo/bar")
         let orModel = AppModel.openNetwork(id: "open:openrouter:meta/llama",
                                            endpoint: "openrouter", name: "meta/llama")
-        checks["open_hf_class"] = ModelTaxonomy.classify(hfModel) == .hf
-            && ModelTaxonomy.originGroup(for: hfModel) == "Hugging Face"
+        checks["open_hf_class"] = ModelTaxonomy.classify(hfModel) == .huggingFace
+            && ModelTaxonomy.originGroup(for: hfModel) == "HF"
             && ModelTaxonomy.menuTitle(for: hfModel) == "foo/bar"
-        checks["open_net_provider_class"] = ModelTaxonomy.classify(orModel) == .provider
+        checks["open_net_provider_class"] = ModelTaxonomy.classify(orModel) == .openRouter
             && ModelTaxonomy.originGroup(for: orModel) == "OpenRouter"
             && ModelTaxonomy.menuTitle(for: orModel) == "meta/llama"
+        checks["gemini_class"] = ModelTaxonomy.classify(
+            provider: .gemini, name: "gemini-3.5-flash", origin: nil) == .gemini
+        checks["cloud_class"] = ModelTaxonomy.classify(
+            provider: .lmstudio, name: "cloud:meta/llama", origin: nil)
+            == .lmStudioCloud
+        checks["local_class"] = ModelTaxonomy.classify(
+            provider: .lmstudio, name: "qwen", origin: .local) == .local
         checks["port_format"] = TechnicalFormat.port(1234) == "1234"
             && !TechnicalFormat.port(1234).contains(",")
         checks["count_format"] = TechnicalFormat.count(1234) == "1234"
@@ -1895,13 +1906,74 @@ enum SelfTest {
             checks["sensitive_env_exported"] = envSensitive["COWCAT_AI_SENSITIVE"] == "1"
             checks["sensitive_env_off_by_default"] = envNormal["COWCAT_AI_SENSITIVE"] == "0"
 
+            // Cloud context limit: Auto keeps provider budgets; an explicit
+            // pulldown value caps cloud prompts (bounded by the model window)
+            // and leaves local/LAN models untouched.
+            let oldCloudLimit = UserDefaults.standard.object(
+                forKey: CloudContextLimit.defaultsKey)
+            CloudContextLimit.set(0)
             model.models = catalog
+            let autoGemini = model.promptBudget(for: geminiModel.id)
+            let autoCloud = model.promptBudget(for: cloudModel.id)
+            let autoLocal = model.promptBudget(for: localModel.id)
+            CloudContextLimit.set(32_000)
+            checks["cloud_limit_caps_gemini"] =
+                model.promptBudget(for: geminiModel.id) == 32_000
+            checks["cloud_limit_caps_lmstudio_cloud"] =
+                model.promptBudget(for: cloudModel.id) == 32_000
+            checks["cloud_limit_caps_open"] =
+                model.promptBudget(for: openModel.id) == 32_000
+            checks["cloud_limit_ignores_local"] =
+                model.promptBudget(for: localModel.id) == autoLocal
+            model.selectedModel = geminiModel.id
+            checks["cloud_limit_meter"] = model.selectedModelContextLength == 32_000
+            CloudContextLimit.set(0)
+            checks["cloud_limit_auto_defaults"] =
+                autoGemini == 200_000 && autoCloud == 20_000
+                && model.selectedModelContextLength == 1_000_000
+            checks["cloud_limit_window_bound"] = CloudContextLimit.cloudBudget(
+                auto: 20_000, limit: 128_000, modelWindow: 32_768) == 32_768
+            if let oldCloudLimit {
+                UserDefaults.standard.set(oldCloudLimit,
+                                          forKey: CloudContextLimit.defaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: CloudContextLimit.defaultsKey)
+            }
+
             RouterControlSettings.shared.sensitiveMode = true
             checks["sensitive_picker_hides_nonlocal"] =
                 model.selectableModels.map(\.id) == [localModel.id]
             model.selectedModel = linkModel.id
             model.selectModel(geminiModel.id)
             checks["sensitive_select_refuses_cloud"] = model.selectedModel == linkModel.id
+
+            // Dispatch invariant: a primary that cannot call dispatcher tools
+            // drops Dispatch however it became primary (session restore,
+            // refresh, picker). Leaving it on showed Dispatch as a
+            // checked-but-disabled "unavailable" row in the cowcat menu.
+            RouterControlSettings.shared.enabled = true
+            model.selectedModel = linkModel.id
+            checks["local_primary_keeps_dispatch"] =
+                RouterControlSettings.shared.enabled && model.primarySupportsDispatch
+            model.selectedModel = geminiModel.id
+            checks["gemini_primary_drops_dispatch"] =
+                !RouterControlSettings.shared.enabled && !model.primarySupportsDispatch
+            RouterControlSettings.shared.enabled = true
+            model.selectedModel = openModel.id
+            checks["open_primary_drops_dispatch"] =
+                !RouterControlSettings.shared.enabled && !model.primarySupportsDispatch
+            // Sensitive wants a tool-capable primary of its own: a Gemini
+            // session model is replaced by the allowed local model in the same
+            // turn as the toggle, so the Dispatch row never goes unavailable.
+            model.models = catalog
+            model.selectedModel = localModel.id
+            model.selectedModel = geminiModel.id
+            RouterControlSettings.shared.enabled = true   // stale legacy state
+            RouterControlSettings.shared.sensitiveMode = true
+            checks["sensitive_switch_replaces_gemini_inline"] =
+                model.selectedModel == localModel.id
+            checks["sensitive_switch_dispatch_capable"] =
+                model.primarySupportsDispatch
             RouterControlSettings.shared.sensitiveMode = false
 
             box.payload["checks"] = checks
@@ -2179,6 +2251,29 @@ enum SelfTest {
         exit(0)
     }
 
+    /// Waits for an asynchronously loaded session transcript to appear.
+    @MainActor
+    private static func waitForTranscript(_ pane: ChatModel,
+                                          timeout: TimeInterval = 5) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while pane.transcript.length == 0, Date() < deadline {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        return pane.transcript.length > 0
+    }
+
+    /// Waits until the on-disk session index contains all given ids.
+    private static func waitForIndex(_ url: URL, containing ids: [String],
+                                     timeout: TimeInterval = 5) async {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if let data = try? Data(contentsOf: url),
+               let text = String(data: data, encoding: .utf8),
+               ids.allSatisfy({ !$0.isEmpty && text.contains($0) }) { return }
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+    }
+
     /// `--ws-switch-test`: switches a live chat model between a linked device
     /// and This Mac, including two panes sharing one workspace.
     static func workspaceSwitchTest() -> Never {
@@ -2206,6 +2301,11 @@ enum SelfTest {
             var c: [String: Bool] = [:]
             let paneA = ChatModel()
             let paneB = ChatModel()
+            // Session saves are queued off the main thread; let the two initial
+            // sessions land so the first switch does not race the index read.
+            await Self.waitForIndex(
+                temp.appendingPathComponent(".cowcat.ai/workspaces/local/index.json"),
+                containing: [paneA.currentSessionId, paneB.currentSessionId])
 
             paneA.switchWorkspace("link-testdevice")
             c["switch_to_link"] = paneA.activeWorkspaceID == "link-testdevice"
@@ -2217,7 +2317,29 @@ enum SelfTest {
             c["persisted_this_mac"] = WorkspaceStore.activeID() == "local"
             c["tools_on_for_local"] = paneA.toolsEnabled
             c["local_has_session"] = !paneA.currentSessionId.isEmpty
+            // Let the async session restore finish before mutating the model,
+            // otherwise the restored (empty) snapshot can clobber the seed.
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            // Empty conversations render blank by design (no welcome splash).
+            c["fresh_session_blank"] = paneA.transcript.length == 0
+            // Seed content and let it hit disk so the restoration checks below
+            // exercise real session output rather than a welcome splash.
+            paneA.messages.append(ChatModel.Message(role: .user,
+                                                    text: "workspace probe"))
+            paneA.refreshTranscript()
             c["local_has_transcript"] = paneA.transcript.length > 0
+            paneA.saveCurrent()
+            let seededID = paneA.currentSessionId
+            let seededIndex = temp
+                .appendingPathComponent(".cowcat.ai/workspaces/local/index.json")
+            let seededFile = temp
+                .appendingPathComponent(".cowcat.ai/workspaces/local/sessions/\(seededID).json")
+            for _ in 0..<200 {
+                if let data = try? Data(contentsOf: seededFile),
+                   let text = String(data: data, encoding: .utf8),
+                   text.contains("workspace probe") { break }
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
             box.detail["paneA"] = ["id": paneA.activeWorkspaceID,
                                    "name": paneA.activeWorkspace.name,
                                    "session": paneA.currentSessionId,
@@ -2239,6 +2361,7 @@ enum SelfTest {
             paneA.switchWorkspace("local")
             c["remote_http_return"] = paneA.activeWorkspaceID == "local"
                 && paneA.toolsEnabled
+            c["remote_http_return_transcript"] = await Self.waitForTranscript(paneA)
 
             // Second pane (split view) returns from the link device to This Mac
             // while the first pane holds a local session open.
@@ -2246,6 +2369,12 @@ enum SelfTest {
             paneB.switchWorkspace("local")
             c["paneB_switched"] = paneB.activeWorkspaceID == "local"
             c["paneB_has_session"] = !paneB.currentSessionId.isEmpty
+            // Second pane owns a fresh, blank session; give it content so the
+            // non-blank assertions test restored output, not a welcome splash.
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            paneB.messages.append(ChatModel.Message(role: .user,
+                                                    text: "second pane probe"))
+            paneB.refreshTranscript()
             c["paneB_has_transcript"] = paneB.transcript.length > 0
             c["paneB_not_blank"] = paneB.messages.count > 0 || paneB.transcript.length > 0
             box.detail["paneB"] = ["id": paneB.activeWorkspaceID,
@@ -2258,6 +2387,7 @@ enum SelfTest {
             paneA.switchWorkspace("local")
             c["roundtrip"] = paneA.activeWorkspaceID == "local"
                 && !paneA.currentSessionId.isEmpty
+            c["roundtrip_transcript"] = await Self.waitForTranscript(paneA)
 
             // App-bar folder switching: name and URL follow the chosen folder
             // (regression: the chip kept the previous name because the pane
@@ -2283,6 +2413,7 @@ enum SelfTest {
             paneA.changeWorkspaceFolder(temp)
             c["folder_switch_restore"] =
                 paneA.workspaceURL.standardizedFileURL == temp.standardizedFileURL
+            c["folder_restore_transcript"] = await Self.waitForTranscript(paneA)
             if let previousStoredPath {
                 WorkspaceLocation.setPath(URL(fileURLWithPath: previousStoredPath))
             }
@@ -2294,7 +2425,9 @@ enum SelfTest {
             for _ in 0..<3 {
                 paneA.switchWorkspace("link-testdevice")
                 paneA.switchWorkspace("local")
-                if paneA.activeWorkspaceID != "local" || paneA.currentSessionId.isEmpty {
+                let loaded = await Self.waitForTranscript(paneA)
+                if paneA.activeWorkspaceID != "local" || paneA.currentSessionId.isEmpty
+                    || !loaded {
                     repeats = false
                 }
             }
@@ -2306,7 +2439,7 @@ enum SelfTest {
             paneB.switchWorkspace("local")
             paneA.switchWorkspace("local")
             c["traded_back_has_session"] = !paneA.currentSessionId.isEmpty
-            c["traded_back_has_transcript"] = paneA.transcript.length > 0
+            c["traded_back_has_transcript"] = await Self.waitForTranscript(paneA)
             c["traded_back_not_blank"] = paneA.messages.count > 0
                 || paneA.transcript.length > 0
             box.detail["traded"] = ["id": paneA.activeWorkspaceID,
@@ -3030,6 +3163,19 @@ enum SelfTest {
             .foregroundStyle(.white), size: CGSize(width: 320, height: 32),
                  name: "appbar.png")
 
+            // Thinking cat at each effort state, large enough to review the
+            // tuxedo palette and the distinct eye shapes.
+            save(HStack(spacing: 18) {
+                ForEach(CatGlyph.Effort.allCases) { level in
+                    VStack(spacing: 6) {
+                        CatGlyph(effort: level, size: 64)
+                        Text(level.shortLabel)
+                            .font(AppTheme.Text.micro)
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
+                }
+            }, size: CGSize(width: 480, height: 110), name: "cats.png")
+
             // Settings chrome: header, aligned row, note.
             save(VStack(alignment: .leading, spacing: 8) {
                 SettingsSectionHeader(title: "Appearance")
@@ -3043,28 +3189,26 @@ enum SelfTest {
                         .foregroundStyle(AppTheme.textPrimary)
                     Spacer(minLength: 0)
                 }
-                SettingsNote("Sizes apply immediately. Each pane also has a size "
-                             + "menu in its header.")
+                SettingsNote("Applies immediately to each pane.")
             }
             .padding(10), size: CGSize(width: 360, height: 110), name: "settings.png")
 
-            // Bottom strip: pill, context meter, chips.
+            // Bottom strip: chips, then context + model memory on the right.
             save(HStack(spacing: 8) {
-                VersionStatusBadge()
-                Text("1.2k/32.0k").font(AppTheme.Text.micro)
-                    .foregroundStyle(AppTheme.textSecondary)
-                Spacer()
-                ForEach(ConnectorID.allCases) { id in
+                ForEach(ModelClass.allCases) { id in
                     HStack(spacing: 3) {
-                        Circle().fill(Color.green).frame(width: 5, height: 5)
-                        Text(id.shortLabel)
+                        Circle().fill(AppTheme.ok).frame(width: 5, height: 5)
+                        Text(id.title)
                             .font(AppTheme.Text.micro)
                             .foregroundStyle(AppTheme.textTertiary)
                     }
                     .padding(.horizontal, 5).padding(.vertical, 2)
                     .background(.white.opacity(0.04), in: Capsule())
                 }
-                StatusPill { Text("RAM 88 MB") }
+                Spacer()
+                Text("1.2k/32.0k").font(AppTheme.Text.micro)
+                    .foregroundStyle(AppTheme.textSecondary)
+                StatusPill { Text("MDL 8.3 GB") }
             }
             .padding(.horizontal, 10).padding(.vertical, 4),
                  size: CGSize(width: 720, height: 26), name: "status.png")
@@ -3074,7 +3218,7 @@ enum SelfTest {
         // of its tile (a mark that silently stopped drawing would read 0).
         let markInk = coverage["mark-96.png"] ?? 0
         let empty = coverage.filter { $0.value < 0.01 }.keys.sorted()
-        let ok = written.count == 6
+        let ok = written.count == 7
             && empty.isEmpty
             && markInk > 0.05 && markInk < 0.75
         emit(["status": ok ? "ok" : "error",

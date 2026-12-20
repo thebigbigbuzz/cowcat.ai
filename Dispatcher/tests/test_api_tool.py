@@ -219,6 +219,19 @@ class APIToolMatrix(_Harness):
         self.assertIn("key", data["gemini"])
         self.assertIn("models", data["lmstudio-cloud"])
         self.assertIn("ok", data["open-net"])
+        # Uniform per-provider rows: every provider reports the same fields,
+        # so the bottom strip renders one chip per provider without special
+        # cases for HF or a catch-all Provider chip.
+        self.assertEqual(data["schema"], 2)
+        providers = data["providers"]
+        self.assertIsInstance(providers, list)
+        ids = {p["id"] for p in providers}
+        for expected in ("local", "lan", "gemini", "lmstudio-cloud"):
+            self.assertIn(expected, ids)
+        for p in providers:
+            for field in ("id", "name", "class", "configured",
+                          "has_key", "models", "available"):
+                self.assertIn(field, p)
 
     # -- Gates ----------------------------------------------------------
     def test_cloud_paid_gate(self):
