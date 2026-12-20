@@ -4,6 +4,12 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.9.36 — 2026-12-20
+### Fixed
+- Workspace state directories reject an empty or overlong sanitized id: the
+  value is bounded to 64 characters and falls back to `default` when nothing
+  survives sanitization, so a session can never collapse to the workspaces
+  root or exceed path limits. Found by the strict second review pass.
 ## v0.72.9.35 — 2026-12-20
 ### Fixed
 - **LAN peer snapshots are validated after truncation.** A reduced snapshot is
