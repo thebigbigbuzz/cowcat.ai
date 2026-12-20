@@ -3,6 +3,20 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.14.3 — **2026-12-20**
+### Added
+- **Autoswitch on model errors.** A retryable failure no longer re-runs the
+  model that just failed after a backoff: the runner re-dispatches the same
+  payload to the next most suitable model and continues at once. Selection is
+  the remaining ranked chain, then a fresh `dispatch --exclude <tried>` using
+  the job's recorded task/complexity/policy/needs/risk, so current circuits,
+  quotas and loaded models decide the replacement. Jobs carry
+  `tried_models`/`autoswitches` and an `autoswitch` event; `max_attempts`
+  bounds the sequence. `queue submit` now stamps `privacy` (validated against
+  the domain), and every switch re-checks it, so a `this-device`/sensitive job
+  can never move to WAN. Opt out with `--no-autoswitch` or
+  `COWCAT_AI_AUTOSWITCH=0`.
+
 ## v0.14.2 — **2026-12-20**
 ### Changed
 - **Vendor-neutral execution contract.** `dispatch` now returns

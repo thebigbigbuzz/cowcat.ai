@@ -336,7 +336,19 @@ The queue is a file-backed, multi-worker request broker under `state/queue/`:
 - Jobs track `queued`, `running`, `succeeded`, `failed`, and `cancelled`,
   attempts, heartbeat, priority, run-after, and result/error.
 - Definite failures (gate/policy) are terminal. Quota/transport/unknown errors
-  retry with backoff until `--max-attempts`, then fail.
+  retry until `--max-attempts`, then fail.
+- **Autoswitch (on by default).** When a retryable error comes back from the
+  model that was working, the runner re-dispatches the same payload to the
+  next most suitable model and continues immediately (no backoff on the model
+  that just failed). It prefers the remaining `model_chain`, then a fresh
+  `dispatch` with the job's recorded task/complexity/policy/needs/risk and
+  `--exclude` of every model already tried, so the replacement is re-ranked
+  for current availability (circuits, quotas, loaded models) instead of being
+  a stale list. The switch keeps the job id and payload, records an
+  `autoswitch` event plus `tried_models`/`autoswitches`, and honours the job's
+  privacy domain (a `this-device` or sensitive job can never switch to WAN).
+  Disable per job with `queue submit --no-autoswitch`, or globally with
+  `COWCAT_AI_AUTOSWITCH=0`.
 - Runner crashes are recoverable: a restart requeues running jobs (or fails
   them after the attempt limit).
 - `queue get` returns the full job/result; `queue wait` waits for completion;

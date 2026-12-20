@@ -4387,6 +4387,11 @@ def cmd_dispatch(args):
     mine = args.workspace or workspace_label()
     primary = _primary_model_ident()
     blacklisted = {b.get("model") for b in rt.get("blacklist", [])}
+    # Autoswitch passes the models a job has already tried; they must never win
+    # the re-rank that picks the replacement.
+    excluded_models = {canonical_model(part.strip())
+                       for part in str(getattr(args, "exclude", "") or "").split(",")
+                       if part.strip()}
     excluded = excluded_devices(reg)
     evals = _evals_by_model()
     billing_active = bool(reg.get("billing_active"))
@@ -4449,6 +4454,9 @@ def cmd_dispatch(args):
             ident = m.get("name") or m.get("id")
             if ident in blacklisted:
                 rejected[ident] = "blacklisted"
+                continue
+            if excluded_models and canonical_model(ident) in excluded_models:
+                rejected[ident] = "already tried (autoswitch)"
                 continue
             if (m.get("kind") or "chat") != "chat":
                 rejected[ident] = "not a chat model (%s)" % (m.get("kind") or "chat")
@@ -6716,6 +6724,96 @@ def _queue_job_command(job):
     return cmd
 
 
+# ---------- autoswitch ----------
+#
+# A retryable failure is usually about the model, not the payload: the server
+# dropped the request, the model is overloaded, or it cannot answer at this
+# length. Instead of waiting out a backoff and re-running the model that just
+# failed, the queue re-dispatches the SAME payload to the next most suitable
+# model. The chain ranked at submission is consulted first, then a fresh
+# dispatch with the job's recorded context, excluding every model already
+# tried. The job's max_attempts bounds the whole sequence.
+
+_AUTOSWITCH_OFF = ("0", "false", "off", "no")
+
+
+def autoswitch_enabled(job=None, environment=None):
+    """Autoswitch is on by default; a job or the environment can turn it off."""
+    if isinstance(job, dict) and job.get("autoswitch") is False:
+        return False
+    env = os.environ if environment is None else environment
+    value = env.get("COWCAT_AI_AUTOSWITCH")
+    if value is None:
+        return True
+    return value.strip().lower() not in _AUTOSWITCH_OFF
+
+
+def _autoswitch_privacy(job):
+    if job.get("sensitive"):
+        return "this-device"
+    domain = job.get("privacy")
+    return domain if domain in _PRIVACY_DOMAINS else "wan-allowed"
+
+
+def _autoswitch_eligible(job, model, provider, entry):
+    if not provider or not isinstance(entry, dict):
+        return False
+    if circuit_open(model):
+        return False
+    return _privacy_allows(provider, _autoswitch_privacy(job), entry)
+
+
+def _autoswitch_choose(job, tried):
+    """Next most suitable model for this payload, or None.
+
+    `tried` holds every model already attempted for the job."""
+    tried_ids = [m for m in tried if m]
+    tried_c = {canonical_model(m) for m in tried_ids}
+    reg = load_registry_strict()
+    for model in job.get("model_chain") or []:
+        if not model or canonical_model(model) in tried_c:
+            continue
+        provider, entry = _registry_model(reg, model)
+        if _autoswitch_eligible(job, model, provider, entry):
+            return model, provider, entry
+    task = (job.get("dispatch_task") or job.get("dispatch_why") or "").strip()
+    if not task:
+        return None
+    cmd = [sys.executable, "-B", os.path.abspath(__file__), "dispatch",
+           "--task", task[:400], "--json",
+           "--privacy", _autoswitch_privacy(job)]
+    if tried_ids:
+        cmd += ["--exclude", ",".join(sorted(tried_ids))]
+    for key, flag in (("complexity", "--complexity"), ("policy", "--policy"),
+                      ("needs", "--needs"), ("risk", "--risk")):
+        value = job.get(key)
+        if value:
+            cmd += [flag, str(value)]
+    env = worker_env(workspace=job.get("workspace") or workspace_label(),
+                     sensitive=bool(job.get("sensitive")))
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True,
+                              timeout=90, env=env)
+    except Exception:  # noqa: BLE001 - a failed re-rank keeps the old retry path
+        return None
+    if proc.returncode != 0:
+        return None
+    try:
+        payload = json.loads(proc.stdout)
+    except ValueError:
+        return None
+    for cand in [payload.get("primary")] + (payload.get("fallbacks") or []):
+        if not isinstance(cand, dict):
+            continue
+        model = cand.get("model")
+        if not model or canonical_model(model) in tried_c:
+            continue
+        provider, entry = _registry_model(reg, model)
+        if _autoswitch_eligible(job, model, provider, entry):
+            return model, provider, entry
+    return None
+
+
 # Queue workers get only what the router itself needs. Everything else in the
 # parent environment (unrelated tokens, proxy overrides, DYLD_* tricks) stays out.
 _WORKER_ENV_KEYS = (
@@ -6982,6 +7080,29 @@ def _queue_run_job(job):
     if retryable and not terminal and attempts < max_attempts:
         base = max(0.1, float(job.get("retry_backoff", 10)))
         delay = 60 if rc == 2 else (base / 2 if rc == 7 else min(120, base * attempts))
+        tried = list(dict.fromkeys([*(job.get("tried_models") or []),
+                                    job.get("model")]))
+        # Autoswitch: same payload, next most suitable model, right away. A
+        # model-level failure is not an invitation to wait out a backoff on
+        # the model that just failed.
+        choice = _autoswitch_choose(job, tried) if autoswitch_enabled(job) else None
+        if choice:
+            next_model, next_provider, next_entry = choice
+            switches = int(job.get("autoswitches", 0)) + 1
+            chain = list(job.get("model_chain") or [job.get("model")])
+            if next_model not in chain:
+                chain.append(next_model)
+            _queue_update(
+                job_id, expected_pid=proc.pid, status="queued", error=detail,
+                model=next_model, provider=next_provider,
+                family=(next_entry.get("family") or next_provider),
+                model_chain=chain, model_index=chain.index(next_model),
+                tried_models=tried, autoswitches=switches,
+                run_after=now_iso(), pid=None, heartbeat=None,
+                event=("autoswitch %d: %s failed (%s); redispatching to %s"
+                       % (switches, job.get("model"), (detail or "")[:120],
+                          next_model)))
+            return
         chain = job.get("model_chain") or [job.get("model")]
         index = min(int(job.get("model_index", 0)) + 1, len(chain) - 1)
         next_model = chain[index]
@@ -6989,6 +7110,7 @@ def _queue_run_job(job):
         next_provider, next_entry = _registry_model(reg, next_model)
         fields = {"status": "queued", "error": detail,
                   "model": next_model, "model_index": index,
+                  "tried_models": tried,
                   "run_after": (datetime.now(PACIFIC)
                                 + timedelta(seconds=delay)).isoformat(),
                   "pid": None, "heartbeat": None}
@@ -7202,6 +7324,24 @@ def cmd_queue_submit(args):
             detail = sensitive_refusal(cprov, centry, candidate)
             if detail:
                 fail(EXIT_POLICY, "privacy_domain", detail, model=candidate)
+    # The privacy domain is stamped on the job so a later autoswitch re-rank
+    # cannot move private work to a WAN model.
+    privacy_domain = getattr(args, "privacy", None) or "wan-allowed"
+    if sensitive and privacy_domain != "this-device":
+        privacy_domain = "trusted-LAN"
+    if getattr(args, "policy", "") == "private" or \
+            getattr(args, "private_only", False):
+        privacy_domain = "this-device"
+    if privacy_domain != "wan-allowed":
+        for candidate in [args.model] + fallback_models:
+            cprov, centry = _registry_model(reg, candidate)
+            if cprov and not _privacy_allows(cprov, privacy_domain, centry):
+                fail(EXIT_POLICY, "privacy_domain",
+                     "model %s is %s; refused by privacy domain %s"
+                     % (candidate, cprov, privacy_domain), model=candidate)
+    dispatch_task = (getattr(args, "dispatch_task", None) or "").strip()
+    if not dispatch_task and args.prompt:
+        dispatch_task = args.prompt.strip()[:300]
     # The UI-selected primary conversation model never takes dispatch work —
     # a subtask would bounce back to the model already waiting on it.
     primary = _primary_model_ident()
@@ -7258,6 +7398,14 @@ def cmd_queue_submit(args):
                "provider": provider, "family": fam,
                "model": args.model,
                "sensitive": sensitive,
+               "privacy": privacy_domain,
+               "complexity": getattr(args, "complexity", "medium"),
+               "policy": getattr(args, "policy", "balanced"),
+               "needs": getattr(args, "needs", None),
+               "risk": getattr(args, "risk", "normal"),
+               "dispatch_task": dispatch_task,
+               "autoswitch": not getattr(args, "no_autoswitch", False),
+               "autoswitches": 0,
                "model_chain": [args.model] + fallback_models,
                "model_index": 0,
                "prompt_file": prompt_path,
@@ -7877,7 +8025,19 @@ def cmd_interact(args):
     qargs += ["--priority", args.priority,
               "--max-attempts", str(args.max_attempts),
               "--timeout", str(args.timeout),
-              "--retry-backoff", str(args.retry_backoff)]
+              "--retry-backoff", str(args.retry_backoff),
+              # Autoswitch context: the queue re-dispatches the same payload
+              # with these when a model fails.
+              "--dispatch-task", (args.task or "")[:300],
+              "--complexity", args.complexity,
+              "--policy", args.policy,
+              "--risk", args.risk]
+    if getattr(args, "needs", None):
+        qargs += ["--needs", args.needs]
+    if getattr(args, "privacy", None):
+        qargs += ["--privacy", args.privacy]
+    if getattr(args, "private_only", False):
+        qargs.append("--private-only")
     if args.max_output_tokens is not None:
         qargs += ["--max-output-tokens", str(args.max_output_tokens)]
     if args.idempotency_key:
@@ -9626,6 +9786,9 @@ def main():
                     help="data-locality domain; default wan-allowed (private_only forces this-device)")
     sp.add_argument("--private-only", action="store_true")
     sp.add_argument("--risk", default="normal", choices=["low", "normal", "high"])
+    sp.add_argument("--exclude",
+                    help="comma-separated model ids never to select "
+                         "(autoswitch: models already tried for this job)")
     sp.add_argument("--callable-only", action="store_true",
                     help="only include models router.py call can execute")
     sp.add_argument("--allow-lite-high", action="store_true",
@@ -9836,7 +9999,22 @@ def main():
     qp.add_argument("--run-after",
                     help="queue no earlier than this ISO time; hold until then")
     qp.add_argument("--fallback-models",
-                    help="comma-separated Gemini models tried on retry")
+                    help="comma-separated models tried on retry")
+    qp.add_argument("--dispatch-task", dest="dispatch_task",
+                    help="task descriptor kept for autoswitch re-ranking")
+    qp.add_argument("--complexity", default="medium",
+                    choices=["low", "medium", "high"])
+    qp.add_argument("--policy", default="balanced",
+                    choices=["balanced", "fastest", "cheapest", "best_quality",
+                             "private", "high_stakes"])
+    qp.add_argument("--needs", help="comma list: vision,tools,json,long-context")
+    qp.add_argument("--risk", default="normal",
+                    choices=["low", "normal", "high"])
+    qp.add_argument("--privacy", choices=list(_PRIVACY_DOMAINS),
+                    help="data-locality domain kept for autoswitch")
+    qp.add_argument("--private-only", action="store_true")
+    qp.add_argument("--no-autoswitch", dest="no_autoswitch", action="store_true",
+                    help="retry the same model instead of switching on failure")
     qp.add_argument("--workers", type=int, default=4)
     qp.add_argument("--dispatch-why", dest="dispatch_why",
                     help="why this model was chosen (shown in the response)")

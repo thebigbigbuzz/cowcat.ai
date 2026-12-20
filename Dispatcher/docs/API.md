@@ -271,7 +271,7 @@ job record untouched; failures are silent and skipped. It only runs for the
 installed app home (`COWCAT_AI_AUTO_REVIEW=0` is a break-glass off switch).
 The command is internal: `router.py auto-review --id JOB`.
 
-Retryable failures use backoff. `--fallback-models` rotates to the next model on retry. Queue submission is idempotent when the same `--idempotency-key` matches a queued/running/succeeded job.
+Retryable failures retry under `--max-attempts`. On a model error the runner **autoswitches**: it re-dispatches the same payload to the next most suitable model right away (remaining `--fallback-models` first, then a fresh `dispatch` with `--exclude` of the tried models), records an `autoswitch` event, and continues on the same job. `queue submit --no-autoswitch` (or `COWCAT_AI_AUTOSWITCH=0`) restores same-model backoff retries. Queue submission is idempotent when the same `--idempotency-key` matches a queued/running/succeeded job.
 
 **Execution scope:** Gemini jobs run through `call`; every OpenAI-compatible
 provider (LM Studio local/cloud, llama-swap servers, open-network endpoints)

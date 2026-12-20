@@ -4,6 +4,20 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.9.29 — 2026-12-20
+### Added
+- **Autoswitch.** When a queued job's model returns a retryable error, the
+  runner re-dispatches the same payload to the next most suitable model and
+  continues immediately instead of waiting out a backoff on the model that
+  just failed. It consults the job's ranked chain first, then a fresh
+  `dispatch` using the job's recorded task, complexity, policy, needs and risk
+  with `--exclude` of every model already tried, so a circuit-open, quota-hit
+  or now-unloaded model is skipped for a model that can actually run. The job
+  id and payload are unchanged; the switch is recorded as an `autoswitch`
+  event with `tried_models` and `autoswitches`. The job's privacy domain is
+  stamped at submission and re-checked on every switch, so private work never
+  moves to WAN. Off per job with `queue submit --no-autoswitch`, or globally
+  with `COWCAT_AI_AUTOSWITCH=0` (dispatcher core 0.14.3).
 ## v0.72.9.28 — 2026-12-20
 ### Added
 - **Dispatcher timers in the pane bar.** The second bar now shows a small timer
