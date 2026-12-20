@@ -8,6 +8,9 @@ without an Electron shell or a Chromium runtime getting in the way.
 [User guide](GUIDE.md) · [Build from source](#build-from-source) ·
 [GPL-2.0](LICENSE)
 
+**Project status: feature freeze** (2026-12-20). Only blocking-bug fixes are
+accepted; see [the change policy](docs/DEVELOPING.md#change-policy).
+
 ![cowcat.ai showing a conversation beside thinking and tool activity](docs/images/main.png)
 
 ## Why you’ll like it

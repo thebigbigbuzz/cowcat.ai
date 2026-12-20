@@ -1,6 +1,12 @@
+> **FEATURE FREEZE (2026-12-20).** cowcat.ai is feature-frozen at app
+> 0.72.9.36 / dispatcher 0.14.8. Only blocking-bug fixes are accepted: a crash or
+> hang in a core flow, data loss, a security or privacy escape, wrong spend or
+> quota, or the app/queue being unusable. No new features, settings, UI, or
+> speculative refactors. See `docs/DEVELOPING.md` for the change policy.
+
 # Status and roadmap
 
-Current version: **0.72.9.26** (dispatcher **0.14.1**); latest published release is
+Current version: **0.72.9.36** (dispatcher **0.14.8**); latest published release is
 **v0.72.9.10** (app 0.72.9.10, dispatcher 0.13.0; alpha). The release contains the
 Developer ID-signed and notarized app archive; no DMG is published. The app is
 self-contained — it bundles its own Python runtime. LM Studio is optional —
