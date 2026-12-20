@@ -2320,6 +2320,25 @@ enum SelfTest {
                 && AppModel.routesViaDispatcher("local:lmstudio-community/Qwen3-14B-MLX-4bit")
                 && AppModel.routesViaDispatcher("open:huggingface:foo/bar")
                 && !AppModel.routesViaDispatcher("qwen3-14b-mlx")
+            // A local model on This Mac streams from the local OpenAI endpoint;
+            // only LM Link (or a non-loopback workspace client) keeps the
+            // dispatcher route.
+            let loopbackBase = URL(string: "http://127.0.0.1:1234/v1")!
+            let remoteBase = URL(string: "https://models.example.com/v1")!
+            checks["local_prefers_openai_locally"] =
+                !AppModel.routesViaDispatcher(
+                    "local:lmstudio-community/Qwen3-14B-MLX-4bit",
+                    origin: .local, localBase: loopbackBase)
+                && AppModel.routesViaDispatcher(
+                    "local:lmstudio-community/Qwen3-14B-MLX-4bit",
+                    origin: .local, localBase: remoteBase)
+                && AppModel.routesViaDispatcher(
+                    "local:mac-mini:qwen3-14b",
+                    origin: .lmLink(deviceName: "mac-mini"),
+                    localBase: loopbackBase)
+                && AppModel.localAPIModel(
+                    "local:lmstudio-community/Qwen3-14B-MLX-4bit")
+                    == "lmstudio-community/Qwen3-14B-MLX-4bit"
             checks["routed_classify"] = ModelTaxonomy.classify(routedLAN) == .lan
                 && ModelTaxonomy.originGroup(for: routedLAN) == "jaspurr"
                 && ModelTaxonomy.menuTitle(for: routedLAN) == "Flint 1.1"
@@ -3875,11 +3894,14 @@ enum SelfTest {
                                          content: "Reply with exactly: OK")
                 if provider == .gemini {
                     stream = client.streamGemini(model: modelName, messages: [prompt])
-                } else if AppModel.routesViaDispatcher(modelName) {
+                } else if AppModel.routesViaDispatcher(
+                    modelName, localBase: client.baseURL) {
                     stream = client.streamOpenNetwork(routerModel: modelName,
                                                       messages: [prompt])
                 } else {
-                    stream = client.streamChat(model: modelName, messages: [prompt])
+                    stream = client.streamChat(
+                        model: AppModel.localAPIModel(modelName),
+                        messages: [prompt])
                 }
                 for try await event in stream {
                     switch event {
