@@ -4,6 +4,11 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.9.34 — 2026-12-20
+### Fixed
+- A queue worker killed by a signal (runner restart, supervisor kill) is now
+  retried instead of being recorded as a failed job. Previously a restart during
+  a long slice lost that slice with a bare "job failed". Dispatcher 0.14.7.
 ## v0.72.9.33 — 2026-12-20
 ### Added
 - **Configurable server slots.** A llama-swap server that runs more than one
