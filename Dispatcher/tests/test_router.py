@@ -588,6 +588,22 @@ class RouterTest(unittest.TestCase):
         self.assertIsNone(second,
                           "a second job for a single-slot model must wait")
 
+    def test_llamaswap_server_capacity_override(self):
+        with open(os.path.join(self.tmp, "config.json"), "w") as f:
+            json.dump({"llamaswap": {"servers": [
+                {"id": "s1", "base_url": "http://127.0.0.1:9",
+                 "max_concurrency": 2}]}}, f)
+        spec = importlib.util.spec_from_file_location("router_mod", self.router)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        reg = {"llamaswap": {"models": [
+            {"id": "llamaswap:s1:a", "name": "llamaswap:s1:a",
+             "server": "s1", "max_concurrency": 1}]}}
+        key, cap = mod._capacity_key(reg, "llamaswap:s1:a")
+        self.assertEqual(key, "llamaswap:s1")
+        self.assertEqual(cap, 2,
+                         "a server config override must raise its slot count")
+
     def test_capacity_errors_are_classified(self):
         spec = importlib.util.spec_from_file_location("router_mod", self.router)
         mod = importlib.util.module_from_spec(spec)

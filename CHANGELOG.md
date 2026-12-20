@@ -4,6 +4,12 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.9.33 — 2026-12-20
+### Added
+- **Configurable server slots.** A llama-swap server that runs more than one
+  llama.cpp slot can declare `llamaswap.servers[].max_concurrency` in
+  `config.json`; the queue then schedules that many jobs against it instead of
+  one. Absent the key, one slot is still assumed. Dispatcher core 0.14.6.
 ## v0.72.9.32 — 2026-12-20
 ### Added
 - **Capacity-aware dispatcher queue.** The runner claims a job only when its
