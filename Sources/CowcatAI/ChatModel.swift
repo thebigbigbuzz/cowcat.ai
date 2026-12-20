@@ -2255,9 +2255,12 @@ final class ChatModel: ObservableObject {
 
     private func stateDir(workspaceID: String) -> URL {
         // Only [A-Za-z0-9._-] may reach the filesystem; everything else maps to _.
-        let safe = String(workspaceID.map { ch -> Character in
+        // The result is bounded and never empty: an empty id would collapse to
+        // the workspaces root, and an unbounded one can exceed path limits.
+        var safe = String(workspaceID.map { ch -> Character in
             (ch.isLetter || ch.isNumber || "._-".contains(ch)) ? ch : "_"
-        })
+        }.prefix(64))
+        if safe.isEmpty { safe = "default" }
         return baseStateDir.appendingPathComponent("workspaces/\(safe)", isDirectory: true)
     }
 
