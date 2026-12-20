@@ -1,6 +1,15 @@
 import Foundation
 import SwiftUI
 
+/// Documentation links surfaced in the app.
+enum DispatcherDocs {
+    /// End-user guide: what the dispatcher is, how it chooses a model, what the
+    /// queue does, and what it never does. Lives in the repo so the GitHub
+    /// rendering is the single published copy.
+    static let whatIsTheDispatcher = URL(
+        string: "https://github.com/thebigbigbuzz/cowcat.ai/blob/main/docs/WHAT-IS-THE-DISPATCHER.md")!
+}
+
 /// One in-flight dispatcher queue job, rendered as a timer in the pane bar.
 ///
 /// The dispatcher owns the queue; this is a read-only mirror of the jobs it

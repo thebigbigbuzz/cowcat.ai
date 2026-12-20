@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 560" width="1200" height="560" role="img" aria-labelledby="title desc">
+  <title id="title">The dispatcher queue: one job’s life</title>
+  <desc id="desc">A job is queued, claimed by the runner, and runs on a model. On success it becomes a result and is delivered to its conversation. On a retryable model error the dispatcher switches the same payload to the next suitable model and keeps running. When attempts run out the job fails with the error.</desc>
+  <defs>
+    <marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#8A8172"/>
+    </marker>
+    <marker id="a3g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#4FD18B"/>
+    </marker>
+    <marker id="a3r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#F26D6D"/>
+    </marker>
+    <marker id="a3a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#FFB000"/>
+    </marker>
+  </defs>
+  <rect width="1200" height="560" fill="#0B0B0A"/>
+  <text x="60" y="56" fill="#F2ECDE" font-family="SF Pro Text, Helvetica Neue, Arial, sans-serif" font-size="30" font-weight="700">One job’s life in the queue</text>
+  <text x="60" y="86" fill="#B9B0A0" font-family="SF Pro Text, Helvetica Neue, Arial, sans-serif" font-size="16">Delegated work is a durable job. You can close the chat; the queue keeps going.</text>
+
+  <g font-family="SF Pro Text, Helvetica Neue, Arial, sans-serif">
+    <rect x="60" y="140" width="200" height="86" rx="13" fill="#211E19" stroke="#3A352C"/>
+    <text x="160" y="174" fill="#F2ECDE" font-size="17" font-weight="600" text-anchor="middle">Queued</text>
+    <text x="160" y="198" fill="#8F8676" font-size="13" text-anchor="middle">waiting for a worker</text>
+
+    <line x1="260" y1="183" x2="316" y2="183" stroke="#8A8172" stroke-width="2" marker-end="url(#a3)"/>
+
+    <rect x="326" y="140" width="230" height="86" rx="13" fill="#211E19" stroke="#FFB000" stroke-width="1.5"/>
+    <text x="441" y="174" fill="#FFB000" font-size="17" font-weight="600" text-anchor="middle">Running</text>
+    <text x="441" y="198" fill="#C9BFAE" font-size="13" text-anchor="middle">on the chosen model</text>
+
+    <line x1="556" y1="183" x2="612" y2="183" stroke="#4FD18B" stroke-width="2" marker-end="url(#a3g)"/>
+    <text x="584" y="170" fill="#4FD18B" font-size="12" text-anchor="middle">answer</text>
+
+    <rect x="622" y="140" width="210" height="86" rx="13" fill="#211E19" stroke="#4FD18B" stroke-width="1.5"/>
+    <text x="727" y="174" fill="#4FD18B" font-size="17" font-weight="600" text-anchor="middle">Succeeded</text>
+    <text x="727" y="198" fill="#C9BFAE" font-size="13" text-anchor="middle">result is ready</text>
+
+    <line x1="832" y1="183" x2="888" y2="183" stroke="#8A8172" stroke-width="2" marker-end="url(#a3)"/>
+
+    <rect x="898" y="140" width="242" height="86" rx="13" fill="#211E19" stroke="#3A352C"/>
+    <text x="1019" y="174" fill="#F2ECDE" font-size="17" font-weight="600" text-anchor="middle">Delivered</text>
+    <text x="1019" y="198" fill="#8F8676" font-size="13" text-anchor="middle">claimed, then acknowledged</text>
+
+    <!-- retry / autoswitch -->
+    <path d="M 441 226 L 441 316" stroke="#FFB000" stroke-width="2" marker-end="url(#a3a)"/>
+    <text x="458" y="266" fill="#FFB000" font-size="13">model error (retryable)</text>
+
+    <rect x="306" y="326" width="270" height="96" rx="13" fill="#141311" stroke="#FFB000" stroke-width="1.5"/>
+    <text x="441" y="360" fill="#FFB000" font-size="16" font-weight="600" text-anchor="middle">Autoswitch</text>
+    <text x="441" y="384" fill="#C9BFAE" font-size="13" text-anchor="middle">same payload, next suitable model</text>
+    <text x="441" y="404" fill="#8F8676" font-size="12" text-anchor="middle">tried models are excluded</text>
+
+    <path d="M 576 374 C 640 374, 660 300, 660 232" stroke="#FFB000" stroke-width="2" fill="none" stroke-dasharray="6 5" marker-end="url(#a3a)"/>
+    <text x="676" y="300" fill="#C9A24A" font-size="12">continues on the new model</text>
+
+    <!-- terminal failure -->
+    <path d="M 306 374 L 288 374" stroke="#F26D6D" stroke-width="2" fill="none" stroke-dasharray="5 5" marker-end="url(#a3r)"/>
+    <rect x="60" y="326" width="220" height="96" rx="13" fill="#141311" stroke="#F26D6D"/>
+    <text x="170" y="360" fill="#F26D6D" font-size="16" font-weight="600" text-anchor="middle">Failed</text>
+    <text x="170" y="384" fill="#C9BFAE" font-size="13" text-anchor="middle">attempts used up</text>
+    <text x="170" y="404" fill="#8F8676" font-size="12" text-anchor="middle">error is kept on the job</text>
+
+    <rect x="60" y="462" width="1080" height="62" rx="12" fill="#141311" stroke="#3A352C"/>
+    <text x="600" y="488" fill="#C9BFAE" font-size="14" text-anchor="middle">Every running or waiting job appears as a timer in the second bar. Hover a timer to see the job, its model and its workspace.</text>
+    <text x="600" y="510" fill="#8F8676" font-size="13" text-anchor="middle">A held job (scheduled for later) waits in Queued and is never claimed early.</text>
+  </g>
+</svg>

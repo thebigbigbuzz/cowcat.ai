@@ -984,7 +984,11 @@ struct ChatPaneView: View {
                                          ? "Waiting for dispatch" : "Dispatcher is off",
                                      detail: routerControl.enabled
                                          ? "Protocol trace appears here when a subtask runs."
-                                         : "Turn on Dispatch in the cowcat menu.")
+                                         : "Turn on Dispatch in the cowcat menu.",
+                                     linkTitle: routerControl.enabled
+                                         ? nil : "What is the Dispatcher?",
+                                     linkURL: routerControl.enabled
+                                         ? nil : DispatcherDocs.whatIsTheDispatcher)
                         }
                     }
                     .frame(maxHeight: .infinity)
@@ -1558,7 +1562,9 @@ struct ChatPaneView: View {
     /// Subtle centered cue for an empty pane. It confirms the pane is live and
     /// idle rather than a broken black rectangle; hidden from accessibility
     /// because the pane banner already announces the state.
-    private func paneHint(symbol: String, title: String, detail: String) -> some View {
+    private func paneHint(symbol: String, title: String, detail: String,
+                          linkTitle: String? = nil,
+                          linkURL: URL? = nil) -> some View {
         VStack(spacing: 5) {
             Image(systemName: symbol)
                 .font(.system(size: 18, weight: .regular))
@@ -1571,11 +1577,28 @@ struct ChatPaneView: View {
                 .foregroundStyle(AppTheme.textTertiary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
+            if let linkTitle, let linkURL {
+                // A plain Button rather than `Link`: the system link colour is
+                // blue, and this hint sits in an amber-on-charcoal pane.
+                Button {
+                    NSWorkspace.shared.open(linkURL)
+                } label: {
+                    Text(linkTitle)
+                        .font(AppTheme.Text.micro)
+                        .foregroundStyle(AppTheme.accent)
+                        .underline()
+                }
+                .buttonStyle(.plain)
+                .help("Opens the end-user guide on GitHub")
+                .accessibilityIdentifier("hint.dispatcherGuide")
+            }
         }
         .frame(maxWidth: 260)
         .padding(.horizontal, 12)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        // Hints are click-through decoration; a hint that carries a link is
+        // the one exception, so the link stays reachable.
+        .allowsHitTesting(linkURL != nil)
+        .accessibilityHidden(linkURL == nil)
     }
 
     private var inputBar: some View {
