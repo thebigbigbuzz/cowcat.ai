@@ -250,6 +250,58 @@ class DiscoveryKeyTest(unittest.TestCase):
                 self.assertNotIn(secret, blob)
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_list_keys_omits_secrets_unless_revealed(self):
+        tmp = make_home(
+            servers=[{"id": "gpu-a", "base_url": "http://192.0.2.190:8080"}],
+            llamaswap_keys={"gpu-a": SECRET},
+            open_net_keys={"openrouter": "sk-or-test"},
+            api_key="gemini-secret")
+        mod = load_router(tmp)
+        hidden = mod.list_keys_snapshot()
+        self.assertEqual(hidden["schema"], 1)
+        by_id = {p["id"]: p for p in hidden["providers"]}
+        self.assertTrue(by_id["gemini"]["configured"])
+        self.assertEqual(by_id["gemini"]["source"], "config")
+        self.assertTrue(by_id["openrouter"]["configured"])
+        self.assertEqual(by_id["openrouter"]["source"], "config")
+        self.assertTrue(by_id["gpu-a"]["configured"])
+        self.assertFalse(by_id["groq"]["configured"])
+        blob = json.dumps(hidden)
+        for secret in (SECRET, "sk-or-test", "gemini-secret"):
+            self.assertNotIn(secret, blob)
+        self.assertFalse(any("value" in p for p in hidden["providers"]))
+
+        shown = mod.list_keys_snapshot(reveal=True)
+        shown_by_id = {p["id"]: p for p in shown["providers"]}
+        self.assertEqual(shown_by_id["gemini"]["value"], "gemini-secret")
+        self.assertEqual(shown_by_id["gpu-a"]["value"], SECRET)
+        self.assertEqual(shown_by_id["openrouter"]["value"], "sk-or-test")
+        self.assertNotIn("value", shown_by_id["groq"])
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_key_list_env_source_and_cli(self):
+        tmp = make_home(
+            servers=[{"id": "gpu-a", "base_url": "http://192.0.2.190:8080"}],
+            llamaswap_keys={"gpu-a": SECRET},
+            open_net_keys={"openrouter": "sk-or-test"})
+        hidden = run_cli(tmp, "key", "list", "--json",
+                         env={"GROQ_API_KEY": "groq-env-secret"})
+        self.assertEqual(hidden.returncode, 0, hidden.stderr)
+        for secret in (SECRET, "sk-or-test", "groq-env-secret"):
+            self.assertNotIn(secret, hidden.stdout)
+        payload = json.loads(hidden.stdout)
+        by_id = {p["id"]: p for p in payload["providers"]}
+        self.assertEqual(by_id["groq"]["source"], "env")
+        self.assertEqual(by_id["groq"]["env_var"], "GROQ_API_KEY")
+
+        shown = run_cli(tmp, "key", "list", "--json", "--reveal",
+                        env={"GROQ_API_KEY": "groq-env-secret"})
+        self.assertEqual(shown.returncode, 0, shown.stderr)
+        shown_by_id = {p["id"]: p for p in json.loads(shown.stdout)["providers"]}
+        self.assertEqual(shown_by_id["groq"]["value"], "groq-env-secret")
+        self.assertEqual(shown_by_id["gpu-a"]["value"], SECRET)
+        shutil.rmtree(tmp, ignore_errors=True)
+
     def test_cli_scan_keys_and_probe_endpoint(self):
         with AuthStub() as stub:
             tmp = make_home(

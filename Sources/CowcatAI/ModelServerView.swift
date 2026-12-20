@@ -138,7 +138,7 @@ struct ModelServerView: View {
     private var header: some View {
         HStack(spacing: 10) {
             SheetTitle(systemImage: "square.stack.3d.up",
-                       title: "Models — This Mac & LM Link")
+                       title: "Models: This Mac & LM Link")
             statusPill
             Spacer()
             if let action = store.action {
@@ -159,7 +159,7 @@ struct ModelServerView: View {
             Circle()
                 .fill(statusColor)
                 .frame(width: 7, height: 7)
-            Text(store.server == nil ? "Unknown" : (store.isRunning ? "Running" : "Stopped"))
+            Text(store.server == nil ? "Unknown" : (store.isRunning ? "Serving" : "Stopped"))
             if let port = store.server?.port {
                 Text(verbatim: "- :" + TechnicalFormat.port(port))
                     .foregroundStyle(AppTheme.textTertiary)
@@ -229,7 +229,7 @@ struct ModelServerView: View {
 
     private var thisMacSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            sectionTitle("This Mac — available models", count: localItems.count)
+            sectionTitle("This Mac: available models", count: localItems.count)
             loadOptionsRow
             if store.localItems.isEmpty && !store.hasLoadedInventory && store.isRefreshing {
                 loadingRow("Reading local models...")
@@ -310,7 +310,7 @@ struct ModelServerView: View {
                         if device.models.isEmpty {
                             Text(device.connected
                                  ? "No models loaded on this device yet. Load one in LM Studio to use it here."
-                                 : "Disconnected — connect LM Link on this device to share its models.")
+                                 : "Disconnected. Connect LM Link on this device to share its models.")
                                 .font(AppTheme.Text.label)
                                 .foregroundStyle(AppTheme.textTertiary)
                                 .padding(.vertical, 2)
@@ -327,8 +327,8 @@ struct ModelServerView: View {
                 }
             }
             if lmsAvailable {
-                Text("Each device lists loaded models plus inventory and running records. Load/unload via the "
-                     + "LM Link bridge; downloads and deletes run in LM Studio on the device.")
+                Text("Each device lists its models, with loaded models marked LOADED. "
+                     + "Downloads and deletes happen in LM Studio on the device.")
                     .font(AppTheme.Text.micro)
                     .foregroundStyle(AppTheme.textTertiary)
             }
@@ -557,7 +557,7 @@ struct ModelServerView: View {
         switch origin {
         case .local: return "desktopcomputer"
         case .lmLink: return "link"
-        case .remoteEndpoint: return "network"
+        case .lanServer, .remoteEndpoint: return "network"
         case .unknown: return "questionmark.circle"
         }
     }
@@ -566,33 +566,52 @@ struct ModelServerView: View {
         switch origin {
         case .local: return AppTheme.info
         case .lmLink: return AppTheme.warn
-        case .remoteEndpoint: return AppTheme.warn
+        case .lanServer, .remoteEndpoint: return AppTheme.warn
         case .unknown: return .white.opacity(0.65)
         }
     }
 
     private func itemDetails(_ item: ModelAvailability.Item) -> String {
+        Self.detailText(for: item)
+    }
+
+    /// Stats line for one model row. Context is shown once: the loaded runtime
+    /// context when the model is running, otherwise the model's maximum.
+    static func detailText(for item: ModelAvailability.Item) -> String {
         var parts: [String] = []
         if !item.key.isEmpty { parts.append(item.key) }
         if let info = item.info {
             if let publisher = info.publisher, !publisher.isEmpty { parts.append(publisher) }
             if let params = info.paramsString { parts.append(params) }
             if let size = info.sizeBytes { parts.append(byteString(size)) }
-            if let context = info.maxContextLength { parts.append(contextString(context)) }
+        }
+        if let context = item.running?.contextLength ?? item.info?.maxContextLength {
+            parts.append(contextString(context))
         }
         if let running = item.running {
-            if let status = running.status { parts.append(status) }
-            if let context = running.contextLength { parts.append(contextString(context)) }
-            if let queued = running.queued { parts.append("queued \(queued)") }
+            if let status = statusLabel(running.status) { parts.append(status) }
+            if let queued = running.queued, queued > 0 { parts.append("queued \(queued)") }
         }
         return parts.joined(separator: " - ")
     }
 
-    private func byteString(_ bytes: Int64) -> String {
+    /// Row status text: a loaded model that is actively working says "running";
+    /// idle adds nothing (the LOADED badge already says it is in memory).
+    private static func statusLabel(_ raw: String?) -> String? {
+        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else { return nil }
+        switch raw.lowercased() {
+        case "generating", "running": return "running"
+        case "idle": return nil
+        default: return raw
+        }
+    }
+
+    private static func byteString(_ bytes: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
-    private func contextString(_ tokens: Int) -> String {
+    private static func contextString(_ tokens: Int) -> String {
         if tokens >= 1_000 {
             return "\(tokens / 1_000)k ctx"
         }

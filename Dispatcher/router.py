@@ -3373,20 +3373,45 @@ def wake_local(environment=None, start_timeout=25):
     return status
 
 
+def _reasoning_text(value):
+    """Flatten a provider reasoning field (string or typed-part list).
+
+    OpenAI-compatible servers expose thinking as `reasoning_content` (LM
+    Studio, llama.cpp, vLLM) or `reasoning` (some hosted providers)."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        parts = []
+        for part in value:
+            if isinstance(part, dict):
+                text = part.get("text")
+                if isinstance(text, str):
+                    parts.append(text)
+            elif isinstance(part, str):
+                parts.append(part)
+        return "".join(parts)
+    return ""
+
+
 def _openai_message(data):
-    """Extract (content, finish_reason, tool_calls) from an OpenAI-style body.
+    """Extract (content, reasoning, finish_reason, tool_calls) from an
+    OpenAI-style body.
 
     Content may be a string or a list of typed parts depending on provider."""
     try:
         choice = data["choices"][0]
     except (KeyError, IndexError, TypeError):
-        return "", None, None
+        return "", "", None, None
     message = choice.get("message") or {}
     content = message.get("content")
     if isinstance(content, list):
         content = "".join(part.get("text", "") for part in content
                           if isinstance(part, dict))
-    return content or "", choice.get("finish_reason"), message.get("tool_calls")
+    reasoning = message.get("reasoning_content")
+    if reasoning is None:
+        reasoning = message.get("reasoning")
+    return (content or "", _reasoning_text(reasoning),
+            choice.get("finish_reason"), message.get("tool_calls"))
 
 
 def cmd_openai_call(args):
@@ -3417,7 +3442,9 @@ def cmd_openai_call(args):
              "the Router Dashboard or: router.py paid enable)", model=args.model)
     fam = entry.get("family") or provider
     api_model = entry.get("api_model") or args.model.split(":", 1)[-1]
-    klass = model_class(provider, entry)
+    klass = model_class(provider, entry,
+                        _llamaswap_server_by_id(entry.get("server"))
+                        if provider == "llamaswap" else None)
     enforce_bounds(fam, klass=klass)
     if provider == "lmstudio-local" and not _local_model_live(entry, _live_local_models(reg)):
         fail(EXIT_POLICY, "device_disconnected",
@@ -3516,7 +3543,7 @@ def cmd_openai_call(args):
             headers["Authorization"] = "Bearer " + key
     t0 = time.time()
     in_tok = out_tok = 0
-    reply, finish, tool_calls, usage = "", None, None, {}
+    reply, reasoning, finish, tool_calls, usage = "", "", None, None, {}
     # A reasoning model can spend the whole budget thinking and emit no content.
     # Re-sending the same cap cannot help, so widen it (bounded) before failing.
     for _attempt in range(3):
@@ -3545,7 +3572,7 @@ def cmd_openai_call(args):
         usage = data.get("usage") or {}
         in_tok += int(usage.get("prompt_tokens") or 0)
         out_tok += int(usage.get("completion_tokens") or 0)
-        reply, finish, tool_calls = _openai_message(data)
+        reply, reasoning, finish, tool_calls = _openai_message(data)
         if reply.strip() or tool_calls:
             break
         cap = int(body.get("max_tokens") or 0)
@@ -3579,6 +3606,7 @@ def cmd_openai_call(args):
     if args.json:
         print(json.dumps({"model": data.get("model") or api_model,
                           "family": fam, "provider": provider, "reply": reply,
+                          "reasoning": reasoning,
                           "finish_reason": finish,
                           "tool_calls": tool_calls or [],
                           "truncated": truncated, "warnings": warnings,
@@ -4940,6 +4968,317 @@ def cmd_quality(args):
     return 0
 
 
+# ---------- silent post-job reviews ----------
+#
+# Hardcoded: every queue job that finishes with an answer is reviewed by a
+# separate model in the background and the rating is recorded as feedback
+# (evals.json) so dispatch learns from real outcomes. The review is silent: it
+# creates no queue job, no inbox notification and never touches the job record.
+# Preference: own hardware (on-device, then LAN) before hosted free models; when
+# the judged job ran on this machine or the LAN (or was sensitive), the reviewer
+# must be local/LAN too, so job text never leaves the machine/LAN for review.
+
+AUTO_REVIEW_PROMPT_CHARS = 4000
+AUTO_REVIEW_REPLY_CHARS = 4000
+AUTO_REVIEW_MAX_OUTPUT_TOKENS = 160
+AUTO_REVIEW_TIMEOUT = 300
+_REVIEW_CLASS_RANK = {"strong": 2, "standard": 1, "lite": 0}
+# Installed app home only: a checkout or a test copy never spawns background
+# work (same rule as the LAN peer watcher).
+_AUTO_REVIEW_HARDCODED = (
+    not (os.environ.get("MODEL_ROUTER_HOME") or "").strip()
+    and os.path.abspath(HOME_DIR) != os.path.abspath(SKILL_DIR))
+
+
+def auto_review_enabled():
+    """Hardcoded on for the installed dispatcher home; tests/checkouts never
+    spawn the background review. COWCAT_AI_AUTO_REVIEW=0 is a break-glass
+    off switch, not a user setting."""
+    if os.environ.get("COWCAT_AI_AUTO_REVIEW", "").strip() == "0":
+        return False
+    return _AUTO_REVIEW_HARDCODED
+
+
+def _model_class_for(reg, provider, entry):
+    server = None
+    if provider == "llamaswap" and isinstance(entry, dict):
+        server = _llamaswap_server_by_id(entry.get("server"))
+    return model_class(provider, entry, server)
+
+
+def auto_review_pick(reg, job, primary=None):
+    """Choose a reviewer for a finished job: a free chat model that is not the
+    judged model and not the primary conversation model. Self-hosted (on-device
+    then LAN) beats hosted; a stronger class beats a weaker one; a different
+    llama-swap server than the judged job's is preferred. When the judged job's
+    text must stay local/LAN (sensitive or own-hardware job), only on-device and
+    LAN models qualify. Returns (provider, entry) or (None, None)."""
+    judged_raw = job.get("model") or ""
+    judged = canonical_model(judged_raw)
+    jprov, jentry = _registry_model(reg, judged_raw)
+    jclass = _model_class_for(reg, jprov, jentry) if jentry else ""
+    jserver = (jentry or {}).get("server") or ""
+    stay_local = (bool(job.get("sensitive")) or sensitive_mode()
+                  or jprov in ("lmstudio-local", "llamaswap")
+                  or jclass in ("local", "lan"))
+    if primary is None:
+        primary = _primary_model_ident()
+    runtime = load_runtime()
+    blacklisted = {canonical_model(b.get("model") or "")
+                   for b in (runtime.get("blacklist") or [])
+                   if isinstance(b, dict)}
+    live_local = _live_local_models(reg)
+    ranked = []
+    for provider in ("lmstudio-local", "llamaswap", "gemini", "open-net"):
+        for m in (reg.get(provider) or {}).get("models") or []:
+            if not isinstance(m, dict):
+                continue
+            if (m.get("kind") or "chat") != "chat":
+                continue
+            if (m.get("tier") or "free") != "free":
+                continue
+            ident = m.get("name") or m.get("id") or ""
+            key = canonical_model(ident)
+            if not key or key == judged:
+                continue
+            if primary and _is_primary(ident, primary):
+                continue
+            if provider == "open-net" and not open_net_selectable(reg, m):
+                continue
+            if provider == "llamaswap" and not llamaswap_selectable(reg, m):
+                continue
+            if key in blacklisted or circuit_open(ident):
+                continue
+            if provider == "lmstudio-local" and not _local_model_live(m, live_local):
+                continue
+            if stay_local and not _sensitive_allows(provider, m):
+                continue
+            kclass = _model_class_for(reg, provider, m)
+            if provider == "llamaswap":
+                own = 0 if kclass == "lan" else 1
+            elif provider == "lmstudio-local":
+                own = 0 if (m.get("privacy") or "") == "local" else 1
+            else:
+                own = 2
+            rank = _REVIEW_CLASS_RANK.get(m.get("capability_class") or "standard", 1)
+            other_server = 1 if (jserver and (m.get("server") or "") == jserver) else 0
+            ranked.append(((own, -rank, other_server, key), provider, m))
+    if not ranked:
+        return None, None
+    ranked.sort(key=lambda row: row[0])
+    return ranked[0][1], ranked[0][2]
+
+
+def _job_prompt_text(job):
+    """Best-effort original request text for the reviewer."""
+    path = job.get("prompt_file")
+    if path:
+        try:
+            with open(path, encoding="utf-8") as f:
+                return f.read(AUTO_REVIEW_PROMPT_CHARS + 1)
+        except OSError:
+            pass
+    path = job.get("body_file")
+    if path:
+        try:
+            with open(path, encoding="utf-8") as f:
+                body = json.load(f)
+            msgs = body.get("messages") if isinstance(body, dict) else None
+            if isinstance(msgs, list):
+                parts = []
+                for m in msgs[-4:]:
+                    if isinstance(m, dict) and isinstance(m.get("content"), str):
+                        parts.append(m["content"])
+                return "\n".join(parts)[:AUTO_REVIEW_PROMPT_CHARS + 1]
+        except (OSError, ValueError):
+            pass
+    return ""
+
+
+def auto_review_prompt(prompt_text, reply):
+    """The reviewer's instruction: grade the answer against the task 1-5."""
+    task = (prompt_text or "").strip()
+    answer = (reply or "").strip()
+    if len(task) > AUTO_REVIEW_PROMPT_CHARS:
+        task = task[:AUTO_REVIEW_PROMPT_CHARS] + "\n[...truncated]"
+    if len(answer) > AUTO_REVIEW_REPLY_CHARS:
+        answer = answer[:AUTO_REVIEW_REPLY_CHARS] + "\n[...truncated]"
+    return (
+        "You are grading another model's answer. Rate the ANSWER for the TASK "
+        "on an integer scale 1-5 (5 = correct, complete and directly useful; "
+        "3 = partially useful; 1 = wrong or useless). Reply with ONLY one JSON "
+        "object: {\"quality\": N, \"reason\": \"one short sentence\"}\n\n"
+        "TASK:\n" + task + "\n\nANSWER:\n" + answer + "\n")
+
+
+def parse_review_rating(text):
+    """(quality, reason) from the reviewer's reply; None when unreadable."""
+    if not isinstance(text, str):
+        return None
+    raw = text.strip()
+    if not raw:
+        return None
+    candidates = [raw]
+    fence = re.search(r"```(?:json)?\s*(.*?)```", raw, re.S | re.I)
+    if fence:
+        candidates.insert(0, fence.group(1).strip())
+    brace = re.search(r"\{[^{}]*\}", raw, re.S)
+    if brace:
+        candidates.append(brace.group(0))
+    for cand in candidates:
+        try:
+            obj = json.loads(cand)
+        except (ValueError, TypeError):
+            continue
+        if isinstance(obj, dict):
+            q = obj.get("quality")
+            if isinstance(q, str) and q.strip().isdigit():
+                q = int(q.strip())
+            if isinstance(q, int) and not isinstance(q, bool) and 1 <= q <= 5:
+                reason = obj.get("reason")
+                return q, (reason.strip()[:240] if isinstance(reason, str) else "")
+    m = re.search(r"(?:quality|rating|score)\D{0,12}([1-5])(?!\d)", raw, re.I)
+    if m:
+        return int(m.group(1)), ""
+    return None
+
+
+def record_auto_review(job, reviewer_model, quality, reason=""):
+    """Append one review to evals.json (the feedback store dispatch scores
+    from). Idempotent per job: an auto review is recorded at most once."""
+    job_id = job.get("id") or ""
+    model = canonical_model(job.get("model") or "")
+    if not job_id or not model:
+        return False
+    if not isinstance(quality, int) or isinstance(quality, bool) \
+            or not 1 <= quality <= 5:
+        return False
+    ws = job.get("workspace") or workspace_label()
+    reviewer = canonical_model(reviewer_model or "")
+    note = "auto-review by %s" % reviewer
+    if reason:
+        note += ": " + reason
+    entry = {"ts": now_iso(), "task_id": job_id, "model": model, "ws": ws,
+             "success": True, "quality": quality,
+             "task_class": job_task_class(job), "note": note[:400],
+             "source": "auto", "reviewer": reviewer}
+    with state_lock():
+        evals = load_json(EVALS_PATH, [])
+        if not isinstance(evals, list):
+            evals = []
+        if any(isinstance(e, dict) and e.get("task_id") == job_id
+               and e.get("source") == "auto" for e in evals):
+            return False
+        evals.append(entry)
+        save_json(EVALS_PATH, evals[-2000:])
+    return True
+
+
+def _auto_review_invoke(provider, model, prompt, workspace, sensitive):
+    """One bounded reviewer call in a child process (quota, gates and usage
+    accounting still apply). Returns the reply text or None."""
+    fd, path = tempfile.mkstemp(prefix="auto_review_", suffix=".prompt")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(prompt)
+        sub = "call" if provider == "gemini" else "openai-call"
+        cmd = [sys.executable, "-B", os.path.abspath(__file__), sub,
+               "--model", model, "--prompt-file", path, "--json",
+               "--workspace", workspace,
+               "--max-output-tokens", str(AUTO_REVIEW_MAX_OUTPUT_TOKENS)]
+        try:
+            proc = subprocess.run(
+                cmd, capture_output=True, text=True,
+                env=worker_env(workspace=workspace, sensitive=sensitive),
+                timeout=AUTO_REVIEW_TIMEOUT)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if proc.returncode != 0:
+            return None
+        try:
+            payload = json.loads(proc.stdout or "")
+        except ValueError:
+            return None
+        reply = payload.get("reply") if isinstance(payload, dict) else None
+        return reply if isinstance(reply, str) else None
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
+def auto_review_job(job_id, invoke=None):
+    """Review one finished job silently: grade its reply with a separate model
+    and record the rating in evals.json. Never touches the job record, the
+    queue or the inbox, and prints nothing."""
+    job = queue_load(job_id)
+    if not isinstance(job, dict) or job.get("status") != "succeeded":
+        return False
+    result = job.get("result")
+    reply = result.get("reply") if isinstance(result, dict) else None
+    if not isinstance(reply, str) or not reply.strip():
+        return False
+    try:
+        existing = load_json(EVALS_PATH, [])
+    except Exception:  # noqa: BLE001 - corrupt evals is fail-closed
+        existing = []
+    for e in existing if isinstance(existing, list) else []:
+        if isinstance(e, dict) and e.get("task_id") == job_id \
+                and e.get("source") == "auto":
+            return False
+    try:
+        reg = load_registry_strict()
+    except SystemExit:
+        return False
+    provider, entry = auto_review_pick(reg, job)
+    if not entry:
+        return False
+    reviewer = entry.get("name") or entry.get("id") or ""
+    prompt = auto_review_prompt(_job_prompt_text(job), reply)
+    ws = job.get("workspace") or workspace_label()
+    sensitive = bool(job.get("sensitive")) or sensitive_mode()
+    if invoke is None:
+        text = _auto_review_invoke(provider, reviewer, prompt, ws, sensitive)
+    else:
+        text = invoke(provider, reviewer, prompt, ws, sensitive)
+    parsed = parse_review_rating(text)
+    if not parsed:
+        return False
+    return record_auto_review(job, reviewer, parsed[0], parsed[1])
+
+
+def _auto_review_launch(job_id, env=None, spawn=None):
+    """Spawn the detached reviewer for a succeeded queue job. Silent: no
+    queue entry, no inbox notification, no output. Never raises."""
+    if not auto_review_enabled():
+        return False
+    try:
+        cmd = [sys.executable, "-B", os.path.abspath(__file__),
+               "auto-review", "--id", job_id]
+        if spawn is not None:
+            spawn(cmd, env)
+        else:
+            subprocess.Popen(cmd, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL,
+                             start_new_session=True, close_fds=True,
+                             env=env if env is not None else dict(os.environ))
+        return True
+    except Exception:  # noqa: BLE001 - review must never break a job
+        return False
+
+
+def cmd_auto_review(args):
+    # Detached internal command: silent by contract (never prints to a user
+    # surface); exit 0 whether or not a review was recorded.
+    try:
+        auto_review_job(args.id)
+    except Exception:  # noqa: BLE001
+        pass
+    return 0
+
+
 # ---------- commands: maintenance ----------
 
 PROBE_CACHE_PATH = os.path.join(STATE_DIR, "gemini_probe.json")
@@ -5515,6 +5854,18 @@ def cmd_key(args):
         else:
             print("cleared %s" % CONFIG_PATH)
         return 0
+    if action == "list":
+        payload = list_keys_snapshot(
+            reveal=bool(getattr(args, "reveal", False)))
+        if args.json:
+            print(json.dumps(payload, indent=2))
+        else:
+            for entry in payload["providers"]:
+                state = entry["source"] if entry["configured"] else "not set"
+                extra = ("  " + entry["value"]) if entry.get("value") else ""
+                print("%-12s %-10s %s%s" % (entry["id"], entry["category"],
+                                             state, extra))
+        return 0
     cfg = load_json(CONFIG_PATH, {})
     stored = bool((((cfg or {}).get("api_key")) or "").strip())
     payload = {"schema": 1,
@@ -5710,6 +6061,65 @@ def probe_endpoint_with_key(base_url, timeout=4):
         result.update({"kind": kind, "ms": int((time.time() - t0) * 1000),
                        "detail": str(e)[:120]})
     return result
+
+
+def list_keys_snapshot(reveal=False):
+    """Every provider key with its source. Values are omitted unless
+    ``reveal`` is true, so a plain listing never carries secrets."""
+    cfg = load_json(CONFIG_PATH, {}) or {}
+    entries = []
+
+    def add(pid, name, category, env_var, env_value, cfg_value):
+        value = (env_value or cfg_value or "").strip()
+        if env_value:
+            source = "env"
+        elif cfg_value:
+            source = "config"
+        else:
+            source = "none"
+        entry = {"id": pid, "name": name, "category": category,
+                 "configured": bool(value), "source": source}
+        if env_var:
+            entry["env_var"] = env_var
+        if reveal and value:
+            entry["value"] = value
+        entries.append(entry)
+
+    gem_env = (os.environ.get("GEMINI_API_KEY") or "").strip()
+    gem_cfg = str(cfg.get("api_key") or "").strip()
+    add("gemini", "Google Gemini", "gemini", "GEMINI_API_KEY",
+        gem_env, gem_cfg)
+
+    try:
+        reg = load_registry_strict()
+    except SystemExit:
+        reg = {}
+    open_cfg = cfg.get("open_net_keys") or {}
+    for ep in open_net_endpoints(reg):
+        eid = str(ep.get("id") or "").strip()
+        if not eid:
+            continue
+        env_name = (ep.get("key_env") or "").strip()
+        env_val = (os.environ.get(env_name) or "").strip() if env_name else ""
+        cfg_val = str(open_cfg.get(eid) or "").strip()
+        add(eid, str(ep.get("name") or eid), "open_net", env_name,
+            env_val, cfg_val)
+
+    ll_cfg = _llamaswap_config()
+    ll_keys = ll_cfg.get("llamaswap_keys") or {}
+    for server in _llamaswap_servers():
+        sid = str(server.get("id") or "").strip()
+        if not sid:
+            continue
+        env_name = (server.get("key_env") or "").strip()
+        env_val = (os.environ.get(env_name) or "").strip() if env_name else ""
+        cfg_val = str(ll_keys.get(sid) or "").strip()
+        add(sid, sid, "llamaswap", env_name, env_val, cfg_val)
+
+    lm_env = (os.environ.get("LMSTUDIO_API_KEY") or "").strip()
+    add("lmstudio", "LM Studio", "local", "LMSTUDIO_API_KEY", lm_env, "")
+
+    return {"schema": 1, "config_path": CONFIG_PATH, "providers": entries}
 
 
 def scan_keys_snapshot():
@@ -6265,7 +6675,7 @@ def _queue_ensure_runner(workers):
     log = open(QUEUE_LOG_PATH, "a", encoding="utf-8")
     try:
         subprocess.Popen(
-            [sys.executable, os.path.abspath(__file__), "queue", "run",
+            [sys.executable, "-B", os.path.abspath(__file__), "queue", "run",
              "--workers", str(max(1, workers)), "--idle-timeout", "120"],
             stdout=log, stderr=log, start_new_session=True,
             env=dict(os.environ, MODEL_ROUTER_WORKSPACE=workspace_label()))
@@ -6276,7 +6686,7 @@ def _queue_ensure_runner(workers):
 
 def _queue_job_command(job):
     subcommand = "call" if job.get("provider", "gemini") == "gemini" else "openai-call"
-    cmd = [sys.executable, os.path.abspath(__file__), subcommand,
+    cmd = [sys.executable, "-B", os.path.abspath(__file__), subcommand,
            "--model", job["model"], "--json",
            "--workspace", job.get("workspace") or workspace_label()]
     if job.get("body_file"):
@@ -6477,12 +6887,13 @@ class QueueWatcher:
 
 def _queue_run_job(job):
     job_id = job["id"]
+    job_env = worker_env(workspace=job.get("workspace") or workspace_label(),
+                         sensitive=bool(job.get("sensitive")))
     try:
         proc = subprocess.Popen(
             _queue_job_command(job), stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, text=True,
-            env=worker_env(workspace=job.get("workspace") or workspace_label(),
-                           sensitive=bool(job.get("sensitive"))))
+            env=job_env)
     except Exception as e:  # noqa: BLE001
         _queue_update(job_id, status="failed", error=str(e), finished=now_iso())
         return
@@ -6546,6 +6957,9 @@ def _queue_run_job(job):
                            cost_usd=payload.get("cost_usd"))
         except Exception:  # noqa: BLE001 - telemetry must never break a job
             pass
+        # Hardcoded silent review: grade the finished answer in a detached
+        # process. Never touches the queue, the inbox or this job record.
+        _auto_review_launch(job_id, env=job_env)
         return
     terminal = rc in (4, 5, 6)
     retryable = rc in (1, 2, 7, -1) or rc >= 500
@@ -7397,7 +7811,7 @@ def cmd_interact(args):
                  "--task is %d chars (max %d); use --prompt/--prompt-stdin "
                  "for a large payload" % (len(args.task or ""),
                                            _INTERACT_ARGV_LIMIT))
-        dargs = [sys.executable, os.path.abspath(__file__), "dispatch",
+        dargs = [sys.executable, "-B", os.path.abspath(__file__), "dispatch",
                  "--task", args.task, "--complexity", args.complexity,
                  "--policy", args.policy, "--risk", args.risk, "--json"]
         if args.needs:
@@ -7418,7 +7832,7 @@ def cmd_interact(args):
     fallbacks = [f["model"] for f in dispatch.get("fallbacks", [])][:3]
     why = ((dispatch.get("primary") or {}).get("rationale")
            or "explicit model requested")
-    qargs = [sys.executable, os.path.abspath(__file__), "queue", "submit",
+    qargs = [sys.executable, "-B", os.path.abspath(__file__), "queue", "submit",
              "--model", primary, "--json", "--dispatch-why", why]
     if fallbacks:
         qargs += ["--fallback-models", ",".join(fallbacks)]
@@ -7562,21 +7976,27 @@ def month_spend(state, today=None):
 LOCAL_CLASS = "local"
 LOCAL_CLASS_ALIASES = (LOCAL_CLASS, "this-mac")
 LOCAL_CLASSES = frozenset(LOCAL_CLASS_ALIASES)
+LAN_CLASS = "lan"
+# Own-hardware tiers: models on This Mac or on a LAN-only host. They are
+# limited only by the hardware itself (context, memory, throughput), never by
+# the shared request/token/spend caps that gate hosted providers.
+EXEMPT_CLASSES = frozenset(LOCAL_CLASSES | {LAN_CLASS})
 
 
 def _nonlocal_totals(fams):
-    """Requests and tokens that belong to a tier other than local.
+    """Requests and tokens that belong to a bounded (hosted) tier.
 
-    Local is its own tier: it is exempt from the shared bounds and must never
-    consume headroom that a bounded tier needs. `by_class` is the precise
-    measure; a bucket written before class accounting existed is counted as
-    non-local, because a bounded tier must never silently gain headroom."""
+    Local and LAN-only are own-hardware tiers: they are exempt from the shared
+    bounds and must never consume headroom that a bounded tier needs.
+    `by_class` is the precise measure; a bucket written before class accounting
+    existed is counted as bounded, because a bounded tier must never silently
+    gain headroom."""
     req = tok = 0
     for f in fams.values():
         by_class = f.get("by_class") or {}
         if by_class:
             for name, bucket in by_class.items():
-                if name in LOCAL_CLASSES:
+                if name in EXEMPT_CLASSES:
                     continue
                 req += int(bucket.get("requests") or 0)
                 tok += int(bucket.get("in") or 0) + int(bucket.get("out") or 0)
@@ -7594,12 +8014,14 @@ def bounds_snapshot(state, family, est_tokens=0, day=None, klass=None):
     fams = _day_families(state, day)
     fam = fams.get(family) or {}
     total_req, total_tok = _nonlocal_totals(fams)
-    local_only = klass in LOCAL_CLASSES
-    if local_only:
-        # Exempt by design: local is limited only by the model itself (context,
-        # memory, throughput) — never by a shared request, token or spend cap.
+    exempt = klass in EXEMPT_CLASSES
+    if exempt:
+        # Exempt by design: local and LAN-only models are limited only by the
+        # hardware itself (context, memory, throughput) — never by a shared
+        # request, token or spend cap.
+        exempt_tier = "local" if klass in LOCAL_CLASSES else klass
         return {
-            "ok": True, "reason": "", "family": family, "exempt": "local",
+            "ok": True, "reason": "", "family": family, "exempt": exempt_tier,
             "caps": caps,
             "used": {"requests_today": total_req, "requests_hour": 0,
                      "tokens_today": total_tok,
@@ -7614,11 +8036,11 @@ def bounds_snapshot(state, family, est_tokens=0, day=None, klass=None):
     hour_ago = now - timedelta(hours=1)
     hourly = 0
     for name, f in fams.items():
-        # Local turns are not counted against the shared hourly cap.
+        # Local and LAN turns are not counted against the shared hourly cap.
         bc = f.get("by_class") or {}
-        local_recent = sum(
+        exempt_recent = sum(
             int((bc.get(name) or {}).get("requests") or 0)
-            for name in LOCAL_CLASSES)
+            for name in EXEMPT_CLASSES)
         stamps = 0
         for ts in f.get("call_times") or []:
             try:
@@ -7626,7 +8048,7 @@ def bounds_snapshot(state, family, est_tokens=0, day=None, klass=None):
                     stamps += 1
             except ValueError:
                 continue
-        hourly += max(0, stamps - local_recent) if f.get("by_class") else stamps
+        hourly += max(0, stamps - exempt_recent) if f.get("by_class") else stamps
     spend = month_spend(state, day)
     snap = {
         "ok": True, "reason": "", "family": family,
@@ -7668,8 +8090,9 @@ def bounds_snapshot(state, family, est_tokens=0, day=None, klass=None):
 def enforce_bounds(family, est_tokens=0, klass=None):
     """Refuse the call when a hard bound is met. Exit 2, like quota.
 
-    The local class (`local`, or legacy `this-mac`) is exempt: local models
-    answer to the model's own context and throughput, nothing else."""
+    The own-hardware classes (`local`, legacy `this-mac`, and LAN-only `lan`)
+    are exempt: they answer to the hardware's own context and throughput,
+    nothing else."""
     with state_lock():
         snap = bounds_snapshot(load_state(), family, est_tokens, klass=klass)
     if not snap["ok"]:
@@ -7700,16 +8123,21 @@ def cmd_bounds(args):
         print(json.dumps(report, indent=2))
         return 0
     print("Strict bounds — always enforced (no disable switch)")
-    local = {"requests": 0, "tokens": 0}
+    exempt_usage = {label: {"requests": 0, "tokens": 0}
+                    for label in (LOCAL_CLASS, LAN_CLASS)}
     with state_lock():
         for bucket in _day_families(load_state(), pacific_today()).values():
             bc = bucket.get("by_class") or {}
-            for name in LOCAL_CLASSES:
+            for name in EXEMPT_CLASSES:
                 b = bc.get(name) or {}
-                local["requests"] += int(b.get("requests") or 0)
-                local["tokens"] += int(b.get("in") or 0) + int(b.get("out") or 0)
-    print("  %-16s EXEMPT (own tier) — %d req, %d tok today — only the model's own "
-          "context/throughput limits apply" % (LOCAL_CLASS, local["requests"], local["tokens"]))
+                label = LOCAL_CLASS if name in LOCAL_CLASSES else name
+                exempt_usage[label]["requests"] += int(b.get("requests") or 0)
+                exempt_usage[label]["tokens"] += (
+                    int(b.get("in") or 0) + int(b.get("out") or 0))
+    for label, used in exempt_usage.items():
+        print("  %-16s EXEMPT (own hardware) — %d req, %d tok today — only the "
+              "model's own context/throughput limits apply"
+              % (label, used["requests"], used["tokens"]))
     for fam, snap in report["families"].items():
         caps, used = snap["caps"], snap["used"]
         print("  %-16s family %d/%s req  %d/%s tok   | global day %d/%s  hour %d/%s  spend $%.4f/$%s"
@@ -7735,7 +8163,7 @@ def cmd_authorize(args):
     klass = None
     # Registry first, then the live `lms ls` overlay: a model this Mac serves
     # today may exist only in the overlay, and it must still be recognised as
-    # local (exempt) or LAN (bounded).
+    # local or LAN (exempt) rather than hosted (bounded).
     candidates = [(p, m) for p in ("lmstudio-local", "lmstudio-cloud", "gemini",
                                    "open-net", "llamaswap")
                   for m in (reg.get(p) or {}).get("models", [])]
@@ -7763,7 +8191,10 @@ def cmd_authorize(args):
                     or candidate.endswith("/" + model))
 
         if any(matches(n) for n in names):
-            klass = model_class(provider, m)
+            klass = model_class(
+                provider, m,
+                _llamaswap_server_by_id(m.get("server"))
+                if provider == "llamaswap" else None)
             break
     if not klass:
         # Fail closed: a lease for a model we cannot identify is a lease to call
@@ -9295,9 +9726,11 @@ def main():
     sp.add_argument("--json", action="store_true")
     sp.set_defaults(func=cmd_paid)
 
-    sp = sub.add_parser("key", help="store/clear/inspect the Gemini API key")
+    sp = sub.add_parser("key", help="store/clear/inspect API keys")
     sp.add_argument("action", nargs="?", default="status",
-                    choices=["status", "set", "clear"])
+                    choices=["status", "set", "clear", "list"])
+    sp.add_argument("--reveal", action="store_true",
+                    help="include key values in `key list` output (omitted by default)")
     sp.add_argument("--json", action="store_true")
     sp.set_defaults(func=cmd_key)
 
@@ -9471,6 +9904,11 @@ def main():
     qp.add_argument("--workers", type=int, default=4)
     qp.add_argument("--idle-timeout", type=float, default=120)
     qp.set_defaults(func=cmd_queue_run)
+
+    sp = sub.add_parser("auto-review",
+                        help="silent post-job quality review (internal)")
+    sp.add_argument("--id", required=True)
+    sp.set_defaults(func=cmd_auto_review)
 
     sp = sub.add_parser(
         "peers",

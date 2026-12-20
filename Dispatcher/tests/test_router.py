@@ -63,6 +63,22 @@ class StubServer:
                     self.end_headers()
                     self.wfile.write(body)
                     return
+                if outer.mode == "openai_reasoning":
+                    body = json.dumps({
+                        "model": "stub-openai",
+                        "choices": [{"message": {
+                            "role": "assistant",
+                            "content": "openai-ok",
+                            "reasoning_content": "step one\nstep two"},
+                            "finish_reason": "stop"}],
+                        "usage": {"prompt_tokens": 11, "completion_tokens": 3},
+                    }).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
                 if outer.mode == "openai_empty":
                     body = json.dumps({
                         "model": "stub-openai",
@@ -601,6 +617,17 @@ class RouterTest(unittest.TestCase):
             self.assertEqual(payload["status"], "succeeded", payload.get("error"))
             self.assertEqual(payload["result"]["reply"], "openai-ok")
             self.assertEqual(payload["provider"], "lmstudio-cloud")
+
+    def test_openai_call_returns_reasoning_content(self):
+        with StubServer(mode="openai_reasoning") as server:
+            env = {"LMSTUDIO_BASE_URL": "http://127.0.0.1:%d/v1" % server.port}
+            p = self.run_router("openai-call", "--model",
+                                "cloud:test/fixture-model",
+                                "--prompt", "hi", "--json", env=env)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            payload = json.loads(p.stdout)
+            self.assertEqual(payload["reply"], "openai-ok")
+            self.assertEqual(payload["reasoning"], "step one\nstep two")
 
     def test_openai_truncated_reasoning_recovers_with_larger_budget(self):
         """A reasoning model that truncates before emitting content should be
@@ -3659,6 +3686,226 @@ class SensitiveModeTest(_Harness):
         self.assertEqual(env.get("COWCAT_AI_SENSITIVE"), "1")
         normal = mod.worker_env(environment={}, workspace="ws", sensitive=False)
         self.assertNotIn("COWCAT_AI_SENSITIVE", normal)
+
+
+class AutoReviewTest(unittest.TestCase):
+    """Silent post-job review: hardcoded in the dispatcher queue, recorded in
+    evals.json, never surfaced as a queue job / inbox notification."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="router-autoreview-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        for name in ("router.py", "registry.json"):
+            shutil.copy(os.path.join(ROOT, name), self.tmp)
+        old = os.environ.get("MODEL_ROUTER_HOME")
+        os.environ["MODEL_ROUTER_HOME"] = self.tmp
+        try:
+            spec = importlib.util.spec_from_file_location(
+                "rt_autoreview_" + os.urandom(4).hex(),
+                os.path.join(self.tmp, "router.py"))
+            self.mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(self.mod)
+        finally:
+            if old is None:
+                os.environ.pop("MODEL_ROUTER_HOME", None)
+            else:
+                os.environ["MODEL_ROUTER_HOME"] = old
+        self.write_registry()
+
+    def write_registry(self):
+        reg = {
+            "lmstudio-local": {"models": [
+                {"name": "local:qwen-a", "id": "local:qwen-a",
+                 "api_model": "qwen-a", "tier": "free", "privacy": "local",
+                 "capability_class": "strong", "kind": "chat",
+                 "family": "lmstudio-local"},
+                {"name": "local:qwen-b", "id": "local:qwen-b",
+                 "api_model": "qwen-b", "tier": "free", "privacy": "local",
+                 "capability_class": "standard", "kind": "chat",
+                 "family": "lmstudio-local"},
+            ]},
+            "gemini": {"models": [
+                {"name": "models/gemini-3.5-flash", "tier": "free",
+                 "privacy": "hosted", "capability_class": "strong",
+                 "family": "gemini-flash"},
+            ]},
+            "lmstudio-cloud": {"models": []},
+            "open-net": {"models": []},
+        }
+        with open(self.mod.REGISTRY_PATH, "w", encoding="utf-8") as f:
+            json.dump(reg, f)
+
+    def make_job(self, job_id="qreview1", model="local:qwen-a",
+                 sensitive=False, reply="A correct answer."):
+        os.makedirs(self.mod.QUEUE_BODIES_DIR, exist_ok=True)
+        prompt_path = os.path.join(self.mod.QUEUE_BODIES_DIR, job_id + ".prompt")
+        with open(prompt_path, "w", encoding="utf-8") as f:
+            f.write("Explain why the sky is blue.")
+        job = {"id": job_id, "status": "succeeded", "created": "t0",
+               "updated": "t1", "workspace": "wsreview",
+               "provider": "lmstudio-local", "family": "lmstudio-local",
+               "model": model, "sensitive": sensitive,
+               "prompt_file": prompt_path, "body_file": None,
+               "events": [{"ts": "t1", "state": "succeeded",
+                           "message": "queued -> succeeded", "error": None}],
+               "result": {"reply": reply}}
+        self.mod.queue_save(job)
+        return job
+
+    def test_parse_review_rating(self):
+        parse = self.mod.parse_review_rating
+        self.assertEqual(parse('{"quality": 4, "reason": "clear and correct"}'),
+                         (4, "clear and correct"))
+        self.assertEqual(
+            parse('Sure.\n```json\n{"quality": 2, "reason": "partial"}\n```'),
+            (2, "partial"))
+        self.assertEqual(parse("quality: 5 - excellent"), (5, ""))
+        self.assertIsNone(parse("I cannot rate this"))
+        self.assertIsNone(parse('{"quality": 9}'))
+        self.assertIsNone(parse(""))
+
+    def test_pick_never_judged_model_and_prefers_own_hardware(self):
+        with open(self.mod.REGISTRY_PATH, "r", encoding="utf-8") as f:
+            reg = json.load(f)
+        provider, entry = self.mod.auto_review_pick(
+            reg, {"model": "models/gemini-3.5-flash"})
+        self.assertEqual(provider, "lmstudio-local")
+        self.assertEqual(entry.get("name"), "local:qwen-a")
+        provider, entry = self.mod.auto_review_pick(reg, {"model": "local:qwen-a"})
+        self.assertEqual(provider, "lmstudio-local")
+        self.assertEqual(entry.get("name"), "local:qwen-b")
+
+    def test_pick_never_primary_conversation_model(self):
+        with open(self.mod.REGISTRY_PATH, "r", encoding="utf-8") as f:
+            reg = json.load(f)
+        provider, entry = self.mod.auto_review_pick(
+            reg, {"model": "models/gemini-3.5-flash"},
+            primary="lmstudio:qwen-a")
+        self.assertEqual(entry.get("name"), "local:qwen-b")
+
+    def test_pick_sensitive_will_not_use_a_hosted_reviewer(self):
+        with open(self.mod.REGISTRY_PATH, "r", encoding="utf-8") as f:
+            reg = json.load(f)
+        reg["lmstudio-local"]["models"] = [
+            m for m in reg["lmstudio-local"]["models"]
+            if m.get("name") == "local:qwen-a"]
+        provider, entry = self.mod.auto_review_pick(
+            reg, {"model": "local:qwen-a", "sensitive": True})
+        self.assertIsNone(entry)
+
+    def test_record_writes_eval_once_and_feeds_quality(self):
+        job = self.make_job()
+        self.assertTrue(self.mod.record_auto_review(job, "local:qwen-b", 4,
+                                                    "solid answer"))
+        self.assertFalse(self.mod.record_auto_review(job, "local:qwen-b", 2,
+                                                     "duplicate"))
+        with open(self.mod.EVALS_PATH, "r", encoding="utf-8") as f:
+            evals = json.load(f)
+        self.assertEqual(len(evals), 1)
+        e = evals[0]
+        self.assertEqual(e["task_id"], "qreview1")
+        self.assertEqual(e["model"], "local:qwen-a")
+        self.assertEqual(e["quality"], 4)
+        self.assertTrue(e["success"])
+        self.assertEqual(e["source"], "auto")
+        self.assertEqual(e["reviewer"], "local:qwen-b")
+        self.assertIn("solid answer", e["note"])
+        stats = self.mod.quality_stats([e], e["task_class"])
+        self.assertEqual(stats["ratings"], 1)
+
+    def test_auto_review_job_uses_separate_model_and_is_silent(self):
+        job = self.make_job()
+        with open(self.mod._queue_path(job["id"]), "r", encoding="utf-8") as f:
+            before_job = f.read()
+        calls = []
+
+        def fake(provider, reviewer, prompt, ws, sensitive):
+            calls.append((provider, reviewer, prompt, ws, sensitive))
+            return '{"quality": 4, "reason": "clear and correct"}'
+
+        self.assertTrue(self.mod.auto_review_job(job["id"], invoke=fake))
+        self.assertEqual(len(calls), 1)
+        provider, reviewer, prompt, ws, sensitive = calls[0]
+        self.assertEqual(reviewer, "local:qwen-b")
+        self.assertNotEqual(reviewer, job["model"])
+        self.assertIn("Explain why the sky is blue.", prompt)
+        self.assertIn("A correct answer.", prompt)
+        self.assertEqual(ws, "wsreview")
+        self.assertFalse(sensitive)
+        with open(self.mod.EVALS_PATH, "r", encoding="utf-8") as f:
+            evals = json.load(f)
+        self.assertEqual(len(evals), 1)
+        self.assertEqual(evals[0]["quality"], 4)
+        # silent: the job record is byte-identical, no inbox notification exists
+        with open(self.mod._queue_path(job["id"]), "r", encoding="utf-8") as f:
+            self.assertEqual(f.read(), before_job)
+        self.assertFalse(os.path.exists(self.mod.QUEUE_INBOX_PATH))
+        # idempotent: a second run records nothing
+        self.assertFalse(self.mod.auto_review_job(job["id"], invoke=fake))
+        self.assertEqual(len(calls), 1)
+
+    def test_unreadable_review_records_nothing(self):
+        job = self.make_job()
+        self.assertFalse(self.mod.auto_review_job(
+            job["id"], invoke=lambda *a: "I would rather not rate it"))
+        self.assertFalse(os.path.exists(self.mod.EVALS_PATH))
+
+    def test_launch_is_detached_and_gated_to_installed_home(self):
+        spawned = []
+        self.assertFalse(self.mod.auto_review_enabled())
+        self.assertFalse(self.mod._auto_review_launch(
+            "qid", spawn=lambda cmd, env: spawned.append(cmd)))
+        self.assertEqual(spawned, [])
+        self.mod._AUTO_REVIEW_HARDCODED = True
+        try:
+            self.assertTrue(self.mod._auto_review_launch(
+                "qid", env={"X": "1"},
+                spawn=lambda cmd, env: spawned.append((cmd, env))))
+            self.assertEqual(spawned[0][0][-3:], ["auto-review", "--id", "qid"])
+            self.assertEqual(spawned[0][1], {"X": "1"})
+            os.environ["COWCAT_AI_AUTO_REVIEW"] = "0"
+            try:
+                self.assertFalse(self.mod._auto_review_launch(
+                    "qid", spawn=lambda cmd, env: spawned.append(cmd)))
+            finally:
+                os.environ.pop("COWCAT_AI_AUTO_REVIEW", None)
+        finally:
+            self.mod._AUTO_REVIEW_HARDCODED = False
+
+    def test_successful_queue_job_triggers_silent_review(self):
+        job = {"id": "qrunhook1", "status": "queued", "created": "t0",
+               "updated": "t0", "workspace": "wsreview",
+               "provider": "lmstudio-local", "family": "lmstudio-local",
+               "model": "local:qwen-a", "sensitive": False,
+               "prompt_file": None, "body_file": None, "attempts": 0,
+               "max_attempts": 1, "timeout": 30, "retry_backoff": 1,
+               "events": []}
+        self.mod.queue_save(job)
+        self.mod._queue_job_command = lambda j: [
+            sys.executable, "-c",
+            'print(\'{"reply": "ok", "duration_s": 0.1}\')']
+        launched = []
+
+        def fake_launch(job_id, env=None):
+            launched.append((job_id, env))
+            return True
+
+        self.mod._auto_review_launch = fake_launch
+        self.mod._queue_run_job(job)
+        saved = self.mod.queue_load("qrunhook1")
+        self.assertEqual(saved["status"], "succeeded")
+        self.assertEqual([x[0] for x in launched], ["qrunhook1"])
+        self.assertIsNotNone(launched[0][1])
+        inbox = self.mod.load_json(self.mod.QUEUE_INBOX_PATH, [])
+        self.assertEqual([e["job_id"] for e in inbox], ["qrunhook1"])
+
+    def test_auto_review_command_is_silent(self):
+        p = subprocess.run(
+            [sys.executable, os.path.join(self.tmp, "router.py"),
+             "auto-review", "--id", "q-does-not-exist"],
+            cwd=self.tmp, capture_output=True, text=True, timeout=30)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(p.stdout, "")
 
 
 if __name__ == "__main__":

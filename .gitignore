@@ -26,3 +26,6 @@ Dispatcher-test-report*.md
 
 # Local render/screenshot artifacts from --render-ui
 .artifacts/
+
+# Permanent memory store (never tracked; see ~/Documents/Master-Memory/memory-storage.md)
+.engramory-memory/

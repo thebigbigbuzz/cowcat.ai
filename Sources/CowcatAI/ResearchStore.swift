@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 enum ResearchError: LocalizedError {
@@ -25,7 +26,14 @@ enum ResearchError: LocalizedError {
 @MainActor
 final class ResearchStore: ObservableObject {
     @Published private(set) var tasks: [ResearchTask] = []
-    @Published private(set) var activeTaskIDs: Set<String> = []
+    @Published private(set) var activeTaskIDs: Set<String> = [] {
+        didSet {
+            if oldValue != activeTaskIDs { onActivityChange?() }
+        }
+    }
+    /// Called whenever a research runner starts or stops, so the app-wide
+    /// activity indicator can update even when this sheet is closed.
+    var onActivityChange: (() -> Void)?
     @Published var selection: String?
 
     let workspaceURL: URL
@@ -992,8 +1000,11 @@ final class ResearchStore: ObservableObject {
 }
 
 @MainActor
-final class ResearchStoreRegistry {
+final class ResearchStoreRegistry: ObservableObject {
     static let shared = ResearchStoreRegistry()
+    /// Number of deep-research projects running anywhere in the app. Drives
+    /// the small lamp in the center of the pane bar.
+    @Published private(set) var activeCount: Int = 0
     private var stores: [String: ResearchStore] = [:]
 
     func store(workspaceURL: URL, backend: WorkspaceBackend?) -> ResearchStore {
@@ -1003,7 +1014,14 @@ final class ResearchStoreRegistry {
             return existing
         }
         let created = ResearchStore(workspaceURL: workspaceURL, backend: backend)
+        created.onActivityChange = { [weak self] in self?.refreshActiveCount() }
         stores[key] = created
+        refreshActiveCount()
         return created
+    }
+
+    private func refreshActiveCount() {
+        let count = stores.values.reduce(0) { $0 + $1.activeTaskIDs.count }
+        if count != activeCount { activeCount = count }
     }
 }

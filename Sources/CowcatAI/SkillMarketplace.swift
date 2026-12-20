@@ -66,7 +66,7 @@ enum SkillMarketplace {
         let results = (try? await ResearchSearchService()
             .searchWeb("\(trimmed) SKILL.md", limit: limit * 2)) ?? []
         var notes: [String] = []
-        if results.isEmpty { notes.append("No web results — check the connection, or paste a skill URL.") }
+        if results.isEmpty { notes.append("No web results. Check the connection, or paste a skill URL.") }
 
         var seen = Set<String>()
         var candidates: [Candidate] = []

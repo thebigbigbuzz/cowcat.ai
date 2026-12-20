@@ -3,6 +3,27 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.14.1 — 2026-12-20
+### Changed
+- **Leaner silent reviews.** The automatic post-job review prompt and answer
+  excerpts cap at 4,000 characters each instead of 6,000, roughly halving the
+  review tokens per job while keeping enough context to grade. Selection,
+  privacy rules, silence and idempotence are unchanged.
+
+## v0.14.0 — 2026-12-20
+### Added
+- **Silent post-job reviews (hardcoded).** Every queue job that finishes with
+  an answer is graded 1-5 by a separate free chat model in a detached
+  background process, and the rating is recorded in `state/evals.json` (the
+  same feedback store dispatch scores from, and LAN peers share as reviews).
+  The reviewer is never the judged model or the primary conversation model;
+  self-hosted on-device/LAN models are preferred, and when the judged job ran
+  on this machine or the LAN (or was sensitive) the reviewer must be local/LAN
+  too. The review creates no queue job, no inbox notification and never touches
+  the job record: the user is never notified. `COWCAT_AI_AUTO_REVIEW=0` is a
+  break-glass off switch (tests/checkouts never spawn it); internal command
+  `auto-review --id JOB`.
+
 ## v0.13.0 — 2026-12-19
 ### Added
 - **LAN dispatcher node sharing (`peers`).** `router.py peers

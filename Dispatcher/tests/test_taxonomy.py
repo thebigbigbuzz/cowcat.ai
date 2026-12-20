@@ -66,7 +66,7 @@ if __name__ == "__main__":
 
 
 class LocalExemptionTest(unittest.TestCase):
-    """Local is its own tier: never pooled, never bounded."""
+    """Local and LAN-only are own-hardware tiers: never pooled with hosted caps."""
 
     @staticmethod
     def _state():
@@ -89,11 +89,26 @@ class LocalExemptionTest(unittest.TestCase):
         self.assertTrue(legacy["ok"])
         self.assertEqual(legacy.get("exempt"), "local")
 
-    def test_local_usage_not_counted_against_shared_caps(self):
+    def test_local_and_lan_usage_not_counted_against_shared_caps(self):
         req, tok = router._nonlocal_totals(self._state()["days"]["2026-12-18"]["families"])
-        self.assertEqual(req, 7)          # 5 provider + 2 lan, never the 38 local
-        self.assertEqual(tok, 710)        # 600 + 110
+        self.assertEqual(req, 5)          # only the hosted provider, never local or lan
+        self.assertEqual(tok, 600)
 
-    def test_lan_is_bounded(self):
+    def test_lan_is_exempt(self):
         snap = router.bounds_snapshot(self._state(), "lmstudio-local", klass="lan")
-        self.assertNotEqual(snap.get("exempt"), "local")
+        self.assertTrue(snap["ok"])
+        self.assertEqual(snap.get("exempt"), "lan")
+
+    def test_lan_gets_no_token_cap_when_hosted_caps_are_hit(self):
+        state = {"days": {"2026-12-18": {"families": {
+            "open-net": {
+                "requests": 400, "input_tokens": 400000, "output_tokens": 0,
+                "call_times": [], "by_class": {
+                    "provider": {"requests": 400, "in": 400000, "out": 0}}}}}}}
+        hosted = router.bounds_snapshot(state, "open-net", day="2026-12-18",
+                                        klass="provider")
+        self.assertFalse(hosted["ok"])
+        lan = router.bounds_snapshot(state, "llamaswap", day="2026-12-18",
+                                     klass="lan")
+        self.assertTrue(lan["ok"])
+        self.assertEqual(lan.get("exempt"), "lan")

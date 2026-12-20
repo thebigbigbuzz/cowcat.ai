@@ -7,6 +7,9 @@ import Foundation
 enum ModelOrigin: Equatable, Hashable {
     case local
     case lmLink(deviceName: String)
+    /// A model served by a LAN-only server the dispatcher knows about
+    /// (llama-swap). Routed through the dispatcher's openai-call.
+    case lanServer(name: String)
     case remoteEndpoint(name: String)
     case unknown
 
@@ -16,6 +19,7 @@ enum ModelOrigin: Equatable, Hashable {
         // gone — a private host is LAN, a public one is an Endpoint.
         case .local: return "This Mac"
         case .lmLink(let name): return "LAN: \(name)"
+        case .lanServer(let name): return "LAN: \(name)"
         case .remoteEndpoint(let name):
             return ModelTaxonomy.isPrivateHost(name) ? "LAN: \(name)"
                                                      : "Endpoint: \(name)"
@@ -35,7 +39,7 @@ enum ModelOrigin: Equatable, Hashable {
     var canManage: Bool {
         switch self {
         case .local, .unknown, .lmLink: return true
-        case .remoteEndpoint: return false
+        case .lanServer, .remoteEndpoint: return false
         }
     }
 }

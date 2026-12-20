@@ -37,13 +37,23 @@ enum CloudContextLimit {
         options.first { $0.tokens == tokens }?.label ?? "Auto"
     }
 
+    /// Tokens kept back from a window for the model's own reply. A request
+    /// that consumes the entire window has no room to answer (the provider
+    /// rejects it or returns an empty completion).
+    static func outputReserve(for window: Int) -> Int {
+        guard window > 0 else { return 2_048 }
+        return min(8_192, max(2_048, window / 5))
+    }
+
     /// The prompt budget a cloud request may use. `auto` is the provider's
     /// built-in budget; an explicit limit replaces it but is still bounded by
-    /// the model's own window so a small-window model is never overfilled.
+    /// the model's own window (with an output reserve) so a small-window model
+    /// is never overfilled.
     static func cloudBudget(auto: Int, limit: Int, modelWindow: Int) -> Int {
         guard limit > 0 else { return auto }
         let window = modelWindow > 0 ? modelWindow : limit
-        return min(limit, window)
+        let usable = max(1_024, window - outputReserve(for: window))
+        return min(limit, usable)
     }
 }
 
@@ -116,10 +126,12 @@ enum PromptWindow {
                                       budget: Int,
                                       estimator: (String) -> Int) -> ChatMessage {
         // Shrink until the slice actually fits: JSON/code can be ~1 token per
-        // character, so a fixed chars-per-token guess is not safe.
+        // character, so a fixed chars-per-token guess is not safe. Start from
+        // a 3-chars-per-token guess instead of the whole string so a 64 KB
+        // tool output costs one or two tokenizer passes, not a dozen.
         let text = message.content
-        var chars = text.count
-        var head = text
+        var chars = min(text.count, max(256, budget * 3))
+        var head = String(text.prefix(chars))
         while chars > 256, tokenCost(head, estimator: estimator) > budget {
             chars /= 2
             head = String(text.prefix(chars))

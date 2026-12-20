@@ -75,11 +75,17 @@ enum PaneBannerState: Equatable {
 
 enum ChatStatusClassifier {
     static func activity(isStreaming: Bool, hasApproval: Bool,
-                         status: String) -> ChatActivity {
+                         status: String,
+                         activeModelIsRemote: Bool = false) -> ChatActivity {
         let lower = status.lowercased()
         if hasApproval { return .approval }
         if lower.hasPrefix("error") || lower.contains(" error") { return .error }
-        if lower.contains("offline") { return .offline }
+        // "LM Studio offline" only matters when the selected model needs the
+        // local server. A selected cloud/open model is ready without it.
+        if lower.contains("offline") {
+            if activeModelIsRemote && !isStreaming { return .ready }
+            return .offline
+        }
         if isStreaming {
             if lower.contains("tool") { return .usingTool }
             return .thinking

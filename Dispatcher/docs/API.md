@@ -63,7 +63,7 @@ router.py list status connector-status blacklist note-running call stream http l
 | `cost [--days N] [--json]` | Actual vs notional spend |
 | `optimize [--json]` | Quota/latency/cache/reservation/circuit recommendations |
 | `quality [--json]` | Aggregate model quality/success feedback |
-| `key status\|set\|clear [--json]` | Gemini key: `set` reads stdin into `config.json` (0600); `status` names the source (`env`/`config`/`none`) |
+| `key status\|set\|clear\|list [--json] [--reveal]` | Gemini key: `set` reads stdin into `config.json` (0600); `status` names the source (`env`/`config`/`none`); `list` returns every provider key and its source, omitting values unless `--reveal` is passed |
 
 ### Model execution
 
@@ -87,8 +87,11 @@ router.py list status connector-status blacklist note-running call stream http l
 score, and both are reported so a routing decision never has to be taken on
 faith. `queue_load` is the number of queued or running jobs on that model.
 
-`openai-call` returns `finish_reason` and treats empty content as a failure:
-reasoning models can exhaust `max_tokens` while thinking and emit no message.
+`openai-call --json` also returns `"reasoning"`: the provider's
+`message.reasoning_content` (or `reasoning`) text, empty when the model did not
+think or the provider does not expose it. `openai-call` returns
+`finish_reason` and treats empty content as a failure: reasoning models can
+exhaust `max_tokens` while thinking and emit no message.
 The adapter re-issues with a wider budget (doubling, capped at 8192) before
 failing with exit `1` and error `truncated` (hit the cap) or `empty_reply`. The
 queue treats both as retryable, so it rotates to the next fallback model rather
@@ -256,6 +259,17 @@ failed/cancelled → retry → queued
 ```
 
 Jobs are durable JSON files. The runner is single-owner with a thread pool; interrupted jobs are requeued after restart or failed after `max_attempts`.
+
+**Silent post-job review (hardcoded).** When a job reaches `succeeded` with a
+non-empty reply, the runner spawns a detached `auto-review --id JOB` process:
+a separate free chat model (never the judged model, never the primary
+conversation model; local/LAN only when the judged job was sensitive or ran on
+own hardware) grades the answer 1-5 and the rating is appended to
+`state/evals.json` with `source: "auto"`, `reviewer`, `success: true` and the
+job's task class. It creates no queue job, no inbox notification and leaves the
+job record untouched; failures are silent and skipped. It only runs for the
+installed app home (`COWCAT_AI_AUTO_REVIEW=0` is a break-glass off switch).
+The command is internal: `router.py auto-review --id JOB`.
 
 Retryable failures use backoff. `--fallback-models` rotates to the next model on retry. Queue submission is idempotent when the same `--idempotency-key` matches a queued/running/succeeded job.
 

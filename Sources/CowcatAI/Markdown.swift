@@ -17,21 +17,26 @@ struct MarkdownTheme {
     var dim: NSColor
     var code: NSColor
     var accent: NSColor
+    /// Complementary colour for the agent's role name, paired against `accent`
+    /// so YOU and COWCAT read as distinct names at a glance.
+    var agentName: NSColor
 
     static let highContrast = MarkdownTheme(
         body: .white,
         dim: NSColor(calibratedWhite: 0.85, alpha: 1.0),
         code: NSColor(calibratedRed: 0.55, green: 0.95, blue: 1.0, alpha: 1.0),
-        accent: NSColor(calibratedRed: 0.30, green: 0.95, blue: 1.0, alpha: 1.0))
+        accent: NSColor(calibratedRed: 0.30, green: 0.95, blue: 1.0, alpha: 1.0),
+        agentName: NSColor(hex: 0xFF8A5B))
 
     /// Soft amber CRT (default): warm off-white body (#F5F1E8, 16.5:1 on
     /// surface), amber headings/links (#FFB000), dim amber code (#C98A00),
-    /// warm grey metadata (#BDB5A6).
+    /// warm grey metadata (#BDB5A6). COWCAT uses the complementary cool blue.
     static let softAmberCRT = MarkdownTheme(
         body: NSColor(hex: 0xF5F1E8),
         dim: NSColor(hex: 0xBDB5A6),
         code: NSColor(hex: 0xC98A00),
-        accent: NSColor(hex: 0xFFB000))
+        accent: NSColor(hex: 0xFFB000),
+        agentName: NSColor(hex: 0x5FB8FF))
 
     /// Full amber phosphor - the original conversation body; code becomes warm
     /// white so it pops against amber.
@@ -39,14 +44,16 @@ struct MarkdownTheme {
         body: NSColor(hex: 0xFFB000),
         dim: NSColor(hex: 0xC98A00),
         code: NSColor(hex: 0xF5F1E8),
-        accent: NSColor(hex: 0xFFB000))
+        accent: NSColor(hex: 0xFFB000),
+        agentName: NSColor(hex: 0x5FB8FF))
 
     /// Full green phosphor - thinking / tool panel in Full amber style.
     static let greenCRT = MarkdownTheme(
         body: NSColor(calibratedRed: 0.22, green: 1.00, blue: 0.40, alpha: 1.0),
         dim: NSColor(calibratedRed: 0.25, green: 0.72, blue: 0.38, alpha: 1.0),
         code: NSColor(calibratedRed: 0.62, green: 1.00, blue: 0.70, alpha: 1.0),
-        accent: NSColor(hex: 0x4FD18B))
+        accent: NSColor(hex: 0x4FD18B),
+        agentName: NSColor(hex: 0xFF7AD1))
 
     /// Soft green CRT (default thinking / tool panel): calmer green body
     /// (#7FD9A6, 10.9:1), tuxedo green-eye accent (#4FD18B), no glare.
@@ -54,7 +61,8 @@ struct MarkdownTheme {
         body: NSColor(hex: 0x7FD9A6),
         dim: NSColor(hex: 0x5FA37A),
         code: NSColor(hex: 0xA6E6BE),
-        accent: NSColor(hex: 0x4FD18B))
+        accent: NSColor(hex: 0x4FD18B),
+        agentName: NSColor(hex: 0xFF8FDC))
 }
 
 /// Transcript colour style. Soft CRT is the default; Full amber keeps the

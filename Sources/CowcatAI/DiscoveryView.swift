@@ -182,7 +182,7 @@ struct DiscoverySection: View {
                     .font(AppTheme.Text.micro)
                     .foregroundStyle(AppTheme.textTertiary)
             } else if rows.isEmpty {
-                Text("No servers found. Start one on the LAN or add its URL under Add remote.")
+                Text("No unconfigured servers found. Configured endpoints are already listed under Workspaces.")
                     
                     .font(AppTheme.Text.micro)
                     .foregroundStyle(AppTheme.textTertiary)

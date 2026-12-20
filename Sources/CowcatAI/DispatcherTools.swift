@@ -8,15 +8,18 @@ import Foundation
 /// tool calls, so the model never has to shell out or read a skill file.
 ///
 /// Contract:
-///   dispatcher_interact -> returns an interaction id immediately, then the
-///                         model keeps working instead of blocking
+///   dispatcher_plan     -> declare job types; the dispatcher answers with the
+///                         models available now and its recommended pick
+///   dispatcher_interact -> submit sized packets; returns job ids immediately,
+///                         then the primary reports them and ends its turn
 ///   dispatcher_updates  -> incremental progress events for one job
-///   dispatcher_result   -> terminal state plus returned data (may wait briefly)
+///   dispatcher_result   -> accept and read a terminal result (one bounded wait)
 ///   dispatcher_jobs     -> everything this workspace has in flight
 ///   dispatcher_inbox    -> completions that landed since the model last looked
 ///   dispatcher_cancel   -> stop a queued or running job
 enum DispatcherTools {
     static let toolNames: Set<String> = [
+        "dispatcher_plan",
         "dispatcher_interact", "dispatcher_updates", "dispatcher_result",
         "dispatcher_jobs", "dispatcher_inbox", "dispatcher_cancel",
         "dispatcher_refresh_registry",
@@ -30,29 +33,50 @@ enum DispatcherTools {
 
     static var specs: [[String: Any]] {
         [
+            spec("dispatcher_plan",
+                 """
+                 Declare job types (code, research, vision, tools, json, \
+                 long-context, summarization, extraction). Returns the model \
+                 available now for each type, plus alternatives. Call before \
+                 dispatcher_interact; then name a listed model or omit model.
+                 """,
+                 ["job_types": ["type": "array", "items": ["type": "string"],
+                                "description": "Job types needed (up to 6): a type keyword such as code or research, or a short description such as \"research: compare sources\"."],
+                  "task": ["type": "string",
+                           "description": "Optional short description of the overall job."],
+                  "policy": ["type": "string",
+                             "enum": ["balanced", "fastest", "cheapest", "best_quality", "private", "high_stakes"],
+                             "description": "Selection policy. Default balanced."],
+                  "complexity": ["type": "string", "enum": ["low", "medium", "high"],
+                                 "description": "Task complexity. Default medium."],
+                  "private_only": ["type": "boolean",
+                                   "description": "Only on-device models (nothing leaves the machine)."]],
+                 ["job_types"]),
             spec("dispatcher_interact",
                  """
-                 Hand work to the dispatcher (it picks the model and queues it). \
-                 Returns ids immediately; collect later with dispatcher_result. \
-                 Use for parallel or independent subtasks.
+                 Send sized packets to the dispatcher; it routes and runs them \
+                 in the background and returns job ids immediately. Report the \
+                 ids and end your turn; never wait or poll. A DISPATCHER \
+                 completion notice arrives later; accept it with \
+                 dispatcher_result. tasks[] sends up to 8 packets in one call.
                  """,
                  ["tasks": ["type": "array",
-                            "description": "Batch form: up to 8 self-contained subtask prompts submitted in one call; returns one id line per item. Items are strings or {\"prompt\": \"...\", \"delivery\": \"notify\"} objects. Prefer this over several single submits.",
+                            "description": "Up to 8 self-contained prompts in one call; returns one id line per item. Keep each packet within max_prompt_chars (default 6000); split larger input. Items: string or {\"prompt\": \"...\", \"delivery\": \"push|inject|notify\"}. Prefer this over single submits.",
                             "items": ["anyOf": [["type": "string"],
                                                 ["type": "object",
                                                  "properties": [
                                                      "prompt": ["type": "string"],
-                                                     "delivery": ["type": "string", "enum": ["notify"]],
+                                                     "delivery": ["type": "string", "enum": ["push", "inject", "notify"]],
                                                  ],
                                                  "required": ["prompt"]]]]],
                   "max_prompt_chars": ["type": "integer",
-                                       "description": "Prompt cap (default 6000). Longer prompts are truncated with a marker."],
+                                       "description": "Per-packet prompt cap (default 6000, max 24000). Longer prompts are truncated with a marker; split the input across packets instead."],
                   "task": ["type": "string",
                            "description": "Short description of the work; used for model selection."],
                   "prompt": ["type": "string",
                              "description": "Full instruction for the model. Defaults to the task text."],
                   "model": ["type": "string",
-                            "description": "Force a model id (e.g. models/gemini-2.5-flash, cloud:vendor/model, local:model). Omit to let the dispatcher choose."],
+                            "description": "Force a model id from dispatcher_plan (e.g. models/..., local:..., llamaswap:...). Omit to let the dispatcher choose."],
                   "policy": ["type": "string",
                              "enum": ["balanced", "fastest", "cheapest", "best_quality", "private", "high_stakes"],
                              "description": "Selection policy. Default balanced."],
@@ -66,8 +90,8 @@ enum DispatcherTools {
                   "max_output_tokens": ["type": "integer"],
                   "max_attempts": ["type": "integer",
                                    "description": "Retries with fallback models on failure. Default 3."],
-                  "delivery": ["type": "string", "enum": ["notify"],
-                               "description": "How the finished result reaches you. v1 offers notify only (collect with dispatcher_result); more modes appear here as they become available."]],
+                  "delivery": ["type": "string", "enum": ["push", "inject", "notify"],
+                               "description": "push (default): a DISPATCHER notice is added to this conversation and wakes the primary when idle; inject: the notice waits for the next turn; notify: collect with dispatcher_result yourself."]],
                  ["task"]),
             spec("dispatcher_updates",
                  """
@@ -81,8 +105,11 @@ enum DispatcherTools {
                  ["id"]),
             spec("dispatcher_result",
                  """
-                 Job state and reply. ids[] polls several; timeout_seconds waits \
-                 for completion; finished jobs are omitted unless include_done.
+                 Job state and reply. Pass an id to accept and read a finished \
+                 job (this acknowledges its completion notice). Never wait \
+                 in-turn for a running job; timeout_seconds (0-30) is only for \
+                 a result the user is waiting on. ids[] polls several; done \
+                 jobs are omitted unless include_done.
                  """,
                  ["ids": ["type": "array", "items": ["type": "string"],
                           "description": "Batch form: poll several ids in one call."],
@@ -92,7 +119,7 @@ enum DispatcherTools {
                                 "description": "Reply cap in characters. Default 400 (batch 200)."],
                   "id": ["type": "string"],
                   "timeout_seconds": ["type": "number",
-                                      "description": "Wait up to this long (0-600) for completion; in the ids[] batch form it is one overall deadline, not per id. Default 0."]],
+                                      "description": "Brief wait (0-30) when the user is waiting on this exact result; never for a background job. In the ids[] batch form it is one overall deadline. Default 0."]],
                  []),
             spec("dispatcher_jobs",
                  """
@@ -137,6 +164,30 @@ enum DispatcherTools {
         }
         do {
             switch name {
+            case "dispatcher_plan":
+                let requested = (args["job_types"] as? [String])
+                    ?? (args["job_types"] as? String).map { [$0] } ?? []
+                let types = requested.map {
+                    $0.trimmingCharacters(in: .whitespacesAndNewlines)
+                }.filter { !$0.isEmpty }
+                guard !types.isEmpty else { return .error("job_types is required") }
+                let overall = nonEmpty(args["task"])
+                let policy = nonEmpty(args["policy"]) ?? "balanced"
+                let complexity = nonEmpty(args["complexity"]) ?? "medium"
+                let privateOnly = bool(args["private_only"]) ?? false
+                let text = await DispatcherTools.runPlan(jobTypes: types) { type in
+                    let req = DispatcherTools.planRequest(type)
+                    let task = [req.task, overall]
+                        .compactMap { $0 }.filter { !$0.isEmpty }
+                        .joined(separator: " ")
+                    return try await router.dispatch(
+                        task: task.isEmpty ? type : task,
+                        complexity: complexity, priority: "normal",
+                        policy: policy, needs: req.needs,
+                        privateOnly: privateOnly, risk: "normal")
+                }
+                return .ok(text)
+
             case "dispatcher_interact":
                 // Batch form: tasks[] submits several subtasks in one call and
                 // returns their ids as compact "id:state" lines. Items are
@@ -161,7 +212,9 @@ enum DispatcherTools {
                             delivery: delivery,
                             controller: RouterController.identity)
                     }
-                    return .ok(text)
+                    return .ok(text
+                        + "\nnext: report the ids; end your turn; accept each "
+                        + "DISPATCHER notice with dispatcher_result.")
                 }
                 let task = (args["task"] as? String)?
                     .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -185,20 +238,47 @@ enum DispatcherTools {
                     priority: nonEmpty(args["priority"]) ?? "normal",
                     maxOutputTokens: int(args["max_output_tokens"]),
                     maxAttempts: int(args["max_attempts"]),
-                    delivery: nonEmpty(args["delivery"]) ?? "notify",
+                    delivery: nonEmpty(args["delivery"]) ?? "push",
                     controller: RouterController.identity)
-                payload.removeValue(forKey: "poll")
-                payload["next"] = "Keep working. Collect the answer with "
-                    + "dispatcher_result {\"id\": \"\(payload["interaction_id"] as? String ?? "<id>")\"}"
-                    + " or follow progress with dispatcher_updates."
-                return .ok(jsonText(payload))
+                // Token-lean single submit: the full interact payload carries
+                // profile/local-wake/fallback blocks the primary never needs.
+                var compact: [String: Any] = [:]
+                for key in ["interaction_id", "job_id", "status", "model", "why"] {
+                    if let value = payload[key] { compact[key] = value }
+                }
+                if let warnings = payload["warnings"] as? [String],
+                   !warnings.isEmpty { compact["warnings"] = warnings }
+                compact["next"] = "Report the id; end your turn; accept the "
+                    + "DISPATCHER notice with dispatcher_result."
+                return .ok(jsonText(compact))
 
             case "dispatcher_updates":
                 guard let id = nonEmpty(args["id"]) else { return .error("id is required") }
                 let payload = try await router.queueUpdates(
                     id: id, since: int(args["since"]) ?? 0,
                     wait: min(max(double(args["wait_seconds"]) ?? 0, 0), 60))
-                return .ok(jsonText(payload))
+                // Compact progress: status plus the last few events without
+                // the repeated job fields and timestamps of the raw payload.
+                // JSON shape is kept: the dispatcher-ping loop parses it.
+                let events = (payload["events"] as? [[String: Any]]) ?? []
+                var compact: [String: Any] = [
+                    "schema": 1,
+                    "job_id": id,
+                    "status": (payload["status"] as? String) ?? "unknown",
+                    "next": payload["next"] ?? 0,
+                ]
+                compact["events"] = events.suffix(8).map { event -> [String: Any] in
+                    var row: [String: Any] = [
+                        "state": (event["state"] as? String) ?? "?",
+                        "message": String(((event["message"] as? String) ?? "")
+                            .prefix(160)),
+                    ]
+                    if let error = event["error"] as? String, !error.isEmpty {
+                        row["error"] = String(error.prefix(120))
+                    }
+                    return row
+                }
+                return .ok(jsonText(compact))
 
             case "dispatcher_result":
                 // Batch form: ids[] polls several jobs in one call. Finished
@@ -208,7 +288,8 @@ enum DispatcherTools {
                     let includeDone = args["include_done"] as? Bool ?? false
                     let cap = min(max(int(args["max_chars"]) ?? 200, 120), 8000)
                     // One overall deadline for the whole batch — never timeout × ids.
-                    let timeout = min(max(double(args["timeout_seconds"]) ?? 0, 0), 600)
+                    let timeout = DispatcherTools.clampResultWait(
+                        double(args["timeout_seconds"]))
                     let text = await DispatcherTools.runBatchWait(
                         Array(ids.prefix(16)), timeoutSeconds: timeout,
                         includeDone: includeDone, cap: cap) { id in
@@ -217,7 +298,8 @@ enum DispatcherTools {
                     return .ok(text.isEmpty ? "all done" : text)
                 }
                 guard let id = nonEmpty(args["id"]) else { return .error("id is required") }
-                let timeout = min(max(double(args["timeout_seconds"]) ?? 0, 0), 600)
+                let timeout = DispatcherTools.clampResultWait(
+                    double(args["timeout_seconds"]))
                 let job = timeout > 0
                     ? try await router.queueWait(id: id, timeout: timeout)
                     : try await router.queueGet(id: id)
@@ -423,8 +505,8 @@ enum DispatcherTools {
         if pending.legacySeen && pending.claims.isEmpty && !pending.sawInert {
             _ = try? await router.queueInbox(workspace: workspace, markRead: true)
         }
-        let header = "Dispatcher results since your previous turn "
-            + "(use dispatcher_result with the id to read the data):"
+        let header = "DISPATCHER completion "
+            + "(accept and read with dispatcher_result {id}):"
         return PendingDelivery(note: header + "\n" + pending.note,
                                claims: pending.claims,
                                legacySeen: pending.legacySeen,
@@ -464,11 +546,171 @@ enum DispatcherTools {
     /// One-line hint appended to the capability prompt so a routed model knows
     /// the broker is available natively rather than through a shell.
     static let usageHint = """
-    Dispatch mode: split parallel or independent work with dispatcher_interact \
-    tasks[] (<=8 self-contained prompts), keep working, then dispatcher_result \
-    ids[]. Replies cap at 400 chars; never restate context a subtask can read \
-    from a file. The dispatcher never routes work back to you.
+    Dispatch: dispatcher_plan(job_types) -> dispatcher_interact(tasks[]) -> \
+    report ids -> end turn. Never poll; a DISPATCHER notice carries each \
+    completion, and dispatcher_result accepts and reads it.
     """
+
+    // MARK: - Job-type planning
+
+    /// Map a requested job type onto the dispatcher's `dispatch` inputs. A
+    /// plain type keyword ("code", "research", ...) becomes the task text so
+    /// the dispatcher classifies it; capability words ("vision", "tools",
+    /// "json", "long-context") also ride in `needs`. A "type: description"
+    /// form keeps the description as the task text.
+    static func planRequest(_ jobType: String) -> (task: String, needs: String?) {
+        let raw = jobType.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = raw.split(separator: ":", maxSplits: 1,
+                              omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let head = (parts.first ?? "").lowercased()
+        let rest = parts.count > 1 ? parts[1] : ""
+        let capabilities: Set<String> = ["vision", "tools", "json", "long-context"]
+        let need = capabilities.contains(head) ? head : nil
+        let task = rest.isEmpty ? raw : rest
+        return (task, need)
+    }
+
+    /// Compact one-line rendering of one `dispatch` recommendation: the
+    /// dispatcher's pick, then up to three fallbacks (never the full catalog).
+    static func planLine(jobType: String, result: [String: Any]) -> String {
+        func summary(_ model: [String: Any]) -> String {
+            let name = (model["model"] as? String) ?? "?"
+            let provider = (model["provider"] as? String) ?? "?"
+            let tier = (model["tier"] as? String) ?? "?"
+            let klass = (model["capability_class"] as? String) ?? "?"
+            let privacy = (model["privacy"] as? String) ?? "?"
+            var text = "\(name) [\(provider)/\(tier)/\(klass)/\(privacy)"
+            if let ctx = model["context"] as? Int, ctx > 0 { text += " ctx\(ctx)" }
+            text += "]"
+            if let why = model["rationale"] as? String, !why.isEmpty {
+                text += " (\(String(why.prefix(120))))"
+            }
+            return text
+        }
+        var parts: [String] = []
+        if let primary = result["primary"] as? [String: Any] {
+            parts.append("pick " + summary(primary))
+        }
+        if let fallbacks = result["fallbacks"] as? [[String: Any]], !fallbacks.isEmpty {
+            let alts = fallbacks.prefix(3).map { fallback -> String in
+                let name = (fallback["model"] as? String) ?? "?"
+                let tier = (fallback["tier"] as? String) ?? "?"
+                return "\(name) (\(tier))"
+            }
+            parts.append("also " + alts.joined(separator: ", "))
+        }
+        return "\(jobType): "
+            + (parts.isEmpty ? "no eligible model" : parts.joined(separator: " | "))
+    }
+
+    /// Ask the dispatcher for the available models of each requested job type:
+    /// one recommendation per type. A type with no eligible model renders an
+    /// explicit `unavailable (...)` line, never a silent skip.
+    static func runPlan(
+        jobTypes: [String],
+        fetch: @escaping @Sendable (_ jobType: String) async throws -> [String: Any]
+    ) async -> String {
+        var lines: [String] = []
+        for type in jobTypes.prefix(6) {
+            do {
+                lines.append(planLine(jobType: type, result: try await fetch(type)))
+            } catch {
+                let detail: String
+                if let failure = error as? RouterClient.Failure {
+                    detail = "\(failure.kind): \(failure.detail)"
+                } else {
+                    detail = error.localizedDescription
+                }
+                lines.append("\(type): unavailable (\(detail))")
+            }
+        }
+        return lines.isEmpty ? "no job types" : lines.joined(separator: "\n")
+    }
+
+    // MARK: - Completion tracking
+
+    /// Job ids carried by a `dispatcher_interact` result: the single form is
+    /// JSON with `interaction_id`/`job_id`; the batch form is one
+    /// `<id>:<state>` line per item (`error:` lines are skipped).
+    static func jobIDs(fromInteractResult text: String) -> [String] {
+        if let data = text.data(using: .utf8),
+           let object = (try? JSONSerialization.jsonObject(with: data))
+            as? [String: Any] {
+            if let id = (object["interaction_id"] as? String)
+                ?? (object["job_id"] as? String) ?? (object["id"] as? String),
+               !id.isEmpty { return [id] }
+            return []
+        }
+        var ids: [String] = []
+        for rawLine in text.split(separator: "\n") {
+            let line = String(rawLine)
+            if line.hasPrefix("ERROR") || line.hasPrefix("error:") { continue }
+            guard let id = line.split(separator: ":", maxSplits: 1).first,
+                  !id.isEmpty else { continue }
+            ids.append(String(id))
+        }
+        return ids
+    }
+
+    /// Job ids whose `dispatcher_result` payload is terminal: the handoffs the
+    /// primary has chosen to accept (single JSON or batch lines).
+    static func acceptedJobIDs(resultText text: String) -> [String] {
+        if let data = text.data(using: .utf8),
+           let object = (try? JSONSerialization.jsonObject(with: data))
+            as? [String: Any] {
+            guard let id = object["id"] as? String, !id.isEmpty else { return [] }
+            let state = (object["status"] as? String)
+                ?? (object["state"] as? String) ?? ""
+            return isTerminalState(state) ? [id] : []
+        }
+        var ids: [String] = []
+        for rawLine in text.split(separator: "\n") {
+            let parts = rawLine.split(separator: ":", maxSplits: 2)
+                .map { String($0).trimmingCharacters(in: .whitespaces) }
+            guard parts.count >= 2, !parts[0].isEmpty,
+                  isTerminalState(parts[1]) else { continue }
+            ids.append(parts[0])
+        }
+        return ids
+    }
+
+    /// Upper bound for a `dispatcher_result` wait. A long in-turn wait parks
+    /// the whole conversation (Send is disabled while streaming), so the
+    /// primary must never block on a background job.
+    static let maxResultWait: TimeInterval = 30
+
+    static func clampResultWait(_ value: Double?) -> TimeInterval {
+        min(max(value ?? 0, 0), maxResultWait)
+    }
+
+    /// Close the delivery loop for handoffs the primary accepted by reading a
+    /// terminal `dispatcher_result`: claim, record durable delivery, ack.
+    /// Already-delivered or claimed handoffs skip - nothing re-delivers.
+    static func markAccepted(_ ids: [String], identity: String? = nil,
+                             directory: URL? = nil) async {
+        guard !ids.isEmpty, let router = RouterClient() else { return }
+        let who = identity ?? RouterController.identity ?? RouterClient.workspaceID
+        for id in ids {
+            guard let claim = try? await router.queueClaim(id: id, controller: who),
+                  let token = claim["token"] as? String else { continue }
+            guard DispatcherDeliveryLog.record(identity: who, handoffId: id,
+                                               directory: directory) else { continue }
+            _ = try? await router.queueAck(id: id, token: token, via: "accept")
+        }
+    }
+
+    /// True when any of these handoffs asked for `push` delivery (wake the
+    /// idle conversation). Reads the job's immutable handoff envelope.
+    static func requestsPush(_ ids: [String], client: RouterClient? = nil) async -> Bool {
+        guard !ids.isEmpty, let router = client ?? RouterClient() else { return false }
+        for id in ids {
+            guard let job = try? await router.queueGet(id: id),
+                  let handoff = job["handoff"] as? [String: Any] else { continue }
+            if (handoff["requested_delivery"] as? String) == "push" { return true }
+        }
+        return false
+    }
 
     // MARK: - Batch handoffs
 
@@ -482,7 +724,7 @@ enum DispatcherTools {
     /// an explicit error line so nothing vanishes silently.
     static func decodeBatchItem(_ item: Any) -> (prompt: String, delivery: String)? {
         let prompt: String
-        var delivery = "notify"
+        var delivery = "push"
         if let s = item as? String {
             prompt = s.trimmingCharacters(in: .whitespacesAndNewlines)
         } else if let obj = item as? [String: Any] {
@@ -490,7 +732,7 @@ enum DispatcherTools {
             prompt = p.trimmingCharacters(in: .whitespacesAndNewlines)
             if let raw = obj["delivery"] {
                 // Strict (final-review I6a): an unknown or non-string mode is a
-                // validation error, never a silent default. Absent = notify.
+                // validation error, never a silent default. Absent = push.
                 guard let d = raw as? String, batchDeliveries.contains(d) else {
                     return nil
                 }
@@ -707,8 +949,7 @@ enum DispatcherTools {
 
     private static func condense(_ job: [String: Any]) -> [String: Any] {
         var out: [String: Any] = [:]
-        for key in ["id", "status", "model", "provider", "error",
-                    "attempts", "max_attempts", "created", "finished"] {
+        for key in ["id", "status", "model", "provider", "error"] {
             if let value = job[key], !(value is NSNull) { out[key] = value }
         }
         out["status"] = job["status"] ?? job["state"] ?? "unknown"
@@ -721,7 +962,8 @@ enum DispatcherTools {
         }
         if let result = job["result"] as? [String: Any] {
             var trimmed: [String: Any] = [:]
-            for key in ["reply", "usage", "finish_reason", "duration_s"] {
+            // Usage/accounting fields are for the dashboard, not the model.
+            for key in ["reply", "finish_reason"] {
                 if let value = result[key] { trimmed[key] = value }
             }
             out["result"] = trimmed

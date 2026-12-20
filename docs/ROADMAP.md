@@ -1,6 +1,6 @@
 # Status and roadmap
 
-Current version: **0.72.9.10** (dispatcher **0.13.0**); latest published release is
+Current version: **0.72.9.26** (dispatcher **0.14.1**); latest published release is
 **v0.72.9.10** (app 0.72.9.10, dispatcher 0.13.0; alpha). The release contains the
 Developer ID-signed and notarized app archive; no DMG is published. The app is
 self-contained — it bundles its own Python runtime. LM Studio is optional —
@@ -147,6 +147,7 @@ strict host-key checking; no LAN bind; `tailscale serve` not required.
 | Sensitive button GitHub page | Note to generate | Publish [`docs/SENSITIVE.md`](SENSITIVE.md) as a dedicated GitHub page (Pages/wiki) and swap the README's planned-page note for the live link. The page is the canonical statement of what Sensitive mode can and cannot do from a security standpoint. |
 | Notarized distribution | Deferred | Ad-hoc signing; first launch needs right-click Open. Developer ID + notarytool when ready |
 | Peer workspace access | Not started | Read-only browse and chat between cowcat.ai instances over the LAN; design and plan written |
+| Agent-orchestrated workers and research | Future milestone | Primary agents can set up and determine workers with the help of the dispatcher, and initiate deep research jobs directly from the main window |
 | Native macOS UI | Spec + plan written; U0 ready | U0–U5 replace the custom shell with a native toolbar/sidebar/inspector, Settings window, tool windows, and accessible content; plan `docs/superpowers/plans/2026-12-18-macos-native-gui.md` |
 | Tailscale + SSH model fabric | Design written | Replaces LM Link with tailnet topology + SSH-forwarded loopback `/v1` endpoints; spec `docs/superpowers/specs/2026-12-18-tailnet-ssh-design.md` |
 | CI coverage for new selftests | **Enforced** | Release gate `scripts/release_check.sh` (a CI step) fails any release whose registered selftests are not run by CI |

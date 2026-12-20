@@ -35,8 +35,9 @@ struct AppModel: Identifiable, Hashable {
         // The picker groups LM Studio rows under a section header that already
         // names the origin, so a per-row marker character would be unneeded
         // text. `origin.label` alone ("This Mac", "LM Link - <device>", …) is
-        // enough to tell rows apart inside the mixed local section.
-        let label = "\(origin.label) - \(name)"
+        // enough to tell rows apart inside the mixed local section. The model
+        // name itself is cleaned (no paths, dashes or quant noise).
+        let label = "\(origin.label) - \(ModelName.display(name))"
         return AppModel(id: qualify(provider: .lmstudio, name: name),
                         provider: .lmstudio, name: name, label: label,
                         origin: origin, contextLength: contextLength)
@@ -47,9 +48,32 @@ struct AppModel: Identifiable, Hashable {
     /// the label clearly marks where it lives, and `id.hasPrefix("open:")` is the
     /// marker the picker group and send path use.
     static func openNetwork(id: String, endpoint: String, name: String) -> AppModel {
-        AppModel(id: id, provider: .lmstudio, name: name,
-                 label: "[open · \(endpoint)] \(name)",
-                 origin: .remoteEndpoint(name: endpoint))
+        // Friendly agent-bar label ("Hugging Face · model"); the router id on
+        // `id` remains the raw `open:<endpoint>:<model>` value.
+        let provider = endpoint.lowercased() == "huggingface"
+            ? "Hugging Face" : ModelClass.named(endpoint).title
+        return AppModel(id: id, provider: .lmstudio, name: name,
+                        label: "\(provider) · \(ModelName.display(name))",
+                        origin: .remoteEndpoint(name: endpoint))
+    }
+
+    /// A Local/LAN model discovered through the dispatcher's catalog rather
+    /// than this endpoint's `/v1/models`. Selected models with an id starting
+    /// `local:` or `llamaswap:` are routed through the dispatcher's
+    /// `openai-call` instead of the active workspace's HTTP client.
+    static func routed(id: String, displayName: String, origin: ModelOrigin,
+                       contextLength: Int? = nil) -> AppModel {
+        let label = "\(origin.label) - \(ModelName.display(displayName))"
+        return AppModel(id: id, provider: .lmstudio, name: displayName,
+                        label: label, origin: origin, contextLength: contextLength)
+    }
+
+    /// True for model ids served by the dispatcher's `openai-call`: hosted
+    /// open-network providers, llama-swap servers, and LM Studio local/device
+    /// entries from the dispatcher registry.
+    static func routesViaDispatcher(_ name: String) -> Bool {
+        name.hasPrefix("open:") || name.hasPrefix("llamaswap:")
+            || name.hasPrefix("local:")
     }
 
     /// Clean display name for a Gemini model. Every Gemini name shares the same
@@ -58,8 +82,9 @@ struct AppModel: Identifiable, Hashable {
     /// decoration) is unneeded text. Non-`gemini-` names are returned intact.
     static func geminiDisplayName(_ raw: String) -> String {
         let base = raw.replacingOccurrences(of: "models/", with: "")
-        guard base.hasPrefix("gemini-") else { return base }
-        return String(base.dropFirst("gemini-".count))
+        let family = base.hasPrefix("gemini-")
+            ? String(base.dropFirst("gemini-".count)) : base
+        return ModelName.display(family)
     }
 
     static func parse(_ id: String) -> (Provider, String) {
@@ -70,6 +95,283 @@ struct AppModel: Identifiable, Hashable {
 
     static func qualify(provider: Provider, name: String) -> String {
         provider.rawValue + ":" + name
+    }
+}
+
+/// Display names for models: no file paths, no dashes, no quantization noise,
+/// and the same 20-character budget as chat titles. The raw id is never
+/// changed — only what the picker, menu and capsule show.
+enum ModelName {
+    static let limit = ChatTitle.limit
+
+    private static let brandList: [(key: String, display: String)] = [
+        ("qwen", "Qwen"), ("gemma", "Gemma"), ("llama", "Llama"),
+        ("mistral", "Mistral"), ("mixtral", "Mixtral"),
+        ("deepseek", "DeepSeek"), ("phi", "Phi"), ("glm", "GLM"),
+        ("kimi", "Kimi"), ("minimax", "MiniMax"), ("nemotron", "Nemotron"),
+        ("smollm", "SmolLM"), ("gpt", "GPT"), ("claude", "Claude"),
+        ("grok", "Grok"), ("command", "Command"), ("yi", "Yi"),
+        ("falcon", "Falcon"), ("granite", "Granite"), ("hermes", "Hermes"),
+        ("dolphin", "Dolphin"), ("openchat", "OpenChat"), ("solar", "SOLAR"),
+        ("embeddinggemma", "EmbeddingGemma"),
+    ].sorted { $0.key.count > $1.key.count }
+
+    private static let words: [String: String] = [
+        "coder": "Coder", "code": "Code", "vl": "VL", "vision": "Vision",
+        "reasoning": "Reasoning", "abliterated": "Abliterated",
+        "multilingual": "Multilingual", "embedding": "Embedding",
+        "flash": "Flash", "pro": "Pro", "mini": "Mini", "max": "Max",
+        "turbo": "Turbo", "nano": "Nano", "large": "Large",
+        "small": "Small",
+    ]
+
+    private static let drop: Set<String> = [
+        "gguf", "mlx", "instruct", "it", "ud", "qat", "fp16", "bf16",
+        "fp8", "chat", "base", "preview", "latest", "exp", "safetensors",
+        "bin", "k", "m", "s", "of",
+    ]
+
+    /// Clean one raw model id/name into a short display name.
+    /// `Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf` -> `Qwen 4 35b`.
+    static func display(_ raw: String) -> String {
+        let base = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !base.isEmpty else { return "Model" }
+        var name = base.replacingOccurrences(of: "models/", with: "")
+        if name.lowercased().hasPrefix("gemini-") {
+            name = String(name.dropFirst("gemini-".count))
+        }
+        let parts = tokens(name)
+        guard !parts.isEmpty else { return "Model" }
+
+        var brand = ""
+        var version = ""
+        var start = 0
+        // Prefer a known brand token anywhere in the path (owners such as
+        // `unsloth` or `lmstudio-community` sit before it and are noise).
+        for (index, part) in parts.enumerated() {
+            if let match = splitBrand(part) {
+                brand = match.display
+                version = match.rest
+                start = index + 1
+                break
+            }
+        }
+        if brand.isEmpty {
+            if let first = parts.first, let v = versionToken(first) {
+                // Version-first name (Gemini "3.5-flash" after the family word
+                // is dropped): keep the version and let the next word be the
+                // detail.
+                version = v
+                start = 1
+            } else {
+                // Unknown family: the first word with letters is the brand.
+                start = 0
+                while start < parts.count {
+                    let lower = parts[start].lowercased()
+                    if lower.rangeOfCharacter(from: .letters) != nil,
+                       !drop.contains(lower), !isNoise(lower) {
+                        brand = titleCase(lower)
+                        start += 1
+                        break
+                    }
+                    start += 1
+                }
+            }
+        }
+        if version.isEmpty, start < parts.count,
+           let v = versionToken(parts[start]) {
+            version = v
+            start += 1
+        }
+
+        var size = ""
+        var detail = ""
+        var extras: [String] = []
+        for token in parts[start...] {
+            let lower = token.lowercased()
+            if lower.isEmpty || drop.contains(lower) || isNoise(lower) { continue }
+            if size.isEmpty, let s = sizeToken(lower) { size = s; continue }
+            if detail.isEmpty, let word = words[lower] { detail = word; continue }
+            if lower.rangeOfCharacter(from: .letters) != nil,
+               lower.count <= 12, extras.count < 2 {
+                extras.append(titleCase(lower))
+            }
+        }
+        if detail.isEmpty { detail = extras.first ?? "" }
+
+        let full = join([brand, version, detail, size])
+        let withoutDetail = join([brand, version, size])
+        let compact = join([brand, size])
+        for candidate in [full, withoutDetail, compact,
+                          join([brand, version]), brand] where !candidate.isEmpty {
+            if candidate.count <= limit { return candidate }
+        }
+        // Nothing fit (a very long family name): use the shared title cap.
+        return ChatTitle.short(full.isEmpty ? titleCase(name) : full)
+    }
+
+    private static func tokens(_ name: String) -> [String] {
+        var out: [String] = []
+        var current = ""
+        let chars = Array(name)
+        for (index, ch) in chars.enumerated() {
+            if ch == "." {
+                let prevDigit = index > 0 && chars[index - 1].isNumber
+                let nextDigit = index + 1 < chars.count && chars[index + 1].isNumber
+                if prevDigit && nextDigit { current.append(ch); continue }
+                if !current.isEmpty { out.append(current); current = "" }
+                continue
+            }
+            let separator = ch == "-" || ch == "_" || ch == "/" || ch == "\\"
+                || ch.isWhitespace
+            if separator {
+                if !current.isEmpty { out.append(current); current = "" }
+            } else {
+                current.append(ch)
+            }
+        }
+        if !current.isEmpty { out.append(current) }
+        return out
+    }
+
+    private static func splitBrand(_ token: String)
+        -> (display: String, rest: String)? {
+        let lower = token.lowercased()
+        for item in brandList where lower.hasPrefix(item.key) {
+            let rest = String(lower.dropFirst(item.key.count))
+            if rest.isEmpty || rest.allSatisfy({ $0.isNumber || $0 == "." }) {
+                return (item.display, rest)
+            }
+        }
+        return nil
+    }
+
+    private static func versionToken(_ token: String) -> String? {
+        let lower = token.lowercased()
+        let halves = lower.split(separator: ".", omittingEmptySubsequences: false)
+        guard !halves.isEmpty, halves.count <= 2,
+              let whole = halves.first, !whole.isEmpty, whole.count <= 2,
+              whole.allSatisfy({ $0.isNumber }) else { return nil }
+        if halves.count == 2, !halves[1].allSatisfy({ $0.isNumber }) {
+            return nil
+        }
+        return lower
+    }
+
+    private static func sizeToken(_ token: String) -> String? {
+        let lower = token.lowercased()
+        guard lower.count >= 2, let unit = lower.last, "bmk".contains(unit) else {
+            return nil
+        }
+        let number = String(lower.dropLast())
+        guard !number.isEmpty,
+              number.allSatisfy({ $0.isNumber || $0 == "." }),
+              number.contains(where: { $0.isNumber }) else { return nil }
+        return number + String(unit)
+    }
+
+    private static func isNoise(_ token: String) -> Bool {
+        let lower = token.lowercased()
+        if lower.allSatisfy({ $0.isNumber }) { return lower.count > 2 }
+        // Quantization: q4, q4k, q8_0 (already split), ...
+        if lower.hasPrefix("q"), lower.count >= 2,
+           lower.dropFirst().first?.isNumber == true { return true }
+        // MoE active-parameter suffix: a3b, a4b.
+        if lower.count >= 3, lower.first == "a", lower.last == "b",
+           lower.dropFirst().dropLast().allSatisfy({ $0.isNumber }) { return true }
+        // 4bit / 8bit.
+        if lower.hasSuffix("bit"),
+           lower.dropLast(3).allSatisfy({ $0.isNumber }) { return true }
+        return false
+    }
+
+    private static func titleCase(_ token: String) -> String {
+        guard let first = token.first else { return token }
+        return String(first).uppercased() + token.dropFirst().lowercased()
+    }
+
+    private static func join(_ pieces: [String]) -> String {
+        pieces.filter { !$0.isEmpty }.joined(separator: " ")
+    }
+}
+
+/// Merges dispatcher catalog entries for Local/LAN into the app's model list.
+/// Pure so the provider-gating rules can be checked offline.
+enum RoutedCatalog {
+    static func splitLocalID(_ id: String) -> (device: String?, path: String) {
+        guard id.hasPrefix("local:") else { return (nil, id) }
+        let rest = String(id.dropFirst(6))
+        if let colon = rest.firstIndex(of: ":") {
+            let device = String(rest[..<colon])
+            let path = String(rest[rest.index(after: colon)...])
+            return (device.isEmpty ? nil : device, path)
+        }
+        return (nil, rest)
+    }
+
+    static func displayName(for entry: RouterClient.RoutedModel) -> String {
+        let raw: String
+        if let api = entry.apiModel, !api.isEmpty {
+            raw = api
+        } else if entry.provider == "llamaswap" {
+            let parts = entry.id.split(separator: ":", maxSplits: 2)
+            raw = parts.count == 3 ? String(parts[2]) : entry.id
+        } else {
+            raw = splitLocalID(entry.id).path
+        }
+        if raw.hasPrefix("/") || raw.split(separator: "/").count > 2 {
+            return raw.split(separator: "/").last.map(String.init) ?? raw
+        }
+        return raw
+    }
+
+    /// Append dispatcher-known Local/LAN models that are not already in the
+    /// direct catalog. `localMachineAvailable` is false when this Mac has no
+    /// LM Studio server or inventory, so stale registry entries are not
+    /// offered as if they were usable.
+    static func localAndLAN(entries: [RouterClient.RoutedModel],
+                            existing: [AppModel],
+                            localMachineAvailable: Bool,
+                            activeWorkspaceName: String) -> [AppModel] {
+        var out: [AppModel] = []
+        let workspaceLabel = activeWorkspaceName.lowercased()
+        for entry in entries {
+            let isLlamaSwap = entry.provider == "llamaswap"
+            let isLocalLM = entry.provider == "lmstudio-local"
+            guard isLlamaSwap || isLocalLM,
+                  entry.modelClass == "local" || entry.modelClass == "lan" else { continue }
+            if isLocalLM && !localMachineAvailable { continue }
+            let api = (entry.apiModel ?? "").lowercased()
+            let localPath = splitLocalID(entry.id).path.lowercased()
+            let duplicate = existing.contains { model in
+                guard model.provider == .lmstudio else { return false }
+                if isLlamaSwap {
+                    guard let server = entry.server?.lowercased(), !server.isEmpty,
+                          workspaceLabel.contains(server) else { return false }
+                }
+                let name = model.name.lowercased()
+                return (!api.isEmpty && (name == api || name.hasSuffix("/" + api)
+                                         || api.hasSuffix("/" + name)))
+                    || (!localPath.isEmpty && (name == localPath
+                                               || name.hasSuffix("/" + localPath)
+                                               || localPath.hasSuffix("/" + name)))
+            }
+            if duplicate { continue }
+            let origin: ModelOrigin
+            if isLlamaSwap {
+                origin = .lanServer(name: entry.server ?? "LAN")
+            } else {
+                let (device, _) = splitLocalID(entry.id)
+                // LM Studio device models are not on This Mac; keep them LAN
+                // and let the dispatcher privacy rules decide Sensitive mode.
+                origin = device.map { .lmLink(deviceName: $0) } ?? .local
+            }
+            out.append(AppModel.routed(id: entry.id,
+                                       displayName: displayName(for: entry),
+                                       origin: origin,
+                                       contextLength: entry.context))
+        }
+        return out
     }
 }
 
