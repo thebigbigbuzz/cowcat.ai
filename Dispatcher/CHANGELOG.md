@@ -3,6 +3,13 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.14.6 — **2026-12-20**
+### Added
+- `_capacity_key` reads `llamaswap.servers[].max_concurrency` from
+  `config.json`, so a server with more llama.cpp slots (or a second instance)
+  can accept that many concurrent jobs. The default stays one slot per server,
+  and the registry `max_concurrency` remains the per-model fallback.
+
 ## v0.14.5 — **2026-12-20**
 ### Added
 - **Capacity-aware queue.** `_queue_claim` respects per-model

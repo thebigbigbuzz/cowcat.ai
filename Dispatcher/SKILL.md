@@ -338,7 +338,8 @@ The queue is a file-backed, multi-worker request broker under `state/queue/`:
   Studio and one for everything else. Every model on one llama-swap server
   shares a single slot, because the server serves one model at a time. A batch
   of large payloads therefore spreads across models instead of stampeding a
-  single server.
+  single server. A server that runs more llama.cpp slots can declare
+  `llamaswap.servers[].max_concurrency` in `config.json`; absent, one slot is assumed.
 - **Capacity waits are not failed attempts.** A busy/loading/unreachable server
   requeues the job after a short jittered delay and restores its attempt count;
   after 60 waits it falls back to a normal retry.

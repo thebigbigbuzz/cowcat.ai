@@ -6718,7 +6718,16 @@ def _capacity_key(reg, model):
     limit = int(entry.get("max_concurrency") or 0)
     if provider == "llamaswap":
         server = str(entry.get("server") or entry.get("id") or "")
-        return "llamaswap:%s" % server, max(1, limit or 1)
+        entry_limit = max(1, limit or 1)
+        # A server that runs more llama.cpp slots can declare it in
+        # config.json (`llamaswap.servers[].max_concurrency`). Without the
+        # override one slot is assumed, which is the safe default.
+        cfg_server = _llamaswap_server_by_id(server) or {}
+        try:
+            override = int(cfg_server.get("max_concurrency") or 0)
+        except (TypeError, ValueError):
+            override = 0
+        return "llamaswap:%s" % server, max(1, override or entry_limit)
     if provider == "lmstudio-local" or provider == "lmstudio-cloud":
         return ("model:%s" % canonical_model(model),
                 max(1, limit or 4))
