@@ -53,10 +53,33 @@ public struct RouterClient: Sendable {
         public let family: String
         public let requestedFamily: String
         public let text: String
+        let toolCalls: [ToolCall]
         public let usage: [String: Any]
         public let costUSD: Double?
         public let notionalUSD: Double?
         public let reconciled: Bool
+    }
+
+    /// OpenAI-style `tool_calls` rows -> `ToolCall`. Arguments may arrive as
+    /// the protocol's JSON string or (some providers) as an object.
+    static func parseToolCalls(_ raw: Any?) -> [ToolCall] {
+        guard let rows = raw as? [[String: Any]] else { return [] }
+        return rows.compactMap { row in
+            guard let fn = row["function"] as? [String: Any],
+                  let name = fn["name"] as? String, !name.isEmpty else { return nil }
+            let args: String
+            if let s = fn["arguments"] as? String {
+                args = s.isEmpty ? "{}" : s
+            } else if let obj = fn["arguments"] as? [String: Any],
+                      let data = try? JSONSerialization.data(withJSONObject: obj),
+                      let s = String(data: data, encoding: .utf8) {
+                args = s
+            } else {
+                args = "{}"
+            }
+            return ToolCall(id: (row["id"] as? String) ?? UUID().uuidString,
+                            name: name, arguments: args)
+        }
     }
 
     public struct Failure: Error, LocalizedError, Sendable {
@@ -377,6 +400,7 @@ public struct RouterClient: Sendable {
                      family: obj["family"] as? String ?? "gemini-other",
                      requestedFamily: obj["requested_family"] as? String ?? model,
                      text: text,
+                     toolCalls: Self.parseToolCalls(obj["tool_calls"]),
                      usage: obj["usage"] as? [String: Any] ?? [:],
                      costUSD: obj["cost_usd"] as? Double,
                      notionalUSD: obj["notional_usd"] as? Double,
@@ -404,16 +428,18 @@ public struct RouterClient: Sendable {
         return Reply(model: obj["model"] as? String ?? model,
                      family: obj["family"] as? String ?? model,
                      requestedFamily: model, text: text,
+                     toolCalls: Self.parseToolCalls(obj["tool_calls"]),
                      usage: obj["usage"] as? [String: Any] ?? [:],
                      costUSD: obj["cost_usd"] as? Double,
                      notionalUSD: obj["notional_usd"] as? Double,
                      reconciled: false)
     }
 
-    /// Streams text deltas from `router.py stream` (Gemini SSE passthrough).
-    public func streamText(model: String, body: [String: Any],
+    /// Streams parsed events from `router.py stream` (Gemini SSE passthrough):
+    /// text deltas, thought parts, and complete functionCall tool invocations.
+    func streamEvents(model: String, body: [String: Any],
                     maxOutputTokens: Int? = nil,
-                    approvalTopic: String? = nil) -> AsyncThrowingStream<String, Error> {
+                    approvalTopic: String? = nil) -> AsyncThrowingStream<StreamEvent, Error> {
         AsyncThrowingStream { continuation in
             guard let bodyFile = try? writeBody(body) else {
                 continuation.finish(throwing: Failure(code: 1, kind: "io",
@@ -457,7 +483,18 @@ public struct RouterClient: Sendable {
                         return
                     }
                     if let text = event.text, !text.isEmpty {
-                        continuation.yield(text)
+                        continuation.yield(.text(text))
+                    }
+                    if let reasoning = event.reasoning, !reasoning.isEmpty {
+                        continuation.yield(.reasoning(reasoning))
+                    }
+                    for frag in event.tools {
+                        guard let name = frag.name, !name.isEmpty else { continue }
+                        let args = (frag.arguments?.isEmpty == false) ? frag.arguments! : "{}"
+                        state.toolCalls.append(ToolCall(
+                            id: frag.id ?? UUID().uuidString, name: name,
+                            arguments: args,
+                            thoughtSignature: frag.thoughtSignature))
                     }
                 }
                 while let newline = state.buffer.firstIndex(of: 0x0A) {
@@ -490,6 +527,7 @@ public struct RouterClient: Sendable {
                 try? FileManager.default.removeItem(at: bodyFile)
                 state.lock.lock()
                 let ended = state.finished
+                let calls = state.toolCalls
                 state.finished = true
                 state.lock.unlock()
                 guard !ended else { return }
@@ -498,6 +536,7 @@ public struct RouterClient: Sendable {
                     continuation.finish(throwing: Self.failure(from: errData,
                                                                code: finished.terminationStatus))
                 } else {
+                    if !calls.isEmpty { continuation.yield(.toolCalls(calls)) }
                     continuation.finish()
                 }
             }
@@ -512,6 +551,31 @@ public struct RouterClient: Sendable {
             continuation.onTermination = { _ in
                 if process.isRunning { process.terminate() }
             }
+        }
+    }
+
+    /// Text-only view of `streamEvents` for callers and tests that only need
+    /// deltas.
+    public func streamText(model: String, body: [String: Any],
+                    maxOutputTokens: Int? = nil,
+                    approvalTopic: String? = nil) -> AsyncThrowingStream<String, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    for try await event in self.streamEvents(
+                        model: model, body: body,
+                        maxOutputTokens: maxOutputTokens,
+                        approvalTopic: approvalTopic) {
+                        if case .text(let text) = event, !text.isEmpty {
+                            continuation.yield(text)
+                        }
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
         }
     }
 
@@ -922,36 +986,25 @@ public struct RouterClient: Sendable {
     private final class StreamState: @unchecked Sendable {
         var buffer = Data()
         var finished = false
+        var toolCalls: [ToolCall] = []
         let lock = NSLock()
     }
 
     private struct StreamLine {
         public let text: String?
+        let reasoning: String?
+        let tools: [SSEParser.ToolFragment]
         let error: String?
     }
 
-    /// Minimal SSE parser for the router's Gemini stream passthrough.
+    /// SSE parser for the router's Gemini stream passthrough (reuses the
+    /// shared SSEParser so functionCall parts are recognised here too).
     private static func parseStreamLine(_ line: String) -> StreamLine? {
-        guard line.hasPrefix("data:") else { return nil }
-        let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
-        guard !payload.isEmpty, payload != "[DONE]",
-              let data = payload.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return nil
+        guard let event = SSEParser.event(from: line), !event.isDone else { return nil }
+        if let error = event.error {
+            return StreamLine(text: nil, reasoning: nil, tools: [], error: error)
         }
-        if let err = object["error"] as? [String: Any] {
-            return StreamLine(text: nil,
-                              error: err["message"] as? String ?? "provider error")
-        }
-        if let err = object["error"] as? String {
-            return StreamLine(text: nil, error: err)
-        }
-        var text = ""
-        if let candidates = object["candidates"] as? [[String: Any]],
-           let content = candidates.first?["content"] as? [String: Any],
-           let parts = content["parts"] as? [[String: Any]] {
-            text = parts.compactMap { $0["text"] as? String }.joined()
-        }
-        return StreamLine(text: text.isEmpty ? nil : text, error: nil)
+        return StreamLine(text: event.text, reasoning: event.reasoning,
+                          tools: event.tools, error: nil)
     }
 }

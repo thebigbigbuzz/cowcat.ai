@@ -307,8 +307,10 @@ struct StatusStripView: View {
             // telemetry | metadata.
             contextMeter
             cloudContextMenu
-            verticalRule
-            ModelMemoryBadge(server: modelServer)
+            if ModelMemoryBadge.shouldShow(loaded: modelServer.loaded) {
+                verticalRule
+                ModelMemoryBadge(server: modelServer)
+            }
         }
         .fixedSize()
     }

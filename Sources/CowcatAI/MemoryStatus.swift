@@ -47,6 +47,12 @@ enum MemoryFootprint {
 struct ModelMemoryBadge: View {
     @ObservedObject var server: LMSServerStore
 
+    /// The chip is only meaningful when a model is actually loaded on this
+    /// Mac; with nothing local loaded it is hidden entirely.
+    static func shouldShow(loaded: [LMSRunningModel]) -> Bool {
+        loaded.contains { $0.deviceIdentifier == nil }
+    }
+
     private var localBytes: Int64 {
         server.loaded
             .filter { $0.deviceIdentifier == nil }
@@ -78,15 +84,18 @@ struct ModelMemoryBadge: View {
     }
 
     /// Fixed width so a load or unload cannot reflow the strip.
+    @ViewBuilder
     var body: some View {
-        StatusPill {
-            Text(totalText)
-                .frame(width: 148, alignment: .leading)
+        if Self.shouldShow(loaded: server.loaded) {
+            StatusPill {
+                Text(totalText)
+                    .frame(width: 148, alignment: .leading)
+            }
+            .allowsHitTesting(false)
+            .help(tooltip)
+            .accessibilityLabel(tooltip)
+            .accessibilityIdentifier("status.model-memory")
         }
-        .allowsHitTesting(false)
-        .help(tooltip)
-        .accessibilityLabel(tooltip)
-        .accessibilityIdentifier("status.model-memory")
     }
 
     private static func compact(_ bytes: Int64) -> String {

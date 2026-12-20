@@ -75,6 +75,31 @@ struct StoredSession: Codable {
     var reasoning: String?
 }
 
+/// Independent scroll state for one transcript pane. The three panes each own
+/// an instance, so scrolling one never moves another.
+final class PaneScrollState: ObservableObject {
+    /// Normalized position, 0 = top, 1 = bottom.
+    @Published private(set) var fraction: Double = 1.0
+    /// True while the pane follows new output; a manual scroll detaches it.
+    @Published private(set) var follows = true
+
+    /// Manual scroll in this pane: stop auto-following until the user returns
+    /// to the bottom (or presses Latest).
+    func noteUserScroll(_ fraction: Double) {
+        let clamped = min(1, max(0, fraction))
+        self.fraction = clamped
+        // Only an exact bottom (the renderer reports 1.0 there) re-engages
+        // auto-follow; a few pixels up must show Latest rather than silently
+        // staying detached.
+        follows = clamped >= 1.0
+    }
+
+    func jumpToLatest() {
+        fraction = 1
+        follows = true
+    }
+}
+
 @MainActor
 final class ChatModel: ObservableObject {
     enum Role: String { case user, assistant, system, tool }
@@ -109,11 +134,18 @@ final class ChatModel: ObservableObject {
     }
 
     @Published var messages: [Message] = []
-    /// Shared scroll position for the three panes (0 = top, 1 = bottom).
-    @Published var scrollFraction: Double = 1.0
-    /// True while all panes follow new output; a manual scroll turns it off
-    /// and synchronizes the panes to the user's position.
-    @Published var followsOutput = true
+    /// Per-pane scroll state: the three transcript panes scroll independently.
+    let conversationScroll = PaneScrollState()
+    let dispatcherScroll = PaneScrollState()
+    let activityScroll = PaneScrollState()
+
+    /// A new or loaded session starts at the latest output in every pane.
+    private func resetPaneScroll() {
+        conversationScroll.jumpToLatest()
+        dispatcherScroll.jumpToLatest()
+        activityScroll.jumpToLatest()
+    }
+
     /// The composer text lives in its own observable object so a keystroke
     /// re-renders only the input row, not the panes, the transcript views and
     /// the status strip (which cost ~11% CPU for a 40-character burst).
@@ -131,28 +163,6 @@ final class ChatModel: ObservableObject {
     @Published var selectedModel: String = "" {
         didSet {
             RouterPrimaryModel.identifier = selectedModel
-            enforceDispatchCapability()
-        }
-    }
-
-    /// True when the primary can call dispatcher tools on the chat path.
-    /// Gemini and open-network models cannot. An empty selection (models still
-    /// loading, or Sensitive mode found nothing allowed) leaves the user's mode
-    /// untouched until a model is chosen.
-    var primarySupportsDispatch: Bool {
-        guard !selectedModel.isEmpty else { return true }
-        return !(selectedModel.hasPrefix("open:")
-            || AppModel.parse(selectedModel).0 == .gemini)
-    }
-
-    /// Keep the Dispatch invariant wherever the model changes — picker,
-    /// session restore, Sensitive auto-switch, model refresh. Leaving Dispatch
-    /// on behind a Gemini/open primary made the cowcat menu show Dispatch as
-    /// a checked-but-disabled ("unavailable") row, and toggling Sensitive
-    /// again only repainted it because the delayed model switch finally ran.
-    private func enforceDispatchCapability() {
-        if !primarySupportsDispatch, RouterControlSettings.shared.enabled {
-            RouterControlSettings.shared.enabled = false
         }
     }
     @Published var reasoning: String = "auto"
@@ -169,8 +179,8 @@ final class ChatModel: ObservableObject {
     /// The user always owns the primary interaction model. Single mode: it
     /// executes everything itself. Dispatch mode: it stays the conversation
     /// partner and may split the task into parallel subtasks via the
-    /// dispatcher tools. Selecting an LM Studio model never changes the mode;
-    /// selecting a Gemini model always drops Dispatch (they cannot call tools).
+    /// dispatcher tools. Selecting a model never changes the mode: every
+    /// provider gets the same tools on the chat path.
     @MainActor func selectModel(_ id: String) {
         if RouterControlSettings.sensitiveModeEnabled(),
            !isSensitiveLocalModel(id) {
@@ -178,8 +188,6 @@ final class ChatModel: ObservableObject {
             return
         }
         selectedModel = id
-        // `selectedModel.didSet` drops Dispatch mode when the new primary
-        // cannot call dispatcher tools (Gemini / open-network).
     }
 
     /// Models the picker may offer: in Sensitive mode only on-device models
@@ -403,20 +411,6 @@ final class ChatModel: ObservableObject {
                                       color: Self.conversationTheme.dim))
         }
         transcript = out
-    }
-
-    /// Manual scroll in any pane: keep the panes synchronized at this
-    /// normalized position, but stop auto-following new output until the user
-    /// returns to the bottom (or presses Latest).
-    func noteUserScroll(_ fraction: Double) {
-        let clamped = min(1, max(0, fraction))
-        scrollFraction = clamped
-        followsOutput = clamped >= 0.999
-    }
-
-    func jumpToLatest() {
-        scrollFraction = 1
-        followsOutput = true
     }
 
     private static func endMarker(size: CGFloat, color: NSColor) -> NSAttributedString {
@@ -845,13 +839,6 @@ final class ChatModel: ObservableObject {
             ?? WorkspaceStore.localWorkspace()
     }
 
-    /// File/shell tools run in the active workspace backend: local sandbox for
-    /// local/link workspaces, SSH for remote LmStudio machines. HTTP-only remote
-    /// workspaces are chat-only.
-    var toolsEnabled: Bool {
-        activeWorkspace.isLocal || activeWorkspace.kind == .ssh
-    }
-
     var researchBackend: WorkspaceBackend {
         if activeWorkspace.kind == .ssh, let config = activeWorkspace.sshConfig {
             return SSHBackend(config: config)
@@ -947,7 +934,7 @@ final class ChatModel: ObservableObject {
                let url = URL(string: base) {
                 client = LLMClient(baseURL: url)
                 serverURLString = base
-                status = "remote workspace: \(ws.name) - tools off"
+                status = "remote workspace: \(ws.name)"
             } else {
                 status = "invalid remote workspace URL"
             }
@@ -1333,6 +1320,9 @@ final class ChatModel: ObservableObject {
             return
         }
         input = ""
+        // A new turn always follows its output from the start, even if the
+        // pane was detached to read earlier text.
+        resetPaneScroll()
         messages.append(Message(role: .user, text: text))
         refreshTranscript()
         runAgent()
@@ -1348,6 +1338,7 @@ final class ChatModel: ObservableObject {
         while let last = messages.last, last.role == .assistant || last.role == .tool {
             messages.removeLast()
         }
+        resetPaneScroll()
         refreshTranscript()
         runAgent()
     }
@@ -1415,9 +1406,7 @@ final class ChatModel: ObservableObject {
         runToken = UUID()
         let token = runToken
         isStreaming = true
-        status = toolsEnabled
-            ? "thinking via \(modelName) (\(provider.rawValue))"
-            : "thinking via \(modelName) - tools off (remote workspace)"
+        status = "thinking via \(modelName) (\(provider.rawValue))"
         streamTask = Task { [weak self] in
             guard let self else { return }
             var rounds = 0
@@ -1427,27 +1416,25 @@ final class ChatModel: ObservableObject {
                 if Task.isCancelled || calls.isEmpty { break }
                 for call in calls {
                     if Task.isCancelled { break }
+                    // Every tool call - workspace, web and dispatcher - follows
+                    // the tool-calling dropdown. Only Automatic or an explicit
+                    // "Always allow" runs a call without the dropdown's policy.
+                    let policy = ToolPreferences.shared.executionPolicy
+                    var review: ToolCheckReview?
+                    if policy == .modelCheck {
+                        self.status = "checking \(call.name)..."
+                        review = await self.modelCheck(call, token: token)
+                    }
+                    if Task.isCancelled { break }
                     var approved = false
-                    if DispatcherTools.handles(call.name),
-                       RouterControlSettings.shared.enabled {
-                        // Broker calls are governed by the dispatcher's own
-                        // policy, quota and billing gates, and a single job can
-                        // be polled many times: never prompt per call.
+                    var deniedReason: String?
+                    switch ToolPolicyDecision.decide(policy: policy, review: review) {
+                    case .execute:
                         approved = true
-                    } else {
-                        let policy = ToolPreferences.shared.executionPolicy
-                        var review: ToolCheckReview?
-                        if policy == .modelCheck {
-                            self.status = "checking \(call.name)..."
-                            review = await self.modelCheck(call, token: token)
-                        }
-                        if Task.isCancelled { break }
-                        switch ToolPolicyDecision.decide(policy: policy, review: review) {
-                        case .execute:
-                            approved = true
-                        case .ask(let reason):
-                            approved = await self.requestApproval(call, reason: reason)
-                        }
+                    case .ask(let reason):
+                        approved = await self.requestApproval(call, reason: reason)
+                    case .deny(let reason):
+                        deniedReason = reason
                     }
                     if Task.isCancelled { break }
                     // Re-validate immediately before execution: approval can
@@ -1467,7 +1454,8 @@ final class ChatModel: ObservableObject {
                                                       argumentsJSON: call.arguments)
                         }.value
                     } else {
-                        result = .error("User denied permission for \(call.name).")
+                        result = .error(deniedReason
+                                        ?? "User denied permission for \(call.name).")
                     }
                     // A stopped or superseded run must never publish its result.
                     guard token == self.runToken, !Task.isCancelled else { return }
@@ -1579,12 +1567,11 @@ final class ChatModel: ObservableObject {
                 }
             }
             // Dispatcher tools are broker calls: they do not touch the
-            // workspace, so they work in every workspace kind (including
-            // chat-only remote endpoints). Only LM Studio models can call
-            // tools on this path.
+            // workspace, so they work in every workspace kind and for every
+            // primary transport.
             let dispatcherActive = RouterControlSettings.shared.enabled
                 && DispatcherTools.isAvailable
-            if dispatcherActive, provider == .lmstudio {
+            if dispatcherActive {
                 // Deliver completions the model would otherwise have to
                 // remember to poll for, then tell it how to use the broker.
                 // The inbox poll is a router subprocess on the request path;
@@ -1603,24 +1590,28 @@ final class ChatModel: ObservableObject {
             // System messages are rebuilt per request and never stored, so the
             // transcript and session files stay free of injected context.
             history = AgentContext.apply(prefixes: prefixes, to: history)
+            // Tools are offered to every primary, whatever its provider or
+            // workspace; the tool-calling dropdown is the only gate (Off sends
+            // no tool specs at all).
+            let toolSpecs: [[String: Any]]? = ToolPreferences.shared.executionPolicy == .off
+                ? nil
+                : ToolRegistry.specs(includeWorkspace: true,
+                                     includeDispatcher: dispatcherActive)
             let stream: AsyncThrowingStream<StreamEvent, Error>
             switch provider {
             case .lmstudio where modelName.hasPrefix("open:"):
-                // Open-network model: chat routes through the dispatcher, not
-                // the local server, and exposes no tools to the model.
+                // Open-network model: chat routes through the dispatcher's
+                // `openai-call` with the same tools as a local primary.
                 stream = client.streamOpenNetwork(routerModel: modelName,
-                                                  messages: history)
+                                                  messages: history,
+                                                  tools: toolSpecs)
             case .lmstudio:
-                let toolSpecs: [[String: Any]]? = (toolsEnabled ||
-                    (dispatcherActive && provider == .lmstudio))
-                    ? ToolRegistry.specs(includeWorkspace: toolsEnabled,
-                                         includeDispatcher: dispatcherActive)
-                    : nil
                 stream = client.streamChat(model: modelName, messages: history,
                                            tools: toolSpecs,
                                            reasoning: reasoning)
             case .gemini:
-                stream = client.streamGemini(model: modelName, messages: history)
+                stream = client.streamGemini(model: modelName, messages: history,
+                                             tools: toolSpecs)
             }
             // Coalesce streamed tokens: publish UI/transcript updates at ~20 Hz
             // instead of once per token (keeps long transcripts responsive).
@@ -1670,7 +1661,8 @@ final class ChatModel: ObservableObject {
             flushThinking()   // keep partial reasoning visible on failure
             // Local and linked-device models ride on the LM Studio server. If
             // it is down, start it once and retry instead of failing the turn.
-            if provider == .lmstudio, !serverRetried, !Task.isCancelled,
+            if provider == .lmstudio, !modelName.hasPrefix("open:"),
+               !serverRetried, !Task.isCancelled,
                await LMSServerLauncher.ensureRunning() {
                 status = "started the LM Studio server - retrying"
                 return await streamOnce(modelId: modelId, token: token,
@@ -1732,9 +1724,6 @@ final class ChatModel: ObservableObject {
 
     private func modelCheck(_ call: ToolCall, token: UUID) async -> ToolCheckReview {
         let (provider, primaryName) = AppModel.parse(selectedModel)
-        guard provider == .lmstudio else {
-            return .malformed(reason: "model checking requires an LM Studio model")
-        }
         // Prefer a good secondary (see ToolReviewer): a model reviewing its own
         // tool calls can be talked into approving them by the same text that
         // proposed the call. Self-review is the fallback for when no credible
@@ -1762,20 +1751,19 @@ final class ChatModel: ObservableObject {
 
         Return JSON only, exactly: {"allow":true|false,"reason":"short reason"}
         """
-        func runReview(_ model: String) async -> Result<String, Error> {
+        let reviewMessages: [ChatMessage] = [
+            .init(role: "system", content: "You are a strict tool-safety reviewer."),
+            .init(role: "user", content: prompt),
+        ]
+        func collect(_ stream: AsyncThrowingStream<StreamEvent, Error>)
+            async -> Result<String, Error> {
             var text = ""
             // Bounded: an unloaded secondary can JIT-load for minutes, and the
             // approval path must never look hung. A timeout counts as "no good
             // secondary available" and falls back to self-review.
             let deadline = Date().addingTimeInterval(AgentTuning.reviewTimeout)
             do {
-                for try await event in client.streamChat(
-                    model: model,
-                    messages: [.init(role: "system",
-                                     content: "You are a strict tool-safety reviewer."),
-                               .init(role: "user", content: prompt)],
-                    tools: nil,
-                    reasoning: "off") {
+                for try await event in stream {
                     if Task.isCancelled || token != runToken || Date() > deadline {
                         break
                     }
@@ -1786,11 +1774,30 @@ final class ChatModel: ObservableObject {
             }
             return .success(text)
         }
+        // The secondary is an LM Studio-hosted model on this endpoint; the
+        // primary can be any provider, so it reviews through its own transport.
+        func runSecondary(_ model: String) async -> Result<String, Error> {
+            await collect(client.streamChat(model: model, messages: reviewMessages,
+                                            tools: nil, reasoning: "off"))
+        }
+        func runPrimary() async -> Result<String, Error> {
+            if provider == .gemini {
+                return await collect(client.streamGemini(model: primaryName,
+                                                         messages: reviewMessages,
+                                                         tools: nil))
+            }
+            if primaryName.hasPrefix("open:") {
+                return await collect(client.streamOpenNetwork(routerModel: primaryName,
+                                                              messages: reviewMessages,
+                                                              tools: nil))
+            }
+            return await runSecondary(primaryName)
+        }
 
         var reviewerNote = ""
         var text: String
         if secondary != nil {
-            switch await runReview(reviewModel) {
+            switch await runSecondary(reviewModel) {
             case .success(let value)
                 where !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
                 text = value
@@ -1801,10 +1808,10 @@ final class ChatModel: ObservableObject {
                 // Secondary unreachable: self-review is allowed here because no
                 // good secondary was available in practice.
                 reviewerNote = "secondary reviewer \(reviewModel) unavailable (\(error.localizedDescription)); primary reviewed its own call"
-                text = (try? await runReview(primaryName).get()) ?? ""
+                text = (try? await runPrimary().get()) ?? ""
             }
         } else {
-            text = (try? await runReview(primaryName).get()) ?? ""
+            text = (try? await runPrimary().get()) ?? ""
         }
         guard token == runToken else { return .malformed(reason: "run stopped") }
         var review = ToolCheckReview.parse(text)
@@ -1817,7 +1824,8 @@ final class ChatModel: ObservableObject {
     private func chatMessage(_ m: Message) -> ChatMessage {
         ChatMessage(role: m.role.rawValue, content: m.text,
                     toolCallId: m.toolCallId,
-                    toolCalls: m.toolCalls.isEmpty ? nil : m.toolCalls)
+                    toolCalls: m.toolCalls.isEmpty ? nil : m.toolCalls,
+                    name: m.toolName)
     }
 
     // MARK: - Sessions (workspace-local persistence)
@@ -1916,6 +1924,7 @@ final class ChatModel: ObservableObject {
         currentSessionId = fresh
         syncDispatcherIdentity()
         messages = []
+        resetPaneScroll()
         refreshTranscript()
         status = status.isEmpty ? "new session" : status
         saveCurrent()
@@ -1942,6 +1951,7 @@ final class ChatModel: ObservableObject {
             _ = takeOwnership(of: "\(workspaceID)/\(currentSessionId)")
             syncDispatcherIdentity()
             messages = []
+            resetPaneScroll()
             refreshTranscript()
             saveCurrent()   // enqueued after the delete: creates the fresh session
         }
@@ -2025,6 +2035,7 @@ final class ChatModel: ObservableObject {
                     self.applySensitiveMode()
                 }
                 self.reasoning = stored.reasoning ?? "auto"
+                self.resetPaneScroll()
                 self.refreshTranscript()
             }
         }
@@ -2195,11 +2206,25 @@ enum TranscriptBuilder {
         }
         switch m.role {
         case .user:
-            out.append(MarkdownRenderer.attributed(from: m.text, baseSize: size,
-                                                   theme: theme))
+            // Input and output must be distinguishable at a glance in every
+            // colour theme: an accent role label plus a light accent wash on
+            // the user's words, a dim label and indented plain body for the
+            // agent.
+            appendLabel("YOU", color: theme.accent, size: size, to: out)
+            let body = NSMutableAttributedString(
+                attributedString: MarkdownRenderer.attributed(from: m.text,
+                                                             baseSize: size,
+                                                             theme: theme))
+            if body.length > 0 {
+                body.addAttribute(.backgroundColor,
+                                  value: theme.accent.withAlphaComponent(0.12),
+                                  range: NSRange(location: 0, length: body.length))
+            }
+            out.append(body)
         case .assistant:
             if m.text.isEmpty && m.toolCalls.isEmpty { return out }
             if !m.text.isEmpty {
+                appendLabel("COWCAT", color: theme.dim, size: size, to: out)
                 out.append(markdown
                     ? MarkdownRenderer.attributed(from: m.text, baseSize: size,
                                                   theme: theme, indent: 12)
@@ -2278,8 +2303,9 @@ enum TranscriptBuilder {
                                     size: CGFloat = ChatModel.defaultTextSize,
                                     to out: NSMutableAttributedString) {
         out.append(NSAttributedString(string: text + "\n", attributes: [
-            .font: MarkdownRenderer.mono(max(10, size * 0.62), weight: .semibold),
+            .font: MarkdownRenderer.mono(max(10, size * 0.64), weight: .semibold),
             .foregroundColor: color,
+            .kern: 0.8,
         ]))
     }
 }

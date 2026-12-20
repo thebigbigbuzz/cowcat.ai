@@ -1,21 +1,40 @@
 #!/bin/bash
-# Bumps VERSION (SemVer) and inserts a changelog section.
-# Usage: scripts/bump_version.sh [patch|minor|major]
+# Bumps VERSION and inserts a changelog section.
+# Default bumps the two-digit build suffix: 0.72.9 -> 0.72.9.01 -> 0.72.9.02.
+# Usage: scripts/bump_version.sh [build|patch|minor|major]
+# patch/minor/major change the release line and drop the build suffix; use
+# them only when told to move off the held version.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-PART="${1:-patch}"
+PART="${1:-build}"
 CURRENT="$(cat VERSION)"
-IFS='.' read -r MAJOR MINOR PATCH <<< "$CURRENT"
+IFS='.' read -r MAJOR MINOR PATCH BUILD <<< "$CURRENT"
 
 case "$PART" in
-  major) MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0 ;;
-  minor) MINOR=$((MINOR + 1)); PATCH=0 ;;
-  patch) PATCH=$((PATCH + 1)) ;;
-  *) echo "usage: $0 [patch|minor|major]" >&2; exit 2 ;;
+  build)
+    if [[ -n "${BUILD:-}" ]]; then
+      NEXT=$((10#$BUILD + 1))
+    else
+      NEXT=1
+    fi
+    NEW="$(printf '%s.%s.%s.%02d' "$MAJOR" "$MINOR" "$PATCH" "$NEXT")"
+    ;;
+  patch)
+    PATCH=$((PATCH + 1))
+    NEW="$MAJOR.$MINOR.$PATCH"
+    ;;
+  minor)
+    MINOR=$((MINOR + 1)); PATCH=0
+    NEW="$MAJOR.$MINOR.$PATCH"
+    ;;
+  major)
+    MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0
+    NEW="$MAJOR.$MINOR.$PATCH"
+    ;;
+  *) echo "usage: $0 [build|patch|minor|major]" >&2; exit 2 ;;
 esac
 
-NEW="$MAJOR.$MINOR.$PATCH"
 printf '%s\n' "$NEW" > VERSION
 
 python3 - "$NEW" <<'PY'

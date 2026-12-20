@@ -187,9 +187,8 @@ final class ScrollableMTKView: MTKView {
 struct MetalView: NSViewRepresentable {
     let transcript: NSAttributedString
     let isStreaming: Bool
-    var scrollFraction: Double = 1
-    var followsOutput: Bool = true
-    var onUserScroll: ((Double) -> Void)? = nil
+    /// This pane's own scroll state (position + whether it follows output).
+    @ObservedObject var scroll: PaneScrollState
     /// Accessible name for this pane ("Conversation", "Dispatcher", …). The
     /// Metal rasteriser draws into a plain MTKView, which by default reveals
     /// nothing to VoiceOver/AX; we mirror the transcript text onto the view's
@@ -202,8 +201,8 @@ struct MetalView: NSViewRepresentable {
         /// SwiftUI republishes the same NSAttributedString when nothing changed;
         /// re-feeding it forced a digest + rebuild check on every keystroke.
         weak var lastTranscript: NSAttributedString?
-        var lastFollowsOutput: Bool?
-        var lastScrollFraction: Double?
+        var lastFollows: Bool?
+        var lastFraction: Double?
         init() { renderer = MetalRenderer() }
     }
 
@@ -228,6 +227,9 @@ struct MetalView: NSViewRepresentable {
         // accessor overrides on ScrollableMTKView). Refreshed in `updateNSView`.
         view.accessiblePaneLabel = label
         view.accessibleText = transcript.string
+        context.coordinator.renderer?.onUserScroll = { [scroll] fraction in
+            scroll.noteUserScroll(fraction)
+        }
         return view
     }
 
@@ -241,18 +243,20 @@ struct MetalView: NSViewRepresentable {
         // Always on demand: the renderer requests a redraw when a newly
         // rasterised texture is published, on scroll, and on resize.
         let coordinator = context.coordinator
-        coordinator.renderer?.onUserScroll = onUserScroll
-        if coordinator.lastFollowsOutput != followsOutput {
-            coordinator.lastFollowsOutput = followsOutput
-            if followsOutput {
+        coordinator.renderer?.onUserScroll = { [scroll] fraction in
+            scroll.noteUserScroll(fraction)
+        }
+        if coordinator.lastFollows != scroll.follows {
+            coordinator.lastFollows = scroll.follows
+            if scroll.follows {
                 coordinator.renderer?.scrollToBottom()
             } else {
-                coordinator.lastScrollFraction = scrollFraction
-                coordinator.renderer?.setScrollFraction(scrollFraction)
+                coordinator.lastFraction = scroll.fraction
+                coordinator.renderer?.setScrollFraction(scroll.fraction)
             }
-        } else if !followsOutput, coordinator.lastScrollFraction != scrollFraction {
-            coordinator.lastScrollFraction = scrollFraction
-            coordinator.renderer?.setScrollFraction(scrollFraction)
+        } else if !scroll.follows, coordinator.lastFraction != scroll.fraction {
+            coordinator.lastFraction = scroll.fraction
+            coordinator.renderer?.setScrollFraction(scroll.fraction)
         }
         nsView.isPaused = true
         nsView.enableSetNeedsDisplay = true
@@ -473,26 +477,21 @@ enum SetupCheck {
 /// that redraw on every streaming token, and type erasure there costs SwiftUI
 /// the structural identity it uses to skip unchanged subtrees.
 private struct PaneBanner<Trailing: View>: View {
+    /// Scroll state for the pane under this banner. Observed here so the
+    /// "Latest ↓" control tracks only its own pane.
+    @ObservedObject var scroll: PaneScrollState
     let title: String
     var detail: String = ""
-    var active: Bool = false
-    /// Reasoning effort the cowcat thinking indicator wears while the banner
-    /// is active. `nil` shows the neutral auto cat.
-    var thinkingEffort: CatGlyph.Effort? = nil
+    /// Header tint: green while thinking, amber while a prompt is up, red
+    /// after an error, idle keeps the original banner surface.
+    var state: PaneBannerState = .idle
     var color: Color = .white.opacity(0.62)
     var identifier: String? = nil
-    var onLatest: (() -> Void)? = nil
     let trailing: Trailing
 
     var body: some View {
         HStack(spacing: 6) {
-            if active {
-                // Cowcat-themed thinking indicator inline in the banner, in
-                // place of the generic system spinner.
-                ThinkingCatIndicator(effort: thinkingEffort ?? .auto, size: 14)
-            } else {
-                Circle().fill(color.opacity(0.9)).frame(width: 6, height: 6)
-            }
+            Circle().fill(color.opacity(0.9)).frame(width: 6, height: 6)
             Text(title)
                 .font(AppTheme.Text.micro)
                 .fontWeight(.semibold)
@@ -504,8 +503,8 @@ private struct PaneBanner<Trailing: View>: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
-            if let onLatest {
-                Button(action: onLatest) {
+            if !scroll.follows {
+                Button { scroll.jumpToLatest() } label: {
                     Text("Latest ↓").font(AppTheme.Text.micro)
                 }
                 .buttonStyle(.plain)
@@ -518,7 +517,8 @@ private struct PaneBanner<Trailing: View>: View {
         }
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, minHeight: 24)
-        .background(AppTheme.elevated.opacity(0.35))
+        .background(state.background)
+        .animation(.easeOut(duration: 0.18), value: state)
         .overlay(alignment: .bottom) {
             Rectangle().fill(AppTheme.separator).frame(height: 1)
         }
@@ -834,8 +834,42 @@ struct ChatPaneView: View {
         return parts.joined(separator: " · ")
     }
 
-    private var latestAction: (() -> Void)? {
-        chat.followsOutput ? nil : { chat.jumpToLatest() }
+    /// Tool results produced in the current turn (after the latest user
+    /// message). Used so a failed tool tints the headers red until the next
+    /// turn rather than lingering forever.
+    private var currentTurnTools: [ChatModel.Message] {
+        guard let start = chat.messages.lastIndex(where: { $0.role == .user })
+        else { return [] }
+        return chat.messages[(start + 1)...].filter { $0.role == .tool }
+    }
+
+    private var activityHasError: Bool {
+        activity == .error
+            || currentTurnTools.contains { $0.text.hasPrefix("ERROR: ") }
+    }
+
+    private var dispatcherHasError: Bool {
+        activity == .error || currentTurnTools.contains {
+            DispatcherLog.reportsFailure(toolName: $0.toolName, text: $0.text)
+        }
+    }
+
+    private var conversationBannerState: PaneBannerState {
+        PaneBannerState.resolve(hasPrompt: chat.pendingApproval != nil,
+                                hasError: activityHasError,
+                                isThinking: chat.isStreaming)
+    }
+
+    private var dispatcherBannerState: PaneBannerState {
+        PaneBannerState.resolve(hasPrompt: chat.pendingApproval != nil,
+                                hasError: dispatcherHasError,
+                                isThinking: routerControl.enabled && chat.isStreaming)
+    }
+
+    private var activityBannerState: PaneBannerState {
+        PaneBannerState.resolve(hasPrompt: chat.pendingApproval != nil,
+                                hasError: activityHasError,
+                                isThinking: chat.isStreaming)
     }
 
     var body: some View {
@@ -846,23 +880,25 @@ struct ChatPaneView: View {
             // scroll independently; the divider resizes them.
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
-                    PaneBanner(title: "Agent mode",
+                    PaneBanner(scroll: chat.conversationScroll,
+                               title: "Agent mode",
                                detail: modelTitle,
-                               active: chat.isStreaming,
-                               thinkingEffort: effort,
+                               state: conversationBannerState,
                                color: chat.isStreaming
                                    ? AppTheme.accent : AppTheme.textSecondary,
                                identifier: "banner.conversation",
-                               onLatest: latestAction,
                                trailing: EmptyView())
                     ZStack {
                         MetalView(transcript: chat.transcript,
                                   isStreaming: chat.isStreaming,
-                                  scrollFraction: chat.scrollFraction,
-                                  followsOutput: chat.followsOutput,
-                                  onUserScroll: { chat.noteUserScroll($0) },
+                                  scroll: chat.conversationScroll,
                                   label: "Conversation")
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            // Small black gutter above and below the text so
+                            // scrolled lines never touch the pane header or
+                            // bottom edge.
+                            .padding(.vertical, 6)
+                            .background(AppTheme.canvas)
                         if chat.transcript.length == 0 && !chat.isStreaming {
                             paneHint(symbol: "text.bubble",
                                      title: "Awaiting input",
@@ -870,6 +906,7 @@ struct ChatPaneView: View {
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.bottom, 5)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if showActivity {
@@ -879,23 +916,23 @@ struct ChatPaneView: View {
                     .frame(width: 18)
                 VStack(spacing: 0) {
                     // Upper right: dispatcher <-> model protocol trace.
-                    PaneBanner(title: "Dispatcher",
+                    PaneBanner(scroll: chat.dispatcherScroll,
+                               title: "Dispatcher",
                                detail: routerControl.enabled
                                    ? (chat.isStreaming ? "live" : "armed") : "off",
-                               active: routerControl.enabled && chat.isStreaming,
+                               state: dispatcherBannerState,
                                color: routerControl.enabled
                                    ? AppTheme.accent : AppTheme.textSecondary,
                                identifier: "banner.dispatcher",
-                               onLatest: latestAction,
                                trailing: EmptyView())
                     ZStack {
                         MetalView(transcript: chat.dispatcherTranscript,
                                   isStreaming: chat.isStreaming,
-                                  scrollFraction: chat.scrollFraction,
-                                  followsOutput: chat.followsOutput,
-                                  onUserScroll: { chat.noteUserScroll($0) },
+                                  scroll: chat.dispatcherScroll,
                                   label: "Dispatcher")
                             .frame(maxHeight: .infinity)
+                            .padding(.vertical, 6)
+                            .background(AppTheme.canvas)
                         if chat.dispatcherTranscript.length == 0 && !chat.isStreaming {
                             paneHint(symbol: "arrow.triangle.branch",
                                      title: routerControl.enabled
@@ -906,6 +943,7 @@ struct ChatPaneView: View {
                         }
                     }
                     .frame(maxHeight: .infinity)
+                    .padding(.bottom, 5)
                     // One character of breathing room above and below the
                     // horizontal divider between the two right panes.
                     Rectangle()
@@ -913,21 +951,21 @@ struct ChatPaneView: View {
                         .frame(height: 1)
                         .padding(.vertical, AppTheme.charWidth)
                     // Lower right: thinking + full tool output.
-                    PaneBanner(title: "Thinking & tools",
+                    PaneBanner(scroll: chat.activityScroll,
+                               title: "Thinking & tools",
                                detail: activityDetail,
-                               active: chat.isStreaming,
+                               state: activityBannerState,
                                color: activity.color,
                                identifier: "banner.activity",
-                               onLatest: latestAction,
                                trailing: EmptyView())
                     ZStack {
                         MetalView(transcript: chat.activityTranscript,
                                   isStreaming: chat.isStreaming,
-                                  scrollFraction: chat.scrollFraction,
-                                  followsOutput: chat.followsOutput,
-                                  onUserScroll: { chat.noteUserScroll($0) },
+                                  scroll: chat.activityScroll,
                                   label: "Thinking & tools")
                             .frame(maxHeight: .infinity)
+                            .padding(.vertical, 6)
+                            .background(AppTheme.canvas)
                         if chat.activityTranscript.length == 0 && !chat.isStreaming {
                             paneHint(symbol: "sparkles",
                                      title: "No activity yet",
@@ -937,6 +975,7 @@ struct ChatPaneView: View {
                         }
                     }
                     .frame(maxHeight: .infinity)
+                    .padding(.bottom, 5)
                 }
                 .frame(width: activityWidth)
                 .frame(maxHeight: .infinity)
@@ -1277,18 +1316,16 @@ struct ChatPaneView: View {
         Menu {
             Section {
                 // Dispatcher control belongs on the chat page: it decides which
-                // model serves the next message. Gemini and open-network models
-                // cannot call dispatcher tools on the chat path, so Dispatch is
-                // disabled for both. The model is the single source of truth so
-                // the row cannot disagree with the actual Dispatch state.
-                let noToolsPrimary = !chat.primarySupportsDispatch
+                // model serves the next message. Every primary gets the same
+                // tools, so Dispatch is never disabled by provider.
                 Toggle(isOn: Binding(
                     get: { !routerControl.enabled },
                     set: { if $0 { routerControl.enabled = false } })) {
                     Label {
                         Text("Single: primary executes all work")
                     } icon: {
-                        Image(nsImage: ExecutionGlyph.menuImage(dispatch: false, size: 16))
+                        Image(nsImage: ExecutionGlyph.menuImage(dispatch: false, size: 16,
+                                                               active: !routerControl.enabled))
                     }
                 }
                 .help("Primary executes every step itself.")
@@ -1298,18 +1335,12 @@ struct ChatPaneView: View {
                     Label {
                         Text("Dispatch: delegate subtasks via dispatcher")
                     } icon: {
-                        Image(nsImage: ExecutionGlyph.menuImage(dispatch: true, size: 16))
+                        Image(nsImage: ExecutionGlyph.menuImage(dispatch: true, size: 16,
+                                                               active: routerControl.enabled))
                     }
                 }
-                .disabled(noToolsPrimary)
-                .help(noToolsPrimary
-                      ? "Dispatch tools require an LM Studio model."
-                      : "Primary keeps the conversation; independent subtasks run through the dispatcher.")
+                .help("Primary keeps the conversation; independent subtasks run through the dispatcher.")
                 .accessibilityLabel("Dispatcher control")
-                if noToolsPrimary {
-                    Label("Dispatch requires an LM Studio model",
-                          systemImage: "info.circle")
-                }
                 if routerControl.sensitiveMode {
                     Label("Sensitive: dispatcher limited to This Mac and LAN-only models",
                           systemImage: "info.circle")
@@ -1328,7 +1359,8 @@ struct ChatPaneView: View {
                         Label {
                             Text(level.menuTitle)
                         } icon: {
-                            Image(nsImage: CatGlyph.menuImage(effort: level, size: 16))
+                            Image(nsImage: CatGlyph.menuImage(effort: level, size: 16,
+                                                              active: chat.reasoning == level.rawValue))
                         }
                     }
                 }
@@ -1336,7 +1368,8 @@ struct ChatPaneView: View {
                 Text("THINKING EFFORT: reasoning budget")
             }
         } label: {
-            Image(nsImage: CatGlyph.menuImage(effort: effort, size: 22))
+            Image(nsImage: CatGlyph.menuImage(effort: effort, size: 22,
+                                                   dispatch: routerControl.enabled))
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
@@ -1362,21 +1395,18 @@ struct ChatPaneView: View {
                         Label {
                             Text(policy.menuTitle)
                         } icon: {
-                            Image(nsImage: ToolGlyph.menuImage(policy: policy, size: 16))
+                            Image(nsImage: ToolGlyph.menuImage(policy: policy, size: 16,
+                                                                   active: toolPrefs.executionPolicy == policy))
                         }
                     }
                 }
             } header: {
-                Text("TOOL EXECUTION: automatic or approval first")
+                Text("TOOL CALLING: how tool calls are approved")
             }
 
             Label(toolPrefs.executionPolicy.detail, systemImage: "info.circle")
             if toolPrefs.executionPolicy == .automatic {
-                Label("Write and shell tools execute without confirmation.",
-                      systemImage: "info.circle")
-            }
-            if !chat.toolsEnabled {
-                Label("Tools are disabled for HTTP-only workspaces.",
+                Label("Every tool call, including dispatcher calls, runs without confirmation.",
                       systemImage: "info.circle")
             }
 
@@ -1387,7 +1417,8 @@ struct ChatPaneView: View {
                     Label {
                         Text("Show tool calls")
                     } icon: {
-                        Image(nsImage: CatGlyph.menuImage(effort: .auto, size: 16))
+                        Image(nsImage: CatGlyph.menuImage(effort: toolPrefs.showToolCalls ? .low : .off,
+                                                              size: 16))
                     }
                 }
             } header: {
@@ -1399,10 +1430,10 @@ struct ChatPaneView: View {
         .menuStyle(.borderlessButton)
         .fixedSize()
         .capsuleChrome()
-        .help("Tool execution: \(toolPrefs.executionPolicy.label)")
-        .accessibilityLabel("Tool execution settings")
+        .help("Tool calling: \(toolPrefs.executionPolicy.label)")
+        .accessibilityLabel("Tool calling settings")
         .accessibilityValue(toolPrefs.executionPolicy.label)
-        .accessibilityHint("Choose whether tools run automatically or ask first.")
+        .accessibilityHint("Choose whether tool calls run automatically, ask first, are model-checked, or are off.")
         .accessibilityIdentifier("pane.tools")
     }
 
@@ -1498,17 +1529,12 @@ struct ChatPaneView: View {
         }
         .padding(10)
         .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: AppTheme.Radius.card))
-        // Keyboard focus is a white outer ring + amber inner ring, so it can
-        // never be mistaken for an active amber chip. A drop target gets the
-        // amber edge instead.
+        // Keyboard focus and a drop target use the amber accent edge; no white
+        // highlight ring around the message frame.
         .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.card)
-            .stroke(composerFocused ? AppTheme.focusRing
-                    : (dropActive ? AppTheme.accent : AppTheme.controlBorder),
+            .stroke(composerFocused || dropActive ? AppTheme.accent
+                    : AppTheme.controlBorder,
                     lineWidth: composerFocused || dropActive ? 2 : 1))
-        .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.card)
-            .inset(by: 3)
-            .stroke(composerFocused ? AppTheme.focusRingInner : .clear,
-                    lineWidth: 1.5))
         // Files dropped on the input are added to the prompt as workspace
         // paths, so the agent can read them (requested on the launch thread).
         .onDrop(of: [.fileURL], isTargeted: $dropActive) { providers in
