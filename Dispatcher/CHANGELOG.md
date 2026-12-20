@@ -8,6 +8,13 @@ Versioning: SemVer, maintained independently from the cowcat.ai app.
 - `_lan_peer_sanitize_snapshot` round-trips the capped snapshot through
   `json.dumps(..., allow_nan=False)` and refuses it on `TypeError`/`ValueError`,
   so a truncated peer record that cannot be decoded is never persisted.
+- llama-swap vision models are no longer gated out of `--needs vision` tasks.
+  llama-swap frequently reports a null `architecture`/`input_modalities` even for
+  genuine VLMs, so `"image" in modalities` alone marked real vision models as
+  non-vision. `llamaswap_inventory_entries` now also treats a curated `vision`
+  strength (name inference / `_LLAMASWAP_META`) as vision-capable, and
+  `gemma-4-26b-vision` is added to `_LLAMASWAP_META`. Covered by
+  `test_llamaswap_vision_survives_null_architecture`.
 
 ## v0.14.7 — **2026-12-20**
 ### Fixed
