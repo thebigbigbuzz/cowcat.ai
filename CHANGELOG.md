@@ -4,6 +4,23 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.9.41 — 2026-12-20
+### Added
+- **`--attach-runner`** on `queue submit`, `queue retry` and `interact` (env
+  `COWCAT_AI_RUNNER_ATTACHED=1`). On macOS, Local Network permission follows the
+  responsible process, so a detached queue runner can reach the internet but
+  never a LAN server. An attached runner keeps LAN access for as long as its
+  session lives. `queue submit` now also reports `runner_attached` and warns,
+  before the job runs, that detached llama-swap work will fail over to a WAN
+  model.
+### Fixed
+- **Corrected context claim from 0.72.9.40.** llama-swap does enforce its
+  advertised context (`exceed_context_size_error`); the oversized prompts that
+  appeared to succeed on a 16k model had actually been autoswitched to a 98k
+  model. The 0.14.10 `context_exceeded` kind and the warning stay, but the
+  wording that said the provider silently accepts oversized prompts was wrong.
+  Dispatcher 0.14.11.
+
 ## v0.72.9.40 — 2026-12-20
 ### Fixed
 - **LAN models no longer vanish when a server blips.** One failed `/v1/models`
@@ -21,11 +38,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
   before it was allowed to try another model. It now gets two short
   reachability retries and then fails the attempt so autoswitch moves the work
   to a model that answers.
-- **Oversized prompts are called out.** llama-swap sometimes accepts a prompt
-  beyond its advertised context and still reports `truncated: false`; a result
-  whose prompt tokens exceed the model's context now carries a warning. When
-  the server does reject it, the job error says `context_exceeded` instead of a
-  generic `http_400`, so autoswitch can move the work to a wider model.
+- **Context overflows are typed.** A provider rejection for an oversized prompt
+  now surfaces as `context_exceeded` instead of a generic `http_400`, so
+  autoswitch can move the work to a wider model, and a result whose prompt
+  tokens exceed the model's context carries a warning.
 
 ## v0.72.9.39 — 2026-12-20
 ### Fixed

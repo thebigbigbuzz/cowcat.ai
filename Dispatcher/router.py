@@ -6899,20 +6899,45 @@ def _queue_runner_alive():
         os.close(fd)
 
 
-def _queue_ensure_runner(workers):
+def _queue_runner_attached_requested(attach=False):
+    return bool(attach) or os.environ.get("COWCAT_AI_RUNNER_ATTACHED") == "1"
+
+
+def _queue_ensure_runner(workers, attach=False):
+    """Start a background queue runner unless one already holds the lock.
+
+    Detaching (setsid) lets the runner outlive its caller, which is what the app
+    wants. On macOS, though, Local Network permission follows the responsible
+    process: once a runner is reparented to launchd it can reach the internet but
+    never the LAN, so every llama-swap call fails with ENETUNREACH and the job
+    fails over to a WAN model. Callers that need LAN models from a shell pass
+    --attach-runner (or set COWCAT_AI_RUNNER_ATTACHED=1) to keep the runner in
+    their session for as long as that session lives.
+    """
     if _queue_runner_alive():
         return False
+    attached = _queue_runner_attached_requested(attach)
     os.makedirs(QUEUE_DIR, exist_ok=True)
     log = open(QUEUE_LOG_PATH, "a", encoding="utf-8")
     try:
         subprocess.Popen(
             [sys.executable, "-B", os.path.abspath(__file__), "queue", "run",
              "--workers", str(max(1, workers)), "--idle-timeout", "120"],
-            stdout=log, stderr=log, start_new_session=True,
-            env=dict(os.environ, MODEL_ROUTER_WORKSPACE=workspace_label()))
+            stdout=log, stderr=log, start_new_session=not attached,
+            env=dict(os.environ, MODEL_ROUTER_WORKSPACE=workspace_label(),
+                     COWCAT_AI_RUNNER_ATTACHED="1" if attached else "0"))
     finally:
         log.close()
     return True
+
+
+def _queue_runner_lan_warning():
+    """Why a detached runner is about to lose the LAN (macOS only)."""
+    if sys.platform != "darwin" or not llamaswap_enabled():
+        return None
+    return ("queue runner started detached; on macOS it cannot reach LAN servers, "
+            "so llama-swap work will fail over to WAN models. Use --attach-runner "
+            "(and keep the session open), or let the app own the runner.")
 
 
 def _queue_job_command(job):
@@ -7682,8 +7707,15 @@ def cmd_queue_submit(args):
                 _submit_controller(args), args.delivery or "notify")
         queue_save(job)
     started = False
+    attach = _queue_runner_attached_requested(getattr(args, "attach_runner", False))
     if not args.no_start:
-        started = _queue_ensure_runner(args.workers)
+        started = _queue_ensure_runner(args.workers,
+                                       attach=getattr(args, "attach_runner", False))
+    warnings = []
+    if started and not attach:
+        _lan_warning = _queue_runner_lan_warning()
+        if _lan_warning:
+            warnings.append(_lan_warning)
     dispatch_note = {
         "model": args.model,
         "why": (getattr(args, "dispatch_why", None)
@@ -7693,11 +7725,15 @@ def cmd_queue_submit(args):
     }
     if args.json:
         print(json.dumps({**job, "runner_started": started,
+                          "runner_attached": attach,
+                          "warnings": warnings,
                           "dispatch": dispatch_note}, indent=2))
     else:
         print("queued %s → %s (%s)\n  why: %s%s"
               % (job_id, job["model"], provider, dispatch_note["why"],
                  "\n  fallbacks: " + ", ".join(fallback_models) if fallback_models else ""))
+        for warning in warnings:
+            print("warning: " + warning, file=sys.stderr)
     return 0
 
 
@@ -8207,10 +8243,17 @@ def cmd_queue_retry(args):
             queue_save(job)
             retry_id = args.id
     started = False
+    attach = _queue_runner_attached_requested(getattr(args, "attach_runner", False))
     if not args.no_start:
-        started = _queue_ensure_runner(args.workers)
-    print(json.dumps({"id": retry_id, "status": "queued",
-                      "runner_started": started}, indent=2))
+        started = _queue_ensure_runner(args.workers,
+                                       attach=getattr(args, "attach_runner", False))
+    payload = {"id": retry_id, "status": "queued", "runner_started": started,
+               "runner_attached": attach}
+    if started and not attach:
+        _lan_warning = _queue_runner_lan_warning()
+        if _lan_warning:
+            payload["warnings"] = [_lan_warning]
+    print(json.dumps(payload, indent=2))
     return 0
 
 
@@ -8336,6 +8379,8 @@ def cmd_interact(args):
            or "explicit model requested")
     qargs = [sys.executable, "-B", os.path.abspath(__file__), "queue", "submit",
              "--model", primary, "--json", "--dispatch-why", why]
+    if getattr(args, "attach_runner", False):
+        qargs.append("--attach-runner")
     if fallbacks:
         qargs += ["--fallback-models", ",".join(fallbacks)]
     _tmp_prompt = None
@@ -10319,6 +10364,9 @@ def main():
     sp.add_argument("--idempotency-key")
     sp.add_argument("--workspace")
     sp.add_argument("--no-start", action="store_true")
+    sp.add_argument("--attach-runner", dest="attach_runner", action="store_true",
+                    help="keep the queue runner in this session (needed for LAN "
+                         "models on macOS; it exits when the session ends)")
     # Output is always JSON; the flag exists so every command accepts it and
     # clients (RouterClient) need no per-command special case.
     sp.add_argument("--json", action="store_true")
@@ -10371,6 +10419,9 @@ def main():
     qp.add_argument("--dispatch-why", dest="dispatch_why",
                     help="why this model was chosen (shown in the response)")
     qp.add_argument("--no-start", action="store_true")
+    qp.add_argument("--attach-runner", dest="attach_runner", action="store_true",
+                    help="keep the queue runner in this session (needed for LAN "
+                         "models on macOS; it exits when the session ends)")
     qp.add_argument("--controller",
                     help="stable conversation identity; defaults to workspace label")
     qp.add_argument("--delivery", choices=list(_DELIVERY_MODES), default=None,
@@ -10399,6 +10450,9 @@ def main():
     qp.add_argument("--workspace")
     qp.add_argument("--workers", type=int, default=4)
     qp.add_argument("--no-start", action="store_true")
+    qp.add_argument("--attach-runner", dest="attach_runner", action="store_true",
+                    help="keep the queue runner in this session (needed for LAN "
+                         "models on macOS; it exits when the session ends)")
     qp.add_argument("--json", action="store_true")
     qp.set_defaults(func=cmd_queue_batch)
 
@@ -10447,6 +10501,9 @@ def main():
     qp.add_argument("--id", required=True)
     qp.add_argument("--workers", type=int, default=4)
     qp.add_argument("--no-start", action="store_true")
+    qp.add_argument("--attach-runner", dest="attach_runner", action="store_true",
+                    help="keep the queue runner in this session (needed for LAN "
+                         "models on macOS; it exits when the session ends)")
     qp.set_defaults(func=cmd_queue_retry)
 
     qp = qs.add_parser("purge", help="remove old terminal jobs")

@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 import shutil
+import sys
 import tempfile
 import unittest
 
@@ -85,6 +86,79 @@ class ContextErrorTest(unittest.TestCase):
             self.assertEqual(payload["error"], "context_exceeded", payload)
         finally:
             srv.shutdown()
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class AttachedRunnerTest(unittest.TestCase):
+    """macOS Local Network permission follows the responsible process, so a
+    detached runner cannot reach LAN servers while an attached one can."""
+
+    def tearDown(self):
+        os.environ.pop("MODEL_ROUTER_HOME", None)
+        os.environ.pop("COWCAT_AI_RUNNER_ATTACHED", None)
+
+    def _spy(self, mod):
+        """Record Popen kwargs and always restore the real one: subprocess is a
+        shared module, so a leaked patch would break every later spawn."""
+        import types
+        calls = []
+        original = mod.subprocess.Popen
+
+        def fake_popen(argv, *a, **k):
+            calls.append({"argv": list(argv), **k})
+            return types.SimpleNamespace(pid=4242, poll=lambda: None, wait=lambda: 0)
+
+        mod.subprocess.Popen = fake_popen
+        self.addCleanup(setattr, mod.subprocess, "Popen", original)
+        return calls
+
+    def test_default_runner_is_detached(self):
+        mod, tmp = fresh_router()
+        try:
+            calls = self._spy(mod)
+            self.assertTrue(mod._queue_ensure_runner(2))
+            self.assertTrue(calls[0]["start_new_session"])
+            self.assertEqual(calls[0]["env"]["COWCAT_AI_RUNNER_ATTACHED"], "0")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_attach_runner_stays_in_the_session(self):
+        mod, tmp = fresh_router()
+        try:
+            calls = self._spy(mod)
+            mod._queue_ensure_runner(2, attach=True)
+            self.assertFalse(calls[0]["start_new_session"])
+            self.assertEqual(calls[0]["env"]["COWCAT_AI_RUNNER_ATTACHED"], "1")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_env_var_requests_attachment(self):
+        mod, tmp = fresh_router()
+        try:
+            os.environ["COWCAT_AI_RUNNER_ATTACHED"] = "1"
+            calls = self._spy(mod)
+            mod._queue_ensure_runner(2)
+            self.assertFalse(calls[0]["start_new_session"])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_lan_warning_only_when_a_lan_family_is_configured(self):
+        mod, tmp = fresh_router()
+        try:
+            self.assertIsNone(mod._queue_runner_lan_warning())  # nothing configured
+            cfg_path = os.path.join(tmp, "config.json")
+            cfg = json.load(open(cfg_path))
+            cfg["llamaswap"] = {"servers": [{"id": "s", "base_url": "http://127.0.0.1:9"}]}
+            cfg["llamaswap_keys"] = {"s": "sekret"}
+            json.dump(cfg, open(cfg_path, "w"))
+            mod._LLAMASWAP_SYNC_AT["at"] = None
+            warning = mod._queue_runner_lan_warning()
+            if sys.platform == "darwin":
+                self.assertIsNotNone(warning)
+                self.assertIn("--attach-runner", warning)
+            else:
+                self.assertIsNone(warning)
+        finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
 
