@@ -524,6 +524,33 @@ class RouterTest(unittest.TestCase):
         self.assertEqual(mod.llswap_meta("qwen3-30b-a3b")
                          ["capability_class"], "strong")
 
+    def test_llamaswap_vision_survives_null_architecture(self):
+        # llama-swap often returns architecture:null / no input_modalities even
+        # for real VLMs; the inventory must still mark such a model as
+        # vision-capable (via its curated "vision" strength), while a text-only
+        # model stays non-vision.
+        spec = importlib.util.spec_from_file_location("router_mod", self.router)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        mod._llamaswap_allowed_servers = lambda servers=None: [
+            {"id": "jaspurr", "base_url": "http://x"}]
+        mod._llamaswap_key = lambda s: "k"
+        mod._llamaswap_pick_url = lambda s: "http://x"
+        mod._llamaswap_catalog = lambda url, key: [
+            {"id": "gemma-4-26b-vision", "architecture": None,
+             "input_modalities": None, "capabilities": {}},
+            {"id": "qwen4-35b",
+             "architecture": {"input_modalities": ["text"]},
+             "capabilities": {}},
+        ]
+        entries = {e["id"]: e for e in mod.llamaswap_inventory_entries()}
+        self.assertTrue(
+            entries["llamaswap:jaspurr:gemma-4-26b-vision"]
+            ["capabilities"]["vision"])
+        self.assertFalse(
+            entries["llamaswap:jaspurr:qwen4-35b"]
+            ["capabilities"]["vision"])
+
     def test_manifest_reports_token_exhaustion(self):
         spec = importlib.util.spec_from_file_location("router_mod", self.router)
         mod = importlib.util.module_from_spec(spec)

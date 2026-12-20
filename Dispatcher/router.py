@@ -731,6 +731,7 @@ def registry_with_discovery(reg):
 # API key, mirroring how the LM Studio local overlay + open-net gating work.
 
 _LLAMASWAP_META = {
+    "gemma-4-26b-vision": {"capability_class": "standard", "speed": "medium", "strengths": ["vision", "chat"]},
     "qwen4-35b":   {"capability_class": "strong",   "speed": "medium", "strengths": ["reasoning", "code"]},
     "flint-1.1":   {"capability_class": "standard", "speed": "fast",   "strengths": ["code"]},
     "gemma-4-12b": {"capability_class": "standard", "speed": "medium", "strengths": ["vision", "chat"]},
@@ -1001,7 +1002,14 @@ def llamaswap_inventory_entries(servers=None):
                 "specialty": meta.get("specialty"),
                 "capabilities": {
                     "text": True,
-                    "vision": bool("image" in modalities),
+                    # llama-swap frequently reports a null architecture and no
+                    # input modalities even for genuine VLMs, so `image in
+                    # modalities` alone wrongly gates real vision models out of
+                    # vision tasks.  Fall back to the curated name-strength
+                    # inference (a "vision" strength) when modality metadata is
+                    # absent.
+                    "vision": bool("image" in modalities)
+                              or "vision" in meta["strengths"],
                     "tools": bool(caps.get("function_calling")),
                     "json": False,
                     "stream": True,
@@ -9099,7 +9107,15 @@ def _lan_peer_sanitize_snapshot(payload):
     generated = _lan_peer_str(payload.get("generated"), 40)
     if generated:
         clean["generated"] = generated
-    return _lan_peer_cap_snapshot(clean)
+    capped = _lan_peer_cap_snapshot(clean)
+    # A truncated snapshot must still be JSON-safe before it is stored: reject
+    # NaN/inf or anything unserializable rather than persisting a poisoned peer
+    # record that later reads cannot decode.
+    try:
+        json.loads(json.dumps(capped, allow_nan=False))
+    except (TypeError, ValueError):
+        return None
+    return capped
 
 
 # --- peer state (received snapshots in their own cache) ---

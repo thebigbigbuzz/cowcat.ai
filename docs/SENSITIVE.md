@@ -115,6 +115,14 @@ These are guarantees Sensitive mode does **not** make:
 9. **It is a one-click toggle.** Turning it off is immediate and
    unconfirmed; it is not a lock or password-protected switch.
 
+### The mobile bridge shell is outside this boundary
+
+Sensitive mode governs which models the app and dispatcher may contact. It does
+not sandbox the mobile chat's `run_command` tool, which executes shell commands
+in its workspace root by design, under the mobile client's authenticated
+session. If a task must not run shell commands, do not use that tool, and keep
+the mobile bridge on a trusted network.
+
 ## Decision table
 
 | Situation | Allowed in Sensitive mode? | Notes |
