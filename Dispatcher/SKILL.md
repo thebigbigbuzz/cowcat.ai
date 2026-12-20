@@ -345,9 +345,15 @@ The queue is a file-backed, multi-worker request broker under `state/queue/`:
 - Queue submission and `interact` are idempotent when `--idempotency-key`
   matches a queued/running/succeeded job.
 
-The queue executes **both** Gemini `call` jobs and LM Studio cloud/local jobs
-through the OpenAI-compatible `openai-call` adapter. Set `LMSTUDIO_BASE_URL` if
-the local LM Studio server is not at `http://127.0.0.1:1234/v1`.
+The queue executes jobs with the dispatcher's own commands: `call` for the
+Gemini API, `openai-call` for every OpenAI-compatible provider (LM Studio
+local/cloud, llama-swap servers, open-network endpoints). `openai-call`
+resolves the endpoint per model from the registry, so no provider is pinned to
+LM Studio: `LMSTUDIO_BASE_URL` (default `http://127.0.0.1:1234/v1`) affects
+LM Studio models only. A primary agent is never required to use LM Studio's
+adapter — if it already has a client for a provider it may call that provider
+directly, while the dispatcher keeps ownership of routing, admission and
+accounting.
 
 For async model work use `interact`: it dispatches, enqueues, and returns an
 interaction id and current `status` immediately. The issuing model can continue
@@ -414,7 +420,8 @@ returns:
 - protocol and dispatcher version
 - policy modes and weights
 - task classes and requirement names
-- gateway execution paths (direct, queue, session-managed, managed HTTP)
+- gateway execution commands (`call`, `openai-call`), queue, optional LM Studio
+  sessions, managed HTTP
 - operational limits (billing, disabled Pro, excluded devices, blacklist, paid toggle)
 - queue state
 - per-model capability records: context, vision/tools/JSON/streaming, speed,
