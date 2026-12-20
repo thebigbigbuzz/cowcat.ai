@@ -483,6 +483,60 @@ class RouterTest(unittest.TestCase):
             self.assertEqual(payload["model"], "models/gemini-3.5-flash")
             self.assertEqual(server.count, 2)
 
+    def test_queue_autoswitch_rerank_on_model_error(self):
+        """A retryable model error re-dispatches the payload to a new model
+        immediately (no backoff wait), records the switch and keeps the job."""
+        with StubServer(mode="fail_once") as server:
+            self.set_api_base(server.port)
+            p = self.run_router("queue", "submit", "--model",
+                                "models/gemini-flash-lite-latest",
+                                "--prompt", "autoswitch test",
+                                "--dispatch-task", "autoswitch test",
+                                "--no-start", "--retry-backoff", "30",
+                                "--max-attempts", "2", "--json")
+            self.assertEqual(p.returncode, 0, p.stderr)
+            job_id = json.loads(p.stdout)["id"]
+            run = self.run_router("queue", "run", "--workers", "1",
+                                  "--idle-timeout", "2", timeout=120)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            got = self.run_router("queue", "get", "--id", job_id, "--json")
+            payload = json.loads(got.stdout)
+            self.assertEqual(payload["status"], "succeeded", payload.get("error"))
+            self.assertNotEqual(payload["model"],
+                                "models/gemini-flash-lite-latest")
+            self.assertEqual(payload.get("autoswitches"), 1)
+            messages = [e.get("message", "") for e in payload.get("events", [])]
+            self.assertTrue(any("autoswitch" in m for m in messages), messages)
+            self.assertIn("models/gemini-flash-lite-latest",
+                          payload.get("tried_models") or [])
+
+    def test_autoswitch_respects_privacy_domain(self):
+        spec = importlib.util.spec_from_file_location("router_mod", self.router)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        job = {"sensitive": False, "privacy": "this-device",
+               "model": "models/gemini-flash-lite-latest",
+               "model_chain": [], "dispatch_task": "private work"}
+        choice = mod._autoswitch_choose(job, ["models/gemini-flash-lite-latest"])
+        if choice:
+            self.assertNotEqual(choice[1], "gemini")
+        sensitive_job = dict(job, sensitive=True)
+        self.assertEqual(mod._autoswitch_privacy(sensitive_job), "this-device")
+        self.assertTrue(mod.autoswitch_enabled(job))
+        self.assertFalse(mod.autoswitch_enabled({"autoswitch": False}))
+        self.assertFalse(mod.autoswitch_enabled({}, {"COWCAT_AI_AUTOSWITCH": "0"}))
+
+    def test_dispatch_exclude_skips_model(self):
+        first = self.run_router("dispatch", "--task", "write code",
+                                "--complexity", "high", "--json")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        primary = json.loads(first.stdout)["primary"]["model"]
+        again = self.run_router("dispatch", "--task", "write code",
+                                "--complexity", "high", "--exclude", primary,
+                                "--json")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertNotEqual(json.loads(again.stdout)["primary"]["model"], primary)
+
     def test_queue_submit_run_two_workers(self):
         with StubServer() as server:
             self.set_api_base(server.port)
