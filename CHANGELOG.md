@@ -4,6 +4,21 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.9.31 — 2026-12-20
+### Added
+- **“What is the Dispatcher?”** An end-user guide at
+  `docs/WHAT-IS-THE-DISPATCHER.md`, linked from the dispatcher-off pane and the
+  README. It explains what the dispatcher is, how a request flows, how a model
+  is chosen, the three privacy domains and Sensitive mode, the queue and
+  autoswitch, costs and limits, and the places in the app where all of it is
+  visible. Three diagrams (request flow, selection, job lifecycle) and three
+  screenshots are included.
+- The page was written by a cloud model from a verified fact sheet and checked
+  by a separate cloud model in four review rounds until it passed; the fact
+  sheet was extended only where a flagged claim was confirmed in the source.
+  The review trail is recorded in `.plans/what-is-dispatcher-review-2026-12-20.md`.
+- The dispatcher-off hint now carries a small amber link, “What is the
+  Dispatcher?”, to the GitHub copy of the page.
 ## v0.72.9.30 — 2026-12-20
 ### Fixed
 - **Review fixes across the dispatcher core** (dispatcher 0.14.4): the monthly

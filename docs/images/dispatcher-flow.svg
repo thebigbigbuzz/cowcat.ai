@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 660" width="1200" height="660" role="img" aria-labelledby="title desc">
+  <title id="title">How a request moves through the dispatcher</title>
+  <desc id="desc">You talk to the primary agent. The primary agent sends model work to the dispatcher and gets the answer back. The dispatcher runs the work on This Mac, a LAN server, or a cloud model. Tool calls stay with the primary agent.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#8A8172"/>
+    </marker>
+    <marker id="arrowDim" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#6E6557"/>
+    </marker>
+  </defs>
+  <rect width="1200" height="660" fill="#0B0B0A"/>
+
+  <text x="60" y="58" fill="#F2ECDE" font-family="SF Pro Text, Helvetica Neue, Arial, sans-serif" font-size="30" font-weight="700">One request, end to end</text>
+  <text x="60" y="88" fill="#B9B0A0" font-family="SF Pro Text, Helvetica Neue, Arial, sans-serif" font-size="16">The primary agent plans and talks to you. The dispatcher runs the model work.</text>
+
+  <!-- Row 1: you -> primary <-> dispatcher -->
+  <g font-family="SF Pro Text, Helvetica Neue, Arial, sans-serif">
+    <rect x="60" y="140" width="190" height="92" rx="14" fill="#211E19" stroke="#3A352C"/>
+    <text x="155" y="178" fill="#F2ECDE" font-size="19" font-weight="600" text-anchor="middle">You</text>
+    <text x="155" y="204" fill="#B9B0A0" font-size="13" text-anchor="middle">ask in the chat</text>
+
+    <rect x="330" y="140" width="270" height="92" rx="14" fill="#211E19" stroke="#FFB000" stroke-width="1.5"/>
+    <text x="465" y="176" fill="#F2ECDE" font-size="19" font-weight="600" text-anchor="middle">Primary agent</text>
+    <text x="465" y="202" fill="#C9BFAE" font-size="13" text-anchor="middle">the model you chose, your plan</text>
+
+    <rect x="700" y="140" width="200" height="92" rx="14" fill="#211E19" stroke="#3A352C"/>
+    <text x="800" y="176" fill="#F2ECDE" font-size="19" font-weight="600" text-anchor="middle">Dispatcher</text>
+    <text x="800" y="202" fill="#B9B0A0" font-size="13" text-anchor="middle">picks, runs, accounts</text>
+
+    <line x1="250" y1="186" x2="320" y2="186" stroke="#8A8172" stroke-width="2" marker-end="url(#arrow)"/>
+    <text x="286" y="172" fill="#8F8676" font-size="12" text-anchor="middle">asks</text>
+
+    <!-- Primary <-> Dispatcher: request out, answer back -->
+    <line x1="604" y1="176" x2="696" y2="176" stroke="#FFB000" stroke-width="2"
+          marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+    <text x="650" y="146" fill="#FFB000" font-size="13" text-anchor="middle">delegates</text>
+    <text x="650" y="252" fill="#C9A24A" font-size="12" text-anchor="middle">returns the answer</text>
+  </g>
+
+  <!-- Three execution lanes -->
+  <g font-family="SF Pro Text, Helvetica Neue, Arial, sans-serif">
+    <rect x="80" y="330" width="300" height="150" rx="16" fill="#141311" stroke="#4FD18B" stroke-width="1.5"/>
+    <circle cx="112" cy="364" r="7" fill="#4FD18B"/>
+    <text x="132" y="369" fill="#F2ECDE" font-size="18" font-weight="600">This Mac</text>
+    <text x="106" y="402" fill="#C9BFAE" font-size="14">LM Studio running on your own</text>
+    <text x="106" y="424" fill="#C9BFAE" font-size="14">machine. Private, free, fast.</text>
+    <text x="106" y="454" fill="#8F8676" font-size="13">what dispatch prefers first</text>
+
+    <rect x="430" y="330" width="300" height="150" rx="16" fill="#141311" stroke="#6BB6FF" stroke-width="1.5"/>
+    <circle cx="462" cy="364" r="7" fill="#6BB6FF"/>
+    <text x="482" y="369" fill="#F2ECDE" font-size="18" font-weight="600">Your LAN</text>
+    <text x="456" y="402" fill="#C9BFAE" font-size="14">Another machine or a llama-swap</text>
+    <text x="456" y="424" fill="#C9BFAE" font-size="14">server on your local network.</text>
+    <text x="456" y="454" fill="#8F8676" font-size="13">still your hardware, still free</text>
+
+    <rect x="780" y="330" width="300" height="150" rx="16" fill="#141311" stroke="#FFB000" stroke-width="1.5"/>
+    <circle cx="812" cy="364" r="7" fill="#FFB000"/>
+    <text x="832" y="369" fill="#F2ECDE" font-size="18" font-weight="600">Cloud</text>
+    <text x="806" y="402" fill="#C9BFAE" font-size="14">Gemini, LM Studio Cloud, or an</text>
+    <text x="806" y="424" fill="#C9BFAE" font-size="14">open-network endpoint.</text>
+    <text x="806" y="454" fill="#8F8676" font-size="13">used only when allowed</text>
+  </g>
+
+  <!-- Dispatcher <-> lanes: work down, answer up -->
+  <g stroke="#6E6557" stroke-width="2" fill="none"
+     marker-start="url(#arrowDim)" marker-end="url(#arrowDim)">
+    <path d="M 780 238 C 700 285, 330 285, 230 318"/>
+    <path d="M 800 238 L 580 318"/>
+    <path d="M 820 238 C 880 285, 1000 285, 930 318"/>
+  </g>
+
+  <g font-family="SF Pro Text, Helvetica Neue, Arial, sans-serif">
+    <text x="600" y="522" fill="#C9BFAE" font-size="15" text-anchor="middle">The dispatcher returns the answer to the primary, which decides what to tell you.</text>
+    <rect x="60" y="552" width="1080" height="44" rx="10" fill="#141311" stroke="#3A352C"/>
+    <text x="600" y="580" fill="#C9BFAE" font-size="14" text-anchor="middle">Tool calls stay with the primary agent. The dispatcher only routes and runs model requests.</text>
+  </g>
+</svg>

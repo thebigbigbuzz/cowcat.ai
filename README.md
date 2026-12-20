@@ -151,6 +151,7 @@ review approvals, and cross-check answers before relying on them.
 ## Documentation
 
 - [User guide](GUIDE.md) — everyday features, keyboard shortcuts, and troubleshooting
+- [What is the Dispatcher?](docs/WHAT-IS-THE-DISPATCHER.md) — end-user guide to routing, privacy, the queue, and autoswitch
 - [Sensitive mode](docs/SENSITIVE.md) — what the Sensitive button does and doesn't do (security definition; source for the planned GitHub page)
 - [Changelog](CHANGELOG.md) — what changed in each version
 - [Developing](docs/DEVELOPING.md) — architecture, build, and test instructions

@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 640" width="1200" height="640" role="img" aria-labelledby="title desc">
+  <title id="title">How the dispatcher chooses a model</title>
+  <desc id="desc">A task enters. Hard filters remove models that break privacy, the paid toggle, quota, circuits, or context and capability needs. The survivors are scored by quality, speed, price, privacy and observed history. The best becomes the primary and the next few become fallbacks. If nothing passes, the dispatcher refuses with a reason.</desc>
+  <defs>
+    <marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#8A8172"/>
+    </marker>
+    <marker id="a2g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#4FD18B"/>
+    </marker>
+  </defs>
+  <rect width="1200" height="640" fill="#0B0B0A"/>
+  <text x="60" y="58" fill="#F2ECDE" font-family="SF Pro Text, Helvetica Neue, Arial, sans-serif" font-size="30" font-weight="700">How the dispatcher chooses a model</text>
+  <text x="60" y="88" fill="#B9B0A0" font-family="SF Pro Text, Helvetica Neue, Arial, sans-serif" font-size="16">Filters first, then a score. A task never lands on a model that breaks a hard rule.</text>
+
+  <g font-family="SF Pro Text, Helvetica Neue, Arial, sans-serif">
+    <!-- 1 task -->
+    <rect x="60" y="150" width="220" height="96" rx="14" fill="#211E19" stroke="#3A352C"/>
+    <text x="170" y="190" fill="#F2ECDE" font-size="18" font-weight="600" text-anchor="middle">One task</text>
+    <text x="170" y="214" fill="#B9B0A0" font-size="13" text-anchor="middle">“review this design”</text>
+
+    <line x1="280" y1="198" x2="330" y2="198" stroke="#8A8172" stroke-width="2" marker-end="url(#a2)"/>
+
+    <!-- 2 filters -->
+    <rect x="340" y="130" width="380" height="250" rx="16" fill="#141311" stroke="#F26D6D" stroke-width="1.5"/>
+    <circle cx="372" cy="164" r="13" fill="#F26D6D"/>
+    <text x="372" y="169" fill="#0B0B0A" font-size="14" font-weight="700" text-anchor="middle">1</text>
+    <text x="396" y="170" fill="#F2ECDE" font-size="19" font-weight="600">Hard filters</text>
+    <text x="368" y="202" fill="#C9BFAE" font-size="14">Privacy domain and Sensitive mode</text>
+    <text x="368" y="228" fill="#C9BFAE" font-size="14">Paid toggle, billing, approval poll</text>
+    <text x="368" y="254" fill="#C9BFAE" font-size="14">Daily and per-minute quota</text>
+    <text x="368" y="280" fill="#C9BFAE" font-size="14">Circuit breakers on failing models</text>
+    <text x="368" y="306" fill="#C9BFAE" font-size="14">Context length, vision, tools, JSON</text>
+    <text x="368" y="332" fill="#F26D6D" font-size="13">any miss removes the model</text>
+    <text x="368" y="356" fill="#8F8676" font-size="12">excluded devices + blacklist also apply</text>
+
+    <line x1="720" y1="255" x2="770" y2="255" stroke="#8A8172" stroke-width="2" marker-end="url(#a2)"/>
+
+    <!-- 3 scoring -->
+    <rect x="780" y="150" width="360" height="210" rx="16" fill="#141311" stroke="#FFB000" stroke-width="1.5"/>
+    <circle cx="812" cy="184" r="13" fill="#FFB000"/>
+    <text x="812" y="189" fill="#0B0B0A" font-size="14" font-weight="700" text-anchor="middle">2</text>
+    <text x="836" y="190" fill="#F2ECDE" font-size="19" font-weight="600">Score the survivors</text>
+    <text x="808" y="222" fill="#C9BFAE" font-size="14">Expected quality for this task class</text>
+    <text x="808" y="248" fill="#C9BFAE" font-size="14">Speed and recent latency</text>
+    <text x="808" y="274" fill="#C9BFAE" font-size="14">Price (free before paid)</text>
+    <text x="808" y="300" fill="#C9BFAE" font-size="14">Privacy (This Mac and LAN first)</text>
+    <text x="808" y="326" fill="#C9BFAE" font-size="14">Past outcomes: success, empty, truncated</text>
+
+    <!-- results -->
+    <path d="M 960 360 L 960 400" stroke="#8A8172" stroke-width="2" marker-end="url(#a2)"/>
+    <rect x="780" y="410" width="170" height="86" rx="12" fill="#141311" stroke="#4FD18B" stroke-width="1.5"/>
+    <text x="865" y="444" fill="#4FD18B" font-size="16" font-weight="700" text-anchor="middle">Primary</text>
+    <text x="865" y="468" fill="#C9BFAE" font-size="13" text-anchor="middle">runs the task</text>
+
+    <rect x="970" y="410" width="170" height="86" rx="12" fill="#141311" stroke="#3A352C"/>
+    <text x="1055" y="444" fill="#C9BFAE" font-size="16" font-weight="600" text-anchor="middle">Fallbacks</text>
+    <text x="1055" y="468" fill="#8F8676" font-size="13" text-anchor="middle">2–3 ranked spares</text>
+
+    <text x="972" y="392" fill="#8F8676" font-size="12" text-anchor="start">top score</text>
+
+    <!-- refuse -->
+    <path d="M 720 360 C 720 420, 700 440, 620 452" stroke="#F26D6D" stroke-width="2" fill="none" stroke-dasharray="5 5" marker-end="url(#a2)"/>
+    <rect x="330" y="420" width="290" height="76" rx="12" fill="#141311" stroke="#F26D6D"/>
+    <text x="345" y="450" fill="#F26D6D" font-size="15" font-weight="600">Nothing passes?</text>
+    <text x="345" y="474" fill="#C9BFAE" font-size="13">Refuse with the reason. No silent substitution.</text>
+
+    <rect x="60" y="530" width="1080" height="60" rx="12" fill="#141311" stroke="#3A352C"/>
+    <text x="600" y="556" fill="#C9BFAE" font-size="14" text-anchor="middle">Free and your own hardware come first. A paid model is used only when it is enabled and the task justifies it.</text>
+    <text x="600" y="578" fill="#8F8676" font-size="13" text-anchor="middle">Chat, tools and your conversation stay with the primary agent; the dispatcher chooses and runs the helper.</text>
+  </g>
+</svg>
