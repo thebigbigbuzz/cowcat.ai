@@ -1273,9 +1273,17 @@ struct ChatPaneView: View {
         .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: AppTheme.Radius.card))
         .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.card)
             .stroke(AppTheme.separator, lineWidth: 1))
-        // Deep-research lamp, centered on the row independent of how wide the
-        // left and right control groups are.
-        .overlay(alignment: .center) { ResearchActivityIndicator() }
+        // Deep-research lamp plus the active dispatcher timers, centered on
+        // the row independent of how wide the left and right control groups
+        // are. Timers sit beside the lamp so the lamp keeps the centre.
+        .overlay(alignment: .center) {
+            HStack(spacing: 10) {
+                ResearchActivityIndicator()
+                DispatcherActivityTimers()
+            }
+        }
+        .onAppear { DispatcherActivityStore.shared.retain() }
+        .onDisappear { DispatcherActivityStore.shared.release() }
     }
 
     private func paneBarRow(compact: Bool) -> some View {
