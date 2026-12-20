@@ -4,7 +4,7 @@
 already use, give an agent a job, run cited research, and route background work—
 without an Electron shell or a Chromium runtime getting in the way.
 
-[Download v0.72.9.10](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.9.10) ·
+[Download v0.72.9.37](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.9.37) ·
 [User guide](GUIDE.md) · [Build from source](#build-from-source) ·
 [GPL-2.0](LICENSE)
 
