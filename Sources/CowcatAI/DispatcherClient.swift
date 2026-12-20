@@ -4,7 +4,7 @@ import Foundation
 /// the repository `VERSION` file by `scripts/bump_version.sh` and is surfaced
 /// in the cowcat.ai status strip.
 public enum DispatcherCoreInfo {
-    public static let version = "0.14.11"
+    public static let version = "0.14.14"
 }
 
 /// Thin Swift bridge to the dispatcher (`Dispatcher/router.py`).
@@ -827,8 +827,12 @@ public struct RouterClient: Sendable {
         return (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
     }
 
-    public func queueCancel(id: String) async throws {
-        _ = try await run(["queue", "cancel", "--id", id])
+    /// Cancelling another workspace's job needs the operator flag: the queue is
+    /// shared by every agent in the mesh and jobs belong to their submitter.
+    public func queueCancel(id: String, force: Bool = false) async throws {
+        var args = ["queue", "cancel", "--id", id]
+        if force { args.append("--force") }
+        _ = try await run(args)
     }
 
     public func queueRetry(id: String) async throws {

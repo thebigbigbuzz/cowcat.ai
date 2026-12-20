@@ -4,6 +4,34 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.9.44 — 2026-12-20
+### Fixed
+- **A job belongs to the workspace that submitted it.** The queue is shared by
+  every agent in the mesh, and `queue cancel`, `queue retry` and `queue purge`
+  acted on any job id, so one primary agent could stop another agent's work (a
+  stress run lost 20 queued jobs this way). Those commands now refuse a job from
+  another workspace with exit 3 `queue_not_owner`, record the refusal on the job,
+  and name the caller. The node operator keeps an override (`--force` or
+  `COWCAT_AI_OPERATOR=1`); the app's dashboard cancel passes it, the
+  model-callable `dispatcher_cancel` tool never does. Dispatcher 0.14.14.
+
+## v0.72.9.43 — 2026-12-20
+### Changed
+- A queue worker timeout is recorded with the same JSON envelope as provider
+  failures (`worker_timeout`), so tooling can classify it instead of parsing
+  bare text. Behavior is unchanged: the attempt is retried or autoswitched.
+  Dispatcher 0.14.13.
+
+## v0.72.9.42 — 2026-12-20
+### Fixed
+- **An empty answer is never a success, on either provider path.** A full
+  inventory sweep (76 models) found five Gemini jobs marked `succeeded` with an
+  empty reply: thinking models had stopped at `MAX_TOKENS` after producing no
+  text, and the Gemini path settled them as success while the OpenAI path
+  already failed them. Empty replies now fail retryably as `truncated` or
+  `empty_reply`, so the queue retries or autoswitches instead of handing back
+  nothing. Dispatcher 0.14.12.
+
 ## v0.72.9.41 — 2026-12-20
 ### Added
 - **`--attach-runner`** on `queue submit`, `queue retry` and `interact` (env

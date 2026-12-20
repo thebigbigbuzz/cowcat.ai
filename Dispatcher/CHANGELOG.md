@@ -3,6 +3,31 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.14.14 — 2026-12-20
+### Fixed
+- **Cross-workspace queue mutation.** `queue cancel`, `queue retry` and
+  `queue purge` accepted any job id, so any agent on the shared node could stop
+  another workspace's jobs. `_queue_assert_owner` now requires the caller's
+  workspace to match the job's, exits 3 `queue_not_owner` with `owner`/`caller`
+  in the envelope, and appends a "refused <action> by workspace" event to the
+  job so the attempt is auditable. `--force` / `COWCAT_AI_OPERATOR=1` is the
+  operator override; accepted cancels record `cancel_requested_by`.
+
+## v0.14.13 — 2026-12-20
+### Changed
+- `queue worker timeout after Ns` is now the familiar
+  `{"error": "worker_timeout", "code": 1, "detail": ...}` envelope, so a job's
+  failure can be classified without string matching. Retry/autoswitch behavior
+  is unchanged.
+
+## v0.14.12 — 2026-12-20
+### Fixed
+- `call` (Gemini) treated an empty candidate as success: a thinking model that
+  stopped on `MAX_TOKENS` before emitting text produced a `succeeded` job with
+  no content. `_empty_reply_kind` now classifies it (`truncated` when it hit the
+  output limit, `empty_reply` otherwise), settles the reservation as failed and
+  exits 1 so the queue retries or autoswitches. Matches the OpenAI path.
+
 ## v0.14.11 — 2026-12-20
 ### Added
 - `--attach-runner` (and `COWCAT_AI_RUNNER_ATTACHED=1`) on `queue submit`,
