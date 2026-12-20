@@ -121,8 +121,14 @@ or "while we are here" edits. Maintenance that keeps the project shippable
 wrong documentation) is allowed when it fixes something broken. Anything that
 does not clearly meet this bar needs the maintainer's explicit approval first.
 
-Blocking fixes keep patch-level bumps (0.72.9.xx; dispatcher 0.14.x), run the
-normal tests, and deploy to This Mac and the mini as usual.
+Blocking fixes keep patch-level bumps (0.72.9.xx; dispatcher 0.14.x) and run the
+normal tests.
+
+**Deploys are mini-only (since 2026-12-20).** Local app updates are on hold: do
+not rebuild or replace the repo-root `cowcat.ai.app` in place. Build in a
+temporary copy or worktree, rsync that bundle to
+`mini:/Applications/cowcat.ai.app`, and relaunch it there. Commits, tests,
+release packaging, and GitHub pushes are unaffected.
 
 ## Versioning
 
