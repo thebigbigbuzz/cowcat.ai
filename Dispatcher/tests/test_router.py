@@ -544,6 +544,70 @@ class RouterTest(unittest.TestCase):
         self.assertIn("daily_token_quota_exhausted",
                       row["unavailable_reasons"])
 
+    def test_queue_batch_creates_jobs_per_payload_and_model(self):
+        payload_dir = os.path.join(self.tmp, "payloads")
+        os.makedirs(payload_dir, exist_ok=True)
+        for name in ("1.md", "2.md"):
+            with open(os.path.join(payload_dir, name), "w") as f:
+                f.write("review " + name)
+        p = self.run_router(
+            "queue", "batch", "--payload-dir", payload_dir,
+            "--pattern", "*.md",
+            "--model", "models/gemini-flash-lite-latest",
+            "--model", "models/gemini-3.5-flash",
+            "--no-start", "--json")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        out = json.loads(p.stdout)
+        self.assertEqual(out["count"], 4)
+        self.assertEqual(out["payloads"], 2)
+        self.assertEqual(len({j["id"] for j in out["jobs"]}), 4)
+        self.assertEqual({j["payload"] for j in out["jobs"]}, {"1.md", "2.md"})
+        self.assertEqual({j["model"] for j in out["jobs"]},
+                         {"models/gemini-flash-lite-latest",
+                          "models/gemini-3.5-flash"})
+
+    def test_queue_claim_respects_model_capacity(self):
+        with open(self.registry) as f:
+            reg = json.load(f)
+        for m in reg["gemini"]["models"]:
+            if m.get("name") == "models/gemini-flash-lite-latest":
+                m["max_concurrency"] = 1
+        with open(self.registry, "w") as f:
+            json.dump(reg, f, indent=2)
+        for prompt in ("one", "two"):
+            p = self.run_router("queue", "submit", "--model",
+                                "models/gemini-flash-lite-latest",
+                                "--prompt", prompt, "--no-start", "--json")
+            self.assertEqual(p.returncode, 0, p.stderr)
+        spec = importlib.util.spec_from_file_location("router_mod", self.router)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        first = mod._queue_claim()
+        self.assertIsNotNone(first)
+        second = mod._queue_claim()
+        self.assertIsNone(second,
+                          "a second job for a single-slot model must wait")
+
+    def test_capacity_errors_are_classified(self):
+        spec = importlib.util.spec_from_file_location("router_mod", self.router)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        self.assertTrue(mod._is_capacity_error(
+            "llama-swap server 'fatbob' unreachable on every path"))
+        self.assertTrue(mod._is_capacity_error("HTTP 503 temporarily unavailable"))
+        self.assertFalse(mod._is_capacity_error("invalid model name"))
+        reg = {"llamaswap": {"models": [
+            {"id": "llamaswap:s1:a", "name": "llamaswap:s1:a",
+             "server": "s1", "max_concurrency": 1},
+            {"id": "llamaswap:s1:b", "name": "llamaswap:s1:b",
+             "server": "s1", "max_concurrency": 1},
+        ]}}
+        key_a, cap_a = mod._capacity_key(reg, "llamaswap:s1:a")
+        key_b, cap_b = mod._capacity_key(reg, "llamaswap:s1:b")
+        self.assertEqual(key_a, key_b,
+                         "models on one llama-swap server share one slot")
+        self.assertEqual((cap_a, cap_b), (1, 1))
+
     def test_queue_autoswitch_rerank_on_model_error(self):
         """A retryable model error re-dispatches the payload to a new model
         immediately (no backoff wait), records the switch and keeps the job."""
