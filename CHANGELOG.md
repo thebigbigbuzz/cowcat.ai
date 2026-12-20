@@ -4,6 +4,13 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.9.38 — 2026-12-20
+### Fixed
+- **One prompt, one answer.** Some LAN models restarted their whole answer
+  after every tool round, which surfaced as several replies to a single prompt.
+  Continuation rounds now carry a short instruction to continue the answer in
+  progress, and a round that reproduces an earlier answer verbatim is dropped
+  instead of appended. Blocking-bug fix under the feature freeze.
 ## v0.72.9.37 — 2026-12-20
 ### Changed
 - **Feature freeze.** cowcat.ai is frozen at this release. Only blocking bugs

@@ -352,6 +352,10 @@ final class ChatModel: ObservableObject {
     /// First message index of the in-flight turn (so an error turn never
     /// annotates a reply from an earlier turn).
     private var turnStartIndex = 0
+    /// 0 for the first model round of a user turn, 1+ after tool results. Used
+    /// to tell the model to continue its answer instead of restarting it, and
+    /// to drop an exact repeat of text already produced in this turn.
+    private var toolRoundDepth = 0
     private var approvalContinuation: CheckedContinuation<Bool, Never>?
     private var approvalTimeoutTask: Task<Void, Never>?
     private var saveTask: Task<Void, Never>?
@@ -1512,8 +1516,10 @@ final class ChatModel: ObservableObject {
         streamTask = Task { [weak self] in
             guard let self else { return }
             var rounds = 0
+            toolRoundDepth = 0
             while rounds < ChatModel.AgentTuning.maxToolRounds && !Task.isCancelled {
                 rounds += 1
+                toolRoundDepth = rounds - 1
                 let calls = await self.streamOnce(modelId: modelId, token: token)
                 if Task.isCancelled || calls.isEmpty { break }
                 for call in calls {
@@ -1894,6 +1900,15 @@ final class ChatModel: ObservableObject {
                 runContextCache = (token, context)
             }
             if !context.isEmpty { prefixes.append(context) }
+            if toolRoundDepth > 0 {
+                // Tool output belongs to the answer already in progress. Models
+                // that treat every round as a fresh request otherwise restate
+                // the whole answer, which reads as several replies to one prompt.
+                prefixes.append("Tool output above belongs to the current request. "
+                                + "Continue the same answer from where you stopped. "
+                                + "Do not repeat or restate earlier text; if the tool "
+                                + "output adds nothing new, reply with nothing.")
+            }
             // Dispatcher guidance only travels when its tools actually exist:
             // otherwise the prompt would name callable tools the model does
             // not have (and the tool-calling Off setting would be contradicted).
@@ -2073,6 +2088,13 @@ final class ChatModel: ObservableObject {
                                                  identity: controllerIdentity)
             for claim in deferredClaims { trackedDispatcherJobs.remove(claim.jobId) }
         }
+        // A later round that reproduces an earlier answer verbatim is the same
+        // reply, not a second one: drop it so one prompt shows one answer.
+        if calls.isEmpty, toolRoundDepth > 0, let last = messages.indices.last,
+           messages[last].role == .assistant,
+           isRepeatedTurnText(messages[last].text, upTo: last) {
+            messages.removeLast()
+        }
         if let last = messages.indices.last {
             if calls.isEmpty && messages[last].text.isEmpty {
                 messages.removeLast()
@@ -2100,6 +2122,22 @@ final class ChatModel: ObservableObject {
         messages.append(Message(role: .assistant, text: detail, isError: true,
                                 createdAt: now, workDuration: elapsed))
         refreshTranscript()
+    }
+
+    /// True when `text` repeats (ignoring case and whitespace) an assistant
+    /// message already produced in this turn, before `index`.
+    private func isRepeatedTurnText(_ text: String, upTo index: Int) -> Bool {
+        let norm = text.lowercased().filter { !$0.isWhitespace }
+        guard !norm.isEmpty else { return false }
+        var i = turnStartIndex
+        while i < index {
+            if messages[i].role == .assistant, messages[i].toolCalls.isEmpty {
+                let other = messages[i].text.lowercased().filter { !$0.isWhitespace }
+                if other == norm { return true }
+            }
+            i += 1
+        }
+        return false
     }
 
     /// Stamps the visible reply of the current turn with its completion time
