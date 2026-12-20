@@ -11,6 +11,7 @@ import SwiftUI
 struct ToolGlyph: View {
     var policy: ToolExecutionPolicy
     var size: CGFloat = 15
+    var active: Bool = true
 
     var body: some View {
         ZStack {
@@ -20,13 +21,15 @@ struct ToolGlyph: View {
                 .offset(x: size * 0.36, y: size * 0.29)
         }
         .frame(width: size * 1.32, height: size * 1.18)
+        .opacity(active ? 1 : 0.4)
         .accessibilityHidden(true)
     }
 
     private var badge: some View {
         Image(systemName: policy.icon)
             .font(.system(size: max(5, size * 0.32), weight: .bold))
-            .foregroundStyle(policy == .automatic ? AppTheme.warn : AppTheme.info)
+            .foregroundStyle(policy == .automatic ? AppTheme.warn
+                             : (policy == .off ? AppTheme.textSecondary : AppTheme.info))
             .padding(size * 0.055)
             .background(TuxedoCat.fur, in: Circle())
             .overlay(Circle().stroke(TuxedoCat.rim,
@@ -39,12 +42,13 @@ struct ToolGlyph: View {
     private static var imageCache: [String: NSImage] = [:]
 
     @MainActor
-    static func menuImage(policy: ToolExecutionPolicy, size: CGFloat = 15) -> NSImage {
-        let key = "\(policy.rawValue)-\(size)"
+    static func menuImage(policy: ToolExecutionPolicy, size: CGFloat = 15,
+                          active: Bool = true) -> NSImage {
+        let key = "\(policy.rawValue)-\(size)-\(active)"
         if let cached = imageCache[key] { return cached }
         let w = size * 1.32, h = size * 1.18
         let renderer = ImageRenderer(
-            content: ToolGlyph(policy: policy, size: size)
+            content: ToolGlyph(policy: policy, size: size, active: active)
                 .frame(width: w, height: h))
         renderer.scale = 2
         let image = renderer.nsImage
@@ -61,23 +65,19 @@ struct ToolGlyph: View {
 struct ExecutionGlyph: View {
     var dispatch: Bool
     var size: CGFloat = 15
+    var active: Bool = true
 
     var body: some View {
         ZStack {
             CatGlyph(effort: .auto, size: size)
                 .offset(x: -size * 0.10, y: -size * 0.07)
             if dispatch {
-                Image(systemName: "arrow.triangle.branch")
-                    .font(.system(size: max(5, size * 0.32), weight: .bold))
-                    .foregroundStyle(AppTheme.info)
-                    .padding(size * 0.055)
-                    .background(TuxedoCat.fur, in: Circle())
-                    .overlay(Circle().stroke(TuxedoCat.rim,
-                                             lineWidth: max(0.5, size * 0.045)))
+                DispatchBadge(size: size)
                     .offset(x: size * 0.36, y: size * 0.29)
             }
         }
         .frame(width: size * 1.32, height: size * 1.18)
+        .opacity(active ? 1 : 0.4)
         .accessibilityHidden(true)
     }
 
@@ -85,12 +85,13 @@ struct ExecutionGlyph: View {
     private static var imageCache: [String: NSImage] = [:]
 
     @MainActor
-    static func menuImage(dispatch: Bool, size: CGFloat = 15) -> NSImage {
-        let key = "\(dispatch)-\(size)"
+    static func menuImage(dispatch: Bool, size: CGFloat = 15,
+                          active: Bool = true) -> NSImage {
+        let key = "\(dispatch)-\(size)-\(active)"
         if let cached = imageCache[key] { return cached }
         let w = size * 1.32, h = size * 1.18
         let renderer = ImageRenderer(
-            content: ExecutionGlyph(dispatch: dispatch, size: size)
+            content: ExecutionGlyph(dispatch: dispatch, size: size, active: active)
                 .frame(width: w, height: h))
         renderer.scale = 2
         let image = renderer.nsImage
@@ -98,6 +99,21 @@ struct ExecutionGlyph: View {
         image.isTemplate = false
         imageCache[key] = image
         return image
+    }
+}
+
+/// Small branch badge worn by the cat when Dispatch is active.
+private struct DispatchBadge: View {
+    var size: CGFloat
+
+    var body: some View {
+        Image(systemName: "arrow.triangle.branch")
+            .font(.system(size: max(5, size * 0.32), weight: .bold))
+            .foregroundStyle(AppTheme.info)
+            .padding(size * 0.055)
+            .background(TuxedoCat.fur, in: Circle())
+            .overlay(Circle().stroke(TuxedoCat.rim,
+                                     lineWidth: max(0.5, size * 0.045)))
     }
 }
 
@@ -156,15 +172,20 @@ struct CatGlyph: View {
 
     var effort: Effort
     var size: CGFloat = 15
+    /// False for unselected menu rows, drawn dimmed so the active choice's
+    /// cat stands out alongside the checkmark.
+    var active: Bool = true
 
-    init(effort: Effort, size: CGFloat = 15) {
+    init(effort: Effort, size: CGFloat = 15, active: Bool = true) {
         self.effort = effort
         self.size = size
+        self.active = active
     }
 
     /// Resolve the effort string that `ChatModel.reasoning` carries.
-    init(reasoning: String, size: CGFloat = 15) {
-        self.init(effort: Effort(rawValue: reasoning) ?? .auto, size: size)
+    init(reasoning: String, size: CGFloat = 15, active: Bool = true) {
+        self.init(effort: Effort(rawValue: reasoning) ?? .auto,
+                  size: size, active: active)
     }
 
     var body: some View {
@@ -178,6 +199,7 @@ struct CatGlyph: View {
         }
         .frame(width: size, height: size)
         .opacity(effort.dimmed ? 0.5 : 1)
+        .opacity(active ? 1 : 0.4)
         .accessibilityHidden(true)
     }
 
@@ -377,15 +399,28 @@ struct CatGlyph: View {
     private static var imageCache: [String: NSImage] = [:]
 
     @MainActor
-    static func menuImage(effort: Effort, size: CGFloat = 15) -> NSImage {
-        let key = "\(effort.rawValue)-\(size)"
+    static func menuImage(effort: Effort, size: CGFloat = 15,
+                          active: Bool = true, dispatch: Bool = false) -> NSImage {
+        let key = "\(effort.rawValue)-\(size)-\(active)-\(dispatch)"
         if let cached = imageCache[key] { return cached }
-        let renderer = ImageRenderer(
-            content: CatGlyph(effort: effort, size: size)
-                .frame(width: size, height: size))
+        let w = dispatch ? size * 1.32 : size
+        let h = dispatch ? size * 1.18 : size
+        let content = ZStack {
+            if dispatch {
+                CatGlyph(effort: effort, size: size, active: active)
+                    .offset(x: -size * 0.10, y: -size * 0.07)
+                DispatchBadge(size: size)
+                    .offset(x: size * 0.36, y: size * 0.29)
+                    .opacity(active ? 1 : 0.4)
+            } else {
+                CatGlyph(effort: effort, size: size, active: active)
+            }
+        }
+        .frame(width: w, height: h)
+        let renderer = ImageRenderer(content: content)
         renderer.scale = 2
         let image = renderer.nsImage
-            ?? NSImage(size: NSSize(width: size, height: size))
+            ?? NSImage(size: NSSize(width: w, height: h))
         image.isTemplate = false
         imageCache[key] = image
         return image
@@ -415,34 +450,3 @@ struct CatGlyph: View {
     }
 }
 
-/// The thinking indicator for the Agent mode (agent id) bar: the tuxedo cat
-/// at the pane's current thinking effort, breathing gently while the model
-/// works. It replaces the generic system spinner as the banner's active
-/// indicator and lives inline in the bar, so the cowcat that already means
-/// "how hard is the model thinking" is the same cat that means "thinking now".
-/// Holds still under Reduce Motion.
-struct ThinkingCatIndicator: View {
-    var effort: CatGlyph.Effort = .auto
-    var size: CGFloat = 14
-
-    @State private var thinking = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        CatGlyph(effort: effort, size: size)
-            .scaleEffect(thinking ? 1.06 : 0.92)
-            .opacity(thinking ? 1.0 : 0.7)
-            .frame(width: size * 1.1, height: size * 1.1)
-            .onAppear {
-                if reduceMotion {
-                    thinking = true
-                } else {
-                    withAnimation(.easeInOut(duration: 0.65)
-                        .repeatForever(autoreverses: true)) {
-                        thinking = true
-                    }
-                }
-            }
-            .accessibilityHidden(true)
-    }
-}

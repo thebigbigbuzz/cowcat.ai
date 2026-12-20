@@ -57,11 +57,6 @@ enum AppTheme {
     static let selection = Color(hex: 0xFFB000).opacity(0.28)
     static let selectionEdge = accent
     static let selectionEdgeWidth: CGFloat = 2
-    /// Keyboard focus: white outer ring + amber inner ring, so it never reads
-    /// as an active amber chip.
-    static let focusRing = Color.white
-    static let focusRingInner = accent
-
     // MARK: Status tokens (dark-tuned; never raw system .green/.red/.orange)
     /// Tuxedo green-eye tone — 9.6:1 on surface.
     static let ok = Color(hex: 0x4FD18B)

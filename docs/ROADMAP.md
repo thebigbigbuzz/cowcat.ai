@@ -1,7 +1,7 @@
 # Status and roadmap
 
-Current version: **0.72.0** (dispatcher **0.13.0**); latest published release is
-**v0.72.0** (app 0.72.0, dispatcher 0.13.0; alpha). The release contains the
+Current version: **0.72.9.10** (dispatcher **0.13.0**); latest published release is
+**v0.72.9.10** (app 0.72.9.10, dispatcher 0.13.0; alpha). The release contains the
 Developer ID-signed and notarized app archive; no DMG is published. The app is
 self-contained — it bundles its own Python runtime. LM Studio is optional —
 models can come from any OpenAI-compatible server on the network, found

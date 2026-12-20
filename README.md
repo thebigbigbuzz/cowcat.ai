@@ -4,7 +4,7 @@
 already use, give an agent a job, run cited research, and route background work—
 without an Electron shell or a Chromium runtime getting in the way.
 
-[Download v0.72.0](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.0) ·
+[Download v0.72.9.10](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.9.10) ·
 [User guide](GUIDE.md) · [Build from source](#build-from-source) ·
 [GPL-2.0](LICENSE)
 
@@ -74,11 +74,11 @@ and manage optional providers from one settings window.
 ### Download
 
 The latest published GitHub release is
-[cowcat.ai v0.72.0](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.0).
+[cowcat.ai v0.72.9.10](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.9.10).
 
-- [cowcat.ai-0.72.0.zip](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.0/cowcat.ai-0.72.0.zip)
-- [cowcat.ai-0.72.0.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.0/cowcat.ai-0.72.0.sha256)
-- [cowcat.ai-0.72.0.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.0/cowcat.ai-0.72.0.txt)
+- [cowcat.ai-0.72.9.10.zip](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.9.10/cowcat.ai-0.72.9.10.zip)
+- [cowcat.ai-0.72.9.10.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.9.10/cowcat.ai-0.72.9.10.sha256)
+- [cowcat.ai-0.72.9.10.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.9.10/cowcat.ai-0.72.9.10.txt)
 
 **This release is a pre-release alpha.** The app is signed and notarized by Apple; the
 `.pkg` is not separately signed, so install from the zip. It is for evaluation, not important production
@@ -86,7 +86,7 @@ work. Read its release notes, verify the checksum, and only install it if you
 are comfortable running pre-release software.
 
 ```sh
-shasum -a 256 -c cowcat.ai-0.72.0.sha256
+shasum -a 256 -c cowcat.ai-0.72.9.10.sha256
 ```
 
 For the newest development code, build the app yourself instead.

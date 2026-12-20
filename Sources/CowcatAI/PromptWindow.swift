@@ -128,6 +128,7 @@ enum PromptWindow {
         return ChatMessage(role: message.role,
                            content: head + marker,
                            toolCallId: message.toolCallId,
-                           toolCalls: nil)
+                           toolCalls: nil,
+                           name: message.name)
     }
 }

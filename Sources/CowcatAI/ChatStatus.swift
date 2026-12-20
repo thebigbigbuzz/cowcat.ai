@@ -46,6 +46,33 @@ enum ChatActivity: String, Equatable {
     }
 }
 
+/// Light tint for a pane header, derived from what that pane is doing.
+/// Idle keeps the original elevated header color.
+enum PaneBannerState: Equatable {
+    case idle
+    case thinking
+    case prompt
+    case error
+
+    var background: Color {
+        switch self {
+        case .idle: return AppTheme.elevated.opacity(0.35)
+        case .thinking: return AppTheme.ok.opacity(0.18)
+        case .prompt: return AppTheme.warn.opacity(0.20)
+        case .error: return AppTheme.danger.opacity(0.22)
+        }
+    }
+
+    /// Approval prompt wins over an active run, an error over a later idle.
+    static func resolve(hasPrompt: Bool, hasError: Bool,
+                        isThinking: Bool) -> PaneBannerState {
+        if hasPrompt { return .prompt }
+        if hasError { return .error }
+        if isThinking { return .thinking }
+        return .idle
+    }
+}
+
 enum ChatStatusClassifier {
     static func activity(isStreaming: Bool, hasApproval: Bool,
                          status: String) -> ChatActivity {

@@ -45,6 +45,83 @@ enum SelfTest {
             && AppModel.parse("gemini:gemini-flash-lite-latest").0 == .gemini
             && AppModel.parse("qwen3-14b-mlx").0 == .lmstudio
 
+        // Gemini tool calling: functionCall parts parse into tool fragments and
+        // the request body carries functionDeclarations, functionCall and
+        // functionResponse turns with OpenAPI-uppercase schema types.
+        let gemToolLine = "data: {\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"name\":\"read_file\",\"args\":{\"path\":\"a.txt\"}},\"thoughtSignature\":\"sig-abc\"}]}}]}"
+        let gemToolEvent = SSEParser.event(from: gemToolLine)
+        let geminiToolParseOK = gemToolEvent?.tools.count == 1
+            && gemToolEvent?.tools.first?.name == "read_file"
+            && (gemToolEvent?.tools.first?.arguments?.contains("a.txt") ?? false)
+            && gemToolEvent?.tools.first?.thoughtSignature == "sig-abc"
+        let gemBody = LLMClient.geminiBody(messages: [
+            ChatMessage(role: "user", content: "read a.txt"),
+            ChatMessage(role: "assistant", content: "",
+                        toolCalls: [ToolCall(id: "call1", name: "read_file",
+                                             arguments: "{\"path\":\"a.txt\"}",
+                                             thoughtSignature: "sig-abc")]),
+            ChatMessage(role: "tool", content: "hello", toolCallId: "call1",
+                        name: "read_file"),
+        ], tools: [["type": "function", "function": [
+            "name": "read_file", "description": "Read a file",
+            "parameters": ["type": "object",
+                           "properties": ["path": ["type": "string"]],
+                           "required": ["path"]],
+        ]]])
+        let gemContents = gemBody["contents"] as? [[String: Any]] ?? []
+        let gemAssistantParts = gemContents.count == 3
+            ? (gemContents[1]["parts"] as? [[String: Any]] ?? []) : []
+        let gemToolParts = gemContents.count == 3
+            ? (gemContents[2]["parts"] as? [[String: Any]] ?? []) : []
+        let gemTools = gemBody["tools"] as? [[String: Any]]
+        let gemFirstTool: [String: Any]? = gemTools?.first
+        let gemDecls = gemFirstTool?["functionDeclarations"] as? [[String: Any]] ?? []
+        let gemDecl: [String: Any]? = gemDecls.first
+        let gemDeclParams = gemDecl?["parameters"] as? [String: Any]
+        let gemDeclProps = gemDeclParams?["properties"] as? [String: Any]
+        let gemPathSchema = gemDeclProps?["path"] as? [String: Any]
+        let geminiToolBodyOK = gemAssistantParts.contains {
+                ($0["functionCall"] as? [String: Any])?["name"] as? String == "read_file"
+                    && ($0["thoughtSignature"] as? String) == "sig-abc"
+            }
+            && gemToolParts.contains {
+                ($0["functionResponse"] as? [String: Any])?["name"] as? String == "read_file"
+            }
+            && gemDecls.first?["name"] as? String == "read_file"
+            && gemPathSchema?["type"] as? String == "STRING"
+        // OpenAI-format tool_calls from `openai-call` / SSE parse into ToolCall.
+        let parsedOpenCalls = RouterClient.parseToolCalls([
+            ["id": "call_1", "type": "function",
+             "function": ["name": "web_search", "arguments": "{\"query\":\"swift\"}"]],
+        ])
+        let toolCallsParseOK = parsedOpenCalls.count == 1
+            && parsedOpenCalls[0].name == "web_search"
+            && parsedOpenCalls[0].arguments.contains("swift")
+        // Gemini schemas flatten anyOf to a concrete branch (object preferred).
+        let anyOfSchema = LLMClient.geminiSchema([
+            "description": "task items",
+            "anyOf": [["type": "string"],
+                      ["type": "object",
+                       "properties": ["prompt": ["type": "string"]]]],
+        ])
+        let gemSchemaAnyOfOK = anyOfSchema["type"] as? String == "OBJECT"
+            && anyOfSchema["description"] as? String == "task items"
+        // Gemini 3 rejects functionCall parts without a thoughtSignature; old
+        // stored histories omit it, so a disabled validator bypass is emitted.
+        let legacyBody = LLMClient.geminiBody(messages: [
+            ChatMessage(role: "user", content: "hi"),
+            ChatMessage(role: "assistant", content: "",
+                        toolCalls: [ToolCall(id: "old", name: "read_file",
+                                             arguments: "{}")]),
+        ])
+        let legacyParts = ((legacyBody["contents"] as? [[String: Any]])?.last?["parts"]
+            as? [[String: Any]]) ?? []
+        let geminiSignatureFallbackOK = legacyParts.first?["thoughtSignature"]
+            as? String == "skip_thought_signature_validator"
+        let reasoningEffortOK = LLMClient.reasoningEffortValue("auto") == nil
+            && LLMClient.reasoningEffortValue("off") == "none"
+            && LLMClient.reasoningEffortValue("high") == "high"
+
         // Workspace discovery + URL normalization checks.
         let linkFixture = """
         {"peers":[
@@ -392,11 +469,23 @@ enum SelfTest {
                                   text: "```swift\nlet ok = true\n```\nDone."),
             ]).attr
             let sampleText = sample.string
-            // Labels were removed from the panes; assert the actual text flows
-            // through and that the old in-window labels are gone.
+            // Role blocks are clearly marked without the old bracketed tags:
+            // user input carries the accent YOU label and wash, assistant
+            // output carries the dim COWCAT label.
+            let userRange = (sampleText as NSString).range(of: "Hello")
+            let outputRange = (sampleText as NSString).range(of: "Done.")
+            let userWash = userRange.location != NSNotFound
+                && sample.attribute(.backgroundColor, at: userRange.location,
+                                    effectiveRange: nil) != nil
+            let outputPlain = outputRange.location != NSNotFound
+                && sample.attribute(.backgroundColor, at: outputRange.location,
+                                    effectiveRange: nil) == nil
             transcriptTextOK = sampleText.contains("Hello")
                 && sampleText.contains("let ok = true")
                 && sampleText.contains("Done.")
+                && sampleText.contains("YOU")
+                && sampleText.contains("COWCAT")
+                && userWash && outputPlain
                 && !sampleText.contains("[YOU]")
                 && !sampleText.contains("[ASSISTANT]")
                 && !sampleText.contains("-> right pane")
@@ -443,6 +532,9 @@ enum SelfTest {
                 renderer.setTranscript(MarkdownRenderer.attributed(
                     from: String(repeating: "# Head\nline alpha beta gamma\n", count: 24),
                     baseSize: 48))
+                // Lay out once so the pane knows its content height, then pin
+                // it to the top and check the viewport shows the first lines.
+                _ = renderer.renderOffscreen(width: 256, height: 256)
                 renderer.scrollToTop()
                 var scrollAnchorOK = false
                 if let tall = renderer.renderOffscreen(width: 256, height: 256) {
@@ -494,6 +586,54 @@ enum SelfTest {
                             && bottomRow <= p.height - 8
                     }
                 }
+                // Windowed scroll alignment: a three-band transcript must show
+                // the band that actually sits at the top, middle, and bottom of
+                // the scroll range. This catches a raster re-drawn from line 0
+                // (which made long panes jump back / show the wrong region).
+                var scrollBandsOK = false
+                do {
+                    let band = NSMutableAttributedString()
+                    let bandFont = NSFont.monospacedSystemFont(ofSize: 40, weight: .bold)
+                    func addBand(_ name: String, _ color: NSColor, count: Int) {
+                        for i in 0..<count {
+                            band.append(NSAttributedString(
+                                string: "\(name) \(i)\n",
+                                attributes: [.font: bandFont, .foregroundColor: color]))
+                        }
+                    }
+                    addBand("TOP", NSColor(red: 1, green: 0, blue: 0, alpha: 1), count: 6)
+                    addBand("MID", NSColor(red: 0, green: 1, blue: 0, alpha: 1), count: 30)
+                    addBand("BOT", NSColor(red: 0, green: 0, blue: 1, alpha: 1), count: 6)
+                    renderer.setTranscript(band)
+                    _ = renderer.renderOffscreen(width: 256, height: 256) // measure height
+                    func bandPixels(_ frame: OffscreenFrame) -> (r: Int, g: Int, b: Int) {
+                        var r = 0, g = 0, b = 0
+                        for i in 0..<(frame.width * frame.height) {
+                            let o = i * 4
+                            let rr = Double(frame.pixels[o + 2])
+                            let gg = Double(frame.pixels[o + 1])
+                            let bb = Double(frame.pixels[o])
+                            if rr > 80 && rr > gg && rr > bb { r += 1 }
+                            else if gg > 80 && gg > rr && gg > bb { g += 1 }
+                            else if bb > 80 && bb > rr && bb > gg { b += 1 }
+                        }
+                        return (r, g, b)
+                    }
+                    renderer.scrollToTop()
+                    let topFrame = renderer.renderOffscreen(width: 256, height: 256)
+                    renderer.setScrollFraction(0.5)
+                    let midFrame = renderer.renderOffscreen(width: 256, height: 256)
+                    renderer.scrollToBottom()
+                    let bottomFrame = renderer.renderOffscreen(width: 256, height: 256)
+                    if let topFrame, let midFrame, let bottomFrame {
+                        let top = bandPixels(topFrame)
+                        let mid = bandPixels(midFrame)
+                        let bottom = bandPixels(bottomFrame)
+                        scrollBandsOK = top.r > 100 && top.b < 20
+                            && mid.g > 100 && mid.r < 20 && mid.b < 20
+                            && bottom.b > 100 && bottom.r < 20
+                    }
+                }
                 renderer.scrollToTop()  // leave global state deterministic for later checks
 
                 let ok = variance > 1.0 && blackFraction > 0.50
@@ -501,7 +641,11 @@ enum SelfTest {
                     && transcriptRenderOK && transcriptTextOK
                     && sseOK && mdOK && modelsOK
                     && toolsOK && escapeBlocked && toolParseOK && scrollAnchorOK
+                    && scrollBandsOK
                     && shellOK && shellPipeOK && symlinkBlocked && geminiOK
+                    && geminiToolParseOK && geminiToolBodyOK && toolCallsParseOK
+                    && gemSchemaAnyOfOK && geminiSignatureFallbackOK
+                    && reasoningEffortOK
                     && workspacesOK && urlOK && tokenOK && windowingOK && tokenizerOK
                     && charBudgetOK && sseEventOK && boundedReadOK
                     && markdownViewerOK && memoryOK && schemeOK && normOK && hintOK
@@ -522,6 +666,12 @@ enum SelfTest {
                                   "markdown": mdOK,
                                   "models_parse": modelsOK,
                                   "gemini_parse": geminiOK,
+                                  "gemini_tool_parse": geminiToolParseOK,
+                                  "gemini_tool_body": geminiToolBodyOK,
+                                  "gemini_signature_fallback": geminiSignatureFallbackOK,
+                                  "tool_calls_parse": toolCallsParseOK,
+                                  "gemini_schema_anyof": gemSchemaAnyOfOK,
+                                  "reasoning_effort": reasoningEffortOK,
                                   "transcript_text": transcriptTextOK,
                                   "transcript_render": transcriptRenderOK,
                                   "streaming_publish": streamingPublishOK,
@@ -547,6 +697,7 @@ enum SelfTest {
                                    "unknown_model_rejected": unknownModelRejected,
                                    "router_available": dispatcherLive],
                     "render_checks": ["scroll_anchor": scrollAnchorOK,
+                                      "scroll_bands": scrollBandsOK,
                                       "ink_inside_margins": inkOK,
                                       "orientation": orientationOK,
                                       "ink_top_anchored": probeCentered],
@@ -1947,33 +2098,31 @@ enum SelfTest {
             model.selectModel(geminiModel.id)
             checks["sensitive_select_refuses_cloud"] = model.selectedModel == linkModel.id
 
-            // Dispatch invariant: a primary that cannot call dispatcher tools
-            // drops Dispatch however it became primary (session restore,
-            // refresh, picker). Leaving it on showed Dispatch as a
-            // checked-but-disabled "unavailable" row in the cowcat menu.
+            // Every primary gets the same tools: changing the model never
+            // drops Dispatch, whatever the provider.
             RouterControlSettings.shared.enabled = true
             model.selectedModel = linkModel.id
-            checks["local_primary_keeps_dispatch"] =
-                RouterControlSettings.shared.enabled && model.primarySupportsDispatch
+            checks["local_primary_keeps_dispatch"] = RouterControlSettings.shared.enabled
             model.selectedModel = geminiModel.id
-            checks["gemini_primary_drops_dispatch"] =
-                !RouterControlSettings.shared.enabled && !model.primarySupportsDispatch
-            RouterControlSettings.shared.enabled = true
+            checks["gemini_primary_keeps_dispatch"] = RouterControlSettings.shared.enabled
             model.selectedModel = openModel.id
-            checks["open_primary_drops_dispatch"] =
-                !RouterControlSettings.shared.enabled && !model.primarySupportsDispatch
-            // Sensitive wants a tool-capable primary of its own: a Gemini
-            // session model is replaced by the allowed local model in the same
-            // turn as the toggle, so the Dispatch row never goes unavailable.
+            checks["open_primary_keeps_dispatch"] = RouterControlSettings.shared.enabled
+            // Sensitive still blocks WAN: a Gemini session model is replaced by
+            // the allowed local model in the same turn as the toggle.
             model.models = catalog
             model.selectedModel = localModel.id
             model.selectedModel = geminiModel.id
-            RouterControlSettings.shared.enabled = true   // stale legacy state
+            RouterControlSettings.shared.enabled = true
             RouterControlSettings.shared.sensitiveMode = true
             checks["sensitive_switch_replaces_gemini_inline"] =
                 model.selectedModel == localModel.id
-            checks["sensitive_switch_dispatch_capable"] =
-                model.primarySupportsDispatch
+            checks["sensitive_switch_keeps_dispatch"] =
+                RouterControlSettings.shared.enabled
+            checks["tool_policy_off_denies"] =
+                ToolPolicyDecision.decide(policy: .off, review: nil)
+                    == .deny(reason: "Tools are off in the tool settings dropdown.")
+            checks["tool_policy_choices"] = ToolExecutionPolicy.allCases
+                == [.automatic, .askEveryTime, .modelCheck, .off]
             RouterControlSettings.shared.sensitiveMode = false
 
             box.payload["checks"] = checks
@@ -2033,14 +2182,75 @@ enum SelfTest {
         checks["font_family_valid"] = FontPreferences.shared.choices
             .contains(FontPreferences.shared.familyName)
 
+        // Model RAM chip appears only when this Mac has a model loaded; a
+        // remote-only or empty load list hides it.
+        let localLoaded = LMSRunningModel.parseList(
+            Data("[{\"identifier\":\"local-1\"}]".utf8)) ?? []
+        let remoteLoaded = LMSRunningModel.parseList(
+            Data("[{\"identifier\":\"remote-1\",\"deviceIdentifier\":\"peer\"}]".utf8)) ?? []
+        checks["memory_chip_hidden_without_local"] =
+            !ModelMemoryBadge.shouldShow(loaded: [])
+            && !ModelMemoryBadge.shouldShow(loaded: remoteLoaded)
+        checks["memory_chip_shown_with_local"] =
+            ModelMemoryBadge.shouldShow(loaded: localLoaded)
+            && ModelMemoryBadge.shouldShow(loaded: localLoaded + remoteLoaded)
+
+        // Pane header tint states: prompt wins over thinking, error over idle.
+        checks["banner_state_idle"] = PaneBannerState.resolve(
+            hasPrompt: false, hasError: false, isThinking: false) == .idle
+        checks["banner_state_thinking"] = PaneBannerState.resolve(
+            hasPrompt: false, hasError: false, isThinking: true) == .thinking
+        checks["banner_state_prompt"] = PaneBannerState.resolve(
+            hasPrompt: true, hasError: false, isThinking: true) == .prompt
+        checks["banner_state_error"] = PaneBannerState.resolve(
+            hasPrompt: false, hasError: true, isThinking: true) == .error
+        checks["dispatcher_failure_detected"] =
+            DispatcherLog.reportsFailure(toolName: "dispatcher_result",
+                                         text: "{\"status\":\"failed\"}")
+            && DispatcherLog.reportsFailure(toolName: "dispatcher_result",
+                                            text: "ERROR: offline")
+            && !DispatcherLog.reportsFailure(toolName: "dispatcher_result",
+                                             text: "{\"status\":\"done\"}")
+            && !DispatcherLog.reportsFailure(toolName: "read_file",
+                                             text: "ERROR: nope")
+
         MainActor.assumeIsolated {
             let chat = ChatModel()
-            chat.noteUserScroll(0.4)
-            checks["scroll_detaches_on_manual"] = !chat.followsOutput
-                && abs(chat.scrollFraction - 0.4) < 0.001
-            chat.jumpToLatest()
-            checks["scroll_latest_resumes"] = chat.followsOutput
-                && chat.scrollFraction == 1
+            chat.conversationScroll.noteUserScroll(0.4)
+            checks["scroll_detaches_on_manual"] = !chat.conversationScroll.follows
+                && abs(chat.conversationScroll.fraction - 0.4) < 0.001
+            checks["scroll_panes_independent"] = chat.dispatcherScroll.follows
+                && chat.dispatcherScroll.fraction == 1
+                && chat.activityScroll.follows
+                && chat.activityScroll.fraction == 1
+            chat.dispatcherScroll.noteUserScroll(0.25)
+            checks["scroll_panes_keep_own_positions"] =
+                abs(chat.conversationScroll.fraction - 0.4) < 0.001
+                && abs(chat.dispatcherScroll.fraction - 0.25) < 0.001
+                && chat.activityScroll.fraction == 1
+            chat.conversationScroll.jumpToLatest()
+            checks["scroll_latest_resumes"] = chat.conversationScroll.follows
+                && chat.conversationScroll.fraction == 1
+                && !chat.dispatcherScroll.follows
+
+            // Pulldown cowcat icons dim when their row is not the active
+            // setting, and the thinking capsule carries the Dispatch badge.
+            let activeCat = CatGlyph.menuImage(effort: .high, size: 16, active: true)
+            let inactiveCat = CatGlyph.menuImage(effort: .high, size: 16, active: false)
+            checks["menu_icon_active_distinct"] = activeCat !== inactiveCat
+                && activeCat.tiffRepresentation != inactiveCat.tiffRepresentation
+            let activeTool = ToolGlyph.menuImage(policy: .askEveryTime, size: 16, active: true)
+            let inactiveTool = ToolGlyph.menuImage(policy: .askEveryTime, size: 16, active: false)
+            checks["menu_tool_icon_active_distinct"] = activeTool !== inactiveTool
+                && activeTool.tiffRepresentation != inactiveTool.tiffRepresentation
+            let singleExec = ExecutionGlyph.menuImage(dispatch: false, size: 16, active: true)
+            let dispatchExec = ExecutionGlyph.menuImage(dispatch: true, size: 16, active: true)
+            checks["menu_exec_icon_dispatch_distinct"] = singleExec !== dispatchExec
+                && singleExec.tiffRepresentation != dispatchExec.tiffRepresentation
+            let plainCapsule = CatGlyph.menuImage(effort: .auto, size: 22, dispatch: false)
+            let dispatchCapsule = CatGlyph.menuImage(effort: .auto, size: 22, dispatch: true)
+            checks["menu_capsule_dispatch_distinct"] = plainCapsule !== dispatchCapsule
+                && plainCapsule.tiffRepresentation != dispatchCapsule.tiffRepresentation
         }
 
         emit(["checks": checks,
@@ -2237,7 +2447,6 @@ enum SelfTest {
             }
             box.payload["active"] = model.activeWorkspaceID
             box.payload["active_name"] = model.activeWorkspace.name
-            box.payload["tools_enabled"] = model.toolsEnabled
             box.payload["session"] = model.currentSessionId
             box.payload["stored"] = WorkspaceStore.activeID()
             box.payload["custom_count"] = WorkspaceStore.customWorkspaces().count
@@ -2309,13 +2518,11 @@ enum SelfTest {
 
             paneA.switchWorkspace("link-testdevice")
             c["switch_to_link"] = paneA.activeWorkspaceID == "link-testdevice"
-            c["link_tools_off"] = !paneA.toolsEnabled
 
             paneA.switchWorkspace("local")
             c["switch_to_this_mac"] = paneA.activeWorkspaceID == "local"
             c["chip_this_mac"] = paneA.activeWorkspace.name == "This Mac"
             c["persisted_this_mac"] = WorkspaceStore.activeID() == "local"
-            c["tools_on_for_local"] = paneA.toolsEnabled
             c["local_has_session"] = !paneA.currentSessionId.isEmpty
             // Let the async session restore finish before mutating the model,
             // otherwise the restored (empty) snapshot can clobber the seed.
@@ -2345,7 +2552,8 @@ enum SelfTest {
                                    "session": paneA.currentSessionId,
                                    "status": paneA.status]
 
-            // A custom HTTP workspace is chat-only and must expose no tools.
+            // A custom HTTP workspace switches the chat endpoint; tools stay
+            // available (the tool dropdown is the only gate).
             let remote = Workspace(
                 id: "remote-test", name: "Remote Test", kind: .remoteHTTP,
                 baseURL: "http://127.0.0.1:9/v1", deviceIdentifier: nil,
@@ -2355,12 +2563,10 @@ enum SelfTest {
             paneA.workspaces = registered
             paneA.switchWorkspace(remote.id)
             c["remote_http_selected"] = paneA.activeWorkspaceID == remote.id
-            c["remote_http_tools_off"] = !paneA.toolsEnabled
             c["remote_http_endpoint"] = paneA.serverURLString == remote.baseURL
             c["remote_http_has_session"] = !paneA.currentSessionId.isEmpty
             paneA.switchWorkspace("local")
             c["remote_http_return"] = paneA.activeWorkspaceID == "local"
-                && paneA.toolsEnabled
             c["remote_http_return_transcript"] = await Self.waitForTranscript(paneA)
 
             // Second pane (split view) returns from the link device to This Mac

@@ -5,6 +5,7 @@ enum ToolExecutionPolicy: String, CaseIterable, Identifiable {
     case automatic
     case askEveryTime
     case modelCheck
+    case off
 
     var id: String { rawValue }
 
@@ -13,6 +14,7 @@ enum ToolExecutionPolicy: String, CaseIterable, Identifiable {
         case .automatic: return "Automatic"
         case .askEveryTime: return "Ask every time"
         case .modelCheck: return "Model check"
+        case .off: return "Off"
         }
     }
 
@@ -24,6 +26,8 @@ enum ToolExecutionPolicy: String, CaseIterable, Identifiable {
             return "Require approval before every tool call."
         case .modelCheck:
             return "Let the model review each call; ask you if it denies or cannot verify."
+        case .off:
+            return "Do not offer tools to the model."
         }
     }
 
@@ -32,6 +36,7 @@ enum ToolExecutionPolicy: String, CaseIterable, Identifiable {
         case .automatic: return "shield.slash.fill"
         case .askEveryTime: return "hand.raised.fill"
         case .modelCheck: return "checkmark.shield.fill"
+        case .off: return "nosign"
         }
     }
 
@@ -43,6 +48,7 @@ enum ToolExecutionPolicy: String, CaseIterable, Identifiable {
         case .automatic: return "Automatic: run tools without asking"
         case .askEveryTime: return "Ask every time: approve each call"
         case .modelCheck: return "Model check: a model reviews each call"
+        case .off: return "Off: no tools offered to the model"
         }
     }
 }
@@ -81,10 +87,13 @@ enum ToolCheckReview: Equatable {
 enum ToolPolicyDecision: Equatable {
     case execute
     case ask(reason: String?)
+    case deny(reason: String)
 
     static func decide(policy: ToolExecutionPolicy,
                        review: ToolCheckReview?) -> ToolPolicyDecision {
         switch policy {
+        case .off:
+            return .deny(reason: "Tools are off in the tool settings dropdown.")
         case .automatic:
             return .execute
         case .askEveryTime:

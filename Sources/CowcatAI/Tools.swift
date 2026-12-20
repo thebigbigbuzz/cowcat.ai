@@ -4,6 +4,10 @@ struct ToolCall: Codable, Identifiable, Equatable {
     var id: String = UUID().uuidString
     var name: String
     var arguments: String  // raw JSON object
+    /// Gemini 3 attaches a thought signature to each functionCall part; it
+    /// must be replayed on the next turn or the API rejects the tool result
+    /// with HTTP 400 (missing thought_signature).
+    var thoughtSignature: String? = nil
 }
 
 enum ToolResult {

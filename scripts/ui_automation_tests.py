@@ -30,7 +30,7 @@ CORE_IDS = [
     "appbar.research", "appbar.dispatcher", "appbar.models",
     "appbar.settings", "composer", "send", "banner.conversation",
     "banner.dispatcher", "banner.activity", "pane.model", "pane.reasoning",
-    "pane.more",
+    "pane.tools",
 ]
 
 def run(args, timeout=30):
@@ -246,20 +246,24 @@ def main():
     checks["composer_accepts_text"] = any("ui automation probe" in (v or "") for v in values)
     set_value(pid, "composer", "")
 
-    # Text size lives in More actions now that the per-pane font menus are gone.
-    press(pid, "pane.more"); time.sleep(0.6)
+    # Text size lives in Settings > Appearance now that the per-pane font menus
+    # are gone.
+    press(pid, "appbar.settings"); time.sleep(0.9)
     t4 = tree(pid)
-    menu_items = [e for e in t4.get("elements", [])
-                  if e.get("role") == "AXMenuItem"]
-    titles = {(e.get("title") or "").strip() for e in menu_items}
-    checks["font_menu_opens"] = len(menu_items) > 0
-    checks["text_size_in_more_actions"] = "Text size" in titles or "Larger" in titles
-    target = next((e for e in menu_items
-                   if (e.get("title") or "").strip() in ("16 pt", "18 pt")), None)
-    if target:
-        press(pid, target.get("title") or "18 pt"); time.sleep(0.4)
+    t4_ids = ids(t4)
+    size_ids = ("settings.size.conversation", "settings.size.dispatcher",
+                "settings.size.activity")
+    checks["settings_text_size_controls"] = all(name in t4_ids for name in size_ids)
+    if checks["settings_text_size_controls"]:
+        press(pid, "settings.size.conversation"); time.sleep(0.6)
+        t5 = tree(pid)
+        titles = {(e.get("title") or "").strip() for e in t5.get("elements", [])
+                  if e.get("role") == "AXMenuItem"}
+        checks["text_size_menu_opens"] = any(t.endswith(" pt") for t in titles)
+        key(pid, "escape"); time.sleep(0.4)
     else:
-        key(pid, "escape")
+        checks["text_size_menu_opens"] = False
+    key(pid, "escape"); time.sleep(0.6)
 
     # Scroll + screenshots (screen recording optional).
     before_png = os.path.join(ROOT, "dist", "ui_before.png")

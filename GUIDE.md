@@ -2,9 +2,9 @@
 
 | | |
 | --- | --- |
-| App version | 0.72.0 (dispatcher 0.13.0) |
-| Latest release | v0.72.0 (alpha) |
-| Guide revision | 74 |
+| App version | 0.72.9.10 (dispatcher 0.13.0) |
+| Latest release | v0.72.9.10 (alpha) |
+| Guide revision | 86 |
 | Updated | 2026-12-19 |
 
 ## Welcome
@@ -30,15 +30,15 @@ and smart model routing on top. This guide explains how to use it.
 ## Install
 
 The latest published release is
-[cowcat.ai v0.72.0](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.0).
+[cowcat.ai v0.72.9.10](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.9.10).
 It is an **alpha pre-release**. The app is signed and notarized by Apple; the `.pkg`
 is not separately signed, so install from the zip. It is intended for evaluation, not important production work.
 
-1. Download [cowcat.ai-0.72.0.zip](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.0/cowcat.ai-0.72.0.zip),
-   [cowcat.ai-0.72.0.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.0/cowcat.ai-0.72.0.sha256),
-   and [cowcat.ai-0.72.0.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.0/cowcat.ai-0.72.0.txt).
+1. Download [cowcat.ai-0.72.9.10.zip](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.9.10/cowcat.ai-0.72.9.10.zip),
+   [cowcat.ai-0.72.9.10.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.9.10/cowcat.ai-0.72.9.10.sha256),
+   and [cowcat.ai-0.72.9.10.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.9.10/cowcat.ai-0.72.9.10.txt).
 2. Verify the download with
-   `shasum -a 256 -c cowcat.ai-0.72.0.sha256`.
+   `shasum -a 256 -c cowcat.ai-0.72.9.10.sha256`.
 3. Read the release notes. Only continue if you are comfortable installing
    pre-release software.
 4. Extract the ZIP, drag `cowcat.ai.app` to Applications, then launch cowcat.ai.
@@ -144,8 +144,10 @@ The model list refreshes automatically when you start the server or load a model
   trimmed" marker where older messages were dropped.
 - The transcript splits into two panes: the **conversation** (with tool
   notices) on the left and streamed **thinking + tool output** on the right.
-  The divider is draggable (double-click to equalize), and each pane has its
-  own font size (Settings → Appearance, 10–32 pt, remembered).
+  In the conversation pane, your messages carry a `YOU` label and a light
+  accent wash, while assistant replies carry a dim `COWCAT` label and an
+  indented body. The divider is draggable (double-click to equalize), and each
+  pane has its own font size (Settings → Appearance, 10–32 pt, remembered).
 - Drag files onto the prompt to insert their paths; the input bar shows an
   approximate context estimate ("ctx 3.4k") for the next request.
 - ANSI colours from tool and shell output are rendered; other escape sequences
@@ -255,26 +257,29 @@ to keep the machine from starting a server on its own.
 ## Working with the agent
 
 When you give the agent a task, it can read your files, write changes, and run
-commands. Reading is allowed automatically; anything that writes or runs a
-command asks for your approval first.
+commands. Every tool call follows the **tool-calling dropdown** (the cat with
+the shield badge on the second bar). Nothing is hardcoded on or off by model,
+provider or workspace:
+
+- **Automatic**: every tool call, including dispatcher calls, runs without asking.
+- **Ask every time**: prompt before every tool call.
+- **Model check**: a model reviews each call and asks you if it denies or is unsure.
+- **Off**: no tools are offered to the model.
+
+Tools work with every primary model (This Mac, LAN, Gemini, open-network) and
+in every workspace. Dispatch mode adds the dispatcher tools so the primary
+model can hand external model requests to the dispatcher; dispatched jobs stay
+text-only and never call tools themselves. All tool calls come from the primary
+model.
 
 The agent can also **search the web** (`web_search`): it queries the public
 web and reads back ranked results with title, URL and snippet. The search is
 read-only — the agent cannot open pages or post anything — and results are
 treated as untrusted evidence, so verify links before relying on them.
 
-The **shield menu** lets you choose how careful it is:
-
-- **Automatic** — do what's needed without asking.
-- **Ask every time** — always ask before writing or running anything.
-- **Model check** — have the model review each action and fall back to asking
-  you if it's unsure.
-
 **Always allow.** The approval card offers *Always allow <tool>*, which
 approves the current call and stops future prompts for that tool. Settings
-lists always-allowed tools with a Revoke button. Dispatcher tools are approved
-automatically: they are broker calls governed by the dispatcher's own quota and
-billing gates.
+lists always-allowed tools with a Revoke button.
 
 **Tool calls are hidden by default.** The transcript shows the answer, not the
 machinery; turn on **Show tool calls** in the tool menu (or Settings) to see
@@ -537,7 +542,7 @@ apply to a desktop chat app. Nothing here needs a configuration flag.
   you choose it, with no second copy of any picker below it.
 - **Labels and hints.** Every button, menu, field, and pane exposes a VoiceOver
   label, and the main controls add a hint describing the outcome (machine, chat,
-  model, thinking effort, tool execution, more actions). Icon-only buttons
+  model, thinking effort, tool calling, more actions). Icon-only buttons
   announce a name instead of “button”.
 - **State by two channels.** The thinking cat changes shape *and* colour, so the
   effort level is readable with colour-blindness or with VoiceOver off.
@@ -570,7 +575,7 @@ apply to a desktop chat app. Nothing here needs a configuration flag.
   is distracting.
 
 **Manual check.** With VoiceOver (⌘F5), the bar should announce “Machine”,
-“Chat”, “Model”, “Thinking effort”, and “Tool execution settings”, each
+“Chat”, “Model”, “Thinking effort”, and “Tool calling settings”, each
 followed by its hint.
 
 ## Revision history
@@ -651,3 +656,15 @@ followed by its hint.
 | 72 | 0.71.24 | 2026-12-19 | "Thinking Cowcat": pane banners show a cowcat thinking indicator while streaming (Agent mode banner uses the cat for the current thinking effort) instead of the system spinner. |
 | 73 | 0.71.25 | 2026-12-19 | "Settings Size Picker": the Appearance text-size dropdowns update immediately after a selection (each picker observes ChatModel) and show an unexpected stored size instead of a blank control. |
 | 74 | 0.72.0 | 2026-12-19 | "Sensitive": Sensitive mode (device or fully LAN-only, WAN blocked), cloud context cap, LAN peer sharing (Dispatcher 0.13.0), per-provider parity, tuxedo-cat identity, reviewed palette and layout, Settings Version tab, dispatch-invariant and HF listing fixes. |
+| 75 | 0.72.1 | 2026-12-19 | "Tool Call Parity": removed built-in tool-calling limits (Gemini, open-network and HTTP workspaces get tools; Dispatch never disabled by provider; model check works for any primary); the tool-calling dropdown is the only gate, with a new Off choice; dispatcher tools follow the dropdown; only the primary model calls tools. |
+| 76 | 0.72.2 | 2026-12-19 | "Quiet Frame": removed the white focus ring around the message frame (single amber edge); 5 px bottom padding on the pane header bars above each text frame. |
+| 77 | 0.72.3 | 2026-12-19 | "Unlinked Panes": Conversation, Dispatcher and Thinking & tools each scroll independently (own position and follow state, own Latest control); short panes no longer detach; session switches start at latest; viewport rasteriser lays out the full document and slices it correctly, keeps bottom-follow aligned, and supports full transcript height. |
+| 78 | 0.72.4 | 2026-12-19 | "Under Text": moved the 5 px pane spacing from below the header bars to below each transcript window. |
+| 79 | 0.72.5 | 2026-12-19 | "Header Signals": removed the tiny animated cat from the Agent mode bar; Agent mode, Dispatcher and Thinking & tools headers now tint green while thinking, amber while an approval prompt is up, red after an error, and keep the original color when idle. |
+| 80 | 0.72.6 | 2026-12-19 | "No Empty Chip": the model RAM chip and its separator are hidden from the bottom strip when no local model is loaded. |
+| 81 | 0.72.7 | 2026-12-19 | "Active Cats": pulldown cowcat icons highlight the active setting (dimmed inactive rows, Dispatch badge on the thinking capsule, state icon on Show tool calls). |
+| 82 | 0.72.8 | 2026-12-19 | "Input and Output": the conversation marks user input with a YOU label and light accent wash and assistant output with a dim COWCAT label and indented body. |
+| 83 | 0.72.9 | 2026-12-19 | "Text Gutter": 6 pt of black space at the top and bottom of each transcript text window (conversation, Dispatcher, Thinking & tools). |
+| 84 | 0.72.9.01 | 2026-12-19 | "Held Line": first build on the held 0.72.9 line; version bumps now increment the two-digit build suffix (0.72.9.01, 0.72.9.02, ...). |
+| 85 | 0.72.9.02 | 2026-12-19 | "Signature": Gemini tool calls replay `thoughtSignature` (with legacy fallback); Thinking Off maps to `reasoning_effort: none` for LM Studio; send/regenerate re-attach transcript panes to latest. |
+| 86 | 0.72.9.10 | 2026-12-19 | "Signature": full published release rolling up 0.72.1 through 0.72.9.02 since v0.72.0. |

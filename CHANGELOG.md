@@ -4,6 +4,192 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.9.10 — 2026-12-19 — "Signature" (alpha)
+Release build 10 of the held 0.72.9 line. Rolls up every change since v0.72.0
+(0.72.1 through 0.72.9.02) into the published app archive.
+
+### Fixed
+- **Gemini no longer fails after tool calls.** Gemini thinking models return a
+  `thoughtSignature` on each `functionCall` part and reject any replayed call
+  that omits it. The app now captures the signature from the stream, persists
+  it on the `ToolCall` (including across the Dispatcher), and sends it back on
+  the next request. Legacy stored calls without a signature use Gemini's
+  `skip_thought_signature_validator` fallback.
+- **Thinking set to Off no longer breaks LM Studio.** LM Studio rejects
+  `reasoning_effort: "off"`; the app maps Off to `none` and omits the field
+  for Auto.
+- **New output auto-follows on send and regenerate.** A pane scrolled up
+  (detached) re-attaches to latest when a new message is sent or the last
+  reply is regenerated.
+- **Dispatch stays Dispatch.** The primary-model/Dispatch invariant is
+  enforced whenever the primary changes; turning Sensitive off refreshes the
+  cloud model catalog immediately.
+- **HF / open-network models reach the picker again**, and the dispatcher
+  reports the HF model count correctly.
+- **Settings text-size picker** updates immediately after a selection.
+
+### Changed
+- **Tool Call Parity.** Tools are offered to every primary model and workspace;
+  the tool-calling dropdown is the only gate; only the primary model calls
+  tools, dispatching external model requests through the Dispatcher.
+- **Unlinked transcript panes.** Conversation, Dispatcher and Thinking & tools
+  scroll independently with their own follow state; role labels (`YOU`/
+  `COWCAT`), 6 pt transcript gutters, and auto-follow on new output.
+- **Reviewed chrome and icons.** Active cowcat pulldown icons, green/amber/red
+  header thinking signals, quiet composer focus edge, reset Send/resend
+  controls, visible provider strip, and tuxedo-cat iconography throughout.
+
+### Tests
+- `--selftest`, `--ui-ux-test`, `--ui-test`, `--api-tool-test`, and
+  `--model-selection-test` cover the Gemini signature round-trip, reasoning
+  effort mapping, pane follow state, tool policy, and dispatch invariants.
+
+
+## v0.72.9.02 — 2026-12-19 — "Signature" (alpha)
+### Fixed
+- **Gemini no longer fails after tool calls.** Gemini thinking models return a
+  `thoughtSignature` on each `functionCall` part and reject any replayed call
+  that omits it. The app now captures the signature from the stream, persists
+  it on the `ToolCall` (including across the Dispatcher), and sends it back on
+  the next request. Legacy stored calls without a signature use Gemini's
+  `skip_thought_signature_validator` fallback.
+- **Thinking set to Off no longer breaks LM Studio.** LM Studio rejects
+  `reasoning_effort: "off"`; the app maps Off to `none` and omits the field
+  for Auto.
+- **New output auto-follows on send and regenerate.** A pane scrolled up
+  (detached) re-attaches to latest when a new message is sent or the last
+  reply is regenerated.
+
+
+## v0.72.9.01 — 2026-12-19 — "Held Line" (alpha)
+### Changed
+- **Build 1 on the held 0.72.9 line.** Ships the 0.72.7 through 0.72.9 UI
+  updates (active cowcat pulldown icons, YOU/COWCAT role labels, transcript
+  text gutters) under the new two-digit build suffix scheme.
+
+
+## v0.72.9 — 2026-12-19 — "Text Gutter" (alpha)
+### Changed
+- **Black gutter above and below every transcript pane.** The conversation,
+  Dispatcher and Thinking & tools text windows now keep 6 pt of canvas-black
+  space at the top and bottom, so scrolled text never touches the pane header
+  or the bottom edge of the window.
+
+
+## v0.72.8 — 2026-12-19 — "Input and Output" (alpha)
+### Changed
+- **Conversation roles are visible again.** Each user message is marked with a
+  `YOU` label and a light accent wash behind its text; each assistant reply is
+  marked with a dim `COWCAT` label and its indented plain body. The distinction
+  holds in both Soft CRT and Full amber CRT.
+### Tests
+- `--selftest` checks both role labels, the user-message background wash, and
+  that assistant output stays unwashed.
+
+
+## v0.72.7 — 2026-12-19 — "Active Cats" (alpha)
+### Changed
+- **Pulldown cowcat icons show the active setting.** Unselected rows in the
+  Thinking and Tool calling menus draw their cowcat glyph at 40% opacity, so
+  the selected setting stands out alongside the checkmark (single execution
+  mode remains full color; Dispatch adds the branch badge).
+- **Thinking capsule reflects Dispatch.** The thinking dropdown capsule now
+  wears the blue branch badge while Dispatch is active, matching the
+  Execution rows.
+- **Show tool calls row has its own state icon.** Awake, one-spark cat when
+  tool calls are visible in the transcript; sleeping (z) cat when hidden.
+### Tests
+- `--ui-ux-test` verifies active vs inactive cowcat menu images and the
+  Dispatch badge variants rasterize differently.
+
+
+## v0.72.6 — 2026-12-19 — "No Empty Chip" (alpha)
+### Changed
+- **Model RAM chip hidden when nothing is loaded locally.** The bottom-strip
+  `MDL —` pill (and its separator) no longer appears when no model is loaded
+  on this Mac; it returns as soon as a local model is loaded.
+### Tests
+- `--ui-ux-test` checks the chip is hidden for an empty or remote-only load
+  list and shown when a local model is loaded.
+
+## v0.72.5 — 2026-12-19 — "Header Signals" (alpha)
+### Changed
+- **Pane header state tints.** The small animated cat in the Agent mode bar is
+  gone. The Agent mode, Dispatcher and Thinking & tools bars now carry a light
+  background wash instead: green while the pane is thinking/active, amber
+  while an approval prompt is up, red after an error (transport errors or a
+  failed tool/dispatcher exchange in the current turn), and the original
+  header color when idle.
+### Tests
+- `--ui-ux-test` checks the header-state precedence (prompt over thinking,
+  error over idle) and dispatcher failure detection.
+
+## v0.72.4 — 2026-12-19 — "Under Text" (alpha)
+### Changed
+- **Pane spacing moved under the text windows.** The 5 px pad below the pane
+  header bars is gone; each transcript window (Agent mode, Dispatcher,
+  Thinking & tools) now keeps 5 px of bottom padding above the divider, the
+  composer bar, or the pane edge.
+
+## v0.72.3 — 2026-12-19 — "Unlinked Panes" (alpha)
+### Changed
+- **Each transcript pane scrolls independently.** Conversation, Dispatcher and
+  Thinking & tools each own their scroll position and follow state. A wheel,
+  scrollbar drag, PageUp/PageDown, Home/End, or Latest click only affects the
+  pane it happens in; the other two keep their position.
+- **Short panes no longer detach.** A pane whose content fits its viewport
+  ignores wheel/key noise instead of flipping its banner to "Latest".
+- **Session switches reset the panes.** Opening or creating a session starts
+  all three panes at the latest output.
+
+### Fixed
+- **Scrolled panes show the right content.** The viewport rasteriser now lays
+  out the full document and clips/translates the slice into the texture, so
+  scrolling and end-of-transcript anchoring no longer redraw from line 0.
+- **Following output stays aligned.** The overscan slice resolves the bottom
+  from freshly measured content height, so a long transcript opens and
+  streams at the true bottom with correctly clamped offsets.
+- **Full transcript height.** The renderer no longer caps layout at 8192 pt,
+  so long panes remain fully scrollable instead of dropping lines past the
+  old limit.
+
+### Tests
+- `--selftest` adds a three-band offscreen check (top/middle/bottom) against
+  the real windowed rasteriser; `--ui-ux-test` asserts per-pane scroll states
+  stay independent.
+
+## v0.72.2 — 2026-12-19 — "Quiet Frame" (alpha)
+### Changed
+- **Message frame focus.** The composer's bright white focus ring is gone;
+  keyboard focus and drop targets use the single amber accent edge.
+- **Pane header spacing.** The pane header bars at the top of each transcript
+  now have 5 px of bottom padding before the text frame.
+
+
+## v0.72.1 — 2026-12-19 — "Tool Call Parity" (alpha)
+### Changed
+- **No built-in tool-calling limits.** Tools are offered to every primary model
+  and workspace. Gemini primaries call tools through functionDeclarations with
+  functionCall/functionResponse turns on the router stream; open-network
+  primaries pass tools, tool_calls and tool_call_id through `openai-call`;
+  HTTP-only remote workspaces keep workspace and web tools. Model check works
+  for any primary (a secondary LM Studio reviewer when one exists, otherwise
+  self-review through the primary's own transport).
+- **Dispatch is never disabled by provider.** Selecting a Gemini or
+  open-network primary no longer turns Dispatch off or shows it unavailable.
+- **The tool-calling dropdown is the only gate.** Every tool call - workspace,
+  web and dispatcher - follows its policy (Automatic, Ask every time, Model
+  check, or the new **Off**, which sends no tool specs). Dispatcher tools are
+  no longer auto-approved; the primary's own call follows the dropdown.
+- **Only the primary model calls tools.** Dispatcher workers stay text-only;
+  the primary dispatches external model requests through the dispatcher.
+### Tests
+- `--selftest` covers Gemini functionCall parsing, `geminiBody` function
+  declarations and turns, OpenAI `tool_calls` parsing, and Gemini `anyOf`
+  schema flattening; `--model-selection-test` asserts Dispatch survives every
+  provider change and that the Off policy denies tool calls.
+
+
 ## v0.72.0 — 2026-12-19 — "Sensitive" (alpha)
 ### Added
 - **Sensitive mode.** One click on the bottom-strip **Sensitive** button (muted

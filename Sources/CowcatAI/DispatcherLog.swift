@@ -8,6 +8,20 @@ enum DispatcherLog {
         name?.hasPrefix("dispatcher_") == true
     }
 
+    /// True when a dispatcher tool result reports a failure (tool error text,
+    /// a failed/error job state, or a non-empty error field).
+    static func reportsFailure(toolName: String?, text: String) -> Bool {
+        guard let toolName, isDispatcherTool(toolName) else { return false }
+        if text.hasPrefix("ERROR: ") { return true }
+        guard let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8)))
+            as? [String: Any] else { return false }
+        let state = ((object["status"] as? String)
+                     ?? (object["state"] as? String) ?? "").lowercased()
+        if state == "failed" || state == "error" { return true }
+        if let error = object["error"] as? String, !error.isEmpty { return true }
+        return false
+    }
+
     /// Formats one dispatcher tool exchange, or nil for other tools.
     static func line(toolName: String?, text: String) -> String? {
         guard let toolName, isDispatcherTool(toolName) else { return nil }

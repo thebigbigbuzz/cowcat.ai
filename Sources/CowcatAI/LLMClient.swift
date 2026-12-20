@@ -25,6 +25,8 @@ enum SSEParser {
         let id: String?
         let name: String?
         let arguments: String?
+        /// Gemini 3 thought signature attached to a functionCall part.
+        var thoughtSignature: String? = nil
     }
 
     /// One parsed SSE line. Parsing once keeps the streaming hot path to a single
@@ -71,7 +73,7 @@ enum SSEParser {
                 }
             }
         }
-        // Gemini chunks: candidates[0].content.parts[].text
+        // Gemini chunks: candidates[0].content.parts[].text / functionCall
         if let candidates = obj["candidates"] as? [[String: Any]],
            let content = candidates.first?["content"] as? [String: Any],
            let parts = content["parts"] as? [[String: Any]] {
@@ -83,6 +85,24 @@ enum SSEParser {
                 ($0["thought"] as? Bool) == true ? nil : $0["text"] as? String
             }
             if !texts.isEmpty { event.text = texts.joined() }
+            var offset = event.tools.count
+            for part in parts {
+                guard let call = part["functionCall"] as? [String: Any],
+                      let name = call["name"] as? String, !name.isEmpty else { continue }
+                let args = call["args"] ?? [String: Any]()
+                let json: String
+                if let data = try? JSONSerialization.data(withJSONObject: args,
+                                                          options: [.sortedKeys]),
+                   let text = String(data: data, encoding: .utf8) {
+                    json = text
+                } else {
+                    json = "{}"
+                }
+                event.tools.append(ToolFragment(
+                    index: offset, id: nil, name: name, arguments: json,
+                    thoughtSignature: part["thoughtSignature"] as? String))
+                offset += 1
+            }
         }
         if let feedback = obj["promptFeedback"] as? [String: Any],
            let reason = feedback["blockReason"] as? String {
@@ -112,6 +132,8 @@ struct ChatMessage {
     let content: String
     var toolCallId: String? = nil
     var toolCalls: [ToolCall]? = nil
+    /// Tool name for a `tool` message; Gemini functionResponse requires it.
+    var name: String? = nil
 
     func jsonObject() -> [String: Any] {
         var d: [String: Any] = ["role": role, "content": content]
@@ -271,8 +293,8 @@ enum ClientError: Error, LocalizedError {
                         body["tools"] = tools
                         body["tool_choice"] = "auto"
                     }
-                    if let reasoning, reasoning != "auto" {
-                        body["reasoning_effort"] = reasoning
+                    if let effort = Self.reasoningEffortValue(reasoning) {
+                        body["reasoning_effort"] = effort
                     }
                     guard JSONSerialization.isValidJSONObject(body) else {
                         throw ClientError.badRequestBody
@@ -290,7 +312,8 @@ enum ClientError: Error, LocalizedError {
 
                     let started = Date()
                     var usage: [String: Any]?
-                    var acc: [Int: (id: String, name: String, args: String)] = [:]
+                    var acc: [Int: (id: String, name: String, args: String,
+                                    signature: String?)] = [:]
                     for try await line in bytes.lines {
                         if Task.isCancelled { break }
                         activity.touch()
@@ -309,17 +332,20 @@ enum ClientError: Error, LocalizedError {
                         }
                         for frag in event.tools {
                             var cur = acc[frag.index] ?? (id: frag.id ?? UUID().uuidString,
-                                                          name: "", args: "")
+                                                          name: "", args: "",
+                                                          signature: nil as String?)
                             if let id = frag.id, !id.isEmpty { cur.id = id }
                             if let n = frag.name, !n.isEmpty { cur.name = n }
                             if let a = frag.arguments { cur.args += a }
+                            if let sig = frag.thoughtSignature { cur.signature = sig }
                             acc[frag.index] = cur
                         }
                     }
                     if !acc.isEmpty {
                         let calls = acc.sorted { $0.key < $1.key }.map {
                             ToolCall(id: $0.value.id, name: $0.value.name,
-                                     arguments: $0.value.args.isEmpty ? "{}" : $0.value.args)
+                                     arguments: $0.value.args.isEmpty ? "{}" : $0.value.args,
+                                     thoughtSignature: $0.value.signature)
                         }
                         continuation.yield(.toolCalls(calls))
                     }
@@ -367,6 +393,7 @@ enum ClientError: Error, LocalizedError {
     /// quota reservation, paid gate and ledger; Swift only parses SSE text.
     func streamGemini(model: String,
                       messages: [ChatMessage],
+                      tools: [[String: Any]]? = nil,
                       maxOutputTokens: Int? = nil,
                       approvalTopic: String? = nil) -> AsyncThrowingStream<StreamEvent, Error> {
         return AsyncThrowingStream { continuation in
@@ -381,15 +408,15 @@ enum ClientError: Error, LocalizedError {
                     detail: "model-router skill not found; set MODEL_ROUTER_SCRIPT"))
                 return
             }
-            let body = LLMClient.geminiBody(messages: messages)
-            let upstream = router.streamText(model: model, body: body,
-                                             maxOutputTokens: maxOutputTokens,
-                                             approvalTopic: approvalTopic)
+            let body = LLMClient.geminiBody(messages: messages, tools: tools)
+            let upstream = router.streamEvents(model: model, body: body,
+                                               maxOutputTokens: maxOutputTokens,
+                                               approvalTopic: approvalTopic)
             let task = Task {
                 do {
-                    for try await delta in upstream {
+                    for try await event in upstream {
                         if Task.isCancelled { break }
-                        continuation.yield(.text(delta))
+                        continuation.yield(event)
                     }
                     continuation.finish()
                 } catch {
@@ -400,12 +427,12 @@ enum ClientError: Error, LocalizedError {
         }
     }
 
-    /// Chat against an open-network model (`open:<endpoint>:<model>`). The model
-    /// is not served by the local LM Studio and has no tool support, so the
-    /// dispatcher makes one blocking call and the reply is delivered as a single
-    /// text event. Tools are unavailable, matching the registry's `tools: false`.
+    /// Chat against an open-network model (`open:<endpoint>:<model>`). The
+    /// dispatcher makes one blocking call through `openai-call`; the reply is
+    /// delivered as a text event plus any tool calls the model requested.
     func streamOpenNetwork(routerModel: String,
-                           messages: [ChatMessage]) -> AsyncThrowingStream<StreamEvent, Error> {
+                           messages: [ChatMessage],
+                           tools: [[String: Any]]? = nil) -> AsyncThrowingStream<StreamEvent, Error> {
         return AsyncThrowingStream { continuation in
             if RouterControlSettings.sensitiveModeEnabled() {
                 continuation.finish(throwing: ClientError.provider(
@@ -418,11 +445,15 @@ enum ClientError: Error, LocalizedError {
                     detail: "model-router skill not found; set MODEL_ROUTER_SCRIPT"))
                 return
             }
-            let body: [String: Any] = [
-                "messages": messages.map { ["role": $0.role, "content": $0.content] },
+            var body: [String: Any] = [
+                "messages": messages.map { $0.jsonObject() },
                 "stream": false,
                 "max_tokens": 4096,
             ]
+            if let tools, !tools.isEmpty {
+                body["tools"] = tools
+                body["tool_choice"] = "auto"
+            }
             let task = Task {
                 do {
                     // Open-provider models run through `openai-call`, the same
@@ -431,6 +462,9 @@ enum ClientError: Error, LocalizedError {
                     let reply = try await router.openaiCall(model: routerModel,
                                                             body: body)
                     if !reply.text.isEmpty { continuation.yield(.text(reply.text)) }
+                    if !reply.toolCalls.isEmpty {
+                        continuation.yield(.toolCalls(reply.toolCalls))
+                    }
                     continuation.finish()
                 } catch {
                     continuation.finish(throwing: error)
@@ -442,23 +476,127 @@ enum ClientError: Error, LocalizedError {
 }
 
 extension LLMClient {
-    /// Builds a Gemini generateContent body from chat messages. Tool results are
-    /// preserved as user-visible text rather than silently dropped.
-    static func geminiBody(messages: [ChatMessage]) -> [String: Any] {
+    /// Builds a Gemini generateContent body from chat messages, including
+    /// functionCall / functionResponse turns and functionDeclarations tools.
+    /// LM Studio accepts none/minimal/low/medium/high/xhigh, not "off";
+    /// "auto" omits the field so the model decides.
+    static func reasoningEffortValue(_ reasoning: String?) -> String? {
+        guard let reasoning, reasoning != "auto" else { return nil }
+        return reasoning == "off" ? "none" : reasoning
+    }
+
+    static func geminiBody(messages: [ChatMessage],
+                           tools: [[String: Any]]? = nil) -> [String: Any] {
         let system = messages.filter { $0.role == "system" }
             .map(\.content).joined(separator: "\n")
-        let contents: [[String: Any]] = messages
-            .filter { $0.role != "system" }
-            .map { message in
-                var text = message.content
-                if message.role == "tool" { text = "Tool result:\n" + text }
-                return ["role": message.role == "assistant" ? "model" : "user",
-                        "parts": [["text": text]]]
+        var callNames: [String: String] = [:]
+        for message in messages {
+            for call in message.toolCalls ?? [] { callNames[call.id] = call.name }
+        }
+        var contents: [[String: Any]] = []
+        for message in messages where message.role != "system" {
+            switch message.role {
+            case "assistant":
+                var parts: [[String: Any]] = []
+                if let calls = message.toolCalls, !calls.isEmpty {
+                    for call in calls {
+                        let args = jsonObject(call.arguments) ?? [:]
+                        var part: [String: Any] = [
+                            "functionCall": ["name": call.name, "args": args]
+                        ]
+                        // Gemini 3 requires the signature returned with the
+                        // functionCall to be echoed back with the tool result.
+                        // Old sessions predate signature capture; the API's
+                        // documented bypass keeps those histories usable.
+                        part["thoughtSignature"] = call.thoughtSignature
+                            ?? "skip_thought_signature_validator"
+                        parts.append(part)
+                    }
+                    if !message.content.isEmpty,
+                       !message.content.hasPrefix("[tool] ") {
+                        parts.append(["text": message.content])
+                    }
+                } else {
+                    parts.append(["text": message.content])
+                }
+                if parts.isEmpty { parts.append(["text": ""]) }
+                contents.append(["role": "model", "parts": parts])
+            case "tool":
+                let name = message.name
+                    ?? message.toolCallId.flatMap { callNames[$0] } ?? "tool"
+                contents.append(["role": "user", "parts": [
+                    ["functionResponse": ["name": name,
+                                          "response": ["result": message.content]]]
+                ]])
+            default:
+                contents.append(["role": "user", "parts": [["text": message.content]]])
             }
+        }
         var body: [String: Any] = ["contents": contents]
         if !system.isEmpty {
             body["systemInstruction"] = ["parts": [["text": system]]]
         }
+        if let tools, !tools.isEmpty {
+            let declarations = geminiFunctionDeclarations(from: tools)
+            if !declarations.isEmpty {
+                body["tools"] = [["functionDeclarations": declarations]]
+            }
+        }
         return body
+    }
+
+    private static func jsonObject(_ raw: String) -> [String: Any]? {
+        guard let data = raw.data(using: .utf8) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+
+    /// Converts OpenAI tool specs into Gemini functionDeclarations.
+    static func geminiFunctionDeclarations(from tools: [[String: Any]]) -> [[String: Any]] {
+        tools.compactMap { spec in
+            guard let fn = spec["function"] as? [String: Any],
+                  let name = fn["name"] as? String, !name.isEmpty else { return nil }
+            var decl: [String: Any] = ["name": name]
+            if let description = fn["description"] as? String, !description.isEmpty {
+                decl["description"] = description
+            }
+            if let parameters = fn["parameters"] as? [String: Any] {
+                decl["parameters"] = geminiSchema(parameters)
+            }
+            return decl
+        }
+    }
+
+    /// Gemini's Schema is an OpenAPI subset: lowercase JSON Schema types are
+    /// rejected, and `anyOf` is flattened to one concrete branch so every
+    /// tool schema the app offers (including dispatcher batch args) converts.
+    static func geminiSchema(_ schema: [String: Any]) -> [String: Any] {
+        var source = schema
+        if source["type"] == nil, let anyOf = source["anyOf"] as? [[String: Any]] {
+            let objectBranch = anyOf.first { ($0["type"] as? String) == "object" }
+            source = objectBranch ?? anyOf.first ?? source
+            if source["description"] == nil, let d = schema["description"] {
+                source["description"] = d
+            }
+        }
+        var out: [String: Any] = [:]
+        if let type = source["type"] as? String { out["type"] = type.uppercased() }
+        if let description = source["description"] as? String {
+            out["description"] = description
+        }
+        if let values = source["enum"] { out["enum"] = values }
+        if let properties = source["properties"] as? [String: Any] {
+            var converted: [String: Any] = [:]
+            for (key, value) in properties {
+                if let sub = value as? [String: Any] { converted[key] = geminiSchema(sub) }
+            }
+            out["properties"] = converted
+        }
+        if let required = source["required"] as? [String] { out["required"] = required }
+        if let items = source["items"] as? [String: Any] {
+            out["items"] = geminiSchema(items)
+        }
+        if let format = source["format"] as? String { out["format"] = format }
+        if let nullable = source["nullable"] as? Bool { out["nullable"] = nullable }
+        return out
     }
 }
