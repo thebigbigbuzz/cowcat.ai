@@ -3,6 +3,15 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.14.11 — 2026-12-20
+### Added
+- `--attach-runner` (and `COWCAT_AI_RUNNER_ATTACHED=1`) on `queue submit`,
+  `queue retry` and `interact`: `_queue_ensure_runner` spawns the runner in the
+  caller's session instead of detaching, because macOS drops Local Network
+  access for a runner reparented to launchd. `queue submit` reports
+  `runner_attached` and warns when a detached runner will fail LAN work over to
+  WAN models.
+
 ## v0.14.10 — 2026-12-20
 ### Fixed
 - **Inventory retention.** `sync_llamaswap_inventory` used to replace the
@@ -20,9 +29,10 @@ Versioning: SemVer, maintained independently from the cowcat.ai app.
   retries and then a normal attempt failure so autoswitch rotates the job,
   instead of 60 capacity backoffs hiding the outage.
 - **Context honesty.** `openai-call` warns when prompt tokens exceed the
-  registry context for the model (the provider reports `truncated: false`
-  either way), and a provider rejection that names a context overflow is
-  reported as `context_exceeded` instead of a generic `http_400`.
+  registry context for the model, and a provider rejection that names a context
+  overflow is reported as `context_exceeded` instead of a generic `http_400`.
+  (Noted in 0.14.11: llama-swap does enforce the limit. The jobs that looked
+  like a 16k model accepting 37k tokens had been autoswitched to a 98k model.)
 
 ## v0.14.9 — **2026-12-20**
 ### Fixed
