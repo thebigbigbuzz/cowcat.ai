@@ -3,6 +3,12 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.14.7 — **2026-12-20**
+### Fixed
+- Signal deaths (negative exit codes) are retryable transport failures. A
+  runner restart or supervisor kill no longer marks the in-flight job failed;
+  it requeues with the normal backoff.
+
 ## v0.14.6 — **2026-12-20**
 ### Added
 - `_capacity_key` reads `llamaswap.servers[].max_concurrency` from

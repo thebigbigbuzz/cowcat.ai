@@ -7198,7 +7198,9 @@ def _queue_run_job(job):
         _auto_review_launch(job_id, env=job_env)
         return
     terminal = rc in (4, 5, 6)
-    retryable = rc in (1, 2, 7, -1) or rc >= 500
+    # A negative rc is a signal death (runner restart, supervisor kill): the
+    # work never had a fair chance, so it retries like any transport failure.
+    retryable = rc in (1, 2, 7, -1) or rc >= 500 or rc < 0
     # A server that is busy or still loading is not a failed attempt: queue the
     # job again shortly and do not spend one of its attempts on the wait.
     capacity_waits = int(job.get("capacity_retries", 0))
