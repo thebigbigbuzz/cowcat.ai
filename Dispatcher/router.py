@@ -965,18 +965,33 @@ def llswap_meta(api_model):
 
 def llamaswap_inventory_entries(servers=None):
     """Registry-shaped overlay entries from allowed servers. Never raises."""
+    return _llamaswap_inventory_scan(servers)[0]
+
+
+def _llamaswap_inventory_scan(servers=None):
+    """(entries, failed_server_ids).
+
+    A server that cannot be catalogued contributes no entries and is reported in
+    `failed`, so the caller can retain its last known entries instead of
+    publishing an overlay that looks like the server was deleted."""
     entries = []
+    failed = set()
     for server in _llamaswap_allowed_servers(servers):
         sid = (server.get("id") or "").strip()
         key = _llamaswap_key(server)
-        if not sid or not key:
+        if not sid:
+            continue
+        if not key:
+            failed.add(sid)
             continue
         url = _llamaswap_pick_url(server)
         if not url:
+            failed.add(sid)
             continue
         try:
             catalog = _llamaswap_catalog(url, key)
         except Exception:  # noqa: BLE001 - an unreachable server contributes nothing
+            failed.add(sid)
             continue
         for m in catalog:
             api = m.get("id")
@@ -1015,7 +1030,7 @@ def llamaswap_inventory_entries(servers=None):
                     "stream": True,
                 },
             })
-    return sorted(entries, key=lambda e: e["id"])
+    return sorted(entries, key=lambda e: e["id"]), failed
 
 
 def llamaswap_inventory_overlay():
@@ -1024,28 +1039,76 @@ def llamaswap_inventory_overlay():
     return entries if isinstance(entries, list) else []
 
 
+def _llamaswap_config_readable():
+    """True only when config.json parses. A truncated or half-written config must
+    never be mistaken for "the user removed the servers"."""
+    try:
+        with open(CONFIG_PATH, encoding="utf-8") as fh:
+            json.load(fh)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def llamaswap_inventory_stale():
+    """Server ids whose last catalogue fetch failed and whose entries are cached."""
+    data = load_json(LLAMASWAP_INVENTORY_PATH, {})
+    stale = data.get("stale_servers")
+    return sorted(stale) if isinstance(stale, list) else []
+
+
 def sync_llamaswap_inventory(force=False):
-    """Refresh the llamaswap overlay from configured servers. Never raises."""
+    """Refresh the llamaswap overlay from configured servers. Never raises.
+
+    A server that cannot be catalogued keeps its last known entries. Replacing
+    the overlay with whatever answered in the last few seconds used to empty it
+    on a single blip: every LAN model vanished, `dispatch` saw no candidates and
+    queued jobs died with unknown_model while the servers were healthy."""
     now = time.time()
     # Sensitive mode always re-filters: a cached overlay may still hold entries
     # from servers that are not LAN-only.
     if not force and not sensitive_mode() and _LLAMASWAP_SYNC_AT["at"] \
             and now - _LLAMASWAP_SYNC_AT["at"] < 30:
-        return {"changed": False, "skipped": True, "count": 0}
+        return {"changed": False, "skipped": True, "count": 0, "stale": llamaswap_inventory_stale()}
+    if not _llamaswap_servers():
+        # Dropping the cache is destructive, so it only happens on an explicit
+        # forced sync of a config that actually parses and genuinely lists no
+        # servers. An unreadable config (the app rewrites it, a partial write, a
+        # crash) keeps the overlay instead of erasing every LAN model.
+        before = llamaswap_inventory_overlay()
+        if force and before and _llamaswap_config_readable():
+            save_json(LLAMASWAP_INVENTORY_PATH,
+                      {"version": 1, "updated": now_iso(), "entries": []})
+            return {"changed": True, "count": 0, "stale": []}
+        return {"changed": False, "count": len(before), "stale": llamaswap_inventory_stale()}
     if not llamaswap_enabled():
-        return {"changed": False, "count": 0}
+        return {"changed": False, "count": 0, "stale": llamaswap_inventory_stale()}
     with _LLAMASWAP_SYNC_LOCK:
         try:
-            entries = llamaswap_inventory_entries()
+            entries, failed = _llamaswap_inventory_scan()
             before = llamaswap_inventory_overlay()
-            changed = json.dumps(entries, sort_keys=True) \
-                != json.dumps(before, sort_keys=True)
+            if failed and before:
+                # Keep last known entries for servers we could not reach, and
+                # prefer fresh entries for servers that did answer.
+                fresh_ids = {e.get("id") for e in entries}
+                carried = [e for e in before
+                           if e.get("server") in failed and e.get("id") not in fresh_ids]
+                if carried:
+                    entries = sorted(entries + carried, key=lambda e: e["id"])
+                if not entries:
+                    entries = before
+            stale = sorted(failed)
+            payload = {"version": 1, "updated": now_iso(), "entries": entries}
+            if stale:
+                payload["stale_servers"] = stale
+            changed = (json.dumps(entries, sort_keys=True)
+                       != json.dumps(before, sort_keys=True)
+                       or stale != llamaswap_inventory_stale())
             if changed or force:
-                save_json(LLAMASWAP_INVENTORY_PATH,
-                          {"version": 1, "updated": now_iso(), "entries": entries})
-            return {"changed": bool(changed), "count": len(entries)}
+                save_json(LLAMASWAP_INVENTORY_PATH, payload)
+            return {"changed": bool(changed), "count": len(entries), "stale": stale}
         except Exception:  # noqa: BLE001 - sync must never block routing
-            return {"changed": False, "count": 0}
+            return {"changed": False, "count": 0, "stale": llamaswap_inventory_stale()}
 
 
 def registry_with_llamaswap(reg):
@@ -1234,9 +1297,11 @@ def cmd_llamaswap_sync(args):
     if getattr(args, "json", False):
         print(json.dumps(result, indent=2))
     else:
-        print("llamaswap: %d models synced%s"
+        print("llamaswap: %d models synced%s%s"
               % (result.get("count", 0),
-                 " (unchanged)" if not result.get("changed") else ""))
+                 " (unchanged)" if not result.get("changed") else "",
+                 (" (stale: %s)" % ", ".join(result["stale"]))
+                 if result.get("stale") else ""))
     return 0
 
 
@@ -3623,6 +3688,13 @@ def cmd_openai_call(args):
                 data = json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
             detail = e.read().decode("utf-8", errors="replace")[:1200]
+            low = detail.lower()
+            # llama-swap says exactly what went wrong when a prompt is too big;
+            # pass that through as its own kind so callers can pick a wider
+            # model instead of parsing a provider blob.
+            if ("exceed_context" in low or "context size" in low
+                    or "context length" in low or "n_ctx" in low and "token" in low):
+                fail(EXIT_FAIL, "context_exceeded", detail)
             fail(EXIT_FAIL, "http_%d" % e.code, detail)
         except Exception as e:  # noqa: BLE001
             # The JIT box may have left the network between selection and the
@@ -3669,6 +3741,19 @@ def cmd_openai_call(args):
     truncated = finish == "length"
     warnings = (["reply truncated at max_output_tokens (finish_reason=length)"]
                 if truncated else [])
+    # llama-swap happily accepts a prompt larger than its advertised window and
+    # reports truncated=false either way, so state the mismatch instead of
+    # letting a silently mangled answer look healthy.
+    try:
+        ctx_limit = int(entry.get("context") or 0)
+        prompt_tokens = int(in_tok or 0)
+        if ctx_limit and prompt_tokens > ctx_limit:
+            warnings.append(
+                "prompt used %d tokens against a %d-token context window; the "
+                "provider may have dropped content silently"
+                % (prompt_tokens, ctx_limit))
+    except (TypeError, ValueError):
+        pass
     if args.json:
         print(json.dumps({"model": data.get("model") or api_model,
                           "family": fam, "provider": provider, "reply": reply,
@@ -7121,9 +7206,19 @@ class QueueWatcher:
             self._fd = None
 
 
-_CAPACITY_MARKERS = ("unreachable", "no slot", "busy", "at capacity",
+_CAPACITY_MARKERS = ("no slot", "busy", "at capacity",
                      "queue full", "loading model", "model is loading",
                      "temporarily unavailable", "http_503")
+
+# An offline box is not a busy box. Treating ENETUNREACH as capacity meant 60
+# backoffs (~20 minutes) of silent waiting before the job was allowed to rotate
+# models. Two short retries ride out a blip; then the job fails its attempt and
+# autoswitch moves it to something that answers.
+_UNREACHABLE_MARKERS = ("unreachable", "no route to host", "connection refused",
+                        "errno 61", "errno 64", "errno 65", "enetunreach",
+                        "ehostunreach", "network is unreachable",
+                        "nodename nor servname")
+_UNREACHABLE_WAITS = 2
 
 
 def _is_capacity_error(detail):
@@ -7131,6 +7226,12 @@ def _is_capacity_error(detail):
     'this request is wrong'. Those retry without consuming an attempt."""
     low = (detail or "").lower()
     return any(marker in low for marker in _CAPACITY_MARKERS)
+
+
+def _is_unreachable_error(detail):
+    """True when the host itself did not answer; those fail fast and rotate."""
+    low = (detail or "").lower()
+    return any(marker in low for marker in _UNREACHABLE_MARKERS)
 
 
 def _queue_run_job(job):
@@ -7216,19 +7317,24 @@ def _queue_run_job(job):
     # A server that is busy or still loading is not a failed attempt: queue the
     # job again shortly and do not spend one of its attempts on the wait.
     capacity_waits = int(job.get("capacity_retries", 0))
-    if retryable and not terminal and _is_capacity_error(detail) \
-            and capacity_waits < 60:
-        capacity_waits += 1
-        delay = 5 + min(30, capacity_waits * 2) + secrets.randbelow(5)
-        _queue_update(
-            job_id, expected_pid=proc.pid, status="queued", error=detail,
-            attempts=max(0, attempts - 1), capacity_retries=capacity_waits,
-            run_after=(datetime.now(PACIFIC)
-                       + timedelta(seconds=delay)).isoformat(),
-            pid=None, heartbeat=None,
-            event=("capacity wait %d: %s; retrying in %ds"
-                   % (capacity_waits, (detail or "")[:100], delay)))
-        return
+    if retryable and not terminal:
+        unreachable = _is_unreachable_error(detail)
+        waits_allowed = _UNREACHABLE_WAITS if unreachable else 60
+        if (_is_capacity_error(detail) or unreachable) \
+                and capacity_waits < waits_allowed:
+            capacity_waits += 1
+            delay = (3 + secrets.randbelow(3) if unreachable
+                     else 5 + min(30, capacity_waits * 2) + secrets.randbelow(5))
+            _queue_update(
+                job_id, expected_pid=proc.pid, status="queued", error=detail,
+                attempts=max(0, attempts - 1), capacity_retries=capacity_waits,
+                run_after=(datetime.now(PACIFIC)
+                           + timedelta(seconds=delay)).isoformat(),
+                pid=None, heartbeat=None,
+                event=("%s %d: %s; retrying in %ds"
+                       % ("reachability retry" if unreachable else "capacity wait",
+                          capacity_waits, (detail or "")[:100], delay)))
+            return
     if retryable and not terminal and attempts < max_attempts:
         base = max(0.1, float(job.get("retry_backoff", 10)))
         delay = 60 if rc == 2 else (base / 2 if rc == 7 else min(120, base * attempts))

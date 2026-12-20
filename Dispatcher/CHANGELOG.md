@@ -3,6 +3,27 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.14.10 — 2026-12-20
+### Fixed
+- **Inventory retention.** `sync_llamaswap_inventory` used to replace the
+  overlay with whatever answered during that sync. A single unreachable server
+  emptied the LAN inventory, `dispatch` then returned no LAN candidates and
+  queued jobs failed with `unknown_model`. Servers that cannot be catalogued
+  now keep their last known entries (`_llamaswap_inventory_scan` reports them),
+  a total outage never wipes the overlay, a server removed from config does
+  drop its entries on an explicit `--force` sync, an unreadable/partial config
+  never wipes it (`_llamaswap_config_readable`), and `llamaswap sync` prints
+  `(stale: ...)`.
+- **Reachability is not capacity.** `_is_capacity_error` no longer matches
+  `unreachable`; `_is_unreachable_error` classifies ENETUNREACH, EHOSTUNREACH,
+  connection-refused and DNS failures. Those get `_UNREACHABLE_WAITS` (2) short
+  retries and then a normal attempt failure so autoswitch rotates the job,
+  instead of 60 capacity backoffs hiding the outage.
+- **Context honesty.** `openai-call` warns when prompt tokens exceed the
+  registry context for the model (the provider reports `truncated: false`
+  either way), and a provider rejection that names a context overflow is
+  reported as `context_exceeded` instead of a generic `http_400`.
+
 ## v0.14.9 — **2026-12-20**
 ### Fixed
 - `_manifest_prompt` scopes model naming to actual handoffs, tells the model to

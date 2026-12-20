@@ -4,6 +4,29 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.9.40 — 2026-12-20
+### Fixed
+- **LAN models no longer vanish when a server blips.** One failed `/v1/models`
+  fetch rewrote the llama-swap inventory without that server, so `dispatch`
+  saw no LAN candidates and queued jobs died with `unknown_model` while both
+  servers were answering again seconds later (observed in a stress test: three
+  jobs lost). A server that cannot be catalogued now keeps its last known
+  entries, the overlay is never emptied by a total outage, and the sync reports
+  which servers are stale. Dropping the cache now requires an explicit forced
+  sync of a config that parses and genuinely lists no servers, so a half-written
+  or unreadable config cannot erase every LAN model either.
+  Dispatcher 0.14.10.
+- **An offline server is no longer treated as a busy one.** `unreachable` used
+  to count as capacity, so a job could sit through 60 backoffs (~20 minutes)
+  before it was allowed to try another model. It now gets two short
+  reachability retries and then fails the attempt so autoswitch moves the work
+  to a model that answers.
+- **Oversized prompts are called out.** llama-swap sometimes accepts a prompt
+  beyond its advertised context and still reports `truncated: false`; a result
+  whose prompt tokens exceed the model's context now carries a warning. When
+  the server does reject it, the job error says `context_exceeded` instead of a
+  generic `http_400`, so autoswitch can move the work to a wider model.
+
 ## v0.72.9.39 — 2026-12-20
 ### Fixed
 - **Direct questions get direct answers.** The injected dispatcher protocol

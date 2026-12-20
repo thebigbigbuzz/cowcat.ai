@@ -635,7 +635,11 @@ class RouterTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("router_mod", self.router)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        self.assertTrue(mod._is_capacity_error(
+        # An offline host is its own class: it gets two short reachability
+        # retries and then rotates models, instead of 60 capacity backoffs.
+        self.assertFalse(mod._is_capacity_error(
+            "llama-swap server 'gpu-b' unreachable on every path"))
+        self.assertTrue(mod._is_unreachable_error(
             "llama-swap server 'gpu-b' unreachable on every path"))
         self.assertTrue(mod._is_capacity_error("HTTP 503 temporarily unavailable"))
         self.assertFalse(mod._is_capacity_error("invalid model name"))
