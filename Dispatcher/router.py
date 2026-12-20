@@ -2461,7 +2461,11 @@ def _manifest_prompt(manifest, selected_model=None):
         "self-contained, <=40 words each). Returns ids immediately.",
         "- Collect: dispatcher_result {\"ids\":[...]}, dispatcher_inbox, "
         "dispatcher_jobs; dispatcher_cancel stops one.",
-        "- Tell the user which model got the job and why (the reply names both).",
+        "- Only if you hand work off, name the model that got it. Direct questions ",
+        "are answered directly: never discuss routing, model choice, policies or ",
+        "task classes for work you did not delegate.",
+        "- Handoff uses the tool call. Never print dispatcher JSON or tool syntax ",
+        "as text.",
         "Policies: " + ",".join(sorted(manifest.get("policies", {})))
         + ". Needs: " + ",".join(manifest["needs"])
         + ". Task classes: " + ",".join(manifest["task_classes"]) + ".",

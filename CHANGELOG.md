@@ -4,6 +4,15 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.9.39 — 2026-12-20
+### Fixed
+- **Direct questions get direct answers.** The injected dispatcher protocol
+  used to say "tell the user which model got the job", which made some models
+  narrate routing decisions and even print a fake dispatcher JSON call instead
+  of answering. The prompt now scopes that to real handoffs, forbids routing or
+  model talk for work that was not delegated, and forbids printing dispatcher
+  JSON as text. Verified against Qwen3-Coder: a direct question now returns
+  only the answer. Blocking-bug fix under the freeze; dispatcher 0.14.9.
 ## v0.72.9.38 — 2026-12-20
 ### Fixed
 - **One prompt, one answer.** Some LAN models restarted their whole answer
