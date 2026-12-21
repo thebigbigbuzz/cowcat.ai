@@ -4,6 +4,22 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.04 — 2026-12-20
+### Changed
+- **Skills live in one place: the app's storage directory.** The loader used to
+  read four roots (`~/Documents/cowcat.ai/Skills`, `~/.lmstudio/skills`,
+  `~/.lmstudio/apps/lmstudio/.internal/skills`, and `<workspace>/skills`). It now
+  reads only `~/Library/Application Support/cowcat.ai/skills`; installs go there
+  too, and the tool sandbox may open nothing else.
+- **One-time import instead of permanent scanning.** On first launch the app
+  copies skills from those legacy locations (the `.lmstudio` folders, the old
+  Documents library, and the workspace's `skills/`) using the existing
+  newer-or-absent rule, then writes `.skill-import.json` in the storage
+  directory. Once that marker exists nothing outside the storage directory is
+  read again - a skill added to `.lmstudio` later is deliberately ignored.
+- `--skills-storage-test` proves it: one root, import once, marker written,
+  late outside skill not imported, sandbox roots storage-only.
+
 ## v0.72.10.03 — 2026-12-20
 ### Security
 Sweep of the dispatcher changes in this release line.
