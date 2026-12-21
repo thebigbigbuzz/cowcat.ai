@@ -177,7 +177,17 @@ enum DispatcherTools {
 
     // MARK: - Execution
 
-    static func execute(name: String, argumentsJSON: String) async -> ToolResult {
+    /// `workspace` is the caller's workspace, threaded explicitly so a tool call
+    /// cannot pick up another window's workspace if that global moves while this
+    /// call is suspended. nil keeps the legacy behaviour for tests/CLI.
+    static func execute(name: String, argumentsJSON: String,
+                        workspace: URL? = nil,
+                        workspaceID: String? = nil) async -> ToolResult {
+        let context = MemoryAccess.resolve(workspace)
+        // The router groups inbox rows by workspace label, which is not derivable
+        // from the path; take the caller's label so a background session reads
+        // its own inbox.
+        let workflowLabel = workspaceID ?? RouterClient.workspaceID
         guard let router = RouterClient() else {
             return .error("dispatcher is not installed (model-router script not found; set MODEL_ROUTER_SCRIPT)")
         }
@@ -223,7 +233,7 @@ enum DispatcherTools {
                     let text = await DispatcherTools.runDispatcherBatch(
                         tasks, maxOutputTokens: int(args["max_output_tokens"]),
                         promptCap: batchCap,
-                        workspace: MemoryAccess.activeWorkspaceURL) {
+                        workspace: context) {
                         prompt, promptFile, delivery, maxOut in
                         try await router.interact(
                             task: String(prompt.prefix(200)),
@@ -253,7 +263,7 @@ enum DispatcherTools {
                     // handed to the router as a file, so its bytes never enter
                     // this conversation.
                     if let reference = try DispatcherTools.reference(
-                        from: args, workspace: MemoryAccess.activeWorkspaceURL) {
+                        from: args, workspace: context) {
                         let instruction = nonEmpty(args["instruction"])
                             ?? (task.isEmpty ? "Review the referenced file." : task)
                         promptFile = try DispatcherTools.writePromptFile(
@@ -381,7 +391,7 @@ enum DispatcherTools {
 
             case "dispatcher_inbox":
                 let payload = try await router.queueInbox(
-                    workspace: RouterClient.workspaceID,
+                    workspace: workflowLabel,
                     markRead: bool(args["mark_read"]) ?? true)
                 return .ok(jsonText(payload))
 
@@ -530,9 +540,10 @@ enum DispatcherTools {
     /// note completes successfully (finishDelivery); a failed or cancelled
     /// request leaves the claim to expire and the notice re-delivers.
     static func pendingNotifications(limit: Int = 10, client: RouterClient? = nil,
-                                     identity: String? = nil) async -> PendingDelivery? {
+                                     identity: String? = nil,
+                                     workspaceID: String? = nil) async -> PendingDelivery? {
         guard let router = client ?? RouterClient() else { return nil }
-        let workspace = RouterClient.workspaceID
+        let workspace = workspaceID ?? RouterClient.workspaceID
         guard let payload = try? await router.queueInbox(workspace: workspace,
                                                          markRead: false),
               let rows = payload["notifications"] as? [[String: Any]] else { return nil }
@@ -887,7 +898,8 @@ enum DispatcherTools {
                 let payload = try await submit(clipped,
                                                decoded.file?.path,
                                                decoded.delivery, maxOutputTokens)
-                let id = payload["job_id"] as? String
+                let id = payload["interaction_id"] as? String
+                    ?? payload["job_id"] as? String
                     ?? payload["id"] as? String ?? "?"
                 let state = (payload["status"] as? String) ?? "queued"
                 var line = "\(id):\(state)"
@@ -1204,7 +1216,8 @@ enum DispatcherTools {
             store = MemoryAccess.workspaceStore(workspace ?? MemoryAccess.activeWorkspaceURL)
         }
         guard !rest.isEmpty else { throw ChannelError.badRef(raw) }
-        guard let text = try? MasterMemory.read(rest, in: store) else {
+        guard let text = try? MasterMemory.read(rest, in: store,
+                                               limit: maxReferenceBytes) else {
             throw ChannelError.unreadable(raw)
         }
         let bytes = text.utf8.count
@@ -1308,6 +1321,7 @@ enum DispatcherTools {
 
     /// One page of a reply, with explicit bounds so the model knows where it is.
     static func sliceText(_ text: String, offset: Int, limit: Int) -> String {
+        let offset = max(offset, 0)
         let total = text.count
         guard total > 0 else { return "no reply text" }
         guard offset < total else { return "[end: reply is \(total) chars]" }

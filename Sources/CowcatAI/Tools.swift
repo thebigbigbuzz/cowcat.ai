@@ -111,9 +111,12 @@ final class ToolRegistry: @unchecked Sendable {
 
     /// Unified entry point for the agent loop: routes dispatcher tools to the
     /// async broker and everything else to the synchronous sandbox executor.
-    func executeAny(name: String, argumentsJSON: String) async -> ToolResult {
+    func executeAny(name: String, argumentsJSON: String,
+                    workspace: URL? = nil,
+                    workspaceID: String? = nil) async -> ToolResult {
         if MasterMemoryTools.handles(name) {
-            return MasterMemoryTools.execute(name: name, argumentsJSON: argumentsJSON)
+            return MasterMemoryTools.execute(name: name, argumentsJSON: argumentsJSON,
+                                             workspace: workspace)
         }
         if DispatcherTools.handles(name) {
             // Dispatcher tools exist only in Dispatch mode; in Single mode the
@@ -122,7 +125,9 @@ final class ToolRegistry: @unchecked Sendable {
                 return .error("dispatcher tools are unavailable in Single mode")
             }
             return await DispatcherTools.execute(name: name,
-                                                argumentsJSON: argumentsJSON)
+                                                argumentsJSON: argumentsJSON,
+                                                workspace: workspace,
+                                                workspaceID: workspaceID)
         }
         if name == WebSearchTool.name {
             // Network-bound, so it shares the async path with dispatcher tools.

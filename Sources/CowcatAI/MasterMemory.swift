@@ -77,9 +77,8 @@ enum MasterMemory {
     }
 
     /// Whether a promote source may be read: inside this workspace only.
-    static func promoteSourceAllowed(_ sourceDir: URL) -> Bool {
-        let workspace = MemoryAccess.activeWorkspaceURL
-            .standardizedFileURL.resolvingSymlinksInPath()
+    static func promoteSourceAllowed(_ sourceDir: URL, workspace: URL? = nil) -> Bool {
+        let workspace = MemoryAccess.resolve(workspace).resolvingSymlinksInPath()
         let candidate = sourceDir.standardizedFileURL.resolvingSymlinksInPath()
         return candidate.path == workspace.path
             || candidate.path.hasPrefix(workspace.path + "/")
@@ -138,14 +137,15 @@ enum MasterMemory {
         return hits
     }
 
-    static func read(_ slug: String, in store: URL? = nil) throws -> String {
+    static func read(_ slug: String, in store: URL? = nil,
+                     limit: Int = 64_000) throws -> String {
         let root = store ?? Self.root
         guard slugIsValid(slug) else { throw MemoryError.badSlug(slug) }
         let url = root.appendingPathComponent(slug + ".md")
         guard let text = try? String(contentsOf: url, encoding: .utf8) else {
             throw MemoryError.refused("no note named '\(slug)' in \(root.path)")
         }
-        return byteLimited(text, limit: 64_000)
+        return byteLimited(text, limit: limit)
     }
 
     /// Create a note (or replace one with `replace`) and add its index pointer.
@@ -174,6 +174,10 @@ enum MasterMemory {
         }
         let url = root.appendingPathComponent(slug + ".md")
         let fm = FileManager.default
+        // Lock before the existence check: two concurrent creates with
+        // replace=false must not both pass it and overwrite each other.
+        indexLock.lock()
+        defer { indexLock.unlock() }
         let exists = fm.fileExists(atPath: url.path)
         if exists && !replace { throw MemoryError.exists(slug) }
         let today = ISO8601DateFormatter().string(from: Date()).prefix(10)
@@ -195,11 +199,8 @@ enum MasterMemory {
         \(cleanBody)
 
         """
-        // The index is a read-modify-write cycle: two concurrent writes could
-        // each build from the same index and one pointer would be lost. Hold a
-        // process-wide lock across the whole cycle (note + index).
-        indexLock.lock()
-        defer { indexLock.unlock() }
+        // Still inside the same lock: the index is a read-modify-write cycle,
+        // so note and pointer are written as one step.
         let (newIndex, warning) = try indexWithPointer(slug: slug, description: desc,
                                                        type: type, existing: exists,
                                                        in: root)
@@ -529,6 +530,18 @@ enum MasterMemory {
     }
 
     /// A written ballot for a poll-gated change (deletion, promotion).
+    /// A ballot approves a slug only on its own line. A substring match would
+    /// let a ballot for `master-config` approve `config`.
+    static func ballotApproves(_ text: String, slug: String, action: String) -> Bool {
+        guard text.contains("Action: \(action)") else { return false }
+        let marker = "] \(slug) — approve"
+        return text.split(separator: "\n").contains { line in
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            return trimmed.hasPrefix("- [") && trimmed.hasSuffix("approve")
+                && trimmed.contains(marker)
+        }
+    }
+
     static func poll(topic: String, action: String, slugs: [String]) throws -> URL {
         let fm = FileManager.default
         try fm.createDirectory(at: pollsURL, withIntermediateDirectories: true)
@@ -547,20 +560,21 @@ enum MasterMemory {
 
     /// Promotion is poll-gated too: copy (never move) a workspace note into
     /// master once a ballot approves it, rewriting nothing but the note's body.
-    static func promote(slug: String, from sourceStore: String, poll pollID: String) throws -> String {
+    static func promote(slug: String, from sourceStore: String, poll pollID: String,
+                        workspace: URL? = nil) throws -> String {
         guard slugIsValid(slug) else { throw MemoryError.badSlug(slug) }
         let ballot = pollsURL.appendingPathComponent(pollID + ".md")
         guard let text = try? String(contentsOf: ballot, encoding: .utf8) else {
             throw MemoryError.refused("no poll '\(pollID)'; run memory_poll first")
         }
-        guard text.contains("Action: promote"), text.contains("\(slug) — approve") else {
+        guard ballotApproves(text, slug: slug, action: "promote") else {
             throw MemoryError.refused("poll '\(pollID)' does not approve promoting '\(slug)'")
         }
         let sourceDir = URL(fileURLWithPath: sourceStore, isDirectory: true)
             .standardizedFileURL.resolvingSymlinksInPath()
         // Promote is not a way to copy an arbitrary file into memory: the source
         // must be this workspace (or a store inside it).
-        guard promoteSourceAllowed(sourceDir) else {
+        guard promoteSourceAllowed(sourceDir, workspace: workspace) else {
             throw MemoryError.refused("promote source '\(sourceStore)' is outside this workspace")
         }
         let note = sourceDir.appendingPathComponent(slug + ".md")
@@ -591,7 +605,7 @@ enum MasterMemory {
         guard let text = try? String(contentsOf: ballot, encoding: .utf8) else {
             throw MemoryError.refused("no poll '\(pollID)'; run memory_poll first")
         }
-        guard text.contains("\(slug) — approve"), text.contains("Action: delete") else {
+        guard ballotApproves(text, slug: slug, action: "delete") else {
             throw MemoryError.refused("poll '\(pollID)' does not approve deleting '\(slug)'")
         }
         let fm = FileManager.default
@@ -714,15 +728,16 @@ enum MasterMemoryTools {
 
     /// workspace (default) resolves to this workspace's own store; master needs
     /// the user's grant for this workspace specifically.
-    static func resolveStore(_ args: [String: Any]) throws -> URL {
+    static func resolveStore(_ args: [String: Any], workspace: URL? = nil) throws -> URL {
+        let context = MemoryAccess.resolve(workspace)
         let scope = (args["scope"] as? String ?? "workspace").lowercased()
         if scope == "master" || scope == "global" {
-            guard MemoryAccess.masterAllowed(MemoryAccess.activeWorkspaceURL) else {
+            guard MemoryAccess.masterAllowed(context) else {
                 throw ScopeError.masterNeedsApproval
             }
             return MasterMemory.root
         }
-        let store = MemoryAccess.workspaceStore()
+        let store = MemoryAccess.workspaceStore(context)
         try? FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
         return store
     }
@@ -744,7 +759,9 @@ enum MasterMemoryTools {
         }
     }
 
-    static func execute(name: String, argumentsJSON: String) -> ToolResult {
+    static func execute(name: String, argumentsJSON: String,
+                        workspace: URL? = nil) -> ToolResult {
+        let context = MemoryAccess.resolve(workspace)
         let args: [String: Any]
         if let data = argumentsJSON.data(using: .utf8),
            let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
@@ -755,7 +772,7 @@ enum MasterMemoryTools {
         do {
             switch name {
             case "memory_index":
-                let store = try resolveStore(args)
+                let store = try resolveStore(args, workspace: context)
                 guard let text = MasterMemory.indexText(in: store) else {
                     return .ok("this \(scopeName(args)) store has no notes yet")
                 }
@@ -763,13 +780,13 @@ enum MasterMemoryTools {
             case "memory_search":
                 guard let query = args["query"] as? String else { return .error("missing query") }
                 let limit = min(max((args["limit"] as? Int) ?? 8, 1), 20)
-                let store = try resolveStore(args)
+                let store = try resolveStore(args, workspace: context)
                 let hits = MasterMemory.search(query, limit: limit, in: store)
                 guard !hits.isEmpty else { return .ok("no notes matched '\(query)'") }
                 return .ok(hits.map { "- \($0.slug): \($0.description)" }.joined(separator: "\n"))
             case "memory_read":
                 guard let slug = args["name"] as? String else { return .error("missing name") }
-                let store = try resolveStore(args)
+                let store = try resolveStore(args, workspace: context)
                 let mode = (args["mode"] as? String ?? "digest").lowercased()
                 // Validate the slug and confirm the note exists before any
                 // mode answers, so mode=path never becomes a traversal probe.
@@ -798,7 +815,7 @@ enum MasterMemoryTools {
                                                   description: description, body: body,
                                                   scope: args["note_scope"] as? String,
                                                   replace: (args["replace"] as? Bool) ?? false,
-                                                  in: try resolveStore(args))
+                                                  in: try resolveStore(args, workspace: context))
                 return .ok("wrote \(path) and added its index pointer")
             case "memory_validate":
                 try requireMasterGrant()
@@ -835,7 +852,8 @@ enum MasterMemoryTools {
                     return .error("missing name/source/poll")
                 }
                 try requireMasterGrant()
-                return .ok(try MasterMemory.promote(slug: slug, from: source, poll: poll))
+                return .ok(try MasterMemory.promote(slug: slug, from: source, poll: poll,
+                                        workspace: context))
             case "memory_delete":
                 guard let slug = args["name"] as? String,
                       let poll = args["poll"] as? String else {

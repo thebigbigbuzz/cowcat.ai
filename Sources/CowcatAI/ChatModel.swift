@@ -1571,12 +1571,18 @@ final class ChatModel: ObservableObject {
                     // Run tools off the main actor: shell calls can wait up to 30 s
                     // and must never freeze the MTKView or the Stop button.
                     let registry = self.tools
+                    // Bind the workspace here: the detached task must not read
+                    // the app-wide global after another window changes it.
+                    let toolWorkspace = self.workspaceURL
+                    let toolWorkspaceID = RouterClient.sanitizedWorkspaceID(self.activeWorkspaceID)
                     var result: ToolResult
                     if approved {
                         self.status = "running \(call.name)..."
                         result = await Task.detached(priority: .userInitiated) {
                             await registry.executeAny(name: call.name,
-                                                      argumentsJSON: call.arguments)
+                                                      argumentsJSON: call.arguments,
+                                                      workspace: toolWorkspace,
+                                                      workspaceID: toolWorkspaceID)
                         }.value
                     } else {
                         result = .error(deniedReason
@@ -1798,7 +1804,8 @@ final class ChatModel: ObservableObject {
             return !trackedDispatcherJobs.isEmpty
         }
         guard let pending = await DispatcherTools.pendingNotifications(
-            identity: identity) else {
+            identity: identity,
+            workspaceID: RouterClient.sanitizedWorkspaceID(activeWorkspaceID)) else {
             return !trackedDispatcherJobs.isEmpty
         }
         // Re-check after the await: a user turn or approval may have started.
@@ -1953,7 +1960,8 @@ final class ChatModel: ObservableObject {
                    Date().timeIntervalSince(lastInboxPoll) >= AgentTuning.inboxPollInterval {
                     lastInboxPoll = Date()
                     if let pending = await DispatcherTools.pendingNotifications(
-                            identity: controllerIdentity) {
+                            identity: controllerIdentity,
+                            workspaceID: RouterClient.sanitizedWorkspaceID(activeWorkspaceID)) {
                         prefixes.append(pending.note)
                         deferredClaims = pending.claims
                     }
@@ -2199,8 +2207,12 @@ final class ChatModel: ObservableObject {
         status = "running \(call.name)..."
         if let runTool { return await runTool(call) }
         let registry = tools
+        let toolWorkspace = workspaceURL
+        let toolWorkspaceID = RouterClient.sanitizedWorkspaceID(activeWorkspaceID)
         return await Task.detached(priority: .userInitiated) {
-            await registry.executeAny(name: call.name, argumentsJSON: call.arguments)
+            await registry.executeAny(name: call.name, argumentsJSON: call.arguments,
+                                      workspace: toolWorkspace,
+                                      workspaceID: toolWorkspaceID)
         }.value
     }
 

@@ -38,6 +38,13 @@ enum MemoryAccess {
         workspace.standardizedFileURL.resolvingSymlinksInPath().path
     }
 
+    /// The workspace a tool call belongs to: the explicit one when the caller
+    /// knows it (the agent loop does), otherwise the app-wide current value used
+    /// by tests and command-line paths.
+    static func resolve(_ workspace: URL?) -> URL {
+        (workspace ?? activeWorkspaceURL).standardizedFileURL
+    }
+
     /// A workspace's own memory store (created lazily on first write).
     static func workspaceStore(_ workspace: URL? = nil) -> URL {
         (workspace ?? activeWorkspaceURL)
