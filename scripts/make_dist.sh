@@ -117,10 +117,15 @@ fi
   echo
   if [ "$PKG_SIGNED" = "1" ]; then
     echo "Install: double-click cowcat.ai-$VERSION.pkg (signed + notarized installer)"
-  else
+  elif [ "$SIGNED" = "1" ]; then
     echo "Install: unzip cowcat.ai-$VERSION.zip, drag cowcat.ai.app to /Applications (app is notarized + stapled)"
     echo "  The .pkg beside it is UNSIGNED (no Developer ID Installer certificate): Gatekeeper"
     echo "  will say 'Apple could not verify'. Use the zip, or create the installer certificate and rebuild."
+  else
+    echo "Install: unzip cowcat.ai-$VERSION.zip, drag cowcat.ai.app to /Applications."
+    echo "  Signed with the project's stable development identity, NOT notarized: on first"
+    echo "  launch use right-click > Open (or System Settings > Privacy & Security > Open Anyway)."
+    echo "  The .pkg beside it is UNSIGNED: Gatekeeper will refuse it. Use the zip."
   fi
   echo
   echo "Requirements: Apple silicon, macOS 14+, LM Studio for local/LM Link models."
