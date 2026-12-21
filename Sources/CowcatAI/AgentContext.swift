@@ -30,11 +30,26 @@ enum AgentContext {
                                     budgetBytes: memoryBudgetBytes), !memory.isEmpty {
             blocks.append(memory)
         }
+        if let master = masterMemoryBlock(), !master.isEmpty {
+            blocks.append(master)
+        }
         let discovered = skills ?? SkillStore.discover(workspaceURL: workspaceURL)
         if let index = skillIndex(skills: discovered, limit: skillLimit), !index.isEmpty {
             blocks.append(index)
         }
         return blocks.joined(separator: "\n\n")
+    }
+
+    /// Master memory: the one store shared by every workspace. Bounded like the
+    /// workspace block, with a pointer to the tools that read and write it.
+    nonisolated static func masterMemoryBlock(budgetBytes: Int = 3_000) -> String? {
+        guard let text = MasterMemory.indexText(limit: budgetBytes * 2) else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let header = "Master memory (shared by every workspace on this machine). "
+            + "Read a note with memory_read, search with memory_search, record something "
+            + "with memory_write. Index:"
+        return header + "\n" + cutToBudget(trimmed, budget: budgetBytes)
     }
 
     /// The memory index file, verbatim when it fits and cut at a line boundary

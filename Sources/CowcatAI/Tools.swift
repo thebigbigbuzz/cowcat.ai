@@ -93,7 +93,10 @@ final class ToolRegistry: @unchecked Sendable {
         ]
         let workspace = includeWorkspace ? workspaceTools : []
         let web = includeWorkspace ? webTools : []
-        return workspace + web + (includeDispatcher ? DispatcherTools.specs : [])
+        // Master memory is a property of the app, not of a workspace backend,
+        // so its tools stay available on remote workspaces too.
+        let memory = MasterMemory.isInstalled ? MasterMemoryTools.specs : []
+        return workspace + web + memory + (includeDispatcher ? DispatcherTools.specs : [])
     }
 
     /// Token cost of the tool-spec block. The specs are serialized into every
@@ -109,6 +112,9 @@ final class ToolRegistry: @unchecked Sendable {
     /// Unified entry point for the agent loop: routes dispatcher tools to the
     /// async broker and everything else to the synchronous sandbox executor.
     func executeAny(name: String, argumentsJSON: String) async -> ToolResult {
+        if MasterMemoryTools.handles(name) {
+            return MasterMemoryTools.execute(name: name, argumentsJSON: argumentsJSON)
+        }
         if DispatcherTools.handles(name) {
             // Dispatcher tools exist only in Dispatch mode; in Single mode the
             // primary model executes everything itself.
