@@ -32,6 +32,19 @@ enum CowcatAIPaths {
         secureRoot.appendingPathComponent("dispatcher", isDirectory: true)
     }
 
+    /// The app's own storage directory (macOS convention). Skill storage lives
+    /// here and nothing outside it is read once the one-time import is done.
+    static var storageRoot: URL {
+        FileManager.default
+            .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("cowcat.ai", isDirectory: true)
+    }
+
+    /// The single skill library the app loads from.
+    static var skillsRoot: URL {
+        storageRoot.appendingPathComponent("skills", isDirectory: true)
+    }
+
     static var devicePolicyURL: URL {
         secureRoot.appendingPathComponent("device-policy.json")
     }

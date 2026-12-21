@@ -33,24 +33,9 @@ enum DefaultsMigration {
         current.set(true, forKey: marker)
     }
 
-    /// One-time import of global skills into the cowcat.ai data-root skill folder
-    /// on first launch after install. Applies the newer-or-absent rule and
-    /// never overwrites a newer copy; no-op when the global skills source is
-    /// absent. Runs synchronously and cheaply at startup.
+    /// The skill import now lives in `SkillStorage`: one storage directory,
+    /// one marker, and no scanning outside it afterwards.
     static func migrateSkillsOnce() {
-        let key = "CowcatAISkillImportMigrated"
-        let current = UserDefaults.standard
-        guard !current.bool(forKey: key) else { return }
-        // Claim now so a crash mid-import doesn't retry forever; a re-run is
-        // safe because the import is idempotent (newer-or-absent).
-        current.set(true, forKey: key)
-        let fm = FileManager.default
-        let source = fm.homeDirectoryForCurrentUser
-            .appendingPathComponent(".lmstudio/skills", isDirectory: true)
-        guard fm.fileExists(atPath: source.path) else { return }
-        let target = WorkspaceLocation.resolve()
-            .appendingPathComponent("skills", isDirectory: true)
-        try? fm.createDirectory(at: target, withIntermediateDirectories: true)
-        _ = SkillImporter.importIfNeeded(sourceRoot: source, targetRoot: target)
+        _ = SkillStorage.bootstrapIfNeeded(workspace: WorkspaceLocation.resolve())
     }
 }

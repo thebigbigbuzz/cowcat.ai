@@ -473,6 +473,67 @@ extension SelfTest {
         emitImport(payload)
     }
 
+    /// `--skills-storage-test`: the loader reads exactly one directory (the
+    /// app storage dir), the `.lmstudio` import happens once, and nothing
+    /// outside the storage directory is scanned afterwards.
+    static func skillsStorageTest() -> Never {
+        var checks: [String: Bool] = [:]
+        var detail: [String: Any] = [:]
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory
+            .appendingPathComponent("bm-skillstorage-\(UUID().uuidString.prefix(8))",
+                                    isDirectory: true)
+        let home = root.appendingPathComponent("home", isDirectory: true)
+        let workspace = root.appendingPathComponent("ws", isDirectory: true)
+        let skillsRoot = root.appendingPathComponent("store/skills", isDirectory: true)
+        let legacy = home.appendingPathComponent(".lmstudio/skills", isDirectory: true)
+        let wsSkills = workspace.appendingPathComponent("skills", isDirectory: true)
+
+        func writeSkill(_ parent: URL, _ name: String) {
+            let dir = parent.appendingPathComponent(name, isDirectory: true)
+            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            try? "---\nname: \(name)\n---\n".data(using: .utf8)!
+                .write(to: dir.appendingPathComponent("SKILL.md"))
+        }
+        func names() -> Set<String> {
+            Set(((try? fm.contentsOfDirectory(at: skillsRoot,
+                                              includingPropertiesForKeys: nil)) ?? [])
+                .map(\.lastPathComponent))
+        }
+
+        writeSkill(legacy, "from-lmstudio")
+        writeSkill(wsSkills, "from-workspace")
+        let first = SkillStorage.bootstrapIfNeeded(fm: fm, home: home,
+                                                  skillsRoot: skillsRoot,
+                                                  workspace: workspace)
+        checks["import ran on first boot"] = first.ran
+        checks["lmstudio skill imported"] = names().contains("from-lmstudio")
+        checks["workspace skill imported"] = names().contains("from-workspace")
+        checks["marker written"] = fm.fileExists(
+            atPath: skillsRoot.appendingPathComponent(SkillStorage.markerName).path)
+
+        // A skill that appears later outside the storage directory must be ignored.
+        writeSkill(legacy, "late-arrival")
+        let second = SkillStorage.bootstrapIfNeeded(fm: fm, home: home,
+                                                    skillsRoot: skillsRoot,
+                                                    workspace: workspace)
+        checks["second boot does not re-import"] = !second.ran
+        checks["late outside skill not imported"] = !names().contains("late-arrival")
+        checks["loader has exactly one root"] =
+            SkillStore.rootURLs(workspaceURL: workspace) == [CowcatAIPaths.skillsRoot]
+        checks["loader root is the storage dir"] =
+            SkillStore.rootURLs(workspaceURL: workspace).first == CowcatAIPaths.skillsRoot
+        checks["sandbox roots are storage-only"] =
+            SkillStore.globalRoots() == [CowcatAIPaths.skillsRoot]
+        checks["storage dir is under Application Support"] =
+            CowcatAIPaths.skillsRoot.path.contains("Application Support/cowcat.ai/skills")
+
+        detail["skills_root"] = CowcatAIPaths.skillsRoot.path
+        detail["imported_dirs"] = names().sorted()
+        let ok = checks.values.allSatisfy { $0 }
+        emitImport(["status": ok ? "ok" : "error", "checks": checks, "detail": detail])
+    }
+
     /// `--import-skills-test`: offline fixture covering newer-absent rule for
     /// skills without touching the user's real skill folders.
     static func skillImportTest() -> Never {

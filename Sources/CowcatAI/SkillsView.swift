@@ -51,14 +51,10 @@ struct SkillsView: View {
         self.embedded = embedded
     }
 
-    /// Online installs land in the workspace's `skills/` so they stay reviewable
-    /// with the project; a global install is a deliberate second step.
+    /// Installs land in the one skill library the loader reads: `skills/` in the
+    /// app's storage directory. Nothing is installed into a workspace.
     private var installRoot: URL {
-        if let workspaceURL {
-            return workspaceURL.appendingPathComponent("skills", isDirectory: true)
-        }
-        // No workspace: install into cowcat.ai' own visible library.
-        return SkillStore.cowcatAIRoot()
+        CowcatAIPaths.skillsRoot
     }
 
     @Environment(\.dismiss) private var dismiss

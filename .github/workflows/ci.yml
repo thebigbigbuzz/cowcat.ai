@@ -103,6 +103,9 @@ jobs:
       - name: Verify full skill import + transfer cycle (CLI)
         run: .build/debug/CowcatAI --import-skills-cli-test
 
+      - name: Verify skills load only from the app storage directory
+        run: .build/debug/CowcatAI --skills-storage-test
+
       - name: Verify always-allow approval persistence
         run: .build/debug/CowcatAI --always-allow-test
 

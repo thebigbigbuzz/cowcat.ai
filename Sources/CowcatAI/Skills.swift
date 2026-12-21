@@ -88,6 +88,7 @@ final class SkillStore: ObservableObject {
     /// Re-scans the skill folders. Called on open so skills installed in LmStudio
     /// since launch show up without restarting.
     func reload() {
+        SkillStorage.bootstrapIfNeeded(workspace: workspaceURL)
         let found = Self.discover(workspaceURL: workspaceURL)
         skills = found
         if selection == nil || !skills.contains(where: { $0.id == selection }) {
@@ -95,47 +96,29 @@ final class SkillStore: ObservableObject {
         }
     }
 
-    /// Skill locations, in precedence order.
-    ///
-    ///   cowcat_ai   - ~/Documents/cowcat.ai/Skills — cowcat.ai' own library, visible on
-    ///               purpose: skills are user content, not hidden state
-    ///   lmstudio  - ~/.lmstudio/skills and the bundled folder, read as a
-    ///               **courtesy**: never written, never removed, never migrated
-    ///               without the user asking
-    ///   project   - <workspace>/skills and <workspace>/.agents/skills
+    /// The only skill library the app reads: `skills/` inside its own storage
+    /// directory. A first run seeds it with `SkillStorage.bootstrapIfNeeded`
+    /// (a one-time copy from `.lmstudio` and legacy cowcat.ai folders); after
+    /// that marker is written, nothing outside the storage directory is read.
     nonisolated static func cowcatAIRoot() -> URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Documents/cowcat.ai/Skills", isDirectory: true)
+        CowcatAIPaths.skillsRoot
     }
 
-    /// Read-only roots the tool sandbox may open. cowcat.ai' own library first,
-    /// then the LM Studio courtesy copies; project skills already live inside
-    /// the workspace, so the sandbox reaches them without help.
+    /// Read-only roots the tool sandbox may open: the storage directory only.
     nonisolated static func globalRoots() -> [URL] {
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        return [
-            cowcatAIRoot(),
-            home.appendingPathComponent(".lmstudio/skills", isDirectory: true),
-            home.appendingPathComponent(".lmstudio/apps/lmstudio/.internal/skills",
-                                        isDirectory: true),
-        ]
+        [CowcatAIPaths.skillsRoot]
+    }
+
+    /// For tests and diagnostics: the exact set of directories the loader reads.
+    nonisolated static func rootURLs(workspaceURL: URL?) -> [URL] {
+        roots(workspaceURL: workspaceURL).map(\.0)
     }
 
     nonisolated private static func roots(workspaceURL: URL?) -> [(URL, String)] {
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        var roots: [(URL, String)] = [
-            (cowcatAIRoot(), "cowcat_ai"),
-            (home.appendingPathComponent(".lmstudio/skills", isDirectory: true), "lmstudio"),
-            (home.appendingPathComponent(
-                ".lmstudio/apps/lmstudio/.internal/skills", isDirectory: true), "lmstudio"),
-        ]
-        let workspace = workspaceURL
-            ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-        roots.append((workspace.appendingPathComponent("skills", isDirectory: true),
-                      "project"))
-        roots.append((workspace.appendingPathComponent(".agents/skills",
-                                                       isDirectory: true), "project"))
-        return roots
+        // The workspace parameter is kept for call-site compatibility; skills no
+        // longer come from the workspace, so there is nothing to scan there.
+        _ = workspaceURL
+        return [(CowcatAIPaths.skillsRoot, "app")]
     }
 
     nonisolated static func discover(workspaceURL: URL? = nil) -> [SkillInfo] {
