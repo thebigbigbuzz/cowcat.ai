@@ -3,6 +3,16 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.14.20 — 2026-12-20
+### Security
+- `cmd_auto_review` validates `COWCAT_AI_AUTO_REVIEW_SLOT` with
+  `_auto_review_slot_is_ours` (a `slot-*` file inside the slot directory) before
+  unlinking it, closing an arbitrary-file-delete primitive reachable through the
+  environment.
+- `_AUTO_REVIEW_SLOT_DIR` is created/forced to 0700.
+- `_pid_alive` rejects 0, negative and out-of-range values before `os.kill`, so a
+  crafted slot file cannot probe a process group.
+
 ## v0.14.19 — 2026-12-20
 ### Fixed
 - `registry_with_local` attributes a registry "local" entry to the link device
