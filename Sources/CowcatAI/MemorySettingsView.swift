@@ -78,8 +78,7 @@ struct MemorySettingsView: View {
                         .font(AppTheme.Text.label)
                 }
                 SettingsRow(label: "Master access") {
-                    Toggle("Allow this workspace to use master memory",
-                           isOn: $masterAllowed)
+                    Toggle("Share master memory with agents", isOn: $masterAllowed)
                         .toggleStyle(.switch)
                         .font(AppTheme.Text.label)
                         .onChange(of: masterAllowed) { _, allowed in
@@ -87,10 +86,10 @@ struct MemorySettingsView: View {
                             refresh()
                         }
                 }
-                SettingsNote("Workspaces are isolated by default: their own notes, their own "
-                             + "index. Master memory - shared by every workspace - is injected and "
-                             + "readable only after you allow it here, or approve the prompt the "
-                             + "first time a workspace asks for it.")
+                SettingsNote("Storage is isolated: each workspace has its own notes and index. "
+                             + "This switch is the only access decision, and it applies to every "
+                             + "agent and every model the app runs - local, LAN or cloud - so a "
+                             + "remote agent is not treated differently from this Mac.")
             }
 
             VStack(alignment: .leading, spacing: 8) {
