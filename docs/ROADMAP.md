@@ -68,7 +68,7 @@ and shell tools run inside it behind a sandbox, and LmStudio sessions import
 (`--import-lmstudio`).
 
 M1 landed on 2026-12-16: `AgentContext` injects the workspace's standing rules
-(`.engramory-memory/MEMORY.md`, capped at 4 KiB) plus a bounded skill index as a
+(the app's master memory store, injected as a bounded index) plus a bounded skill index as a
 system message on every request, rebuilt per turn and never stored in the
 transcript or session files. It is covered by `--agent-context-test` (registered
 in CI), so it needs no GUI to verify; the remaining M0 steps are the ones that

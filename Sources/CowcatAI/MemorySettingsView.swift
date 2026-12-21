@@ -82,7 +82,7 @@ struct MemorySettingsView: View {
             HStack(spacing: 8) {
                 Button("Validate") { run("validate") }
                 Button("Compaction report") { run("compact") }
-                Button("Back up now") { runScript("~/.local/bin/engramory-backup.sh") }
+                Button("Back up now") { runScript("~/.local/bin/memory-backup.sh") }
                 Button("Sync with mini") { runScript("~/.local/bin/memory-sync.sh") }
                 if busy { ProgressView().controlSize(.small) }
             }

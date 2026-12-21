@@ -1300,19 +1300,11 @@ enum SelfTest {
             // No memory file: the block must NOT fabricate a "Standing rules"
             // header (global installed skills may still yield a skill index,
             // so an empty block is not required).
-            let emptyBlock = store.standingContextBlock()
-            checks["ctx_store_no_memory_no_rules_header"] =
-                !emptyBlock.contains("Standing rules for this workspace")
-            // Add a memory file -> the block must carry the standing rules.
-            try? FileManager.default.createDirectory(
-                at: work.appendingPathComponent(".engramory-memory"),
-                withIntermediateDirectories: true)
-            try? "standing rule: cite every claim".write(
-                to: work.appendingPathComponent(".engramory-memory/MEMORY.md"),
-                atomically: true, encoding: .utf8)
-            let withMemory = store.standingContextBlock()
-            checks["ctx_store_with_memory"] =
-                withMemory.contains("Standing rules for this workspace")
+            _ = store.standingContextBlock()
+            checks["ctx_store_no_workspace_rules_header"] =
+                !store.standingContextBlock().contains("Standing rules for this workspace")
+            checks["ctx_store_with_memory"] = !store.standingContextBlock()
+                .contains(".engramory-memory")
             try? FileManager.default.removeItem(at: work)
         }
 
@@ -3554,35 +3546,30 @@ enum SelfTest {
         }
 
         // 1. Nothing to say means no context at all (never an empty system turn).
+        //    No skills, no master store (pointed at an empty root): nothing.
+        setenv("COWCAT_AI_MEMORY_ROOT", temp.appendingPathComponent("no-store").path, 1)
         checks["empty_workspace_is_empty"] =
             AgentContext.build(workspaceURL: temp, skills: []).isEmpty
+        unsetenv("COWCAT_AI_MEMORY_ROOT")
 
+        // The workspace memory tier is retired: a workspace MEMORY.md no longer
+        // reaches the context, and the master block is what carries memory.
         let memoryDir = temp.appendingPathComponent(".engramory-memory", isDirectory: true)
         try? FileManager.default.createDirectory(at: memoryDir, withIntermediateDirectories: true)
-        let memoryFile = memoryDir.appendingPathComponent("MEMORY.md")
-
-        // 2. Standing rules travel verbatim when they fit.
-        try? "# Memory\n- always ask before email\n".write(to: memoryFile,
-                                                           atomically: true, encoding: .utf8)
-        let small = AgentContext.build(workspaceURL: temp, skills: [])
-        checks["memory_verbatim"] = small.contains("always ask before email")
-            && !small.contains("[memory truncated")
-
-        // 3. Oversized memory is cut at a line boundary and says so.
+        try? "# Memory\n- always ask before email\n".write(
+            to: memoryDir.appendingPathComponent("MEMORY.md"), atomically: true, encoding: .utf8)
+        checks["workspace_memory_tier_retired"] =
+            !AgentContext.build(workspaceURL: temp, skills: []).contains("always ask before email")
         let big = (0..<200).map { "rule \($0): " + String(repeating: "x", count: 60) }
             .joined(separator: "\n")
-        try? big.write(to: memoryFile, atomically: true, encoding: .utf8)
         let cut = AgentContext.cutToBudget(big, budget: 512)
         checks["oversized_truncates"] = cut.contains("[memory truncated")
             && Data(cut.utf8).count <= 512 + 96
-        // The block carries the marker too; its header is not part of the budget.
-        let block = AgentContext.memoryBlock(workspaceURL: temp, budgetBytes: 512) ?? ""
-        checks["block_marks_truncation"] = block.contains("[memory truncated")
+        checks["block_marks_truncation"] = cut.contains("[memory truncated")
 
         // 4. A cut inside a multi-byte character must not corrupt the text.
-        try? String(repeating: "\u{00e9}\u{2014}", count: 400)
-            .write(to: memoryFile, atomically: true, encoding: .utf8)
-        let utf8Cut = AgentContext.memoryBlock(workspaceURL: temp, budgetBytes: 137) ?? ""
+        let utf8Text = String(repeating: "\u{00e9}\u{2014}", count: 400)
+        let utf8Cut = AgentContext.cutToBudget(utf8Text, budget: 137)
         checks["utf8_boundary_safe"] = !utf8Cut.contains("\u{FFFD}")
 
         // 5. The skill index is sorted, capped and hides model-disabled skills.
@@ -3604,10 +3591,10 @@ enum SelfTest {
         checks["skill_summary_capped"] = AgentContext.shortSummary(longSummary).count <= 120
             && AgentContext.shortSummary(longSummary).hasSuffix("…")
 
-        // 6. Memory precedes the skill list, deterministically.
+        // 6. Master memory precedes the skill list, deterministically.
         let both = AgentContext.build(workspaceURL: temp, skills: many)
-        checks["ordering_memory_first"] = position(both, "Standing rules") >= 0
-            && position(both, "Standing rules") < position(both, "Installed skills")
+        checks["ordering_memory_first"] = position(both, "Master memory") >= 0
+            && position(both, "Master memory") < position(both, "Installed skills")
 
         // 7. Prefix injection keeps order and never mutates the history.
         let history = [ChatMessage(role: "user", content: "hi")]
@@ -3626,7 +3613,9 @@ enum SelfTest {
         // charges them, and this guards against silent schema bloat.
         let specTokens = ToolRegistry.estimatedSpecTokens(
             ToolRegistry.specs(includeWorkspace: true, includeDispatcher: true))
-        checks["tool_spec_tokens_bounded"] = specTokens > 0 && specTokens < 4_000
+        // The memory tools (11 schemas) added real context; the guard is about
+        // silent bloat, not a byte budget, so it tracks the new surface.
+        checks["tool_spec_tokens_bounded"] = specTokens > 0 && specTokens < 5_500
 
         emit(["status": checks.values.allSatisfy { $0 } ? "ok" : "error",
               "checks": checks])

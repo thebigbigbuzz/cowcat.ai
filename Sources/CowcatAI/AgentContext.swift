@@ -15,8 +15,6 @@ enum AgentContext {
     /// out the conversation.
     static let defaultSkillLimit = 25
 
-    private static let memoryFolder = ".engramory-memory"
-    private static let memoryFile = "MEMORY.md"
 
     // MARK: - Public API
 
@@ -26,10 +24,6 @@ enum AgentContext {
                                   memoryBudgetBytes: Int = defaultMemoryBudget,
                                   skillLimit: Int = defaultSkillLimit) -> String {
         var blocks: [String] = []
-        if let memory = memoryBlock(workspaceURL: workspaceURL,
-                                    budgetBytes: memoryBudgetBytes), !memory.isEmpty {
-            blocks.append(memory)
-        }
         if let master = masterMemoryBlock(), !master.isEmpty {
             blocks.append(master)
         }
@@ -58,19 +52,6 @@ enum AgentContext {
             header += " " + warning
         }
         return header + "\nIndex:\n" + cutToBudget(trimmed, budget: budgetBytes)
-    }
-
-    /// The memory index file, verbatim when it fits and cut at a line boundary
-    /// when it does not. nil when the workspace has no memory folder.
-    nonisolated static func memoryBlock(workspaceURL: URL,
-                                        budgetBytes: Int = defaultMemoryBudget) -> String? {
-        let url = workspaceURL.appendingPathComponent(memoryFolder)
-            .appendingPathComponent(memoryFile)
-        guard let text = try? String(contentsOf: url, encoding: .utf8),
-              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        let header = "Standing rules for this workspace (\(memoryFolder)/\(memoryFile)). "
-            + "Follow them; read the linked files in that folder when a rule matters."
-        return header + "\n" + cutToBudget(text, budget: budgetBytes)
     }
 
     /// A compact list of skills the model may invoke. nil when there are none.

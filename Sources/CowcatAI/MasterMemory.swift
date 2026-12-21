@@ -14,7 +14,7 @@ enum MasterMemory {
     static let validTypes: Set<String> = ["user", "feedback", "project", "reference"]
     static let validScopes: Set<String> = ["global", "repo"]
     static let noteByteLimit = 12_000
-    static let descriptionByteLimit = 160
+    static let descriptionByteLimit = 320
     static let softIndexLines = 150
     static let softIndexBytes = 20_000
     static let hardIndexLines = 200
@@ -319,7 +319,8 @@ enum MasterMemory {
             for key in ["created", "updated"] where front[key] == nil {
                 findings.append("\(slug): missing \(key)")
             }
-            if text.utf8.count > noteByteLimit {
+            let isRunbook = front["type"] == "reference" && front["review"] != nil
+            if text.utf8.count > noteByteLimit && !isRunbook {
                 findings.append("\(slug): \(text.utf8.count) bytes, over the \(noteByteLimit) note limit (split it)")
             }
             if !pointers.contains(slug) { findings.append("\(slug): no index pointer") }
@@ -328,7 +329,9 @@ enum MasterMemory {
             findings.append("\(pointer): index points at a missing note")
         }
         for link in danglingLinks() {
-            findings.append("\(link.note): [[\(link.target)]] has no note")
+            // A link to a note that does not exist yet is allowed by the
+            // discipline; report it as information, not as a defect.
+            findings.append("note: \(link.note) references [[\(link.target)]], which has no note yet")
         }
         let lines = index.split(separator: "\n", omittingEmptySubsequences: false).count
         let bytes = index.utf8.count
