@@ -4,6 +4,27 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.23 — 2026-12-21
+### Fixed
+- **A model served through LM Link no longer claims to run on this Mac.** Its
+  class and privacy were already `cloud`, but the provider label stayed
+  `lmstudio-local`, so dispatch, capabilities and the UI read "This Mac" for a
+  model on another machine. The row now carries `provider: lmstudio-cloud`,
+  the device label and `served_by`, and every surface prefers those over the
+  registry section.
+- **`--policy private` explains itself** when the only models are link-served:
+  "no model is hosted on this Mac — N model(s) are served by LM Link device(s): …"
+  instead of a bare "no eligible models".
+- **A cold JIT endpoint gets one retry.** `openai-call` re-walks the llama-swap
+  URLs after 2 s before reporting `unreachable`, so the first call after an idle
+  unload no longer looks like a network failure.
+
+### Notes
+- Usability run on the mini (38 app surfaces, 6×6 routing matrix, live jobs):
+  after loading a model, putting `lms` on PATH and authorizing bunger's key for
+  `ssh localhost`, 38/38 surfaces pass; the six `private` misses are the
+  link-only model above.
+
 ## v0.72.10.22 — 2026-12-21
 ### Fixed
 - **The 0.72.10.21 artifacts were not notarized** while the release notes said they
