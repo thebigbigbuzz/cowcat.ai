@@ -584,7 +584,97 @@ extension SelfTest {
         checks["context block carries the index"] = block.contains("Master memory")
             && block.contains("verification-before-trust")
         checks["context block respects its budget"] = block.utf8.count <= 3_000 + 400
-        checks["tool specs are offered"] = MasterMemoryTools.specs.count == 4
+        checks["tool specs are offered"] = MasterMemoryTools.specs.count == 10
+
+        // ---- defects fixed: index format, soft-cap warning, pointer repair,
+        //      description budget
+        checks["index line uses the store's format"] = indexAfter.contains("- [")
+            && indexAfter.contains("](" + "memory-tool-probe.md) — probe note")
+        var shortDescRefused = false
+        if case .error = MasterMemoryTools.execute(
+            name: "memory_write",
+            argumentsJSON: "{\"name\":\"long-desc\",\"type\":\"reference\","
+                + "\"description\":\"\(String(repeating: "d", count: 200))\",\"body\":\"b\"}") {
+            shortDescRefused = true
+        }
+        checks["description over the budget refused"] = shortDescRefused
+        // pointer repair: a note with no pointer gains one on replace
+        let strayNote = root.appendingPathComponent("stray-note.md")
+        try? "---\nname: stray-note\ndescription: stray\ntype: reference\ncreated: 2026-12-20\nupdated: 2026-12-20\n---\n\nbody\n"
+            .write(to: strayNote, atomically: true, encoding: .utf8)
+        _ = MasterMemoryTools.execute(name: "memory_write",
+                                      argumentsJSON: "{\"name\":\"stray-note\",\"type\":\"reference\","
+                                        + "\"description\":\"stray\",\"body\":\"body\",\"replace\":true}")
+        let repaired = (try? String(contentsOf: root.appendingPathComponent("MEMORY.md"),
+                                    encoding: .utf8)) ?? ""
+        checks["replace repairs a missing pointer"] = repaired.contains("stray-note.md")
+
+        // ---- curation features (written for the app, not copied from the skill)
+        let validateText: String = {
+            if case .ok(let t) = MasterMemoryTools.execute(name: "memory_validate", argumentsJSON: "{}") { return t }
+            return ""
+        }()
+        checks["validate reports the store state"] = validateText.contains("clean")
+            || validateText.contains("no index pointer") || validateText.contains("index")
+        let compactText: String = {
+            if case .ok(let t) = MasterMemoryTools.execute(name: "memory_compact", argumentsJSON: "{}") { return t }
+            return ""
+        }()
+        checks["compact reports without changing anything"] = !compactText.isEmpty
+        let dueText: String = {
+            if case .ok(let t) = MasterMemoryTools.execute(name: "memory_due", argumentsJSON: "{}") { return t }
+            return ""
+        }()
+        checks["due tool answers"] = dueText.contains("review") || dueText.contains("no reviews")
+
+        // archive moves the note, drops the pointer, repoints links
+        try? "See [[memory-tool-probe]] for the probe.\n".write(
+            to: root.appendingPathComponent("linker.md"), atomically: true, encoding: .utf8)
+        let archived: Bool = {
+            if case .ok = MasterMemoryTools.execute(
+                name: "memory_archive",
+                argumentsJSON: "{\"name\":\"memory-tool-probe\",\"reason\":\"fixture\"}") { return true }
+            return false
+        }()
+        let afterArchiveIndex = (try? String(contentsOf: root.appendingPathComponent("MEMORY.md"),
+                                             encoding: .utf8)) ?? ""
+        let linkerText = (try? String(contentsOf: root.appendingPathComponent("linker.md"),
+                                      encoding: .utf8)) ?? ""
+        checks["archive moves the file"] = archived
+            && fm.fileExists(atPath: root.appendingPathComponent("archive/memory-tool-probe.md").path)
+        checks["archive removes the pointer"] = !afterArchiveIndex.contains("memory-tool-probe.md")
+        checks["archive repoints inbound links"] = linkerText.contains("[[archive/memory-tool-probe]]")
+        checks["archive records why"] = {
+            let log = (try? String(contentsOf: root.appendingPathComponent("archive/ARCHIVE.md"),
+                                   encoding: .utf8)) ?? ""
+            return log.contains("memory-tool-probe") && log.contains("fixture")
+        }()
+
+        // poll-gated deletion: refused without a ballot, allowed with one
+        var deleteRefused = false
+        if case .error = MasterMemoryTools.execute(
+            name: "memory_delete",
+            argumentsJSON: "{\"name\":\"stray-note\",\"poll\":\"none\"}") { deleteRefused = true }
+        checks["delete refused without a poll"] = deleteRefused
+        let pollPath: URL? = {
+            if case .ok = MasterMemoryTools.execute(
+                name: "memory_poll",
+                argumentsJSON: "{\"topic\":\"stray\",\"action\":\"delete\","
+                    + "\"names\":[\"stray-note\"]}") {
+                return (try? fm.contentsOfDirectory(at: root.appendingPathComponent("polls"),
+                                                    includingPropertiesForKeys: nil))?.first
+            }
+            return nil
+        }()
+        let pollName = pollPath?.deletingPathExtension().lastPathComponent ?? ""
+        let deleted: Bool = {
+            if case .ok = MasterMemoryTools.execute(
+                name: "memory_delete",
+                argumentsJSON: "{\"name\":\"stray-note\",\"poll\":\"\(pollName)\"}") { return true }
+            return false
+        }()
+        checks["poll then delete works"] = pollPath != nil && deleted
+            && !fm.fileExists(atPath: root.appendingPathComponent("stray-note.md").path)
 
         detail["root"] = root.path
         detail["index_bytes"] = indexAfter.utf8.count

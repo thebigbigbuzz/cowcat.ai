@@ -4,6 +4,33 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.07 — 2026-12-20
+### Added
+- **The memory discipline is now the app's, written fresh in Swift** (no skill
+  code reused). Alongside index/search/read/write:
+  - `memory_validate` lints frontmatter, duplicate descriptions, missing and
+    dangling index pointers, note-size limits, the index caps and `[[links]]`
+    that point at nothing.
+  - `memory_due` lists notes whose `review:` date has passed, and the context
+    block now names them so a stale fact is re-checked instead of trusted.
+  - `memory_compact` reports what compaction would do (index prose, duplicates,
+    orphans, oversized notes, notes untouched 90+ days) without changing anything.
+  - `memory_archive` retires a note: moves it to `archive/`, removes the pointer,
+    repoints inbound `[[links]]`, and records the reason in `archive/ARCHIVE.md`.
+  - `memory_poll` writes the ballot for a gated change; `memory_delete` refuses
+    without a ballot that names the note, so deletion keeps its paper trail.
+
+### Fixed
+- **Index lines use the store's own format**: `- [hook](note.md) — description`
+  (they were `- [description (slug)](note.md)`).
+- **Soft caps warn instead of being ignored** (150 lines / 20 KB), while the hard
+  caps still refuse with a compaction hint.
+- **`replace=true` repairs a note that has no index pointer** instead of leaving
+  it orphaned.
+- **Descriptions are bounded** (160 bytes) so prose cannot leak into the index.
+
+`--memory-tool-test` now covers 26 cases and runs in CI.
+
 ## v0.72.10.06 — 2026-12-20
 ### Added
 - **Master memory is part of the app, reachable by primary agents.** The store in

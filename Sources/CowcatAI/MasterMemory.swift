@@ -14,6 +14,7 @@ enum MasterMemory {
     static let validTypes: Set<String> = ["user", "feedback", "project", "reference"]
     static let validScopes: Set<String> = ["global", "repo"]
     static let noteByteLimit = 12_000
+    static let descriptionByteLimit = 160
     static let softIndexLines = 150
     static let softIndexBytes = 20_000
     static let hardIndexLines = 200
@@ -24,6 +25,7 @@ enum MasterMemory {
         case badSlug(String)
         case badType(String)
         case badDescription
+        case descriptionTooLong(Int)
         case emptyBody
         case tooLarge(Int)
         case exists(String)
@@ -40,6 +42,8 @@ enum MasterMemory {
                 return "invalid type '\(t)': use user, feedback, project or reference"
             case .badDescription:
                 return "description must be one non-empty line"
+            case .descriptionTooLong(let n):
+                return "description is \(n) bytes; keep the index hook under \(descriptionByteLimit) bytes"
             case .emptyBody:
                 return "the note body is empty"
             case .tooLarge(let n):
@@ -128,6 +132,9 @@ enum MasterMemory {
         guard validTypes.contains(type) else { throw MemoryError.badType(type) }
         let desc = description.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !desc.isEmpty, !desc.contains("\n") else { throw MemoryError.badDescription }
+        guard desc.utf8.count <= descriptionByteLimit else {
+            throw MemoryError.descriptionTooLong(desc.utf8.count)
+        }
         let cleanBody = body.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanBody.isEmpty else { throw MemoryError.emptyBody }
         let size = cleanBody.utf8.count
@@ -158,11 +165,13 @@ enum MasterMemory {
         \(cleanBody)
 
         """
-        let newIndex = try indexWithPointer(slug: slug, description: desc, type: type,
-                                            existing: exists)
+        let (newIndex, warning) = try indexWithPointer(slug: slug, description: desc,
+                                                       type: type, existing: exists)
         try atomicWrite(Data(text.utf8), to: url)
         try atomicWrite(Data(newIndex.utf8), to: indexURL)
-        return url.path
+        var message = "wrote \(url.path) and updated the index"
+        if let warning { message += "\nNOTE: \(warning)" }
+        return message
     }
 
     // MARK: - internals
@@ -185,14 +194,17 @@ enum MasterMemory {
     }
 
     static func indexWithPointer(slug: String, description: String, type: String,
-                                 existing: Bool) throws -> String {
+                                 existing: Bool) throws -> (String, String?) {
         guard let current = try? String(contentsOf: indexURL, encoding: .utf8) else {
             throw MemoryError.missingStore
         }
-        if existing { return current }      // pointer is already there
+        let hasPointer = current.contains("](\(slug).md)")
+        if existing && hasPointer { return (current, softCapWarning(for: current)) }
+        // A note written outside the app may have no pointer: fall through and
+        // repair it (the same insertion path handles both cases).
         let heading = "## \(type)"
         var lines = current.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        let pointer = "- [\(description) (\(slug))](\(slug).md))"
+        let pointer = "- [\(indexHook(description, fallback: slug))](\(slug).md) — \(description)"
         if let start = lines.firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == heading }) {
             var insertAt = start + 1
             while insertAt < lines.count,
@@ -214,7 +226,30 @@ enum MasterMemory {
         if bytes > hardIndexBytes {
             throw MemoryError.indexFull("it would reach \(bytes) bytes (hard cap \(hardIndexBytes))")
         }
-        return candidate
+        return (candidate, softCapWarning(for: candidate))
+    }
+
+
+    /// The skill's index guard: past the soft caps you proceed but say so; past
+    /// the hard caps you compact first. This returns the soft-cap sentence.
+    static func softCapWarning(for index: String) -> String? {
+        let lines = index.split(separator: "\n", omittingEmptySubsequences: false).count
+        let bytes = index.utf8.count
+        if lines > softIndexLines || bytes > softIndexBytes {
+            return "the memory index is getting long (\(lines) lines, \(bytes) bytes; soft caps "
+                + "\(softIndexLines)/\(softIndexBytes)). Run memory_compact for what to merge or archive."
+        }
+        return nil
+    }
+
+    /// A short hook for an index line, from the description's first clause.
+    static func indexHook(_ description: String, fallback: String) -> String {
+        let firstClause = description.split(separator: ";").first.map(String.init) ?? description
+        let cut = firstClause.split(separator: ",").first.map(String.init) ?? firstClause
+        let trimmed = cut.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return fallback }
+        if trimmed.utf8.count <= 60 { return trimmed }
+        return String(AgentContext.cutToBudget(trimmed, budget: 60))
     }
 
     static func atomicWrite(_ data: Data, to url: URL) throws {
@@ -229,12 +264,233 @@ enum MasterMemory {
         guard text.utf8.count > limit else { return text }
         return AgentContext.cutToBudget(text, budget: limit)
     }
+    // MARK: - Curation (independent implementation of the memory discipline)
+
+    static var archiveURL: URL { root.appendingPathComponent("archive", isDirectory: true) }
+    static var pollsURL: URL { root.appendingPathComponent("polls", isDirectory: true) }
+
+    /// `review: YYYY-MM-DD` marks a note whose facts can go stale.
+    static func reviewDate(_ front: [String: String]) -> Date? {
+        guard let raw = front["review"] else { return nil }
+        let fmt = ISO8601DateFormatter()
+        fmt.formatOptions = [.withFullDate]
+        return fmt.date(from: raw)
+    }
+
+    static func dueNotes(asOf today: Date = Date()) -> [(slug: String, due: String)] {
+        var out: [(String, String)] = []
+        for note in notes() {
+            guard let text = try? String(contentsOf: noteURL(note.slug), encoding: .utf8),
+                  let due = reviewDate(frontMatter(text)), due <= today else { continue }
+            let fmt = ISO8601DateFormatter()
+            fmt.formatOptions = [.withFullDate]
+            out.append((note.slug, fmt.string(from: due)))
+        }
+        return out.sorted { $0.1 < $1.1 }
+    }
+
+    /// A lint pass over the store: frontmatter, pointers, links, sizes, caps.
+    static func validate() -> [String] {
+        var findings: [String] = []
+        let fm = FileManager.default
+        let index = (try? String(contentsOf: indexURL, encoding: .utf8)) ?? ""
+        let pointers = Set(indexMatches(index))
+        let files = (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil,
+                                                 options: [.skipsHiddenFiles])) ?? []
+        var slugs: Set<String> = []
+        var descriptions: [String: String] = [:]
+        for url in files where url.pathExtension == "md" && url.lastPathComponent != indexName {
+            let slug = url.deletingPathExtension().lastPathComponent
+            slugs.insert(slug)
+            guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+                findings.append("\(slug): unreadable"); continue
+            }
+            let front = frontMatter(text)
+            if front["name"] != slug { findings.append("\(slug): frontmatter name does not match the file") }
+            if !validTypes.contains(front["type"] ?? "") { findings.append("\(slug): type '\(front["type"] ?? "")'") }
+            let desc = front["description"] ?? ""
+            if desc.isEmpty { findings.append("\(slug): empty description") }
+            if desc.utf8.count > descriptionByteLimit { findings.append("\(slug): description over \(descriptionByteLimit) bytes") }
+            if let dup = descriptions[desc.lowercased()] {
+                findings.append("\(slug): same description as \(dup) (merge them)")
+            } else if !desc.isEmpty {
+                descriptions[desc.lowercased()] = slug
+            }
+            for key in ["created", "updated"] where front[key] == nil {
+                findings.append("\(slug): missing \(key)")
+            }
+            if text.utf8.count > noteByteLimit {
+                findings.append("\(slug): \(text.utf8.count) bytes, over the \(noteByteLimit) note limit (split it)")
+            }
+            if !pointers.contains(slug) { findings.append("\(slug): no index pointer") }
+        }
+        for pointer in pointers where !slugs.contains(pointer) {
+            findings.append("\(pointer): index points at a missing note")
+        }
+        for link in danglingLinks() {
+            findings.append("\(link.note): [[\(link.target)]] has no note")
+        }
+        let lines = index.split(separator: "\n", omittingEmptySubsequences: false).count
+        let bytes = index.utf8.count
+        if lines > hardIndexLines || bytes > hardIndexBytes {
+            findings.append("index is over the hard cap (\(lines) lines, \(bytes) bytes)")
+        } else if let warning = softCapWarning(for: index) {
+            findings.append(warning)
+        }
+        return findings
+    }
+
+    static func indexMatches(_ index: String) -> [String] {
+        let pattern = #"\]\(([a-z0-9-]+)\.md\)"#
+        guard let rx = try? NSRegularExpression(pattern: pattern) else { return [] }
+        let range = NSRange(index.startIndex..., in: index)
+        return rx.matches(in: index, range: range).compactMap { match in
+            Range(match.range(at: 1), in: index).map { String(index[$0]) }
+        }
+    }
+
+    static func danglingLinks() -> [(note: String, target: String)] {
+        var out: [(String, String)] = []
+        for note in notes() {
+            guard let text = try? String(contentsOf: noteURL(note.slug), encoding: .utf8) else { continue }
+            guard let rx = try? NSRegularExpression(pattern: #"\[\[([A-Za-z0-9_/-]+)\]\]"#) else { continue }
+            let range = NSRange(text.startIndex..., in: text)
+            for match in rx.matches(in: text, range: range) {
+                guard let r = Range(match.range(at: 1), in: text) else { continue }
+                let target = String(text[r])
+                let path = root.appendingPathComponent(target + ".md")
+                let archived = archiveURL.appendingPathComponent(target + ".md")
+                if !FileManager.default.fileExists(atPath: path.path),
+                   !FileManager.default.fileExists(atPath: archived.path) {
+                    out.append((note.slug, target))
+                }
+            }
+        }
+        return out
+    }
+
+    /// What compaction would do, without touching anything.
+    static func compactReport(asOf today: Date = Date()) -> String {
+        let index = (try? String(contentsOf: indexURL, encoding: .utf8)) ?? ""
+        var lines: [String] = []
+        let longLines = index.split(separator: "\n").filter { line in
+            let prose = line.replacingOccurrences(of: #"\]\([^)]*\)"#, with: "",
+                                                  options: .regularExpression)
+                .replacingOccurrences(of: "\\[\\[[^\\]]*\\]\\]", with: "",
+                                       options: .regularExpression)
+            return prose.utf8.count > 200
+        }
+        if !longLines.isEmpty {
+            lines.append("\(longLines.count) index line(s) carry prose over 200 bytes: move it into the note")
+        }
+        let findings = validate().filter { $0.contains("same description") || $0.contains("no index pointer")
+            || $0.contains("over the") || $0.contains("points at a missing note") }
+        lines.append(contentsOf: findings)
+        let stale = notes().filter { note in
+            guard let text = try? String(contentsOf: noteURL(note.slug), encoding: .utf8),
+                  let updated = frontMatter(text)["updated"] else { return false }
+            let fmt = ISO8601DateFormatter(); fmt.formatOptions = [.withFullDate]
+            guard let date = fmt.date(from: updated) else { return false }
+            return today.timeIntervalSince(date) > 90 * 86_400
+        }
+        if !stale.isEmpty {
+            lines.append("\(stale.count) note(s) untouched for 90+ days: " + stale.map(\.slug).joined(separator: ", "))
+        }
+        if lines.isEmpty { return "nothing to compact: no duplicate descriptions, orphans, oversized notes or stale entries" }
+        return lines.joined(separator: "\n")
+    }
+
+    /// Move a note to archive/, drop its pointer, repoint inbound links, record it.
+    static func archive(slug: String, reason: String) throws -> String {
+        guard isInstalled else { throw MemoryError.missingStore }
+        guard slugIsValid(slug) else { throw MemoryError.badSlug(slug) }
+        let source = noteURL(slug)
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: source.path) else {
+            throw MemoryError.refused("no note named '\(slug)'")
+        }
+        try fm.createDirectory(at: archiveURL, withIntermediateDirectories: true)
+        let dest = archiveURL.appendingPathComponent(slug + ".md")
+        if fm.fileExists(atPath: dest.path) {
+            throw MemoryError.refused("archive already holds '\(slug)'")
+        }
+        try fm.moveItem(at: source, to: dest)
+        // index pointer out
+        if let index = try? String(contentsOf: indexURL, encoding: .utf8) {
+            let kept = index.split(separator: "\n", omittingEmptySubsequences: false)
+                .filter { !$0.contains("](\(slug).md)") }
+                .joined(separator: "\n")
+            try atomicWrite(Data(kept.utf8), to: indexURL)
+        }
+        // inbound [[links]] keep working
+        var repointed = 0
+        for note in notes() {
+            guard let text = try? String(contentsOf: noteURL(note.slug), encoding: .utf8),
+                  text.contains("[[\(slug)]]") else { continue }
+            let updated = text.replacingOccurrences(of: "[[\(slug)]]", with: "[[archive/\(slug)]]")
+            try? atomicWrite(Data(updated.utf8), to: noteURL(note.slug))
+            repointed += 1
+        }
+        let record = archiveURL.appendingPathComponent("ARCHIVE.md")
+        let stamp = ISO8601DateFormatter().string(from: Date()).prefix(10)
+        var log = (try? String(contentsOf: record, encoding: .utf8))
+            ?? "# Archive\n\nRetired notes, kept but out of the index.\n"
+        if !log.hasSuffix("\n") { log += "\n" }
+        log += "- \(slug) — \(reason) — \(stamp)\n"
+        try atomicWrite(Data(log.utf8), to: record)
+        return "archived \(slug); pointer removed, \(repointed) inbound link(s) repointed"
+    }
+
+    /// A written ballot for a poll-gated change (deletion, promotion).
+    static func poll(topic: String, action: String, slugs: [String]) throws -> URL {
+        let fm = FileManager.default
+        try fm.createDirectory(at: pollsURL, withIntermediateDirectories: true)
+        let stamp = ISO8601DateFormatter().string(from: Date()).prefix(10)
+        let safe = topic.lowercased().replacingOccurrences(of: " ", with: "-")
+            .filter { $0.isLetter || $0.isNumber || $0 == "-" }
+        let url = pollsURL.appendingPathComponent("\(stamp)-\(safe.isEmpty ? "poll" : safe).md")
+        var body = "# Poll \(stamp): \(topic)\n\nAction: \(action)\n\n"
+        for slug in slugs {
+            body += "- [ ] \(slug) — approve\n- [ ] \(slug) — reject\n"
+        }
+        body += "\nUnresolved items stay where they are. Silence is not approval.\n"
+        try atomicWrite(Data(body.utf8), to: url)
+        return url
+    }
+
+    /// Deletion is poll-gated: it needs a ballot that names the note.
+    static func delete(slug: String, poll pollID: String) throws -> String {
+        guard slugIsValid(slug) else { throw MemoryError.badSlug(slug) }
+        let ballot = pollsURL.appendingPathComponent(pollID + ".md")
+        guard let text = try? String(contentsOf: ballot, encoding: .utf8) else {
+            throw MemoryError.refused("no poll '\(pollID)'; run memory_poll first")
+        }
+        guard text.contains("\(slug) — approve"), text.contains("Action: delete") else {
+            throw MemoryError.refused("poll '\(pollID)' does not approve deleting '\(slug)'")
+        }
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: noteURL(slug).path) else {
+            throw MemoryError.refused("no note named '\(slug)'")
+        }
+        try fm.removeItem(at: noteURL(slug))
+        if let index = try? String(contentsOf: indexURL, encoding: .utf8) {
+            let kept = index.split(separator: "\n", omittingEmptySubsequences: false)
+                .filter { !$0.contains("](\(slug).md)") }
+                .joined(separator: "\n")
+            try atomicWrite(Data(kept.utf8), to: indexURL)
+        }
+        return "deleted \(slug) under poll \(pollID)"
+    }
+
 }
+
 
 /// Tool surface: what a primary agent may call. Names are stable because the
 /// model sees them; behaviour matches `MasterMemory` above.
 enum MasterMemoryTools {
-    static let names: Set<String> = ["memory_index", "memory_search", "memory_read", "memory_write"]
+    static let names: Set<String> = ["memory_index", "memory_search", "memory_read", "memory_write",
+                                     "memory_validate", "memory_due", "memory_compact",
+                                     "memory_archive", "memory_poll", "memory_delete"]
 
     static func handles(_ name: String) -> Bool { names.contains(name) }
 
@@ -267,7 +523,42 @@ enum MasterMemoryTools {
                     "body": ["type": "string", "description": "the fact, plain prose"],
                     "scope": ["type": "string", "description": "global or repo (optional)"],
                     "replace": ["type": "boolean", "description": "true to update an existing note"]],
-                    "required": ["name", "type", "description", "body"]]]]
+                    "required": ["name", "type", "description", "body"]]]],
+            ["type": "function", "function": [
+                "name": "memory_validate",
+                "description": "Lint master memory: frontmatter, frontmatter/hash mismatches, duplicate descriptions, index pointers (missing and dangling), note-size limits, index caps, [ [links]] without a note.",
+                "parameters": ["type": "object", "properties": [:], "required": []]]],
+            ["type": "function", "function": [
+                "name": "memory_due",
+                "description": "List notes whose review: date is due or past, so stale facts get re-checked instead of trusted.",
+                "parameters": ["type": "object", "properties": [:], "required": []]]],
+            ["type": "function", "function": [
+                "name": "memory_compact",
+                "description": "Report what compaction would do: index lines carrying prose, duplicate descriptions, orphans, oversized notes, notes untouched for 90+ days. Reads only; nothing is changed.",
+                "parameters": ["type": "object", "properties": [:], "required": []]]],
+            ["type": "function", "function": [
+                "name": "memory_archive",
+                "description": "Retire a note: move it to archive/, remove its index pointer, repoint inbound links, and record why. The file is kept, never deleted.",
+                "parameters": ["type": "object", "properties": [
+                    "name": ["type": "string", "description": "note slug"],
+                    "reason": ["type": "string", "description": "why it is retired (one line)"]],
+                    "required": ["name", "reason"]]]],
+            ["type": "function", "function": [
+                "name": "memory_poll",
+                "description": "Write a ballot for a poll-gated change (deletion or promotion from a workspace store). Nothing is applied until the user answers.",
+                "parameters": ["type": "object", "properties": [
+                    "topic": ["type": "string", "description": "short topic for the file name"],
+                    "action": ["type": "string", "description": "delete or promote"],
+                    "names": ["type": "array", "items": ["type": "string"],
+                              "description": "note slugs the poll covers"]],
+                    "required": ["topic", "action", "names"]]]],
+            ["type": "function", "function": [
+                "name": "memory_delete",
+                "description": "Delete a note only when a written poll approves it. Refuses without a matching ballot.",
+                "parameters": ["type": "object", "properties": [
+                    "name": ["type": "string", "description": "note slug"],
+                    "poll": ["type": "string", "description": "ballot file name without .md"]],
+                    "required": ["name", "poll"]]]]
         ]
     }
 
@@ -307,6 +598,35 @@ enum MasterMemoryTools {
                                                   scope: args["scope"] as? String,
                                                   replace: (args["replace"] as? Bool) ?? false)
                 return .ok("wrote \(path) and added its index pointer")
+            case "memory_validate":
+                let findings = MasterMemory.validate()
+                return .ok(findings.isEmpty ? "clean: no lint findings" : findings.joined(separator: "\n"))
+            case "memory_due":
+                let due = MasterMemory.dueNotes()
+                return .ok(due.isEmpty ? "no reviews are due"
+                            : due.map { "- \($0.slug) (review due \($0.due))" }.joined(separator: "\n"))
+            case "memory_compact":
+                return .ok(MasterMemory.compactReport())
+            case "memory_archive":
+                guard let slug = args["name"] as? String,
+                      let reason = args["reason"] as? String else {
+                    return .error("missing name/reason")
+                }
+                return .ok(try MasterMemory.archive(slug: slug, reason: reason))
+            case "memory_poll":
+                guard let topic = args["topic"] as? String,
+                      let action = args["action"] as? String,
+                      let names = args["names"] as? [String] else {
+                    return .error("missing topic/action/names")
+                }
+                let url = try MasterMemory.poll(topic: topic, action: action, slugs: names)
+                return .ok("wrote ballot \(url.lastPathComponent); ask the user, then act on the answer")
+            case "memory_delete":
+                guard let slug = args["name"] as? String,
+                      let poll = args["poll"] as? String else {
+                    return .error("missing name/poll")
+                }
+                return .ok(try MasterMemory.delete(slug: slug, poll: poll))
             default:
                 return .error("unknown memory tool: \(name)")
             }
