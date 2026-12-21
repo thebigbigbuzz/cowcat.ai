@@ -29,9 +29,14 @@ enum DispatcherDeliveryLog {
         })
     }
 
+    /// Serialises the read-modify-write so two completions cannot drop an entry.
+    private static let lock = NSLock()
+
     @discardableResult
     static func record(identity: String, handoffId: String, generation: Int = 1,
                        directory: URL? = nil) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
         var entries = readEntries(identity: identity, directory: directory)
         entries.append(["handoff_id": handoffId, "generation": generation,
                         "ts": ISO8601DateFormatter().string(from: Date())])
