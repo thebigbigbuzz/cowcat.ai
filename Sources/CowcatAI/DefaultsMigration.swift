@@ -6,30 +6,38 @@ import Foundation
 /// domains; only other cowcat.ai domains (the GUI app and the bare CLI binary)
 /// are consulted. All paths now live in `CowcatAIPaths`.
 enum DefaultsMigration {
-    private static let marker = "CowcatAIRenameMigrationDone"
+    /// Bumped when the cross-domain copy is fixed: the previous marker
+    /// (`CowcatAIRenameMigrationDone`) was set by a no-op `run()` before the copy
+    /// could happen, so every existing install skipped it. A new key gives each
+    /// install one real attempt.
+    private static let marker = "CowcatAICrossDomainMergeDone"
 
-    /// Domains that may still hold pre-relocate preferences.
-    private static let cowcatAIDomains = ["ai.cowcat.app", "cowcat.ai"]
+    /// Domains that may still hold pre-relocate preferences. The current domain
+    /// (`ai.cowcat.app`) is deliberately not listed: reading it back into itself
+    /// would copy nothing and hid this bug.
+    static let legacyDomains = ["cowcat.ai"]
 
-    /// Copies every key from the other cowcat.ai domains into the current domain.
-    /// Generic on purpose: the other domains may hold settings this app does
-    /// not keep an explicit list of (fonts, approvals, tool policy).
-    static func migrateAllKeys() {
-        let current = UserDefaults.standard
-        guard !current.bool(forKey: marker) else { return }
-        for domain in cowcatAIDomains {
-            guard let legacy = UserDefaults(suiteName: domain),
-                  let all = legacy.persistentDomain(forName: domain) else { continue }
-            for (key, value) in all where current.object(forKey: key) == nil {
-                current.set(value, forKey: key)
-            }
-        }
-        current.set(true, forKey: marker)
+    /// Keys a legacy domain can contribute: the ones the current domain has not
+    /// set. Pure so the rule is testable without touching preferences.
+    static func keysToCopy(from legacy: [String: Any],
+                           current: [String: Any]) -> [String: Any] {
+        legacy.filter { current[$0.key] == nil }
     }
 
+    /// Copies every missing key from the legacy domains into the current domain,
+    /// then records the marker. One entry point, one gate: the marker is set only
+    /// after the copy, so a crash mid-way retries on the next launch.
     static func run() {
         let current = UserDefaults.standard
         guard !current.bool(forKey: marker) else { return }
+        for domain in legacyDomains {
+            guard let legacy = UserDefaults(suiteName: domain),
+                  let all = legacy.persistentDomain(forName: domain) else { continue }
+            for (key, value) in keysToCopy(
+                from: all, current: current.dictionaryRepresentation()) {
+                current.set(value, forKey: key)
+            }
+        }
         current.set(true, forKey: marker)
     }
 

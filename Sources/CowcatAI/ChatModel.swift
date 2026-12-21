@@ -145,9 +145,18 @@ final class ChatModel: ObservableObject {
     }
 
     struct PendingApproval: Identifiable {
+        /// What the user is being asked about. A memory prompt grants one
+        /// workspace access to the shared master store; a tool prompt is the
+        /// ordinary per-call permission.
+        enum Kind: Equatable {
+            case tool
+            case masterMemory(workspace: URL)
+        }
+
         let id = UUID()
         let call: ToolCall
         var reviewReason: String? = nil
+        var kind: Kind = .tool
     }
 
     /// Maps a stored session onto live `Message`s for chat + model payload.
@@ -358,6 +367,9 @@ final class ChatModel: ObservableObject {
     private var toolRoundDepth = 0
     private var approvalContinuation: CheckedContinuation<Bool, Never>?
     private var approvalTimeoutTask: Task<Void, Never>?
+    /// Workspaces already offered a master-memory grant in this turn, so a
+    /// model that retries a refused call cannot prompt the user in a loop.
+    private var memoryApprovalAsked: Set<String> = []
     private var saveTask: Task<Void, Never>?
     private var sensitiveCancellable: AnyCancellable?
 
@@ -1475,7 +1487,9 @@ final class ChatModel: ObservableObject {
     /// Approve and remember the tool for future sessions - recorded before the
     /// decision is resumed, so the call that triggered the prompt runs too.
     func approveAlways() {
-        if let tool = pendingApproval?.call.name {
+        // A memory prompt grants a workspace, not a tool; "always" has no
+        // meaning there and must not be able to widen a grant.
+        if case .tool = pendingApproval?.kind, let tool = pendingApproval?.call.name {
             ToolPreferences.shared.allowAlways(tool)
         }
         resolveApproval(true)
@@ -1519,6 +1533,7 @@ final class ChatModel: ObservableObject {
             guard let self else { return }
             var rounds = 0
             toolRoundDepth = 0
+            memoryApprovalAsked.removeAll()
             while rounds < ChatModel.AgentTuning.maxToolRounds && !Task.isCancelled {
                 rounds += 1
                 toolRoundDepth = rounds - 1
@@ -1553,12 +1568,12 @@ final class ChatModel: ObservableObject {
                     // run. A superseded run's side effects must never execute,
                     // even when their result would be discarded afterwards.
                     guard token == self.runToken, !Task.isCancelled else { return }
-                    let result: ToolResult
+                    // Run tools off the main actor: shell calls can wait up to 30 s
+                    // and must never freeze the MTKView or the Stop button.
+                    let registry = self.tools
+                    var result: ToolResult
                     if approved {
                         self.status = "running \(call.name)..."
-                        // Run tools off the main actor: shell calls can wait up to 30 s
-                        // and must never freeze the MTKView or the Stop button.
-                        let registry = self.tools
                         result = await Task.detached(priority: .userInitiated) {
                             await registry.executeAny(name: call.name,
                                                       argumentsJSON: call.arguments)
@@ -1568,6 +1583,10 @@ final class ChatModel: ObservableObject {
                                         ?? "User denied permission for \(call.name).")
                     }
                     // A stopped or superseded run must never publish its result.
+                    guard token == self.runToken, !Task.isCancelled else { return }
+                    // A memory tool that wanted the shared store and found no grant
+                    // for this workspace asks the user here, once per turn.
+                    result = await self.resolveMemoryGate(call: call, result: result)
                     guard token == self.runToken, !Task.isCancelled else { return }
                     self.messages.append(Message(role: .tool, text: result.text,
                                                  toolCallId: call.id,
@@ -2154,6 +2173,56 @@ final class ChatModel: ObservableObject {
         }) else { return }
         messages[index].createdAt = now
         messages[index].workDuration = now.timeIntervalSince(started)
+    }
+
+    /// The memory gate, applied to one finished tool call. Returns the result
+    /// untouched unless the call was refused for want of a master-memory grant;
+    /// then it asks the user once per turn and retries the same call after the
+    /// grant lands. `runTool` is injectable so a headless test can drive the gate
+    /// without a live model or a workspace registry.
+    func resolveMemoryGate(call: ToolCall, result: ToolResult,
+                           runTool: ((ToolCall) async -> ToolResult)? = nil) async -> ToolResult {
+        guard case .error(let text) = result,
+              text.contains(MemoryAccess.approvalMarker) else { return result }
+        let workspace = workspaceURL
+        guard memoryApprovalAsked.insert(MemoryAccess.key(for: workspace)).inserted else {
+            return .error("master memory is still not allowed for "
+                + "\(workspace.lastPathComponent). This turn already answered that prompt, "
+                + "so \(call.name) did not run again. The toggle is in Settings → Memory.")
+        }
+        guard await requestMemoryApproval(call, workspace: workspace) else {
+            return .error("master memory was not allowed for "
+                + "\(workspace.lastPathComponent), so \(call.name) did not run. "
+                + "Workspace memory (scope=workspace) needs no grant.")
+        }
+        MemoryAccess.setMasterAllowed(true, for: workspace)
+        status = "running \(call.name)..."
+        if let runTool { return await runTool(call) }
+        let registry = tools
+        return await Task.detached(priority: .userInitiated) {
+            await registry.executeAny(name: call.name, argumentsJSON: call.arguments)
+        }.value
+    }
+
+    /// Ask the user to give this workspace access to master memory. The grant is
+    /// the same one Settings → Memory writes, so answering here and answering
+    /// there are the same decision.
+    private func requestMemoryApproval(_ call: ToolCall, workspace: URL) async -> Bool {
+        if MemoryAccess.masterAllowed(workspace) { return true }
+        return await withCheckedContinuation { cont in
+            pendingApproval = PendingApproval(call: call,
+                                              kind: .masterMemory(workspace: workspace))
+            approvalContinuation = cont
+            status = "approval needed: master memory for \(workspace.lastPathComponent)"
+            // Same 120 s ceiling as a tool approval: an unanswered prompt must
+            // never leave the agent loop waiting on a backgrounded app.
+            let timeout = Task { [weak self] in
+                try? await Task.sleep(nanoseconds:
+                UInt64(AgentTuning.approvalTimeout * 1_000_000_000))
+                if !Task.isCancelled { self?.resolveApproval(false) }
+            }
+            approvalTimeoutTask = timeout
+        }
     }
 
     private func requestApproval(_ call: ToolCall,

@@ -947,7 +947,8 @@ struct ChatPaneView: View {
                         if chat.transcript.length == 0 && !chat.isStreaming {
                             paneHint(symbol: "text.bubble",
                                      title: "Awaiting input",
-                                     detail: "Type a message below to start.")
+                                     detail: "Type a message below to start.",
+                                     identifier: "hint.conversation")
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -988,7 +989,8 @@ struct ChatPaneView: View {
                                      linkTitle: routerControl.enabled
                                          ? nil : "What is the Dispatcher?",
                                      linkURL: routerControl.enabled
-                                         ? nil : DispatcherDocs.whatIsTheDispatcher)
+                                         ? nil : DispatcherDocs.whatIsTheDispatcher,
+                                    identifier: "hint.dispatcher")
                         }
                     }
                     .frame(maxHeight: .infinity)
@@ -1020,7 +1022,8 @@ struct ChatPaneView: View {
                                      title: "No activity yet",
                                      detail: activity == .offline
                                          ? "The model server is offline. Start it or pick another model."
-                                         : "Model reasoning and tool output appear here while a reply runs.")
+                                         : "Model reasoning and tool output appear here while a reply runs.",
+                                     identifier: "hint.activity")
                         }
                     }
                     .frame(maxHeight: .infinity)
@@ -1503,36 +1506,60 @@ struct ChatPaneView: View {
 
 
     private func approvalCard(_ pending: ChatModel.PendingApproval) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let memoryWorkspace: URL? = {
+            if case .masterMemory(let workspace) = pending.kind { return workspace }
+            return nil
+        }()
+        return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Image(systemName: "lock.shield")
-                Text("Approval required - \(pending.call.name)")
+                Image(systemName: memoryWorkspace == nil ? "lock.shield" : "brain")
+                Text(memoryWorkspace == nil
+                     ? "Approval required - \(pending.call.name)"
+                     : "Allow master memory for this workspace?")
                     .font(AppTheme.Text.heading)
             }
-            if let reason = pending.reviewReason {
-                Text(reason)
+            if let workspace = memoryWorkspace {
+                Text("\(workspace.lastPathComponent) wants to read and write the shared "
+                     + "master memory. Allowing covers this workspace only: every agent and "
+                     + "model you run here then shares it, and your other workspaces stay "
+                     + "off until you allow them. Workspace notes are never affected.")
                     .font(AppTheme.Text.body)
-                    .foregroundStyle(AppTheme.warn.opacity(0.9))
+                Text(pending.call.name)
+                    .font(AppTheme.Text.label)
+                    .foregroundStyle(AppTheme.textTertiary)
+            } else {
+                if let reason = pending.reviewReason {
+                    Text(reason)
+                        .font(AppTheme.Text.body)
+                        .foregroundStyle(AppTheme.warn.opacity(0.9))
+                }
+                ScrollView {
+                    Text(pending.call.arguments)
+                        .font(AppTheme.Text.body)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                }
+                .frame(maxHeight: 110)
             }
-            ScrollView {
-                Text(pending.call.arguments)
-                    .font(AppTheme.Text.body)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
-            }
-            .frame(maxHeight: 110)
             HStack {
                 Spacer()
                 // Deny is the escape hatch (Esc). Approve deliberately has NO
                 // keyboard shortcut: a stray Return while typing in the message
                 // field must never approve a tool call (QA-8 default-deny).
-                Button("Deny") { chat.deny() }
+                Button(memoryWorkspace == nil ? "Deny" : "Not now") { chat.deny() }
                     .keyboardShortcut(.cancelAction)
-                Button("Always allow \(pending.call.name)") { chat.approveAlways() }
-                    .help("Allow this tool without further prompts")
-                Button("Approve") { chat.approve() }
+                if memoryWorkspace == nil {
+                    Button("Always allow \(pending.call.name)") { chat.approveAlways() }
+                        .help("Allow this tool without further prompts")
+                }
+                Button(memoryWorkspace == nil
+                       ? "Approve"
+                       : "Allow this workspace") { chat.approve() }
+                    .accessibilityIdentifier("approval.allow_workspace")
             }
         }
+        .accessibilityIdentifier(memoryWorkspace == nil
+                                 ? "approval.tool" : "approval.master_memory")
         .padding(12)
         .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: AppTheme.Radius.card))
         .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.card)
@@ -1564,7 +1591,8 @@ struct ChatPaneView: View {
     /// because the pane banner already announces the state.
     private func paneHint(symbol: String, title: String, detail: String,
                           linkTitle: String? = nil,
-                          linkURL: URL? = nil) -> some View {
+                          linkURL: URL? = nil,
+                          identifier: String? = nil) -> some View {
         VStack(spacing: 5) {
             Image(systemName: symbol)
                 .font(.system(size: 18, weight: .regular))
@@ -1598,7 +1626,12 @@ struct ChatPaneView: View {
         // Hints are click-through decoration; a hint that carries a link is
         // the one exception, so the link stays reachable.
         .allowsHitTesting(linkURL != nil)
-        .accessibilityHidden(linkURL == nil)
+        // Announced, not hidden: "this pane is empty, and why" is the one thing
+        // a screen reader needs that the pane banner does not say. The identifier
+        // also lets the UI test tell an empty pane from a stuck one.
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(title). \(detail)")
+        .accessibilityIdentifier(identifier ?? "hint")
     }
 
     private var inputBar: some View {

@@ -5,7 +5,6 @@ import AppKit
 struct CowcatAIApp: App {
     init() {
         DefaultsMigration.run()
-        DefaultsMigration.migrateAllKeys()
         DefaultsMigration.migrateSkillsOnce()
         MemoryAccess.migrateLegacyKeysIfNeeded()
         CrashLogger.install()
@@ -72,6 +71,12 @@ struct CowcatAIApp: App {
         }
         if args.contains("--memory-tool-test") {
             SelfTest.memoryToolTest()
+        }
+        if args.contains("--memory-approval-test") {
+            SelfTest.memoryApprovalTest()
+        }
+        if args.contains("--defaults-migration-test") {
+            SelfTest.defaultsMigrationTest()
         }
         if args.contains("--memory-report") {
             SelfTest.memoryReport()

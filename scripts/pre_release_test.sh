@@ -64,17 +64,20 @@ selftests() {
     --selftest --skills-test --model-server-test --lmstudio-import-test --ui-test --ui-ux-test --data-mining-test --api-tool-test --research-test
     --shelltimeout --mobile-test --web-search-test --agent-context-test
     --ws-switch-test --model-selection-test --dispatch-catalog-test
-    --device-policy-test --import-lmstudio-test --import-skills-test --import-skills-cli-test --skills-storage-test --memory-tool-test --always-allow-test
+    --device-policy-test --import-lmstudio-test --import-skills-test --import-skills-cli-test --skills-storage-test --memory-tool-test --memory-approval-test --defaults-migration-test --always-allow-test
     --dispatcher-log-test --discovery-test --stream-tail-test
   )
-  local f
+  local f failed=0
   for f in "${flags[@]}"; do
     if perl -e 'alarm 150; exec @ARGV' .build/debug/CowcatAI "$f" >>"$REPORT" 2>&1; then
-      echo "PASS  selftest $f"; PASSES=$((PASSES+1))
+      echo "PASS  selftest $f"
     else
-      echo "FAIL  selftest $f"; FAILS=$((FAILS+1))
+      # Report the flag, and fail the step below, so a broken selftest can no
+      # longer be printed as PASS (it used to be counted here and nowhere else).
+      echo "FAIL  selftest $f"; failed=1
     fi
   done
+  return $failed
 }
 
 echo "# cowcat.ai pre-release report — $STAMP" > "$REPORT"

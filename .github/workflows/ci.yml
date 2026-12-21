@@ -109,6 +109,12 @@ jobs:
       - name: Verify master memory tools and their refusals
         run: .build/debug/CowcatAI --memory-tool-test
 
+      - name: Verify the in-chat master-memory prompt
+        run: .build/debug/CowcatAI --memory-approval-test
+
+      - name: Verify the cross-domain preference migration
+        run: .build/debug/CowcatAI --defaults-migration-test
+
       - name: Verify always-allow approval persistence
         run: .build/debug/CowcatAI --always-allow-test
 

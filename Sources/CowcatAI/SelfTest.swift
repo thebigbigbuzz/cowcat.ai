@@ -4173,6 +4173,157 @@ extension SelfTest {
 
 
 extension SelfTest {
+    /// `--defaults-migration-test`: the cross-domain preference copy fills only
+    /// the keys the current domain lacks, and the current domain is never used as
+    /// a source (that self-copy is what made the old migration a no-op).
+    static func defaultsMigrationTest() -> Never {
+        var checks: [String: Bool] = [:]
+        let legacy: [String: Any] = ["fontSize": 14, "toolPolicy": "automatic",
+                                     "stalePath": "/old/place"]
+        let current: [String: Any] = ["fontSize": 18, "transcriptZoom": 1.1]
+        let merged = DefaultsMigration.keysToCopy(from: legacy, current: current)
+        checks["fills_missing_keys"] = merged["toolPolicy"] as? String == "automatic"
+            && merged["stalePath"] as? String == "/old/place"
+        checks["keeps_current_values"] = merged["fontSize"] == nil
+            && merged["transcriptZoom"] == nil
+        checks["no_legacy_keys_means_nothing_to_copy"] =
+            DefaultsMigration.keysToCopy(from: [:], current: current).isEmpty
+        checks["current_domain_is_not_a_source"] =
+            !DefaultsMigration.legacyDomains.contains("ai.cowcat.app")
+        checks["legacy_domain_is_listed"] = DefaultsMigration.legacyDomains.contains("cowcat.ai")
+        emit(["status": checks.values.allSatisfy { $0 } ? "ok" : "error", "checks": checks])
+        exit(checks.values.allSatisfy { $0 } ? 0 : 1)
+    }
+
+    /// `--memory-approval-test`: the in-chat master-memory prompt. A refused
+    /// `scope=master` call raises one prompt scoped to the workspace, allowing it
+    /// grants that workspace (and nothing else) and retries the call, denying it
+    /// leaves the grant off, and a second refusal in the same turn does not prompt
+    /// again.
+    static func memoryApprovalTest() -> Never {
+        final class Box: @unchecked Sendable {
+            var done = false
+            var payload: [String: Any] = [:]
+        }
+        let box = Box()
+        Task { @MainActor in
+            var checks: [String: Bool] = [:]
+            let fm = FileManager.default
+            let root = fm.temporaryDirectory
+                .appendingPathComponent("cowcat-memory-approval-\(UUID().uuidString.prefix(6))")
+            let master = root.appendingPathComponent("master", isDirectory: true)
+            let ws = root.appendingPathComponent("ws", isDirectory: true)
+            let otherWS = root.appendingPathComponent("other", isDirectory: true)
+            for dir in [master, ws, otherWS] {
+                try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            }
+            try? "# Master Memory Index\n\n## reference\n".write(
+                to: master.appendingPathComponent("MEMORY.md"), atomically: true, encoding: .utf8)
+            setenv("COWCAT_AI_MEMORY_ROOT", master.path, 1)
+            MemoryAccess.grantStore = InMemoryGrantStore()
+
+            func call(_ name: String) -> ToolCall {
+                ToolCall(id: "mem-\(name)", name: "memory_write",
+                         arguments: "{\"name\":\"\(name)\",\"type\":\"reference\","
+                            + "\"description\":\"approval probe\",\"body\":\"probe body\","
+                            + "\"scope\":\"master\"}")
+            }
+            func run(_ c: ToolCall) async -> ToolResult {
+                await Task.detached { MasterMemoryTools.execute(name: c.name,
+                                                               argumentsJSON: c.arguments) }.value
+            }
+            // Wait for the prompt to appear, then answer it.
+            @MainActor func awaitPrompt(_ model: ChatModel) async -> ChatModel.PendingApproval? {
+                for _ in 0..<600 {
+                    if let pending = model.pendingApproval { return pending }
+                    try? await Task.sleep(nanoseconds: 10_000_000)
+                }
+                return nil
+            }
+
+            let probe = call("approval-probe")
+            let refused = await run(probe)
+            checks["refused_before_grant"] = {
+                if case .error = refused { return refused.text.contains(MemoryAccess.approvalMarker) }
+                return false
+            }()
+
+            let model = ChatModel()
+            model.workspaceURL = ws
+            MemoryAccess.activeWorkspaceURL = ws
+            checks["workspace_starts_ungranted"] = !MemoryAccess.masterAllowed(ws)
+            let allowTask = Task {
+                await model.resolveMemoryGate(call: probe, result: refused, runTool: run)
+            }
+            let prompt = await awaitPrompt(model)
+            checks["prompt_is_raised"] = prompt != nil
+            checks["prompt_names_the_workspace"] = prompt?.kind == .masterMemory(workspace: ws)
+            model.approve()
+            let retried = await allowTask.value
+            checks["allow_grants_the_prompted_workspace"] = MemoryAccess.masterAllowed(ws)
+            checks["grant_stops_at_that_workspace"] = !MemoryAccess.masterAllowed(otherWS)
+            checks["retry_writes_master"] =
+                fm.fileExists(atPath: master.appendingPathComponent("approval-probe.md").path)
+            checks["retry_reports_success"] = retried.text.lowercased().contains("master")
+            checks["prompt_is_cleared"] = model.pendingApproval == nil
+
+            // Denial: no grant, nothing written, and no second prompt this turn.
+            MemoryAccess.setMasterAllowed(false, for: ws)
+            let denyProbe = call("approval-denied")
+            let deniedRefusal = await run(denyProbe)
+            let denyModel = ChatModel()
+            denyModel.workspaceURL = ws
+            MemoryAccess.activeWorkspaceURL = ws
+            let denyTask = Task {
+                await denyModel.resolveMemoryGate(call: denyProbe, result: deniedRefusal,
+                                                  runTool: run)
+            }
+            _ = await awaitPrompt(denyModel)
+            denyModel.deny()
+            let denied = await denyTask.value
+            checks["deny_leaves_the_grant_off"] = !MemoryAccess.masterAllowed(ws)
+            checks["deny_writes_nothing"] =
+                !fm.fileExists(atPath: master.appendingPathComponent("approval-denied.md").path)
+            checks["deny_points_at_workspace_memory"] = denied.text.contains("scope=workspace")
+            let second = await denyModel.resolveMemoryGate(call: denyProbe, result: deniedRefusal,
+                                                           runTool: run)
+            checks["no_second_prompt_in_a_turn"] =
+                denyModel.pendingApproval == nil && second.text.contains("already answered")
+
+            // The prompt follows the workspace, not the app: a second workspace
+            // gets its own prompt and its own grant.
+            let otherModel = ChatModel()
+            otherModel.workspaceURL = otherWS
+            MemoryAccess.activeWorkspaceURL = otherWS
+            let otherTask = Task {
+                await otherModel.resolveMemoryGate(call: call("approval-other"),
+                                                   result: await run(call("approval-other")),
+                                                   runTool: run)
+            }
+            let otherPrompt = await awaitPrompt(otherModel)
+            checks["other_workspace_is_prompted_separately"] =
+                otherPrompt?.kind == .masterMemory(workspace: otherWS)
+            otherModel.approve()
+            _ = await otherTask.value
+            checks["other_workspace_grants_itself"] =
+                MemoryAccess.masterAllowed(otherWS) && !MemoryAccess.masterAllowed(ws)
+
+            MemoryAccess.grantStore = UserDefaultsGrantStore()
+            unsetenv("COWCAT_AI_MEMORY_ROOT")
+            box.payload["checks"] = checks
+            box.payload["status"] = checks.values.allSatisfy { $0 } ? "ok" : "error"
+            box.done = true
+        }
+        let deadline = Date().addingTimeInterval(60)
+        while !box.done, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        emit(box.payload.merging(["status": box.done
+                                  ? box.payload["status"] as? String ?? "error"
+                                  : "timeout"]) { $1 })
+        exit((box.payload["status"] as? String) == "ok" && box.done ? 0 : 1)
+    }
+
     /// `--always-allow-test`: "Always allow" must take effect for the call that
     /// triggered the prompt and survive a relaunch (UserDefaults), and revoking
     /// must restore prompting.
@@ -4777,10 +4928,19 @@ else:
         checks["wake_env_maps_off"] = RouterClient.wakeLocalEnvironmentValue(false) == "0"
         let dispatcherSpecs = ToolRegistry.specs(includeWorkspace: false,
                                                  includeDispatcher: true)
-        checks["dispatcher_specs_only"] = !dispatcherSpecs.isEmpty && dispatcherSpecs.allSatisfy {
-            (($0["function"] as? [String: Any])?["name"] as? String)?
-                .hasPrefix("dispatcher_") == true
+        let specNames = dispatcherSpecs.compactMap {
+            ($0["function"] as? [String: Any])?["name"] as? String
         }
+        // Master memory is a property of the app, not of a workspace backend, so it
+        // stays in the spec list on every backend. The shape to assert is therefore
+        // "dispatcher_* plus memory_*", with the dispatcher tools actually present;
+        // the old check only named dispatcher_* and failed on any machine with a
+        // master store installed.
+        checks["dispatcher_specs_only"] = !specNames.isEmpty
+            && specNames.allSatisfy { $0.hasPrefix("dispatcher_") || $0.hasPrefix("memory_") }
+            && specNames.contains { $0.hasPrefix("dispatcher_") }
+        checks["dispatcher_specs_have_no_workspace_tools"] =
+            !specNames.contains { ["list_dir", "read_file", "write_file", "run_shell"].contains($0) }
         checks["usage_hint_compact"] = DispatcherTools.usageHint.count < 400
         checks["usage_hint_names_tool"] = DispatcherTools.usageHint
             .contains("dispatcher_interact")
