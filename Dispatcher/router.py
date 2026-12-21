@@ -699,6 +699,31 @@ def registry_with_local(reg):
     have_api = {m.get("api_model") for m in models
                 if isinstance(m, dict) and m.get("api_model")}
     active = active_device_ids()
+    # The overlay lists every model this machine or its links can serve, tagged
+    # with the device when a link serves it. A registry "local" entry for an
+    # api_model that only a device serves is a phantom: attribute it to the
+    # device (cloud) while it is connected, and drop it once it is not.
+    link_by_api = {}
+    for e in overlay:
+        api = str((e or {}).get("api_model") or "").strip()
+        dev = _entry_link_device(e)
+        if api and dev:
+            link_by_api[api] = dev
+    if link_by_api:
+        kept_local = []
+        for row in models:
+            if not isinstance(row, dict):
+                kept_local.append(row)
+                continue
+            dev = link_by_api.get(str(row.get("api_model") or "").strip())
+            if dev and not _entry_link_device(row):
+                if active is not None and dev not in active:
+                    continue        # only the link served it, and it is gone
+                row = dict(row)
+                row["device_id"] = dev
+                row["privacy"] = "cloud"
+            kept_local.append(row)
+        models[:] = kept_local
     for entry in overlay:
         if not isinstance(entry, dict):
             continue
@@ -2416,6 +2441,9 @@ def _entry_link_device(entry):
     The id carries the identity (`local:<device>:<model>`); the `device` field
     is only the human label, so it cannot be compared with a link client id.
     """
+    tagged = str((entry or {}).get("device_id") or "").strip()
+    if tagged:
+        return tagged
     ident = str((entry or {}).get("id") or "")
     if ident.startswith("local:") and ident.count(":") >= 2:
         device = ident.split(":", 2)[1].strip()
