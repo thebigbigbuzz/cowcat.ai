@@ -4,6 +4,23 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.11 — 2026-12-20
+### Changed
+- **Workspaces are isolated from master memory by default.** Each workspace keeps
+  its own store in `<workspace>/.cowcat-memory/` with its own index. `memory_*`
+  tools default to `scope=workspace`; the shared master store is neither injected
+  into the context nor readable until the user allows it - Settings → Memory →
+  "Allow this workspace to use master memory" - and a tool call that targets
+  `scope=master` without permission is refused with an approval marker the app can
+  turn into a prompt (`MASTER_MEMORY_APPROVAL_REQUIRED`).
+- The project notes imported during the engramory consolidation moved back into
+  their own workspaces (Commodore, Enterprise) as `.cowcat-memory/` stores, so
+  master holds general knowledge again. Settings → Memory now shows the workspace
+  store, its note count and the approval switch above the master section.
+
+`--memory-tool-test`: 35 checks (workspace default, master refused, approved
+write, context gating). App 0.72.10.11.
+
 ## v0.72.10.10 — 2026-12-20
 ### Changed
 - **Engramory is retired; the app's store is the only one.** Every note from the

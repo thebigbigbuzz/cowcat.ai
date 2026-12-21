@@ -24,7 +24,13 @@ enum AgentContext {
                                   memoryBudgetBytes: Int = defaultMemoryBudget,
                                   skillLimit: Int = defaultSkillLimit) -> String {
         var blocks: [String] = []
-        if let master = masterMemoryBlock(), !master.isEmpty {
+        // Workspaces are isolated by default: their own store first, and the
+        // shared master store only when the user has allowed it for this one.
+        if let workspace = workspaceMemoryBlock(workspaceURL: workspaceURL), !workspace.isEmpty {
+            blocks.append(workspace)
+        }
+        if MemoryAccess.masterAllowed(workspaceURL),
+           let master = masterMemoryBlock(), !master.isEmpty {
             blocks.append(master)
         }
         let discovered = skills ?? SkillStore.discover(workspaceURL: workspaceURL)
@@ -32,6 +38,19 @@ enum AgentContext {
             blocks.append(index)
         }
         return blocks.joined(separator: "\n\n")
+    }
+
+    /// This workspace's own memory index (empty when it has no store yet).
+    nonisolated static func workspaceMemoryBlock(workspaceURL: URL,
+                                                 budgetBytes: Int = 2_000) -> String? {
+        let store = MemoryAccess.workspaceStore(workspaceURL)
+        guard let text = MasterMemory.indexText(limit: budgetBytes * 2, in: store) else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let header = "Workspace memory (private to this workspace). Read a note with "
+            + "memory_read, search with memory_search, record with memory_write; all default "
+            + "to this store. Master memory is not available here unless the user allows it. Index:"
+        return header + "\n" + cutToBudget(trimmed, budget: budgetBytes)
     }
 
     /// Master memory: the one store shared by every workspace. Bounded like the

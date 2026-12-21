@@ -795,6 +795,7 @@ final class ChatModel: ObservableObject {
         let resolvedWorkspace = WorkspaceLocation.resolve()
         workspaceURL = resolvedWorkspace
         workspaceName = resolvedWorkspace.lastPathComponent
+        MemoryAccess.activeWorkspaceURL = resolvedWorkspace
 
         // Startup stays fast: only local + persisted custom workspaces here.
         // LM Link discovery spawns the `lms` CLI, so it runs asynchronously
@@ -877,6 +878,7 @@ final class ChatModel: ObservableObject {
         WorkspaceLocation.setPath(target)
         workspaceURL = target
         workspaceName = target.lastPathComponent
+        MemoryAccess.activeWorkspaceURL = target
         tools = makeTools(for: activeWorkspace)
         sessions = []
         currentSessionId = ""
