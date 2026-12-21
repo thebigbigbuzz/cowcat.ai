@@ -7,6 +7,7 @@ struct CowcatAIApp: App {
         DefaultsMigration.run()
         DefaultsMigration.migrateAllKeys()
         DefaultsMigration.migrateSkillsOnce()
+        MemoryAccess.migrateLegacyKeysIfNeeded()
         CrashLogger.install()
         NSWindow.allowsAutomaticWindowTabbing = true
         Task.detached(priority: .utility) { TokenEstimator.prewarm() }

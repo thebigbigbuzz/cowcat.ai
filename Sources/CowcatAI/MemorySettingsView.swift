@@ -30,7 +30,8 @@ struct MemorySettingsView: View {
     @State private var query = ""
     @State private var notes: [(slug: String, description: String, type: String)]
     @State private var due: [(slug: String, due: String)]
-    @State private var masterAllowed = MemoryAccess.masterAllowed()
+    @State private var masterAllowed =
+        MemoryAccess.masterAllowed(MemoryAccess.activeWorkspaceURL)
 
     init() {
         // Preload so the first frame is already correct (and an offscreen render
@@ -46,6 +47,12 @@ struct MemorySettingsView: View {
         guard let text = MasterMemory.indexText() else { return "not installed" }
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false).count
         return "\(lines) lines · \(text.utf8.count) bytes (soft \(MasterMemory.softIndexLines)/\(MasterMemory.softIndexBytes), hard \(MasterMemory.hardIndexLines)/\(MasterMemory.hardIndexBytes))"
+    }
+
+    private var otherGranted: Int {
+        MemoryAccess.grantedWorkspaces()
+            .filter { $0 != MemoryAccess.key(for: MemoryAccess.activeWorkspaceURL) }
+            .count
     }
 
     private var workspaceNoteCount: Int {
@@ -78,18 +85,27 @@ struct MemorySettingsView: View {
                         .font(AppTheme.Text.label)
                 }
                 SettingsRow(label: "Master access") {
-                    Toggle("Share master memory with agents", isOn: $masterAllowed)
+                    Toggle("Allow this workspace", isOn: $masterAllowed)
                         .toggleStyle(.switch)
                         .font(AppTheme.Text.label)
                         .onChange(of: masterAllowed) { _, allowed in
-                            MemoryAccess.setMasterAllowed(allowed)
+                            MemoryAccess.setMasterAllowed(
+                                allowed, for: MemoryAccess.activeWorkspaceURL)
                             refresh()
                         }
                 }
-                SettingsNote("Storage is isolated: each workspace has its own notes and index. "
-                             + "This switch is the only access decision, and it applies to every "
-                             + "agent and every model the app runs - local, LAN or cloud - so a "
-                             + "remote agent is not treated differently from this Mac.")
+                if otherGranted > 0 {
+                    SettingsRow(label: "Also allowed") {
+                        Text(otherGranted == 1 ? "1 other workspace"
+                                               : "\(otherGranted) other workspaces")
+                            .font(AppTheme.Text.label)
+                    }
+                }
+                SettingsNote("Each workspace keeps its own notes and index, and starts without "
+                             + "access to master memory. This switch grants one workspace: every "
+                             + "agent and model running in it - local, LAN or cloud - then shares "
+                             + "the master store. Other workspaces are unaffected until granted "
+                             + "here.")
             }
 
             VStack(alignment: .leading, spacing: 8) {
@@ -188,6 +204,7 @@ struct MemorySettingsView: View {
     private func refresh() {
         notes = MasterMemory.notes()
         due = MasterMemory.dueNotes()
+        masterAllowed = MemoryAccess.masterAllowed(MemoryAccess.activeWorkspaceURL)
     }
 
     private func open(_ slug: String) {

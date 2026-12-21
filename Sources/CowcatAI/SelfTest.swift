@@ -3540,6 +3540,9 @@ enum SelfTest {
         let temp = FileManager.default.temporaryDirectory
             .appendingPathComponent("cowcat.ai-agent-context-\(UUID().uuidString.prefix(6))")
         try? FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+        // Master-memory grants are per workspace in the app's defaults domain;
+        // keep this run in memory so it leaves nothing behind.
+        MemoryAccess.grantStore = InMemoryGrantStore()
         func position(_ text: String, _ needle: String) -> Int {
             guard let range = text.range(of: needle) else { return -1 }
             return text.distance(from: text.startIndex, to: range.lowerBound)
@@ -3591,12 +3594,18 @@ enum SelfTest {
         checks["skill_summary_capped"] = AgentContext.shortSummary(longSummary).count <= 120
             && AgentContext.shortSummary(longSummary).hasSuffix("…")
 
-        // 6. Master memory precedes the skill list when the workspace is allowed.
-        MemoryAccess.setMasterAllowed(true)
+        // 6. Master memory precedes the skill list when this workspace is allowed,
+        //    and stays out of it for any workspace the user has not granted.
+        checks["master_off_by_default"] = !MemoryAccess.masterAllowed(temp)
+        MemoryAccess.setMasterAllowed(true, for: temp)
         let both = AgentContext.build(workspaceURL: temp, skills: many)
         checks["ordering_memory_first"] = position(both, "Master memory") >= 0
             && position(both, "Master memory") < position(both, "Installed skills")
-        MemoryAccess.setMasterAllowed(false)
+        checks["grant_is_scoped_to_the_workspace"] =
+            MemoryAccess.masterAllowed(temp)
+            && !MemoryAccess.masterAllowed(temp.appendingPathComponent("elsewhere"))
+        MemoryAccess.setMasterAllowed(false, for: temp)
+        MemoryAccess.grantStore = UserDefaultsGrantStore()
 
         // 7. Prefix injection keeps order and never mutates the history.
         let history = [ChatMessage(role: "user", content: "hi")]

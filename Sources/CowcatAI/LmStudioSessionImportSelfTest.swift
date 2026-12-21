@@ -483,6 +483,9 @@ extension SelfTest {
         let root = fm.temporaryDirectory
             .appendingPathComponent("bm-master-memory-\(UUID().uuidString.prefix(8))",
                                     isDirectory: true)
+        // Grants live in the app's defaults domain; an in-memory store keeps a test
+        // run from leaving state (or scratch paths) behind in real preferences.
+        MemoryAccess.grantStore = InMemoryGrantStore()
         setenv("COWCAT_AI_MEMORY_ROOT", root.path, 1)
         defer { unsetenv("COWCAT_AI_MEMORY_ROOT") }
         // The master cases below run as an approved workspace; the isolation
@@ -722,11 +725,13 @@ extension SelfTest {
         checks["poll then delete works"] = pollPath != nil && deleted
             && !fm.fileExists(atPath: root.appendingPathComponent("stray-note.md").path)
 
-        // ---- workspace isolation: own store by default, master gated
+        // ---- workspace isolation: own store by default, master granted per workspace
         let isoWS = root.appendingPathComponent("workspace", isDirectory: true)
         try? fm.createDirectory(at: ws, withIntermediateDirectories: true)
         MemoryAccess.activeWorkspaceURL = isoWS
         MemoryAccess.setMasterAllowed(false, for: isoWS)
+        checks["master access defaults to off"] =
+            !MemoryAccess.masterAllowed(isoWS) && !MemoryAccess.masterAllowed()
         _ = MasterMemoryTools.execute(name: "memory_write",
                                       argumentsJSON: "{\"name\":\"ws-note\",\"type\":\"project\","
                                         + "\"description\":\"workspace fact\",\"body\":\"private to ws\"}")
@@ -742,14 +747,20 @@ extension SelfTest {
                 + "\"description\":\"shared fact\",\"body\":\"shared\",\"scope\":\"master\"}") {
             masterRefused = message.contains(MemoryAccess.approvalMarker)
         }
-        checks["master refused until the user enables sharing"] = masterRefused
-        // access is not per workspace: a different workspace sees the same answer
+        checks["master refused until this workspace is allowed"] = masterRefused
+        // a grant covers exactly one workspace; another one stays off
         let otherWS = root.appendingPathComponent("other-ws", isDirectory: true)
         try? fm.createDirectory(at: otherWS, withIntermediateDirectories: true)
-        MemoryAccess.setMasterAllowed(false)
-        checks["gate is global, not per workspace"] =
-            !MemoryAccess.masterAllowed(otherWS) && !MemoryAccess.masterAllowed(isoWS)
         MemoryAccess.setMasterAllowed(true, for: isoWS)
+        checks["a grant covers only its workspace"] =
+            MemoryAccess.masterAllowed(isoWS) && !MemoryAccess.masterAllowed(otherWS)
+        let grantsBeforeAlias = MemoryAccess.grantedWorkspaces().count
+        MemoryAccess.setMasterAllowed(true, for: isoWS.appendingPathComponent("."))
+        checks["grant keys are canonical"] = MemoryAccess.grantedWorkspaces().count == grantsBeforeAlias
+            && MemoryAccess.masterAllowed(isoWS)
+        MemoryAccess.setMasterAllowed(false, for: otherWS)
+        checks["revoking one workspace leaves the other"] =
+            MemoryAccess.masterAllowed(isoWS) && !MemoryAccess.masterAllowed(otherWS)
         var masterWritten = false
         if case .ok = MasterMemoryTools.execute(
             name: "memory_write",
@@ -768,7 +779,21 @@ extension SelfTest {
         MemoryAccess.setMasterAllowed(true, for: isoWS)
         let sharedContext = AgentContext.build(workspaceURL: isoWS, skills: [])
         checks["context adds master when allowed"] = sharedContext.contains("Master memory")
+        checks["context is scoped to the workspace asking"] =
+            sharedContext.contains("Master memory")
+            && !MemoryAccess.masterAllowed(otherWS)
         MemoryAccess.setMasterAllowed(false, for: isoWS)
+
+        // The superseded key forms are dropped and grant nothing afterwards. The
+        // rule is pure, so this needs no preferences domain at all.
+        let stale = ["CowcatAIMasterMemory", "CowcatAIMasterMemory/tmp/stale-path",
+                     "CowcatAIMasterMemory./tmp/stale-path", "SomeOtherSetting"]
+        let dropped = MemoryAccess.legacyKeysToDrop(from: stale)
+        checks["legacy app-wide switch is removed"] = dropped.contains("CowcatAIMasterMemory")
+        checks["legacy scoped keys are removed"] =
+            dropped.contains("CowcatAIMasterMemory./tmp/stale-path")
+            && !dropped.contains("SomeOtherSetting")
+        MemoryAccess.grantStore = UserDefaultsGrantStore()
 
         detail["root"] = root.path
         detail["index_bytes"] = indexAfter.utf8.count
@@ -804,6 +829,11 @@ extension SelfTest {
         }
         out["engramory_skill_gone"] =
             !FileManager.default.fileExists(atPath: NSHomeDirectory() + "/.lmstudio/skills/engramory")
+        out["master_access"] = [
+            "workspace": MemoryAccess.activeWorkspaceID,
+            "allowed": MemoryAccess.masterAllowed(MemoryAccess.activeWorkspaceURL),
+            "granted": MemoryAccess.grantedWorkspaces(),
+        ]
         out["workspace_stores"] = {
             let docs = NSHomeDirectory() + "/Documents"
             let names = (try? FileManager.default.contentsOfDirectory(atPath: docs)) ?? []

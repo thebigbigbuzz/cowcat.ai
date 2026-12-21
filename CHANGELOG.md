@@ -4,6 +4,25 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.14 — 2026-12-20
+### Changed
+- **Master-memory access is granted per workspace and defaults to off.** The single
+  app-wide switch from 0.72.10.13 is replaced by a per-workspace grant
+  (Settings → Memory → "Allow this workspace"). Granting one workspace does not
+  grant another, and the tab reports how many other workspaces are allowed. Every
+  agent and model running inside a granted workspace inherits that grant, so local,
+  LAN and cloud still get the same answer for the same workspace.
+- A refused `scope=master` tool call now names the workspace at fault and points at
+  that one toggle (`MASTER_MEMORY_APPROVAL_REQUIRED`).
+- One-time cleanup on launch drops the two superseded key forms: the app-wide
+  `CowcatAIMasterMemory` switch and the earlier `CowcatAIMasterMemory.<path>` form,
+  which had accumulated scratch paths in the app's preferences. No grant is carried
+  over, so every workspace starts off after the upgrade.
+
+`--memory-tool-test`: 42 checks (default off, a grant covers one workspace,
+canonical paths, revoke isolation, legacy keys dropped). `--agent-context-test`:
+16 checks. App 0.72.10.14.
+
 ## v0.72.10.13 — 2026-12-20
 ### Changed
 - **Memory access is one user decision, applied to every agent and model.**
