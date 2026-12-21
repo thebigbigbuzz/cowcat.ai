@@ -4,6 +4,43 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10 — 2026-12-20
+Patch release: the findings of a full application review, and LAN inference servers
+retuned so the dispatcher can actually use their capacity.
+
+### Fixed (dispatcher 0.14.15 – 0.14.17)
+- **Auto-review fan-out is bounded.** One detached reviewer per succeeded queue job
+  had no cap, so a burst of finishes spawned a reviewer each and every one made a
+  silent model call. Reviewers now take one of `COWCAT_AI_AUTO_REVIEW_MAX`
+  (default 2) exclusive slots; stale slots are reclaimed and each reviewer frees
+  its own slot on exit.
+- **`queue retry` resets `capacity_retries`** in both the cloned-handoff and the
+  in-place path, so a retried job gets its full capacity budget back.
+- **Peer SSH aliases cannot become options:** a leading `-`, whitespace or an
+  empty alias is refused and `--` guards the positional argument.
+- **Cache keys are validated** (`[A-Za-z0-9_-]{8,96}`) instead of being
+  concatenated into a path.
+- **Workers no longer inherit `PYTHONPATH`/`PYTHONHOME`**, which could shadow
+  stdlib modules inside a node's worker process.
+- **LAN inventory sync no longer holds its lock across the network:** the
+  catalogue scan runs before `_LLAMASWAP_SYNC_LOCK`, so other threads do not wait
+  on HTTP.
+
+### Added
+- **Per-model LAN slots.** `llamaswap.model_concurrency` in the node config sets a
+  model's `max_concurrency` in the inventory overlay (clamped 1-16), so a
+  llama-swap model started with `--parallel N` can serve N queued jobs at once.
+  The overlay previously hardcoded one slot, leaving the extra slots unreachable.
+
+### Changed (LAN inference hosts, not in this repo)
+- gpu-a: model idle-unload 20 s -> 600 s (it was reloading between back-to-back
+  calls), qwen4-35b now runs two slots of 49k context each. Verified: four
+  concurrent jobs to one model complete in 2.7 s.
+- gpu-b: context 16384 -> 32768 with KV cache in RAM (6 GB VRAM had ~1.4 GB
+  free). A 20,019-token prompt now succeeds; throughput 20.9 vs 25.5 tok/s.
+
+332 dispatcher tests pass.
+
 ## v0.72.9.47 — 2026-12-20
 ### Fixed
 - **LAN inventory sync no longer holds its lock across the network.** The scan
