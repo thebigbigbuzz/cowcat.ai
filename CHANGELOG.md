@@ -44,6 +44,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
   a freshly probed provider showed no models. Settings → Models → Refresh now re-lists
   the catalog after the provider scan, so LAN (and open-net) models appear immediately.
 
+- **The strip's poll now keeps the model list honest.** Every 20 s the provider
+  strip compares its signature (availability plus each provider's report, which
+  carries model counts) and, when it changed, reloads the picker's catalog
+  (throttled to once per 15 s, skipped mid-stream). A provider that appears or
+  disappears updates the model list with no manual refresh.
+
 Not released yet: built and installed locally at the user's request.
 
 ## v0.72.10.19 — 2026-12-21

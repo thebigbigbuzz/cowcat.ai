@@ -34,6 +34,11 @@ struct ConnectorStatus: Identifiable {
 @MainActor
 final class ConnectorStatusStore: ObservableObject {
     @Published private(set) var statuses: [ConnectorStatus] = []
+    /// Signature of the last provider set (availability + report, which carries
+    /// the model counts), so a change can reload the picker's cached catalog.
+    private var lastProviderSignature = ""
+    /// Throttle for that reload: a flapping provider must not loop the catalog.
+    private var lastModelReload = Date.distantPast
 
     func refresh(chat: ChatModel, modelServer: LMSServerStore, panes: PaneStore) async {
         var snapshot: [String: Any] = [:]
@@ -197,7 +202,23 @@ final class ConnectorStatusStore: ObservableObject {
             let rb = ModelClass.rank(ModelClass.named(b.id))
             return ra != rb ? ra < rb : a.id < b.id
         }
-        statuses = [localStatus, lanStatus] + remoteStatuses
+        let built = [localStatus, lanStatus] + remoteStatuses
+        let signature = built
+            .map { "\($0.id)=\($0.available ? 1 : 0)/\($0.report)" }
+            .joined(separator: "|")
+        // `report` carries each provider's model count, so a provider that gains
+        // or loses models while the app runs changes the signature too. When it
+        // does, re-list the catalog: the picker caches its models, and without
+        // this a newly reachable provider stays invisible until relaunch.
+        let providerSetChanged = !lastProviderSignature.isEmpty
+            && signature != lastProviderSignature
+        lastProviderSignature = signature
+        statuses = built
+        if providerSetChanged, !chat.isStreaming,
+           Date().timeIntervalSince(lastModelReload) > 15 {
+            lastModelReload = Date()
+            await chat.refreshModels()
+        }
     }
 }
 
