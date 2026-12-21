@@ -4,6 +4,16 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.20 — 2026-12-21
+### Added
+- **Every chat in the session list can be deleted, not just the open one.** Each row
+  is now its own submenu with Open and Delete…, and Delete goes through the same
+  confirmation dialog and the same `SessionFiles.delete` path. Until now the menu
+  only offered "Delete this chat…" for whichever chat was open, so deleting any
+  other chat looked impossible.
+
+Not released yet: built and installed locally at the user's request.
+
 ## v0.72.10.19 — 2026-12-21
 ### Fixed
 - **Deleting a chat could do nothing.** The confirmation dialog read

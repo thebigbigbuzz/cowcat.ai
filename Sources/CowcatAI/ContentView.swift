@@ -1226,8 +1226,15 @@ struct ChatPaneView: View {
             Text("No chats yet")
         }
         ForEach(chats) { session in
-            Button {
-                openSession(ws, sessionID: session.id)
+            // Each row is its own submenu so a chat can be opened *or* deleted
+            // from the list. Only the open chat used to offer delete, which made
+            // "delete this session" fail for every other one.
+            Menu {
+                Button("Open") { openSession(ws, sessionID: session.id) }
+                Button("Delete…", role: .destructive) {
+                    sessionPendingDelete = session
+                }
+                .accessibilityIdentifier("chat.delete.\(session.id)")
             } label: {
                 HStack(spacing: 6) {
                     Text(shortTitle(session.title))
