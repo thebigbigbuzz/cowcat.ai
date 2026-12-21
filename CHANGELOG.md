@@ -4,6 +4,24 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.08 — 2026-12-20
+### Added
+- **`memory_promote`**: copy a workspace note into master memory, gated by a
+  written ballot exactly like deletion. The source note is never moved, and the
+  tool refuses without a poll that names it, so promotion keeps its paper trail.
+
+### Changed
+- **Master memory policy is now internally consistent.** Operational references
+  (machine runbooks, SSH/network registries, dispatcher behaviour notes) are an
+  explicit, dated exception in `master-memory-governance.md`: allowed when they
+  concern shared hardware, stay general across workspaces, and carry a `review:`
+  date that `memory_due` enforces. The 12 KB note ceiling documents the runbook
+  exception (one machine is one topic, not a timeline).
+- The index uses the four type headings; the ad-hoc `## machines` section is
+  merged into `## reference`, and 13 volatile notes now carry review dates.
+
+`--memory-tool-test`: 28 checks.
+
 ## v0.72.10.07 — 2026-12-20
 ### Added
 - **The memory discipline is now the app's, written fresh in Swift** (no skill
