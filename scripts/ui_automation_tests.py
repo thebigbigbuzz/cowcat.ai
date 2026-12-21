@@ -277,9 +277,17 @@ def main():
         h1 = hashlib.sha256(open(before_png, "rb").read()).hexdigest()
         h2 = hashlib.sha256(open(after_png, "rb").read()).hexdigest()
         checks["screenshots_captured"] = True
-        checks["scroll_changed_frame"] = h1 != h2
-        if h1 == h2:
-            warnings.append("scroll produced an identical frame (short transcript?)")
+        # A frame can only change when the conversation has something to scroll.
+        # An empty transcript on a healthy app is not a scroll defect, so that
+        # case is reported as a skip instead of failing the whole gate.
+        empty = "hint.conversation" in ids(tree(pid))
+        if h1 != h2:
+            checks["scroll_changed_frame"] = True
+        elif empty:
+            warnings.append("scroll frame comparison skipped: conversation pane is empty")
+        else:
+            checks["scroll_changed_frame"] = False
+            warnings.append("scroll produced an identical frame with a non-empty transcript")
     else:
         warnings.append("screenshots unavailable (Screen Recording not granted)")
 

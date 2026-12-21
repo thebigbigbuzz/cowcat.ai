@@ -4,6 +4,35 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.15 — 2026-12-20
+### Added
+- **The in-chat master-memory prompt.** When a memory tool asks for the shared store
+  and this workspace has no grant, the transcript now shows a card instead of a bare
+  refusal: "Allow master memory for this workspace?" with the workspace name, what
+  allowing covers, and Not now / Allow this workspace. Allowing writes the same grant
+  Settings → Memory writes and retries the refused call once, so the work continues.
+  Denying leaves the grant off and says workspace memory still works. One prompt per
+  workspace per turn, and "Always allow" is not offered because a grant is not a tool.
+
+### Fixed
+- **The cross-domain preference migration never ran.** `DefaultsMigration.run()` set
+  its marker before `migrateAllKeys()` checked it, so the copy from the legacy
+  `cowcat.ai` domain was dead code on every install. One entry point now copies first
+  and records the marker after, under a new key (`CowcatAICrossDomainMergeDone`) so
+  existing installs get one real attempt. The current domain is no longer listed as
+  its own source, which is what hid the bug.
+- **The UI gate failed a healthy app on an empty conversation.** The scroll check
+  compared two screenshots and called an unchanged frame a failure; with no
+  transcript there is nothing to scroll. The pane hints ("Awaiting input",
+  "No activity yet", "Dispatcher is off") are now announced to accessibility with
+  identifiers instead of being hidden, so the harness can tell an empty pane from a
+  stuck one and reports a skip with a reason.
+
+`--memory-approval-test`: 15 checks (prompt raised and scoped, allow grants only that
+workspace and retries, deny keeps the grant off and writes nothing, no second prompt
+in a turn, a second workspace gets its own prompt). `--defaults-migration-test`:
+5 checks. App 0.72.10.15.
+
 ## v0.72.10.14 — 2026-12-20
 ### Changed
 - **Master-memory access is granted per workspace and defaults to off.** The single
