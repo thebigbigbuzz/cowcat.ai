@@ -2475,10 +2475,7 @@ final class ChatModel: ObservableObject {
     @MainActor func deleteSession(_ id: String) {
         guard let safe = safeSessionID(id) else { return }
         let workspaceID = activeWorkspaceID
-        let dir = stateDir(workspaceID: workspaceID)
-            .appendingPathComponent("sessions", isDirectory: true)
-        let idx = stateDir(workspaceID: workspaceID)
-            .appendingPathComponent("index.json")
+        let state = stateDir(workspaceID: workspaceID)
         sessions.removeAll { $0.id == safe }
         if safe == currentSessionId {
             currentSessionId = String(UUID().uuidString.prefix(8)).lowercased()
@@ -2492,25 +2489,14 @@ final class ChatModel: ObservableObject {
             saveCurrent()   // enqueued after the delete: creates the fresh session
         }
         Self.sessionIOQueue.async {
-            let fm = FileManager.default
-            try? fm.removeItem(at: dir.appendingPathComponent(safe + ".json"))
-            if let data = try? Data(contentsOf: idx),
-               let existing = try? JSONDecoder().decode([SessionIndexEntry].self,
-                                                         from: data) {
-                let remaining = existing.filter { $0.id != safe }
-                let enc = JSONEncoder()
-                enc.outputFormatting = [.sortedKeys]
-                if let out = try? enc.encode(remaining) {
-                    try? out.write(to: idx, options: .atomic)
-                }
-            }
+            SessionFiles.delete(id: safe, stateDir: state)
         }
         status = "session deleted"
     }
 
     /// Session ids come from an on-disk index; never let one reach the path
     /// unvalidated (defense-in-depth against a tampered index.json).
-    private func safeSessionID(_ id: String) -> String? {
+    func safeSessionID(_ id: String) -> String? {
         guard !id.isEmpty, !id.contains(".."),
               id.allSatisfy({ $0.isLetter || $0.isNumber || "._-".contains($0) }) else {
             return nil

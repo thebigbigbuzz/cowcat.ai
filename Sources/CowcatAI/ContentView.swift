@@ -1202,19 +1202,19 @@ struct ChatPaneView: View {
         .accessibilityLabel("Chat")
         .accessibilityHint("Choose a chat in this workspace, or start a new chat.")
         .accessibilityIdentifier("pane.session")
+        // `presenting:` hands the session to the action instead of reading the
+        // state there. Dismissing a dialog clears the state through the binding,
+        // and when that runs before the button action the old code saw nil and
+        // deleted nothing: the dialog closed and the chat stayed put.
         .confirmationDialog(
             "Delete \u{201C}\(shortTitle(sessionPendingDelete?.title ?? "session"))\u{201D}?",
             isPresented: Binding(
                 get: { sessionPendingDelete != nil },
-                set: { if !$0 { sessionPendingDelete = nil } })) {
-            Button("Delete", role: .destructive) {
-                if let session = sessionPendingDelete {
-                    chat.deleteSession(session.id)
-                }
-                sessionPendingDelete = nil
-            }
-            Button("Cancel", role: .cancel) { sessionPendingDelete = nil }
-        } message: {
+                set: { if !$0 { sessionPendingDelete = nil } }),
+            presenting: sessionPendingDelete) { session in
+            Button("Delete", role: .destructive) { chat.deleteSession(session.id) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
             Text("Deletes this chat and its transcript permanently.")
         }
     }
