@@ -12,6 +12,12 @@ import sys
 import tempfile
 import threading
 import unittest
+try:
+    from _support import clean_env
+except ImportError:  # package-style import
+    from ._support import clean_env
+
+
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SECRET = "very-secret-llamaswap-key"
@@ -128,7 +134,7 @@ def load_router(tmp):
 
 
 def run_cli(tmp, *args, env=None):
-    e = os.environ.copy()
+    e = clean_env()
     e["MODEL_ROUTER_HOME"] = tmp
     if env:
         e.update(env)

@@ -2880,13 +2880,17 @@ def cmd_call(args):
             entry = m
             break
     if entry is None:
+        if model.startswith("open:"):
+            fail(EXIT_POLICY, "wrong_verb",
+                 "model '%s' is an open-net model; call it with openai-call "
+                 "(router.py call only runs gemini models)" % model, model=model)
         if model.startswith("cloud:") or model.startswith("local:"):
             fail(EXIT_POLICY, "session_managed_model",
                  "model '%s' is session-managed; router.py call cannot execute it. "
                  "Use a LmStudio session, then record usage with log --session/--tokens"
                  % model, model=model)
         fail(EXIT_POLICY, "unknown_model",
-             "model '%s' is not in registry.gemini.models; add it before calling" % model,
+             "model '%s' is not in the registry (gemini); add it or check the provider prefix" % model,
              model=model)
     fam = entry.get("family") or family_of(model)
     tier = entry.get("tier", "free")
@@ -3191,7 +3195,7 @@ def cmd_stream(args):
             break
     if entry is None:
         fail(EXIT_POLICY, "unknown_model",
-             "model '%s' is not in registry.gemini.models" % model, model=model)
+             "model '%s' is not in the registry (gemini)" % model, model=model)
     fam = entry.get("family") or family_of(model)
     tier = entry.get("tier", "free")
     ws = args.workspace or workspace_label()
@@ -9986,13 +9990,17 @@ _LAN_PEER_REMOTE_SNIPPET = (
     'for PY in /Applications/cowcat.ai.app/Contents/Resources/python/bin/python3 '
     '/opt/homebrew/bin/python3 /usr/local/bin/python3 /usr/bin/python3; do '
     '[ -x "$PY" ] && break; done; '
+    'SEEN=""; '
     'for R in /Applications/cowcat.ai.app/Contents/Resources/Dispatcher/router.py '
     '"$HOME/cowcat.ai/Dispatcher/router.py" '
     '"$HOME/.lmstudio/skills/dispatcher/router.py" '
-    '"$HOME/.lmstudio/skills/model-router/router.py"; do '
-    '[ -f "$R" ] && break; done; '
+    '"$HOME/.lmstudio/skills/model-router/router.py" '
+    '"$HOME/.local/share/cowcat.ai/dispatcher/router.py" '
+    '"$HOME/.config/cowcat.ai/dispatcher/router.py" '
+    '/opt/cowcat.ai/dispatcher/router.py; do '
+    'SEEN="$SEEN $R"; [ -f "$R" ] && break; done; '
     'if [ ! -x "$PY" ] || [ ! -f "$R" ]; then '
-    'echo "cowcat dispatcher router not found" >&2; exit 127; fi; '
+    'echo "cowcat-no-dispatcher python=$PY searched:$SEEN" >&2; exit 127; fi; '
     'exec "$PY" -B "$R" peers %s --json'
 )
 
@@ -10030,6 +10038,11 @@ def _ssh_peer_exec(target, remote_command, stdin_bytes=None, timeout=8.0):
         return {"ok": False, "error": "ssh_spawn: %s" % exc}
     if proc.returncode != 0:
         err = proc.stderr.decode("utf-8", "replace").strip().replace("\n", " ")[:240]
+        # A host without the dispatcher installed is not a fault: say so, so
+        # peers status can stop reporting it as a broken connection.
+        if proc.returncode == 127 and (
+                "cowcat-no-dispatcher" in err or "dispatcher router not found" in err):
+            return {"ok": False, "error": "no_dispatcher", "detail": err}
         return {"ok": False, "error": "ssh_%d: %s" % (proc.returncode, err)}
     if len(proc.stdout) > LAN_PEERS_MAX_BYTES:
         return {"ok": False, "error": "oversized_response"}
@@ -10259,7 +10272,10 @@ def lan_peer_status_summary(full=False):
     hosts = []
     for host, rec in sorted(state["hosts"].items()):
         if isinstance(rec, dict):
-            hosts.append({"host": host, "ok": rec.get("ok"),
+            status = ("ok" if rec.get("ok") else
+                      "not_a_dispatcher" if rec.get("error") == "no_dispatcher" else
+                      "error")
+            hosts.append({"host": host, "ok": rec.get("ok"), "status": status,
                           "hostname": rec.get("hostname"), "ip": rec.get("ip"),
                           "last_attempt": rec.get("last_attempt"),
                           "last_ok": rec.get("last_ok"),

@@ -183,12 +183,21 @@ def scan_file(path, rel, findings):
 
 
 def find_app(path):
+    """The .app inside `path`, or `path` itself. Refuses anything else clearly."""
+    if not os.path.exists(path):
+        raise SystemExit("no such file or directory: %s" % path)
     if path.endswith(".app"):
         return path
+    if not path.endswith(".pkg"):
+        raise SystemExit("expected a .app bundle or a .pkg installer, got %s" % path)
     tmp = tempfile.mkdtemp(prefix="cowcat.ai-pkg-scan-")
     dest = os.path.join(tmp, "expanded")  # pkgutil wants a fresh path
-    subprocess.run(["pkgutil", "--expand-full", path, dest], check=True,
-                   capture_output=True)
+    try:
+        subprocess.run(["pkgutil", "--expand-full", path, dest], check=True,
+                       capture_output=True)
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or b"").decode("utf-8", "replace")[:200]
+        raise SystemExit("could not expand %s: %s" % (path, detail))
     for root, dirs, _ in os.walk(dest):
         for d in dirs:
             if d.endswith(".app"):
