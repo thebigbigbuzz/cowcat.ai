@@ -6464,11 +6464,37 @@ def _discovery_key_for_base(base_url):
     return (None, "none")
 
 
-def _probe_models_url(base):
+def _models_path_for_base(base):
+    """Catalogue path a registry endpoint declares, when it is not the default.
+
+    Most OpenAI-compatible servers expose ``/v1/models``; GitHub Models serves
+    its catalogue at ``/catalog/models``, and a blanket suffix made every probe
+    of it look dead.
+    """
+    try:
+        reg = load_registry_strict()
+    except SystemExit:
+        return None
+    origin = _endpoint_origin(base)
+    for endpoint in open_net_endpoints(reg):
+        if _endpoint_origin(endpoint.get("base_url")) == origin:
+            path = str(endpoint.get("models_path") or "").strip()
+            return path or None
+    return None
+
+
+def _probe_models_url(base, models_path=None):
+    """Catalogue URL for an OpenAI-compatible base."""
     text = (base or "").strip().rstrip("/")
+    if models_path:
+        parsed = urllib.parse.urlparse(text)
+        if parsed.scheme and parsed.netloc:
+            return "%s://%s%s" % (parsed.scheme, parsed.netloc,
+                                  models_path if models_path.startswith("/")
+                                  else "/" + models_path)
     if text.endswith("/models"):
         return text
-    if text.endswith("/v1"):
+    if text.endswith("/v1") or text.endswith("/inference"):
         return text + "/models"
     return text + "/v1/models"
 
@@ -6499,15 +6525,27 @@ def probe_endpoint_with_key(base_url, timeout=4):
     headers = {"User-Agent": "cowcat.ai-Dispatcher/0.9.0"}
     if key:
         headers["Authorization"] = "Bearer " + key
-    req = urllib.request.Request(_probe_models_url(base), headers=headers)
+    models_url = _probe_models_url(base, _models_path_for_base(base))
+    req = urllib.request.Request(models_url, headers=headers)
     t0 = time.time()
     try:
         with _NO_REDIRECT_OPENER.open(req, timeout=timeout) as resp:
-            data = json.loads(resp.read(1_500_000).decode("utf-8", "replace"))
+            payload = resp.read(1_500_000).decode("utf-8", "replace")
+        try:
+            data = json.loads(payload)
+        except ValueError:
+            # Some providers answer 200 with a plain-text health body and expose
+            # no catalogue at all. The endpoint is reachable; say so instead of
+            # reporting it as dead.
+            result.update({"status": resp.status, "kind": "no_catalogue",
+                           "models": [],
+                           "detail": "no JSON model catalogue at %s" % models_url,
+                           "ms": int((time.time() - t0) * 1000)})
+            return result
         rows = [m for m in ((data.get("data") if isinstance(data, dict) else None) or [])
                 if isinstance(m, dict) and m.get("id")]
         models = sorted({str(m["id"]) for m in rows})
-        result.update({"status": 200, "kind": "ok" if models else "empty",
+        result.update({"status": resp.status, "kind": "ok" if models else "empty",
                        "models": models,
                        "ms": int((time.time() - t0) * 1000)})
     except urllib.error.HTTPError as e:

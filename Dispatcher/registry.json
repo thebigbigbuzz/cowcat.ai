@@ -949,6 +949,7 @@
         "id": "github",
         "name": "GitHub Models",
         "base_url": "https://models.github.ai/inference",
+        "models_path": "/catalog/models",
         "key_env": "GITHUB_MODELS_TOKEN",
         "last_probe": {
           "kind": "unreachable",

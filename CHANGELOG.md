@@ -24,6 +24,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
   (96 for Gemini), retries on a later turn when a scan yields nothing, and stops
   after three attempts per chat rather than asking on every turn forever.
 
+### Fixed
+- **`probe-endpoint` reported GitHub Models as dead for a valid key.** It built
+  `…/v1/models` for every base, but GitHub Models serves its catalogue at
+  `…/catalog/models`, so a working key looked unreachable. Registry endpoints can now
+  declare `models_path` (GitHub does), and a `200` with a plain-text body is reported
+  as `no_catalogue` instead of `-1`. `Dispatcher/tests/test_probe_urls.py` covers the
+  path rules and the non-JSON case.
+
 Not released yet: built and installed locally at the user's request.
 
 ## v0.72.10.19 — 2026-12-21
