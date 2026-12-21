@@ -4,6 +4,20 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.16 — 2026-12-20
+### Fixed
+- **Master-wide memory tools skipped the per-workspace grant.** `memory_validate`,
+  `memory_due`, `memory_compact`, `memory_archive`, `memory_poll`, `memory_promote` and
+  `memory_delete` all act on the shared store, and none of them checked whether this
+  workspace was allowed to use it. A workspace the user had refused could read
+  master's lint, write ballots, and archive, promote or delete master notes. They now
+  go through the same gate as `scope=master`, so the call is refused with
+  `MASTER_MEMORY_APPROVAL_REQUIRED` and the in-chat prompt can grant it. Found by
+  running a real memory job through the app, not by the unit tests.
+
+`--memory-tool-test`: 49 checks (43 before), including one refusal per master-wide
+tool. App 0.72.10.16.
+
 ## v0.72.10.15 — 2026-12-20
 ### Added
 - **The in-chat master-memory prompt.** When a memory tool asks for the shared store

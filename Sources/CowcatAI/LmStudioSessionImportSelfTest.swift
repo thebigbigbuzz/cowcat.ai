@@ -748,6 +748,30 @@ extension SelfTest {
             masterRefused = message.contains(MemoryAccess.approvalMarker)
         }
         checks["master refused until this workspace is allowed"] = masterRefused
+        // Master-wide tools (its health, ballots, archive, promote, delete) are
+        // gated the same way: an un-granted workspace cannot even read the
+        // store's lint, let alone retire or delete one of its notes.
+        func refusedWithMarker(_ name: String, _ json: String) -> Bool {
+            if case .error(let message) = MasterMemoryTools.execute(name: name, argumentsJSON: json) {
+                return message.contains(MemoryAccess.approvalMarker)
+            }
+            return false
+        }
+        checks["validate needs a grant"] = refusedWithMarker("memory_validate", "{}")
+        checks["due needs a grant"] = refusedWithMarker("memory_due", "{}")
+        checks["compact needs a grant"] = refusedWithMarker("memory_compact", "{}")
+        checks["archive needs a grant"] =
+            refusedWithMarker("memory_archive",
+                              "{\"name\":\"stray-note\",\"reason\":\"probe\"}")
+        checks["poll needs a grant"] =
+            refusedWithMarker("memory_poll",
+                              "{\"topic\":\"probe\",\"action\":\"delete\",\"names\":[\"stray-note\"]}")
+        checks["promote needs a grant"] =
+            refusedWithMarker("memory_promote",
+                              "{\"name\":\"ws-note\",\"source\":\"\(wsStore.path)\","
+                                + "\"poll\":\"none\"}")
+        checks["delete needs a grant"] =
+            refusedWithMarker("memory_delete", "{\"name\":\"stray-note\",\"poll\":\"none\"}")
         // a grant covers exactly one workspace; another one stays off
         let otherWS = root.appendingPathComponent("other-ws", isDirectory: true)
         try? fm.createDirectory(at: otherWS, withIntermediateDirectories: true)

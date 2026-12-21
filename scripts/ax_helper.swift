@@ -179,6 +179,45 @@ if let i = args.firstIndex(of: "--key"), i + 1 < args.count {
     postKey(code, flags: flags)
     emit(["ok": true, "key": args[i + 1]])
 }
+// Real mouse click at a screen point: SwiftUI fields take focus from a
+// mouse-down, and an AX press cannot stand in for it.
+if let i = args.firstIndex(of: "--click"), i + 2 < args.count {
+    let point = CGPoint(x: Double(args[i + 1]) ?? 0, y: Double(args[i + 2]) ?? 0)
+    CGWarpMouseCursorPosition(point)
+    let source = CGEventSource(stateID: .hidSystemState)
+    CGEvent(mouseEventSource: source, mouseType: .leftMouseDown,
+            mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+    usleep(60_000)
+    CGEvent(mouseEventSource: source, mouseType: .leftMouseUp,
+            mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+    emit(["ok": true, "x": point.x, "y": point.y])
+}
+// Type arbitrary text as Unicode keystrokes (layout independent).
+if let i = args.firstIndex(of: "--type"), i + 1 < args.count {
+    let text = args[i + 1]
+    let source = CGEventSource(stateID: .hidSystemState)
+    // Post in small chunks: one code unit per event drops characters when the
+    // app's input is slower than the event tap.
+    var units = Array(text.utf16)
+    var sent = 0
+    while !units.isEmpty {
+        let chunk = Array(units.prefix(16))
+        units.removeFirst(chunk.count)
+        var buffer = chunk
+        if let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true) {
+            down.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: &buffer)
+            down.post(tap: .cghidEventTap)
+        }
+        if let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) {
+            buffer = chunk
+            up.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: &buffer)
+            up.post(tap: .cghidEventTap)
+        }
+        sent += chunk.count
+        usleep(15_000)
+    }
+    emit(["ok": true, "units": sent])
+}
 if let i = args.firstIndex(of: "--scroll"), i + 2 < args.count {
     let dx = Int(args[i + 1]) ?? 0, dy = Int(args[i + 2]) ?? 0
     let center: CGPoint
