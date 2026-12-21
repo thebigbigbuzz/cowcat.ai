@@ -104,6 +104,40 @@ class DisconnectedPeerTest(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_link_served_registry_row_stops_claiming_this_mac(self):
+        """A registry phantom served by a link reports the device, not This Mac."""
+        mod, tmp = fresh_router()
+        try:
+            state = os.path.join(tmp, "state")
+            os.makedirs(state, exist_ok=True)
+            with open(os.path.join(state, "local_inventory.json"), "w") as fh:
+                json.dump({"entries": [LINK_ENTRY]}, fh)
+            reg = {"lmstudio-local": {"models": [
+                {"id": "local:org/model", "api_model": "org/model",
+                 "family": "lmstudio-local", "tokenizer": "x"}]}}
+            mod.registry_with_local(reg)
+            row = reg["lmstudio-local"]["models"][0]
+            self.assertEqual(row["provider"], "lmstudio-cloud")
+            self.assertEqual(row["privacy"], "cloud")
+            self.assertEqual(row["device_id"], "devicea")
+            self.assertEqual(row["device"], "devicea")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_private_reason_names_the_linked_device(self):
+        mod, tmp = fresh_router()
+        try:
+            reg = {"lmstudio-local": {"models": [
+                {"id": "local:org/model", "device_id": "devicea",
+                 "device": "BuzzAir.lan"}]}}
+            note = mod.link_served_note(reg)
+            self.assertIn("no model is hosted on this Mac", note)
+            self.assertIn("BuzzAir.lan", note)
+            self.assertEqual(mod.link_served_note({"lmstudio-local": {"models": [
+                {"id": "local:qwen3-14b"}]}}), "")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
 
 if __name__ == "__main__":
     unittest.main()

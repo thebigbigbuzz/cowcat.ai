@@ -719,20 +719,27 @@ def registry_with_local(reg):
         api = str((e or {}).get("api_model") or "").strip()
         dev = _entry_link_device(e)
         if api and dev:
-            link_by_api[api] = dev
+            link_by_api[api] = (dev, str((e or {}).get("device") or "").strip())
     if link_by_api:
         kept_local = []
         for row in models:
             if not isinstance(row, dict):
                 kept_local.append(row)
                 continue
-            dev = link_by_api.get(str(row.get("api_model") or "").strip())
-            if dev and not _entry_link_device(row):
+            link = link_by_api.get(str(row.get("api_model") or "").strip())
+            if link and not _entry_link_device(row):
+                dev, label = link
                 if active is not None and dev not in active:
                     continue        # only the link served it, and it is gone
                 row = dict(row)
                 row["device_id"] = dev
+                if label:
+                    row["device"] = label
+                # It runs on another machine: say so, or every surface reads
+                # "lmstudio-local" for a model this Mac does not host.
                 row["privacy"] = "cloud"
+                row["provider"] = "lmstudio-cloud"
+                row["served_by"] = label or dev
             kept_local.append(row)
         models[:] = kept_local
     for entry in overlay:
@@ -2578,7 +2585,8 @@ def _model_manifest_entry(reg, state, rt, provider, m, excluded):
             reasons.append("daily_token_quota_exhausted")
     price = price_for(reg, ident, fam) or {}
     return {
-        "id": ident, "provider": provider,
+        "id": ident, "provider": m.get("provider") or provider,
+        "device": m.get("device"), "served_by": m.get("served_by"),
         # llama-swap needs its server to know whether the box is on the LAN;
         # without it a private host was classified as a provider (WAN), which
         # also made the privacy rule refuse material that was actually local.
@@ -3721,6 +3729,7 @@ def cmd_openai_call(args):
     # unknown. One registry view for both decisions.
     reg = registry_with_llamaswap(reg)
     provider, entry = _registry_model(reg, args.model)
+    provider = (entry or {}).get("provider") or provider
     if not entry or provider not in ("lmstudio-cloud", "lmstudio-local",
                                      "open-net", "llamaswap"):
         fail(EXIT_POLICY, "unknown_model",
@@ -3822,6 +3831,8 @@ def cmd_openai_call(args):
         # JIT box: the model may be unloaded, and the path may drop mid-call.
         # Walk the candidates until one answers, prewarming on each.
         failing = []
+        original_bases = list(bases)
+        retried = False
         while bases:
             pick = bases[0]
             try:
@@ -3834,6 +3845,14 @@ def cmd_openai_call(args):
                 failing.append("%s (%s)" % (pick, e))
                 bases.pop(0)
                 if not bases:
+                    # A JIT box is briefly unreachable while the model loads or
+                    # the service restarts; one short retry beats a spurious
+                    # "unreachable" on the user's first call.
+                    if not retried:
+                        retried = True
+                        time.sleep(2)
+                        bases = list(original_bases)
+                        continue
                     fail(EXIT_FAIL, "unreachable",
                          "llama-swap server '%s' unreachable on every path: %s"
                          % (server.get("id"), "; ".join(failing)))
@@ -5002,7 +5021,8 @@ def cmd_dispatch(args):
                 score += 1.0 * float(weights.get("privacy", 0.4))
             if risk == "high" and tier == "free" and provider == "lmstudio-cloud":
                 score -= 2.0
-            cands.append({"model": ident, "provider": provider, "family": fam,
+            cands.append({"model": ident, "provider": m.get("provider") or provider,
+                          "family": fam,
                           "tier": tier, "score": round(score, 1),
                           "execution": execution,
                           "router_callable": router_callable,
@@ -5022,8 +5042,10 @@ def cmd_dispatch(args):
                           "queue_load": load_now,
                           "rationale": "; ".join(rationale) or "policy default"})
     if not cands:
-        fail(EXIT_FAIL, "no_eligible_models",
-             "no eligible models after capability/quota/circuit filtering",
+        detail = "no eligible models after capability/quota/circuit filtering"
+        if policy_name == "private":
+            detail += link_served_note(reg)
+        fail(EXIT_FAIL, "no_eligible_models", detail,
              task=args.task[:200], needs=sorted(needs),
              policy=policy_name, rejected=rejected)
     # Default order: free before paid (the policy ladder), then your own
@@ -9180,6 +9202,20 @@ def load_leases():
     if not isinstance(data, dict) or not isinstance(data.get("leases"), dict):
         return {"version": 1, "leases": {}}
     return data
+
+
+def link_served_note(reg):
+    """Why `private` found nothing: the only models are served by LM Link.
+
+    A linked device is a relay (privacy cloud), so a policy that requires this
+    Mac can never select one. Saying that beats "no eligible models"."""
+    rows = [m for m in ((reg.get("lmstudio-local") or {}).get("models") or [])
+            if isinstance(m, dict) and m.get("device_id")]
+    if not rows:
+        return ""
+    labels = sorted({str(m.get("device") or m.get("device_id")) for m in rows})
+    return ("; no model is hosted on this Mac — %d model(s) are served by "
+            "LM Link device(s): %s" % (len(rows), ", ".join(labels[:3])))
 
 
 def cmd_bounds(args):
