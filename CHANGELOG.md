@@ -1615,7 +1615,7 @@ No application code changed: this is the same 0.71.1 build, packaged correctly.
 ### Changed
 - **Menus nest class → origin → model.** Leaves are the model's own name, a
   submenu appears only when a class holds several origins, and a lone origin is
-  named in the header ("LAN: Benjamins-Mini.lan"). No dash-joined labels.
+  named in the header ("LAN: Mac-mini.lan"). No dash-joined labels.
 - **One type scale and one corner scale** across every view; one capsule
   treatment and one 28 pt icon target; three text tones.
 - **Dispatcher 0.11.0** — `bounds`, `authorize`, `log --tokens-only`,

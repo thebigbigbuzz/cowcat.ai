@@ -19,7 +19,8 @@ failure. CI runs the subset in `.github/workflows/ci.yml` on every push.
 | Layer | What it proves | Command |
 |---|---|---|
 | L0 Release consistency | versions agree, changelog entry, CI covers every selftest, skill snapshot matches | `scripts/release_check.sh` |
-| L1 Security / PII | no keys, private keys, `/Users` paths, emails, device ids/names in the built app | `scripts/scan_release_privacy.py cowcat.ai.app` |
+| L1 Security / PII | no keys, private keys, `/Users` paths, emails, device ids/names in the built app, and no non-allow-listed code-signing identity | `scripts/scan_release_privacy.py cowcat.ai.app` |
+| L1b Commit identity | author/committer addresses across all refs are GitHub *noreply* or placeholders | `scripts/scan_release_privacy.py --git-history .` |
 | L2 Dispatcher | routing, quota, privacy, queue, handoffs, cache, idempotency, corruption, fuzz | `python3 -m unittest discover -s Dispatcher/tests` |
 | L3 Mobile | render, tools, queue, models, context budget, visibility, width, sessions | `python3 -m unittest discover -s Mobile/tests` |
 | L4 Swift selftests | UI state, research, skills, model server, LM Studio import, discovery, import, workspaces, streams | `.build/debug/CowcatAI --<flag>` |
