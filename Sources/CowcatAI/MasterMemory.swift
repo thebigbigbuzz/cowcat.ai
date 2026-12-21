@@ -583,26 +583,26 @@ enum MasterMemoryTools {
                     "required": ["name", "type", "description", "body"]]]],
             ["type": "function", "function": [
                 "name": "memory_validate",
-                "description": "Lint master memory: frontmatter, frontmatter/hash mismatches, duplicate descriptions, index pointers (missing and dangling), note-size limits, index caps, [ [links]] without a note.",
+                "description": "Lint master memory: frontmatter, frontmatter/hash mismatches, duplicate descriptions, index pointers (missing and dangling), note-size limits, index caps, [ [links]] without a note. Master-wide, so this workspace must be allowed to use master memory.",
                 "parameters": ["type": "object", "properties": [:], "required": []]]],
             ["type": "function", "function": [
                 "name": "memory_due",
-                "description": "List notes whose review: date is due or past, so stale facts get re-checked instead of trusted.",
+                "description": "List notes whose review: date is due or past, so stale facts get re-checked instead of trusted. Master-wide, so this workspace must be allowed to use master memory.",
                 "parameters": ["type": "object", "properties": [:], "required": []]]],
             ["type": "function", "function": [
                 "name": "memory_compact",
-                "description": "Report what compaction would do: index lines carrying prose, duplicate descriptions, orphans, oversized notes, notes untouched for 90+ days. Reads only; nothing is changed.",
+                "description": "Report what compaction would do: index lines carrying prose, duplicate descriptions, orphans, oversized notes, notes untouched for 90+ days. Reads only; nothing is changed. Master-wide, so this workspace must be allowed to use master memory.",
                 "parameters": ["type": "object", "properties": [:], "required": []]]],
             ["type": "function", "function": [
                 "name": "memory_archive",
-                "description": "Retire a note: move it to archive/, remove its index pointer, repoint inbound links, and record why. The file is kept, never deleted.",
+                "description": "Retire a note: move it to archive/, remove its index pointer, repoint inbound links, and record why. The file is kept, never deleted. Master-wide, so this workspace must be allowed to use master memory.",
                 "parameters": ["type": "object", "properties": [
                     "name": ["type": "string", "description": "note slug"],
                     "reason": ["type": "string", "description": "why it is retired (one line)"]],
                     "required": ["name", "reason"]]]],
             ["type": "function", "function": [
                 "name": "memory_poll",
-                "description": "Write a ballot for a poll-gated change (deletion or promotion from a workspace store). Nothing is applied until the user answers.",
+                "description": "Write a ballot for a poll-gated change (deletion or promotion from a workspace store). Nothing is applied until the user answers. Master-wide, so this workspace must be allowed to use master memory.",
                 "parameters": ["type": "object", "properties": [
                     "topic": ["type": "string", "description": "short topic for the file name"],
                     "action": ["type": "string", "description": "delete or promote"],
@@ -654,6 +654,18 @@ enum MasterMemoryTools {
         return (scope == "master" || scope == "global") ? "master" : "workspace"
     }
 
+    /// Tools that act on the shared store itself (its health, its ballots, its
+    /// notes) rather than on a scoped store. They are gated exactly like
+    /// `scope=master`: without a grant for this workspace the call is refused with
+    /// the approval marker, and the user can grant it from the prompt. Leaving them
+    /// open would have let an un-granted workspace read master's lint and archive,
+    /// promote or delete its notes.
+    private static func requireMasterGrant() throws {
+        guard MemoryAccess.masterAllowed(MemoryAccess.activeWorkspaceURL) else {
+            throw ScopeError.masterNeedsApproval
+        }
+    }
+
     static func execute(name: String, argumentsJSON: String) -> ToolResult {
         let args: [String: Any]
         if let data = argumentsJSON.data(using: .utf8),
@@ -694,19 +706,23 @@ enum MasterMemoryTools {
                                                   in: try resolveStore(args))
                 return .ok("wrote \(path) and added its index pointer")
             case "memory_validate":
+                try requireMasterGrant()
                 let findings = MasterMemory.validate()
                 return .ok(findings.isEmpty ? "clean: no lint findings" : findings.joined(separator: "\n"))
             case "memory_due":
+                try requireMasterGrant()
                 let due = MasterMemory.dueNotes()
                 return .ok(due.isEmpty ? "no reviews are due"
                             : due.map { "- \($0.slug) (review due \($0.due))" }.joined(separator: "\n"))
             case "memory_compact":
+                try requireMasterGrant()
                 return .ok(MasterMemory.compactReport())
             case "memory_archive":
                 guard let slug = args["name"] as? String,
                       let reason = args["reason"] as? String else {
                     return .error("missing name/reason")
                 }
+                try requireMasterGrant()
                 return .ok(try MasterMemory.archive(slug: slug, reason: reason))
             case "memory_poll":
                 guard let topic = args["topic"] as? String,
@@ -714,6 +730,7 @@ enum MasterMemoryTools {
                       let names = args["names"] as? [String] else {
                     return .error("missing topic/action/names")
                 }
+                try requireMasterGrant()
                 let url = try MasterMemory.poll(topic: topic, action: action, slugs: names)
                 return .ok("wrote ballot \(url.lastPathComponent); ask the user, then act on the answer")
             case "memory_promote":
@@ -722,12 +739,14 @@ enum MasterMemoryTools {
                       let poll = args["poll"] as? String else {
                     return .error("missing name/source/poll")
                 }
+                try requireMasterGrant()
                 return .ok(try MasterMemory.promote(slug: slug, from: source, poll: poll))
             case "memory_delete":
                 guard let slug = args["name"] as? String,
                       let poll = args["poll"] as? String else {
                     return .error("missing name/poll")
                 }
+                try requireMasterGrant()
                 return .ok(try MasterMemory.delete(slug: slug, poll: poll))
             default:
                 return .error("unknown memory tool: \(name)")
