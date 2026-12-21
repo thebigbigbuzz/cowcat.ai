@@ -816,6 +816,29 @@ extension SelfTest {
             }
             return false
         }()
+        // An explicitly threaded workspace wins over the app-wide current one
+        // (B21): the tool call can no longer be redirected by another window.
+        let threadedOther = root.appendingPathComponent("other-ws", isDirectory: true)
+        try? fm.createDirectory(at: threadedOther, withIntermediateDirectories: true)
+        let savedWorkspace = MemoryAccess.activeWorkspaceURL
+        MemoryAccess.activeWorkspaceURL = threadedOther
+        _ = MasterMemoryTools.execute(
+            name: "memory_write",
+            argumentsJSON: "{\"name\":\"explicit-ws\",\"type\":\"reference\","
+                + "\"description\":\"threaded\",\"body\":\"b\"}",
+            workspace: isoWS)
+        checks["explicit_workspace_beats_the_global"] =
+            fm.fileExists(atPath: MemoryAccess.workspaceStore(isoWS)
+                .appendingPathComponent("explicit-ws.md").path)
+            && !fm.fileExists(atPath: MemoryAccess.workspaceStore(threadedOther)
+                .appendingPathComponent("explicit-ws.md").path)
+        // A ballot approves one whole slug, never a suffix of a longer one.
+        let ballot = "# Poll\n\nAction: delete\n\n- [ ] master-config — approve\n"
+            + "- [ ] master-config — reject\n"
+        checks["ballot_needs_a_whole_slug"] =
+            !MasterMemory.ballotApproves(ballot, slug: "config", action: "delete")
+            && MasterMemory.ballotApproves(ballot, slug: "master-config", action: "delete")
+        MemoryAccess.activeWorkspaceURL = savedWorkspace
         var masterRefused = false
         if case .error(let message) = MasterMemoryTools.execute(
             name: "memory_write",
