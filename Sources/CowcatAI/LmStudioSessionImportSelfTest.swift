@@ -584,7 +584,46 @@ extension SelfTest {
         checks["context block carries the index"] = block.contains("Master memory")
             && block.contains("verification-before-trust")
         checks["context block respects its budget"] = block.utf8.count <= 3_000 + 400
-        checks["tool specs are offered"] = MasterMemoryTools.specs.count == 10
+        checks["tool specs are offered"] = MasterMemoryTools.specs.count == 11
+
+        // promotion from a workspace store is poll-gated like deletion
+        let ws = root.appendingPathComponent("ws/.engramory-memory", isDirectory: true)
+        try? fm.createDirectory(at: ws, withIntermediateDirectories: true)
+        try? """
+        ---
+        name: ws-rule
+        description: a workspace rule worth keeping everywhere
+        type: feedback
+        scope: global
+        created: 2026-12-20
+        updated: 2026-12-20
+        ---
+
+        Always close the loop with the user.
+        """.write(to: ws.appendingPathComponent("ws-rule.md"), atomically: true, encoding: .utf8)
+        var promoteRefused = false
+        if case .error = MasterMemoryTools.execute(
+            name: "memory_promote",
+            argumentsJSON: "{\"name\":\"ws-rule\",\"source\":\"\(ws.path)\",\"poll\":\"none\"}") {
+            promoteRefused = true
+        }
+        checks["promote refused without a poll"] = promoteRefused
+        _ = MasterMemoryTools.execute(
+            name: "memory_poll",
+            argumentsJSON: "{\"topic\":\"promotion\",\"action\":\"promote\","
+                + "\"names\":[\"ws-rule\"]}")
+        let promotePoll = ((try? fm.contentsOfDirectory(at: root.appendingPathComponent("polls"),
+                                                        includingPropertiesForKeys: nil)) ?? [])
+            .first { $0.lastPathComponent.contains("promotion") }?
+            .deletingPathExtension().lastPathComponent ?? ""
+        var promoted = false
+        if case .ok = MasterMemoryTools.execute(
+            name: "memory_promote",
+            argumentsJSON: "{\"name\":\"ws-rule\",\"source\":\"\(ws.path)\","
+                + "\"poll\":\"\(promotePoll)\"}") { promoted = true }
+        checks["poll then promote copies into master"] = promoted
+            && fm.fileExists(atPath: root.appendingPathComponent("ws-rule.md").path)
+            && fm.fileExists(atPath: ws.appendingPathComponent("ws-rule.md").path)
 
         // ---- defects fixed: index format, soft-cap warning, pointer repair,
         //      description budget

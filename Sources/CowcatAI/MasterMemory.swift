@@ -458,6 +458,39 @@ enum MasterMemory {
         return url
     }
 
+    /// Promotion is poll-gated too: copy (never move) a workspace note into
+    /// master once a ballot approves it, rewriting nothing but the note's body.
+    static func promote(slug: String, from sourceStore: String, poll pollID: String) throws -> String {
+        guard slugIsValid(slug) else { throw MemoryError.badSlug(slug) }
+        let ballot = pollsURL.appendingPathComponent(pollID + ".md")
+        guard let text = try? String(contentsOf: ballot, encoding: .utf8) else {
+            throw MemoryError.refused("no poll '\(pollID)'; run memory_poll first")
+        }
+        guard text.contains("Action: promote"), text.contains("\(slug) — approve") else {
+            throw MemoryError.refused("poll '\(pollID)' does not approve promoting '\(slug)'")
+        }
+        let sourceDir = URL(fileURLWithPath: sourceStore, isDirectory: true)
+        let note = sourceDir.appendingPathComponent(slug + ".md")
+        guard let raw = try? String(contentsOf: note, encoding: .utf8) else {
+            throw MemoryError.refused("no note '\(slug).md' in \(sourceStore)")
+        }
+        let front = frontMatter(raw)
+        guard let type = front["type"], validTypes.contains(type) else {
+            throw MemoryError.badType(front["type"] ?? "")
+        }
+        guard let description = front["description"], !description.isEmpty else {
+            throw MemoryError.badDescription
+        }
+        // body = everything after the closing frontmatter fence
+        let parts = raw.components(separatedBy: "\n---")
+        let body = parts.count > 1
+            ? parts.dropFirst().joined(separator: "\n---").trimmingCharacters(in: .whitespacesAndNewlines)
+            : raw
+        let path = try write(slug: slug, type: type, description: description, body: body,
+                             scope: front["scope"], replace: false)
+        return "promoted \(slug) from \(sourceStore) under poll \(pollID) to \(path)"
+    }
+
     /// Deletion is poll-gated: it needs a ballot that names the note.
     static func delete(slug: String, poll pollID: String) throws -> String {
         guard slugIsValid(slug) else { throw MemoryError.badSlug(slug) }
@@ -490,7 +523,7 @@ enum MasterMemory {
 enum MasterMemoryTools {
     static let names: Set<String> = ["memory_index", "memory_search", "memory_read", "memory_write",
                                      "memory_validate", "memory_due", "memory_compact",
-                                     "memory_archive", "memory_poll", "memory_delete"]
+                                     "memory_archive", "memory_poll", "memory_delete", "memory_promote"]
 
     static func handles(_ name: String) -> Bool { names.contains(name) }
 
@@ -552,6 +585,14 @@ enum MasterMemoryTools {
                     "names": ["type": "array", "items": ["type": "string"],
                               "description": "note slugs the poll covers"]],
                     "required": ["topic", "action", "names"]]]],
+            ["type": "function", "function": [
+                "name": "memory_promote",
+                "description": "Copy a note from a workspace store into master memory once a ballot approves it. Never moves the source; refuses without a matching poll.",
+                "parameters": ["type": "object", "properties": [
+                    "name": ["type": "string", "description": "note slug"],
+                    "source": ["type": "string", "description": "workspace store directory, e.g. <workspace>/.engramory-memory"],
+                    "poll": ["type": "string", "description": "ballot file name without .md"]],
+                    "required": ["name", "source", "poll"]]]],
             ["type": "function", "function": [
                 "name": "memory_delete",
                 "description": "Delete a note only when a written poll approves it. Refuses without a matching ballot.",
@@ -621,6 +662,13 @@ enum MasterMemoryTools {
                 }
                 let url = try MasterMemory.poll(topic: topic, action: action, slugs: names)
                 return .ok("wrote ballot \(url.lastPathComponent); ask the user, then act on the answer")
+            case "memory_promote":
+                guard let slug = args["name"] as? String,
+                      let source = args["source"] as? String,
+                      let poll = args["poll"] as? String else {
+                    return .error("missing name/source/poll")
+                }
+                return .ok(try MasterMemory.promote(slug: slug, from: source, poll: poll))
             case "memory_delete":
                 guard let slug = args["name"] as? String,
                       let poll = args["poll"] as? String else {
