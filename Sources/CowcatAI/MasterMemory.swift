@@ -550,7 +550,7 @@ enum MasterMemoryTools {
         [
             ["type": "function", "function": [
                 "name": "memory_index",
-                "description": "Memory index. scope=workspace (default) is this workspace's own store; scope=master is the shared store, which needs the user's approval first.",
+                "description": "Memory index. scope=workspace (default) is this workspace's own store; scope=master is the shared store, which needs the user to allow this workspace first.",
                 "parameters": ["type": "object", "properties": [
                     "scope": ["type": "string", "description": "workspace (default) or master"]],
                     "required": []]]],
@@ -571,7 +571,7 @@ enum MasterMemoryTools {
                     "required": ["name"]]]],
             ["type": "function", "function": [
                 "name": "memory_write",
-                "description": "Record one durable fact (one fact per note; frontmatter and the index pointer are added for you). scope=workspace (default) writes to this workspace's private store; scope=master writes the shared store and needs the user's approval first. Promotion and deletion are poll-gated and refused here.",
+                "description": "Record one durable fact (one fact per note; frontmatter and the index pointer are added for you). scope=workspace (default) writes to this workspace's private store; scope=master writes the shared store and needs the user to allow this workspace first. Promotion and deletion are poll-gated and refused here.",
                 "parameters": ["type": "object", "properties": [
                     "name": ["type": "string", "description": "kebab-case slug, <=60 chars"],
                     "type": ["type": "string", "description": "user | feedback | project | reference"],
@@ -635,11 +635,13 @@ enum MasterMemoryTools {
     }
 
     /// workspace (default) resolves to this workspace's own store; master needs
-    /// the user's permission for this workspace.
+    /// the user's grant for this workspace specifically.
     static func resolveStore(_ args: [String: Any]) throws -> URL {
         let scope = (args["scope"] as? String ?? "workspace").lowercased()
         if scope == "master" || scope == "global" {
-            guard MemoryAccess.masterAllowed() else { throw ScopeError.masterNeedsApproval }
+            guard MemoryAccess.masterAllowed(MemoryAccess.activeWorkspaceURL) else {
+                throw ScopeError.masterNeedsApproval
+            }
             return MasterMemory.root
         }
         let store = MemoryAccess.workspaceStore()
