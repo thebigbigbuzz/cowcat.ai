@@ -4,6 +4,19 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.17 — 2026-12-20
+### Fixed
+- **Self-tests no longer write into the user's preferences.** Three suites used
+  `UserDefaults(suiteName:)` for isolated settings, which creates a real plist in
+  `~/Library/Preferences`; `removePersistentDomain` does not reliably remove it, so
+  runs left `cowcat_ai.discovery.test`, `cowcat_ai.wake.test` and
+  `cowcat.ai-sensitive-test-<uuid>` behind. They now use an in-memory
+  `VolatileDefaults`, same API, no file. The stale domains on this Mac were removed
+  by hand.
+
+`--ui-test` 72 checks, `--discovery-test` 46 checks, both clean with no preference
+files created. App 0.72.10.17.
+
 ## v0.72.10.16 — 2026-12-20
 ### Fixed
 - **Master-wide memory tools skipped the per-workspace grant.** `memory_validate`,
