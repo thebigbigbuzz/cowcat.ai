@@ -192,6 +192,16 @@ class InterfaceTests(unittest.TestCase):
         target, history, _, _, _ = privacy.parse_args(["--git-history"])
         self.assertEqual((target, history), (None, "."))
 
+    def test_non_app_target_fails_clearly(self):
+        with self.assertRaises(SystemExit) as raised:
+            privacy.find_app(str(SCRIPT))
+        self.assertIn("expected a .app bundle or a .pkg", str(raised.exception))
+
+    def test_missing_target_fails_clearly(self):
+        with self.assertRaises(SystemExit) as raised:
+            privacy.find_app("/nonexistent/cowcat.ai.app")
+        self.assertIn("no such file", str(raised.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

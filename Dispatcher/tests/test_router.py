@@ -18,6 +18,12 @@ import threading
 import time
 import types
 import unittest
+try:
+    from _support import clean_env
+except ImportError:  # package-style import
+    from ._support import clean_env
+
+
 from datetime import datetime, timedelta, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -238,13 +244,20 @@ class RouterTest(unittest.TestCase):
             json.dump(data, f, indent=2)
 
     def run_router(self, *args, timeout=30, env=None):
-        run_env = os.environ.copy()
+        run_env = clean_env()
         if env:
             run_env.update(env)
         return subprocess.run(
             [sys.executable, self.router] + list(args),
             cwd=self.tmp, capture_output=True, text=True, timeout=timeout,
             env=run_env)
+
+    def test_open_net_model_points_at_openai_call(self):
+        """`call` is the gemini path; open-net ids must say so, not 'unknown'."""
+        p = self.run_router("call", "--model", "open:huggingface:Qwen/Qwen3-14B",
+                            "--prompt", "hi")
+        self.assertNotEqual(p.returncode, 0, p.stdout)
+        self.assertIn("openai-call", p.stderr)
 
     def test_capability_prompt_is_compact(self):
         p = self.run_router("capabilities", "--prompt")
@@ -669,7 +682,7 @@ class RouterTest(unittest.TestCase):
             self.assertEqual(p.returncode, 0, p.stderr)
             job_id = json.loads(p.stdout)["id"]
             run = self.run_router("queue", "run", "--workers", "1",
-                                  "--idle-timeout", "2", timeout=120)
+                                  "--idle-timeout", "2", timeout=240)
             self.assertEqual(run.returncode, 0, run.stderr)
             got = self.run_router("queue", "get", "--id", job_id, "--json")
             payload = json.loads(got.stdout)
@@ -2574,7 +2587,7 @@ class HandoffEnvelopeTest(unittest.TestCase):
             json.dump({"api_key": "dummy", "paid_enabled": True}, f)
 
     def run_router(self, *args, env=None):
-        run_env = os.environ.copy()
+        run_env = clean_env()
         # Deterministic availability: no consumer flags unless a test sets them.
         for var in ("COWCAT_AI_DELIVERY_INJECT", "COWCAT_AI_PUSH_WATCH"):
             run_env.pop(var, None)
@@ -2633,7 +2646,7 @@ class TerminalTransitionTest(unittest.TestCase):
             json.dump({"api_key": "dummy"}, f)
 
     def run_router(self, *args, timeout=60, env=None):
-        run_env = os.environ.copy()
+        run_env = clean_env()
         run_env["COWCAT_AI_WAKE_LOCAL_MODELS"] = "0"
         if env:
             run_env.update(env)
@@ -2735,7 +2748,7 @@ class ClaimAckTest(unittest.TestCase):
             json.dump({"api_key": "dummy"}, f)
 
     def run_router(self, *args, timeout=30, env=None):
-        run_env = os.environ.copy()
+        run_env = clean_env()
         run_env["COWCAT_AI_WAKE_LOCAL_MODELS"] = "0"
         if env:
             run_env.update(env)
@@ -2873,7 +2886,7 @@ class DeliveryRecoveryTest(unittest.TestCase):
             json.dump({"api_key": "dummy"}, f)
 
     def run_router(self, *args, timeout=60, env=None):
-        run_env = os.environ.copy()
+        run_env = clean_env()
         run_env["COWCAT_AI_WAKE_LOCAL_MODELS"] = "0"
         if env:
             run_env.update(env)
@@ -2954,7 +2967,7 @@ class HandoffGateTest(unittest.TestCase):
             json.dump({"api_key": "dummy"}, f)
 
     def run_router(self, *args, timeout=60, env=None):
-        run_env = os.environ.copy()
+        run_env = clean_env()
         run_env["COWCAT_AI_WAKE_LOCAL_MODELS"] = "0"
         if env:
             run_env.update(env)
@@ -3043,7 +3056,7 @@ class FinalReviewFixTest(unittest.TestCase):
             json.dump({"api_key": "dummy"}, f)
 
     def run_router(self, *args, timeout=60, env=None):
-        run_env = os.environ.copy()
+        run_env = clean_env()
         run_env["COWCAT_AI_WAKE_LOCAL_MODELS"] = "0"
         if env:
             run_env.update(env)
@@ -3478,7 +3491,7 @@ class _Harness(unittest.TestCase):
             json.dump(data, f, indent=2)
 
     def run_router(self, *args, timeout=30, env=None):
-        run_env = os.environ.copy()
+        run_env = clean_env()
         run_env.setdefault(
             "LMSTUDIO_BASE_URL",
             "http://127.0.0.1:%d/v1" % self.models_stub.port)

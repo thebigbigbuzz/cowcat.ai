@@ -10,6 +10,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+try:
+    from _support import clean_env
+except ImportError:  # package-style import
+    from ._support import clean_env
+
+
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -20,6 +26,11 @@ def fresh_router(env=None):
         shutil.copy(os.path.join(ROOT, name), os.path.join(tmp, name))
     with open(os.path.join(tmp, "config.json"), "w") as fh:
         json.dump({"api_key": "dummy"}, fh)
+    # Do not inherit a shell that ran the app: its workspace/primary would
+    # change routing under the test.
+    for key in list(os.environ):
+        if key.startswith(("MODEL_ROUTER_", "COWCAT_AI_")):
+            os.environ.pop(key, None)
     os.environ["MODEL_ROUTER_HOME"] = tmp
     for k, v in (env or {}).items():
         os.environ[k] = v

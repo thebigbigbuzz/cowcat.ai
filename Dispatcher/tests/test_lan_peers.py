@@ -7,6 +7,7 @@ Run: python3 -m unittest discover -s tests -v
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -555,6 +556,50 @@ class IngestAndWatchTest(unittest.TestCase):
             rc = mod.cmd_peers_watch(SimpleNamespace(once=True, json=False))
         self.assertEqual(rc, 0)
         sync.assert_called_once_with(force=True)
+
+
+class PeerAccessClassificationTest(unittest.TestCase):
+    """A host without the dispatcher installed is not a broken connection."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="peer-class-")
+        self.mod = load_router(self.tmp, name="lan_peer_class_%d" % abs(hash(self.tmp)))
+        self.target = {"alias": "jaspurr", "hostname": "jaspurr.local",
+                       "ip": "192.168.1.190", "port": 22}
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_missing_dispatcher_is_classified(self):
+        fake = SimpleNamespace(
+            returncode=127, stdout=b"",
+            stderr=b"cowcat-no-dispatcher python=/usr/bin/python3 searched: /x/router.py")
+        with mock.patch.object(self.mod.subprocess, "run", return_value=fake):
+            res = self.mod._ssh_peer_exec(
+                self.target, self.mod._lan_peer_remote_command("snapshot"))
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["error"], "no_dispatcher")
+
+    def test_other_ssh_failures_stay_ssh_failures(self):
+        fake = SimpleNamespace(returncode=255, stdout=b"",
+                               stderr=b"ssh: connect to host: Connection refused")
+        with mock.patch.object(self.mod.subprocess, "run", return_value=fake):
+            res = self.mod._ssh_peer_exec(
+                self.target, self.mod._lan_peer_remote_command("snapshot"))
+        self.assertFalse(res["ok"])
+        self.assertTrue(res["error"].startswith("ssh_255"), res["error"])
+
+    def test_remote_probe_reports_what_it_searched(self):
+        cmd = self.mod._lan_peer_remote_command("snapshot")
+        self.assertIn("cowcat-no-dispatcher", cmd)
+        self.assertIn(".local/share/cowcat.ai", cmd)
+        self.assertIn("peers snapshot --json", cmd)
+
+    def test_ssh_options_pin_the_validated_address(self):
+        opts = self.mod._lan_peer_ssh_options(self.target)
+        self.assertIn("HostName=192.168.1.190", opts)
+        self.assertIn("ProxyCommand=none", opts)
+        self.assertIn("ForwardAgent=no", opts)
 
 
 if __name__ == "__main__":
