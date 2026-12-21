@@ -39,6 +39,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
   scanned their catalogues. Settings → Models → Refresh now also probes the keyed
   providers with `probe-open-net --update-registry` and reports how many answered.
 
+- **Models a provider gains never appeared until relaunch.** The picker caches its
+  catalog, so llama-swap models inventoried after the app started stayed missing and
+  a freshly probed provider showed no models. Settings → Models → Refresh now re-lists
+  the catalog after the provider scan, so LAN (and open-net) models appear immediately.
+
 Not released yet: built and installed locally at the user's request.
 
 ## v0.72.10.19 — 2026-12-21

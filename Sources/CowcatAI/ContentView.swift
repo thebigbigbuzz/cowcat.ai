@@ -2224,6 +2224,10 @@ private struct SettingsView: View {
             keyScanNote = "Provider scan failed: \(error.localizedDescription)"
         }
         await loadKeyList()
+        // The picker caches its catalog; a provider that just became reachable
+        // (LAN after its keys arrived, an open-net catalogue after a probe) has
+        // to be re-listed or its models stay missing until the next launch.
+        await chat.refreshModels()
     }
 
     /// Settings → Version tab: the version numbers that used to sit in the
