@@ -52,7 +52,18 @@ enum CowcatAIPaths {
            !override.isEmpty {
             return URL(fileURLWithPath: override, isDirectory: true)
         }
-        return dataRoot.appendingPathComponent("Master-Memory", isDirectory: true)
+        let inAppHome = dataRoot.appendingPathComponent("Master-Memory", isDirectory: true)
+        if FileManager.default.fileExists(atPath: inAppHome.appendingPathComponent("MEMORY.md").path) {
+            return inAppHome
+        }
+        // A machine without the app home (this Mac authors the store in
+        // Documents) still finds its library instead of showing "not installed".
+        let inDocuments = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Documents/Master-Memory", isDirectory: true)
+        if FileManager.default.fileExists(atPath: inDocuments.appendingPathComponent("MEMORY.md").path) {
+            return inDocuments
+        }
+        return inAppHome
     }
 
     static var devicePolicyURL: URL {
