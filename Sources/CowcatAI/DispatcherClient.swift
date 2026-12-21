@@ -961,7 +961,13 @@ public struct RouterClient: Sendable {
         var env = ProcessInfo.processInfo.environment
         env["MODEL_ROUTER_WORKSPACE"] = workspaceID
         env["PYTHONDONTWRITEBYTECODE"] = "1"
-        if let primaryModel { env["MODEL_ROUTER_PRIMARY_MODEL"] = primaryModel }
+        if let primaryModel {
+            env["MODEL_ROUTER_PRIMARY_MODEL"] = primaryModel
+        } else {
+            // An inherited value from whatever launched us is not this session's
+            // primary: never leak it into the router.
+            env.removeValue(forKey: "MODEL_ROUTER_PRIMARY_MODEL")
+        }
         env["COWCAT_AI_WAKE_LOCAL_MODELS"] = wakeLocalValue
         env["COWCAT_AI_MOBILE_MODE"] = mobileMode ? "1" : "0"
         // Open LLM models are hidden behind the Settings toggle; the router

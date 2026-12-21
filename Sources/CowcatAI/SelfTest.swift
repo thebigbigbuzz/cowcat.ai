@@ -4562,7 +4562,7 @@ extension SelfTest {
         }()
         checks["slice_reports_bounds"] =
             DispatcherTools.sliceText("abcdefghij", offset: 3, limit: 4)
-                == "[3..<7 of 10 chars]\nabcd"
+                == "[3..<7 of 10 chars]\ndefg"
         checks["slice_end_is_explicit"] =
             DispatcherTools.sliceText("abc", offset: 9, limit: 4)
                 == "[end: reply is 3 chars]"

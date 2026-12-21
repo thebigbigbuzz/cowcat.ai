@@ -65,6 +65,15 @@ if [[ "${1:-}" == "--check" ]]; then
   exit $?
 fi
 
+# The directory holds runtime state that is NOT part of the snapshot:
+# `config.json` carries this machine's API keys. Removing the tree would
+# destroy them, so keep that one file across the reinstall.
+PRESERVED_CONFIG=""
+if [[ -f "$SKILL_DIR/config.json" ]]; then
+  PRESERVED_CONFIG="$(mktemp)"
+  cp "$SKILL_DIR/config.json" "$PRESERVED_CONFIG"
+fi
+
 rm -rf "$SKILL_DIR"
 mkdir -p "$SKILL_DIR/docs"
 # Intentional top-level loop (no function scope); zsh's `local` is invalid here.
@@ -72,6 +81,12 @@ for f in "${FILES[@]}"; do
   cp "$SRC/$f" "$SKILL_DIR/$f"
 done
 cp "$SRC"/docs/*.md "$SKILL_DIR/docs/"
+
+if [[ -n "$PRESERVED_CONFIG" ]]; then
+  cp "$PRESERVED_CONFIG" "$SKILL_DIR/config.json"
+  chmod 600 "$SKILL_DIR/config.json"
+  rm -f "$PRESERVED_CONFIG"
+fi
 
 make_bundle "$SRC" > "$SKILL_DIR/bundle.json"
 echo "dispatcher skill installed -> $SKILL_DIR ($(cat Dispatcher/VERSION), $(wc -c < "$SKILL_DIR/router.py")-byte router)"
