@@ -8,49 +8,35 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 ### Added
 - **Every chat in the session list can be deleted, not just the open one.** Each row
   is now its own submenu with Open and Delete…, and Delete goes through the same
-  confirmation dialog and the same `SessionFiles.delete` path. Until now the menu
-  only offered "Delete this chat…" for whichever chat was open, so deleting any
-  other chat looked impossible.
+  confirmation dialog and the same `SessionFiles.delete` path.
 
 ### Changed
-- **Chats are named immediately.** The naming scan ran after five user turns, so
-  every new chat sat in the list as "New session" until then. The title is now set
-  from the first message the moment it is sent and saved right away, so the chat
-  list stops showing a placeholder immediately; the tiny naming scan then runs after
-  the first completed reply to improve it.
-- The naming scan now survives models that think before answering: a 32-token
-  budget was entirely consumed by `reasoning_content`, so the scan asked for a
-  title and got an empty answer and never retried. It asks with a 400-token budget
-  (96 for Gemini), retries on a later turn when a scan yields nothing, and stops
-  after three attempts per chat rather than asking on every turn forever.
+- **Chats are named immediately.** The title is set from the first message the moment
+  it is sent and saved at once, so the list stops showing placeholders right away; the
+  tiny naming scan then runs after the first completed reply to improve it.
+- The naming scan survives models that think before answering: a 32-token budget was
+  entirely consumed by `reasoning_content`, so the scan got an empty answer and never
+  retried. It now asks with a 400-token budget (96 for Gemini), retries on a later turn
+  when a scan yields nothing, and stops after three attempts per chat.
 
 ### Fixed
 - **`probe-endpoint` reported GitHub Models as dead for a valid key.** It built
   `…/v1/models` for every base, but GitHub Models serves its catalogue at
-  `…/catalog/models`, so a working key looked unreachable. Registry endpoints can now
-  declare `models_path` (GitHub does), and a `200` with a plain-text body is reported
-  as `no_catalogue` instead of `-1`. `Dispatcher/tests/test_probe_urls.py` covers the
-  path rules and the non-JSON case.
+  `…/catalog/models`. Registry endpoints can now declare `models_path` (GitHub does),
+  and a `200` with a plain-text body is reported as `no_catalogue` instead of `-1`.
+- **A freshly added API key still showed as not connected.** The strip marks a provider
+  available only when the dispatcher knows one of its models, so a key alone was not
+  enough. Settings → Models → Refresh now probes keyed providers with
+  `probe-open-net --update-registry` and reports how many answered.
+- **Models a provider gained never appeared until relaunch.** Refresh now re-lists the
+  catalog after that scan, and the strip's 20 s poll reloads it whenever the provider
+  set changes (throttled to one reload per 15 s, skipped mid-stream), so LAN and
+  open-net models appear and disappear with no manual step.
+- `--agent-context-test` seeds a temp master root, so a build machine without a master
+  store no longer fails the master-before-skills ordering check.
 
-### Fixed
-- **A freshly added API key still showed as not connected.** The provider strip marks a
-  provider available only when the dispatcher knows one of its models, so storing a key
-  was not enough: OpenRouter, Groq, NVIDIA and Hugging Face stayed dark until something
-  scanned their catalogues. Settings → Models → Refresh now also probes the keyed
-  providers with `probe-open-net --update-registry` and reports how many answered.
-
-- **Models a provider gains never appeared until relaunch.** The picker caches its
-  catalog, so llama-swap models inventoried after the app started stayed missing and
-  a freshly probed provider showed no models. Settings → Models → Refresh now re-lists
-  the catalog after the provider scan, so LAN (and open-net) models appear immediately.
-
-- **The strip's poll now keeps the model list honest.** Every 20 s the provider
-  strip compares its signature (availability plus each provider's report, which
-  carries model counts) and, when it changed, reloads the picker's catalog
-  (throttled to once per 15 s, skipped mid-stream). A provider that appears or
-  disappears updates the model list with no manual refresh.
-
-Not released yet: built and installed locally at the user's request.
+Dispatcher 0.14.21. `--session-delete-test` 6 checks, `--ui-test` 72, dispatcher suite
+361 tests (including `test_probe_urls.py`). App 0.72.10.20.
 
 ## v0.72.10.19 — 2026-12-21
 ### Fixed
