@@ -3,6 +3,16 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.14.18 — 2026-12-20
+### Fixed
+- `model_class` maps an LM Link device model to `lmstudio-cloud` (a relay can
+  cross the internet), and `local_inventory_entries` gives it `privacy: cloud`
+  instead of `remote`/`lan`.
+- `prune_inactive_link_models` drops link-device models whose peer is not
+  connected, on every registry read; the device id comes from the entry id
+  (`local:<device>:<model>`) because `entry["device"]` is only a display name.
+  `COWCAT_AI_LOCAL_INVENTORY_FIXTURE` keeps the historical view for tests.
+
 ## v0.14.17 — 2026-12-20
 ### Fixed
 - `sync_llamaswap_inventory` performed the per-server HTTP catalogue scan while

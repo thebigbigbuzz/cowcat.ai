@@ -32,7 +32,10 @@ class ModelClassTest(unittest.TestCase):
         self.assertEqual(router.model_class("gemini", {}), "gemini")
         self.assertEqual(router.model_class("lmstudio-cloud", {}), "lmstudio-cloud")
         self.assertEqual(router.model_class("lmstudio-local", {}), "local")
-        self.assertEqual(router.model_class("lmstudio-local", {"device": "Mini.lan"}), "lan")
+        # A linked device is reached through LM Studio's relay, so it is a
+        # cloud model, never LAN.
+        self.assertEqual(router.model_class("lmstudio-local", {"device": "Mini.lan"}),
+                         "lmstudio-cloud")
         self.assertEqual(router.model_class("lmstudio-local", {"privacy": "remote"}), "lan")
         self.assertEqual(
             router.model_class("open-net", {"endpoint": "huggingface"}),
