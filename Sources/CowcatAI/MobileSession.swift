@@ -56,8 +56,8 @@ final class MobileSession: ObservableObject {
         }
         let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
         candidates.append(cwd.appendingPathComponent("Mobile/wsk.py"))
-        candidates.append(FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".lmstudio/skills/mobile/wsk.py"))
+        candidates.append(CowcatAIPaths.skillsRoot
+            .appendingPathComponent("mobile/wsk.py"))
         return candidates.first {
             FileManager.default.isReadableFile(atPath: $0.path)
         }

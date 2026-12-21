@@ -169,7 +169,7 @@ struct SkillsView: View {
                         }
                         .disabled(!compatible)
                         .help(compatible
-                              ? "Copy this skill into ~/Documents/cowcat.ai/Skills"
+                              ? "Copy this skill into the cowcat.ai skill library"
                               : "This skill is missing front-matter fields, so it is not copied")
                         .accessibilityIdentifier("skills.copy-to-cowcat_ai")
                         if !compatible {

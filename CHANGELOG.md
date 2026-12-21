@@ -4,6 +4,20 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.05 — 2026-12-20
+### Changed
+- **The skill library's home is permanent:**
+  `~/Library/Application Support/cowcat.ai/skills`. The `.lmstudio` (and legacy
+  Documents/workspace) folders are only a first-run seed; their contents were
+  copied once and the import marker makes sure they are never read again.
+- Removed the last outside lookups: the dispatcher-script fallback no longer
+  probes `~/.lmstudio/skills/model-router`, `./skills` or `.agents/skills`, and
+  the mobile client looks for `wsk.py` in the storage skill library instead of
+  `~/.lmstudio/skills/mobile`.
+- `--skills-test` now asserts the opposite of the old behaviour (a skill left in
+  a workspace is *not* discovered); `GUIDE.md` and `docs/DEVELOPING.md` document
+  the permanent location and the one-time import.
+
 ## v0.72.10.04 — 2026-12-20
 ### Changed
 - **Skills live in one place: the app's storage directory.** The loader used to

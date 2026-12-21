@@ -170,11 +170,14 @@ carry historical names are migrated once via `DefaultsMigration`.
 
 ## Skill import on first launch
 
-`DefaultsMigration.migrateSkillsOnce()` runs at startup and, on the first
-launch after install, copies global skills from `~/.lmstudio/skills` into the
-active workspace's `skills/` folder (newer-or-absent, never overwriting a newer
-copy). It is marker-gated (`CowcatAISkillImportMigrated`) and idempotent. The
-same operation is available on demand as `cowcat.ai --import-skills`.
+`SkillStorage.bootstrapIfNeeded()` runs at startup (and from
+`DefaultsMigration.migrateSkillsOnce()`), copying skills once from the legacy
+locations - `~/.lmstudio/skills`, `~/.lmstudio/apps/lmstudio/.internal/skills`,
+`~/Documents/cowcat.ai/Skills`, and a workspace's `skills/` - into the app
+storage directory (`~/Library/Application Support/cowcat.ai/skills`) with the
+newer-or-absent rule. It then writes `.skill-import.json`, and after that marker
+nothing outside the storage directory is read. `--import-skills` performs the
+same import on demand, and `--skills-storage-test` asserts the contract.
 
 ## Security notes for contributors
 

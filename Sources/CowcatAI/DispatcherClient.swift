@@ -165,9 +165,6 @@ public struct RouterClient: Sendable {
         candidates += [
             cwd.appendingPathComponent("Dispatcher/router.py"),
             cwd.appendingPathComponent("../Dispatcher/router.py"),
-            home.appendingPathComponent(".lmstudio/skills/model-router/router.py"),
-            cwd.appendingPathComponent("skills/model-router/router.py"),
-            cwd.appendingPathComponent(".agents/skills/model-router/router.py"),
         ]
         return candidates.first {
             FileManager.default.isReadableFile(atPath: $0.path)
