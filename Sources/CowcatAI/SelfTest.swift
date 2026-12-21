@@ -4550,6 +4550,43 @@ extension SelfTest {
                 workspace: channelRoot)
             return resolved == nil
         }()
+        // The master store is gated per workspace; a path or ref must not be a
+        // way around that grant.
+        checks["master_path_needs_grant"] = {
+            let probe = MasterMemory.root.appendingPathComponent("grant-probe.md").path
+            return (try? DispatcherTools.resolvePath(probe, workspace: channelRoot)) == nil
+        }()
+        checks["master_ref_needs_grant"] = {
+            do {
+                _ = try DispatcherTools.resolveRef("memory:master:grant-probe",
+                                                   workspace: channelRoot)
+                return false
+            } catch let error as DispatcherTools.ChannelError {
+                if case .masterNotAllowed = error { return true }
+                return false
+            } catch {
+                return false
+            }
+        }()
+        // Size is checked before reading, so an oversized file is refused fast.
+        checks["oversized_reference_refused"] = {
+            let big = channelRoot.appendingPathComponent("big.txt")
+            try? String(repeating: "x", count: 300_000)
+                .write(to: big, atomically: true, encoding: .utf8)
+            defer { try? FileManager.default.removeItem(at: big) }
+            do {
+                _ = try DispatcherTools.resolvePath("big.txt", workspace: channelRoot)
+                return false
+            } catch let error as DispatcherTools.ChannelError {
+                if case .tooLarge = error { return true }
+                return false
+            } catch {
+                return false
+            }
+        }()
+        checks["batch_prompt_plus_path_is_invalid"] =
+            DispatcherTools.resolveBatchItem(["prompt": "x", "path": "brief.md"],
+                                             workspace: channelRoot) == nil
         checks["prompt_file_is_private"] = {
             guard let file = try? DispatcherTools.writePromptFile("x") else { return false }
             defer { DispatcherTools.removePromptFile(file) }
@@ -4609,6 +4646,40 @@ extension SelfTest {
         waitSem.wait()
         checks["batch_wait_polls_until_terminal"] =
             waitBox.polls >= 2 && waitOut.text == "qA:succeeded: done"
+
+        // An id the router rejects must stop being retried, not spin the deadline.
+        final class MissOut: @unchecked Sendable { var text = ""; var elapsed = 0.0 }
+        let missOut = MissOut()
+        let missSem = DispatchSemaphore(value: 0)
+        Task {
+            let start = Date()
+            missOut.text = await DispatcherTools.runBatchWait(
+                ["ghost"], timeoutSeconds: 30, includeDone: true, cap: 200) { _ in
+                throw RouterClient.Failure(code: 2, kind: "queue_not_found", detail: "no job")
+            }
+            missOut.elapsed = Date().timeIntervalSince(start)
+            missSem.signal()
+        }
+        missSem.wait()
+        checks["batch_wait_gives_up_on_unresolvable_id"] =
+            missOut.elapsed < 5 && missOut.text.contains("ghost:failed")
+
+        // Batch prompts honour the cap and say when they were cut.
+        final class CapBox: @unchecked Sendable { var seen = "" }
+        let capBox = CapBox()
+        let capSem = DispatchSemaphore(value: 0)
+        Task {
+            _ = await DispatcherTools.runDispatcherBatch(
+                [String(repeating: "x", count: 50)], maxOutputTokens: nil,
+                promptCap: 10) { prompt, _, _, _ in
+                capBox.seen = prompt
+                return ["job_id": "c1", "status": "queued"]
+            }
+            capSem.signal()
+        }
+        capSem.wait()
+        checks["batch_prompt_truncation_is_marked"] =
+            capBox.seen == "xxxxxxxxxx\n[...truncated 40 chars]"
 
         // Deadline case: always-running stub, one bounded window (not timeout×ids).
         let deadlineOut = WaitOut()

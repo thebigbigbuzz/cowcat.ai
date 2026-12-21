@@ -69,10 +69,16 @@ enum MemoryAccess {
     /// Granting or revoking applies to one workspace only.
     static func setMasterAllowed(_ allowed: Bool, for workspace: URL? = nil) {
         let target = key(for: workspace ?? activeWorkspaceURL)
+        // Load-modify-save: two toggles at once could drop one workspace's
+        // grant, so the cycle is serialised.
+        grantLock.lock()
+        defer { grantLock.unlock() }
         var set = Set(grantedWorkspaces())
         if allowed { set.insert(target) } else { set.remove(target) }
         grantStore.save(Array(set).sorted())
     }
+
+    private static let grantLock = NSLock()
 
     /// Keys the one-time cleanup drops. Pure so the rule is testable without
     /// touching preferences.

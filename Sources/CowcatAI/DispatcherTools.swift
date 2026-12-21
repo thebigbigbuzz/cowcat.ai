@@ -219,8 +219,10 @@ enum DispatcherTools {
                     // Final-review I5: every item inherits the top-level
                     // routing — a private_only request must never route off-device.
                     let routing = DispatcherTools.batchRoutingOptions(args)
+                    let batchCap = min(max(int(args["max_prompt_chars"]) ?? 6_000, 400), 24_000)
                     let text = await DispatcherTools.runDispatcherBatch(
                         tasks, maxOutputTokens: int(args["max_output_tokens"]),
+                        promptCap: batchCap,
                         workspace: MemoryAccess.activeWorkspaceURL) {
                         prompt, promptFile, delivery, maxOut in
                         try await router.interact(
@@ -272,6 +274,8 @@ enum DispatcherTools {
                     ? String(rawPrompt.prefix(promptCap))
                         + "\n[...truncated \(rawPrompt.count - promptCap) chars]"
                     : rawPrompt
+                // The task line is routing metadata, not a payload: keep it short.
+                task = String(task.prefix(200))
                 var payload = try await router.interact(
                     task: task, prompt: promptFile == nil ? prompt : nil,
                     promptFile: promptFile?.path,
@@ -410,6 +414,10 @@ enum DispatcherTools {
         let claims: [(jobId: String, token: String)]
         let legacySeen: Bool
         let sawInert: Bool
+        /// True when the classifier examined every unread row. A bulk
+        /// mark-read is only safe then: clearing rows nobody looked at would
+        /// discard handoff notices that were never delivered.
+        let scannedAll: Bool
     }
 
     enum ClaimOutcome {
@@ -445,10 +453,11 @@ enum DispatcherTools {
         var claims: [(jobId: String, token: String)] = []
         var legacySeen = false
         var sawInert = false
+        var scannedAll = true
         // Oldest-first; only actionable notices consume the limit budget so
         // inert rows can never starve older ready handoffs (final-review C3b).
         for row in rows {
-            if noteLines.count >= max(0, limit) { break }
+            if noteLines.count >= max(0, limit) { scannedAll = false; break }
             let id = row["job_id"] as? String ?? "?"
             switch outcomes[id] ?? .deliveredSkip {
             case .claimed(let token):
@@ -463,7 +472,7 @@ enum DispatcherTools {
         }
         return PendingDelivery(note: noteLines.joined(separator: "\n"),
                                claims: claims, legacySeen: legacySeen,
-                               sawInert: sawInert)
+                               sawInert: sawInert, scannedAll: scannedAll)
     }
 
     private static func noteLine(for row: [String: Any]) -> String {
@@ -559,7 +568,8 @@ enum DispatcherTools {
         // claims and no inert handoff rows — marking while either exists could
         // strand an unacked handoff whose hint is the only path back to it.
         // Handoff re-delivery never depends on the read flag.
-        if pending.legacySeen && pending.claims.isEmpty && !pending.sawInert {
+        if pending.legacySeen && pending.claims.isEmpty && !pending.sawInert
+            && pending.scannedAll {
             _ = try? await router.queueInbox(workspace: workspace, markRead: true)
         }
         let header = "DISPATCHER completion "
@@ -567,7 +577,8 @@ enum DispatcherTools {
         return PendingDelivery(note: header + "\n" + pending.note,
                                claims: pending.claims,
                                legacySeen: pending.legacySeen,
-                               sawInert: pending.sawInert)
+                               sawInert: pending.sawInert,
+                               scannedAll: pending.scannedAll)
     }
 
     /// Claims whose durable dedup record succeeded — only these may be acked.
@@ -814,7 +825,12 @@ enum DispatcherTools {
     /// A referenced file is composed with its instruction and written to a
     /// private prompt file; the item still yields exactly one result line.
     static func resolveBatchItem(_ item: Any, workspace: URL?) -> BatchItem? {
-        guard let obj = item as? [String: Any], obj["prompt"] == nil else {
+        guard let obj = item as? [String: Any] else { return decodeBatchItem(item) }
+        if obj["prompt"] != nil {
+            // Same rule as the single form: one input, never a silent preference.
+            let hasPath = !((obj["path"] as? String) ?? "").isEmpty
+            let hasRef = !((obj["ref"] as? String) ?? "").isEmpty
+            if hasPath || hasRef { return nil }
             return decodeBatchItem(item)
         }
         let resolved: Reference?
@@ -841,7 +857,8 @@ enum DispatcherTools {
     /// fallback), "error:<index>:<kind>" on failure. Injectable so the offline
     /// selftest exercises the real pipeline.
     static func runDispatcherBatch(
-        _ items: [Any], maxOutputTokens: Int?, workspace: URL? = nil,
+        _ items: [Any], maxOutputTokens: Int?, promptCap: Int = 6_000,
+        workspace: URL? = nil,
         submit: @escaping @Sendable (_ prompt: String, _ promptFile: String?,
                                      _ delivery: String,
                                      _ maxOutputTokens: Int?) async throws -> [String: Any]
@@ -860,7 +877,14 @@ enum DispatcherTools {
             }
             defer { if let file = decoded.file { removePromptFile(file) } }
             do {
-                let payload = try await submit(String(decoded.prompt.prefix(6_000)),
+                // Inline prompts are capped like the single-submit path, and
+                // say so: a silent cut is worse than a visible one.
+                let raw = decoded.prompt
+                let clipped = raw.count > promptCap
+                    ? String(raw.prefix(promptCap))
+                        + "\n[...truncated \(raw.count - promptCap) chars]"
+                    : raw
+                let payload = try await submit(clipped,
                                                decoded.file?.path,
                                                decoded.delivery, maxOutputTokens)
                 let id = payload["job_id"] as? String
@@ -921,12 +945,35 @@ enum DispatcherTools {
     ) async -> String {
         let deadline = Date().addingTimeInterval(max(0, min(timeoutSeconds, 600)))
         var latest: [(id: String, job: [String: Any]?)] = ids.map { ($0, nil) }
+        var misses = [Int](repeating: 0, count: ids.count)
         while true {
-            for index in latest.indices {
-                if let job = latest[index].job,
-                   isTerminalState((job["status"] as? String) ?? "") { continue }
-                if let fresh = try? await fetch(latest[index].id) {
-                    latest[index].job = fresh
+            // Poll the batch concurrently: the wait is bounded by the slowest
+            // single fetch, not by ids x latency.
+            var fetched: [Int: [String: Any]] = [:]
+            var failed: [Int] = []
+            await withTaskGroup(of: (Int, [String: Any]?).self) { group in
+                for index in latest.indices {
+                    if let job = latest[index].job,
+                       isTerminalState((job["status"] as? String) ?? "") { continue }
+                    let id = latest[index].id
+                    group.addTask { (index, try? await fetch(id)) }
+                }
+                for await (index, job) in group {
+                    if let job { fetched[index] = job } else { failed.append(index) }
+                }
+            }
+            for (index, job) in fetched {
+                latest[index].job = job
+                misses[index] = 0
+            }
+            for index in failed {
+                // An id the router cannot resolve would otherwise be retried
+                // for the whole deadline; give up after three tries.
+                misses[index] += 1
+                if misses[index] >= 3 {
+                    latest[index].job = ["id": latest[index].id,
+                                         "status": "failed",
+                                         "error": "unavailable"]
                 }
             }
             let allTerminal = latest.allSatisfy { entry in
@@ -934,7 +981,8 @@ enum DispatcherTools {
                 return isTerminalState((job["status"] as? String) ?? "")
             }
             if allTerminal || Date() >= deadline { break }
-            try? await Task.sleep(nanoseconds: 400_000_000)
+            if Task.isCancelled { break }
+            do { try await Task.sleep(nanoseconds: 400_000_000) } catch { break }
         }
         return batchResultLines(latest, includeDone: includeDone, cap: cap)
             .joined(separator: "\n")
@@ -1087,6 +1135,7 @@ enum DispatcherTools {
         case tooLarge(Int)
         case badRef(String)
         case ambiguous
+        case masterNotAllowed
 
         var errorDescription: String? {
             switch self {
@@ -1102,6 +1151,9 @@ enum DispatcherTools {
                 return "unrecognised ref '\(r)' (use memory:<slug> or memory:master:<slug>)"
             case .ambiguous:
                 return "give exactly one of prompt, path or ref"
+            case .masterNotAllowed:
+                return "this workspace has not been allowed to use master memory; "
+                    + "ask the user to grant it in Settings -> Memory"
             }
         }
     }
@@ -1116,8 +1168,13 @@ enum DispatcherTools {
     /// a secret to a cloud worker by path.
     static func inputRoots(workspace: URL?) -> [URL] {
         let base = workspace ?? MemoryAccess.activeWorkspaceURL
-        return [base, MemoryAccess.workspaceStore(base), MasterMemory.root]
-            .map { $0.standardizedFileURL.resolvingSymlinksInPath() }
+        var roots = [base, MemoryAccess.workspaceStore(base)]
+        // The master store is shared and gated per workspace. Adding it
+        // unconditionally would make `path` a way around that gate.
+        if MemoryAccess.masterAllowed(base) {
+            roots.append(MasterMemory.root)
+        }
+        return roots.map { $0.standardizedFileURL.resolvingSymlinksInPath() }
     }
 
     /// Resolve `path` or `ref` on a tool-call object, or nil when neither is
@@ -1138,6 +1195,9 @@ enum DispatcherTools {
         var rest = String(raw.dropFirst("memory:".count))
         let store: URL
         if rest.hasPrefix("master:") {
+            guard MemoryAccess.masterAllowed(workspace ?? MemoryAccess.activeWorkspaceURL) else {
+                throw ChannelError.masterNotAllowed
+            }
             rest = String(rest.dropFirst("master:".count))
             store = MasterMemory.root
         } else {
@@ -1164,15 +1224,16 @@ enum DispatcherTools {
             url.path == $0.path || url.path.hasPrefix($0.path + "/")
         }
         guard inside else { throw ChannelError.outsideRoots(raw) }
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
-              !isDirectory.boolValue,
-              let data = try? Data(contentsOf: url),
-              data.count <= maxReferenceBytes,
+        // Stat before reading: a multi-gigabyte file must be refused, not loaded
+        // into memory and then rejected.
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              (attributes[.type] as? FileAttributeType) != .typeDirectory else {
+            throw ChannelError.unreadable(raw)
+        }
+        let bytes = (attributes[.size] as? NSNumber)?.intValue ?? 0
+        guard bytes <= maxReferenceBytes else { throw ChannelError.tooLarge(bytes) }
+        guard let data = try? Data(contentsOf: url),
               let text = String(data: data, encoding: .utf8) else {
-            if let data = try? Data(contentsOf: url), data.count > maxReferenceBytes {
-                throw ChannelError.tooLarge(data.count)
-            }
             throw ChannelError.unreadable(raw)
         }
         return Reference(text: text, label: url.lastPathComponent)
@@ -1185,10 +1246,16 @@ enum DispatcherTools {
             .appendingPathComponent("cowcat-dispatch-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: dir, withIntermediateDirectories: true,
                                attributes: [.posixPermissions: 0o700])
-        let file = dir.appendingPathComponent("prompt.txt")
-        try text.write(to: file, atomically: true, encoding: .utf8)
-        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
-        return file
+        do {
+            let file = dir.appendingPathComponent("prompt.txt")
+            try text.write(to: file, atomically: true, encoding: .utf8)
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            return file
+        } catch {
+            // Never leave a half-written prompt (or its directory) behind.
+            try? fm.removeItem(at: dir)
+            throw error
+        }
     }
 
     /// Removes the prompt file and its private directory after submission.
@@ -1259,14 +1326,21 @@ enum DispatcherTools {
     /// status` reports its state dir) and cached, so a checkout and a bundle
     /// both resolve without duplicating the home rules here.
     nonisolated(unsafe) private static var cachedStateDir: URL?
+    private static let stateDirLock = NSLock()
 
     static func recordPath(id: String, router: RouterClient) async -> String? {
-        if cachedStateDir == nil,
-           let status = try? await router.queueStatus(),
-           let dir = status["state_dir"] as? String, !dir.isEmpty {
-            cachedStateDir = URL(fileURLWithPath: dir, isDirectory: true)
+        stateDirLock.lock()
+        let cached = cachedStateDir
+        stateDirLock.unlock()
+        if let cached {
+            return cached.appendingPathComponent("queue/jobs/\(id).json").path
         }
-        guard let base = cachedStateDir else { return nil }
+        guard let status = try? await router.queueStatus(),
+              let dir = status["state_dir"] as? String, !dir.isEmpty else { return nil }
+        let base = URL(fileURLWithPath: dir, isDirectory: true)
+        stateDirLock.lock()
+        cachedStateDir = base
+        stateDirLock.unlock()
         return base.appendingPathComponent("queue/jobs/\(id).json").path
     }
 }
