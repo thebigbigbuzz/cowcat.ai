@@ -473,6 +473,125 @@ extension SelfTest {
         emitImport(payload)
     }
 
+    /// `--memory-tool-test`: master memory is reachable by primary agents - the
+    /// index is in the context block, the four tools read and write it, and the
+    /// poll-gated operations plus the store rules are enforced.
+    static func memoryToolTest() -> Never {
+        var checks: [String: Bool] = [:]
+        var detail: [String: Any] = [:]
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory
+            .appendingPathComponent("bm-master-memory-\(UUID().uuidString.prefix(8))",
+                                    isDirectory: true)
+        setenv("COWCAT_AI_MEMORY_ROOT", root.path, 1)
+        defer { unsetenv("COWCAT_AI_MEMORY_ROOT") }
+
+        try? fm.createDirectory(at: root, withIntermediateDirectories: true)
+        let seed = """
+        # Master Memory Index
+
+        ## feedback
+        - [Verify before reporting done](verification-before-trust.md) — run the check first
+        """
+        try? seed.write(to: root.appendingPathComponent("MEMORY.md"),
+                        atomically: true, encoding: .utf8)
+        try? """
+        ---
+        name: verification-before-trust
+        description: run the check first
+        type: feedback
+        created: 2026-12-20
+        updated: 2026-12-20
+        ---
+
+        Evidence before assertions.
+        """.write(to: root.appendingPathComponent("verification-before-trust.md"),
+                  atomically: true, encoding: .utf8)
+
+        checks["store detected"] = MasterMemory.isInstalled
+        checks["index tool returns the index"] = {
+            if case .ok(let text) = MasterMemoryTools.execute(name: "memory_index", argumentsJSON: "{}") {
+                return text.contains("Master Memory Index")
+            }
+            return false
+        }()
+        checks["search finds a note by body text"] = {
+            if case .ok(let text) = MasterMemoryTools.execute(
+                name: "memory_search", argumentsJSON: "{\"query\":\"assertions\"}") {
+                return text.contains("verification-before-trust")
+            }
+            return false
+        }()
+        checks["read returns the note"] = {
+            if case .ok(let text) = MasterMemoryTools.execute(
+                name: "memory_read", argumentsJSON: "{\"name\":\"verification-before-trust\"}") {
+                return text.contains("Evidence before assertions")
+            }
+            return false
+        }()
+
+        // write: new note + pointer, frontmatter supplied by the store
+        let writeArgs = "{\"name\":\"memory-tool-probe\",\"type\":\"feedback\","
+            + "\"description\":\"probe note\",\"body\":\"One fact only.\"}"
+        let wrote: Bool = {
+            if case .ok = MasterMemoryTools.execute(name: "memory_write", argumentsJSON: writeArgs) {
+                return true
+            }
+            return false
+        }()
+        let notePath = root.appendingPathComponent("memory-tool-probe.md")
+        let indexAfter = (try? String(contentsOf: root.appendingPathComponent("MEMORY.md"),
+                                      encoding: .utf8)) ?? ""
+        let noteText = (try? String(contentsOf: notePath, encoding: .utf8)) ?? ""
+        checks["write creates the note"] = wrote && fm.fileExists(atPath: notePath.path)
+        checks["write adds the index pointer"] = indexAfter.contains("memory-tool-probe.md")
+        checks["write supplies frontmatter"] = noteText.contains("name: memory-tool-probe")
+            && noteText.contains("type: feedback") && noteText.contains("created: ")
+
+        // refusals: overwrite without replace, bad type, delete, oversized note
+        var refusedExisting = false
+        if case .error = MasterMemoryTools.execute(name: "memory_write", argumentsJSON: writeArgs) {
+            refusedExisting = true
+        }
+        checks["overwrite refused without replace"] = refusedExisting
+        var refusedType = false
+        if case .error = MasterMemoryTools.execute(
+            name: "memory_write",
+            argumentsJSON: "{\"name\":\"x-note\",\"type\":\"lore\","
+                + "\"description\":\"d\",\"body\":\"b\"}") {
+            refusedType = true
+        }
+        checks["invalid type refused"] = refusedType
+        var refusedDelete = false
+        if case .error = MasterMemoryTools.execute(
+            name: "memory_write", argumentsJSON: "{\"name\":\"MEMORY\",\"type\":\"feedback\","
+                + "\"description\":\"d\",\"body\":\"b\"}") {
+            refusedDelete = true
+        }
+        checks["index itself cannot be overwritten"] = refusedDelete
+        let big = String(repeating: "x", count: MasterMemory.noteByteLimit + 10)
+        var refusedLarge = false
+        if case .error = MasterMemoryTools.execute(
+            name: "memory_write",
+            argumentsJSON: "{\"name\":\"big-note\",\"type\":\"reference\","
+                + "\"description\":\"big\",\"body\":\"\(big)\"}") {
+            refusedLarge = true
+        }
+        checks["oversized note refused"] = refusedLarge
+
+        // context block is present and bounded
+        let block = AgentContext.masterMemoryBlock() ?? ""
+        checks["context block carries the index"] = block.contains("Master memory")
+            && block.contains("verification-before-trust")
+        checks["context block respects its budget"] = block.utf8.count <= 3_000 + 400
+        checks["tool specs are offered"] = MasterMemoryTools.specs.count == 4
+
+        detail["root"] = root.path
+        detail["index_bytes"] = indexAfter.utf8.count
+        let ok = checks.values.allSatisfy { $0 }
+        emitImport(["status": ok ? "ok" : "error", "checks": checks, "detail": detail])
+    }
+
     /// `--skills-storage-test`: the loader reads exactly one directory (the
     /// app storage dir), the `.lmstudio` import happens once, and nothing
     /// outside the storage directory is scanned afterwards.

@@ -45,6 +45,16 @@ enum CowcatAIPaths {
         storageRoot.appendingPathComponent("skills", isDirectory: true)
     }
 
+    /// Master memory: shared by every workspace on this machine. Lives inside
+    /// the app home so the app and its agents can reach it directly.
+    static var masterMemoryRoot: URL {
+        if let override = ProcessInfo.processInfo.environment["COWCAT_AI_MEMORY_ROOT"],
+           !override.isEmpty {
+            return URL(fileURLWithPath: override, isDirectory: true)
+        }
+        return dataRoot.appendingPathComponent("Master-Memory", isDirectory: true)
+    }
+
     static var devicePolicyURL: URL {
         secureRoot.appendingPathComponent("device-policy.json")
     }

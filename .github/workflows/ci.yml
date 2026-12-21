@@ -106,6 +106,9 @@ jobs:
       - name: Verify skills load only from the app storage directory
         run: .build/debug/CowcatAI --skills-storage-test
 
+      - name: Verify master memory tools and their refusals
+        run: .build/debug/CowcatAI --memory-tool-test
+
       - name: Verify always-allow approval persistence
         run: .build/debug/CowcatAI --always-allow-test
 

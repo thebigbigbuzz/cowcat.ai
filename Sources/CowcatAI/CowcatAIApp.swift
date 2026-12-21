@@ -69,6 +69,9 @@ struct CowcatAIApp: App {
         if args.contains("--skills-storage-test") {
             SelfTest.skillsStorageTest()
         }
+        if args.contains("--memory-tool-test") {
+            SelfTest.memoryToolTest()
+        }
         if args.contains("--import-skills") {
             SelfTest.skillImportRun(args: args)
         }

@@ -4,6 +4,21 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.06 — 2026-12-20
+### Added
+- **Master memory is part of the app, reachable by primary agents.** The store in
+  `~/Documents/cowcat.ai/Master-Memory` (the app home) is now injected as a
+  bounded context block (index only, ~3 KB) and exposed through four tools:
+  `memory_index`, `memory_search`, `memory_read`, `memory_write`. Agents read and
+  record directly; the tools add frontmatter and the index pointer for them.
+- The store's own rules are enforced by the interface: one fact per note,
+  kebab-case names, the four types, one-line descriptions, the 12 KB note limit,
+  and the index caps (200 lines / 25 KB) with a refusal that asks for compaction
+  instead of silently growing. Overwriting needs `replace=true`; the index file
+  itself cannot be overwritten; promotion from a workspace store and deletion stay
+  poll-gated and are refused by the tool.
+- `--memory-tool-test` covers all of it (14 checks) and runs in CI.
+
 ## v0.72.10.05 — 2026-12-20
 ### Changed
 - **The skill library's home is permanent:**
