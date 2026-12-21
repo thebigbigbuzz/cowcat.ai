@@ -4,6 +4,31 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.09 — 2026-12-20
+### Added
+- **Settings → Memory.** The master-memory store now has its own tab: folder and
+  reveal button, index size against both cap levels, note and due-review counts,
+  and the operations that keep it honest - Validate, Compaction report, Back up
+  now, Sync with mini. Below that, a filterable note list (type, name,
+  description) where a row opens the note. It reads the same `MasterMemory` API
+  the agent tools use, so the tab shows what the agents get.
+- `--memory-settings-render <path>` renders the tab offscreen for review on a
+  headless node (ImageRenderer cannot lay out AppKit controls or ScrollView
+  content; it uses an NSHostingView).
+
+### Changed
+- **Settings condensed from eight tabs to seven** without losing anything:
+  *API Keys* folded into **Models** (provider credentials for those models), and
+  *Workspaces* folded into **General** (the same "where does this app work"
+  question as the folder row). Tabs are now General, Models, Dispatcher, Tools,
+  Skills, Memory, Version.
+
+### Fixed
+- The memory store resolves the app home first and falls back to
+  `~/Documents/Master-Memory`, so a machine that authors the store outside the
+  app home no longer shows "not installed".
+- The note list's type column no longer wraps ("reference" clipped to "referenc/e").
+
 ## v0.72.10.08 — 2026-12-20
 ### Added
 - **`memory_promote`**: copy a workspace note into master memory, gated by a

@@ -1658,13 +1658,16 @@ enum SettingsTool {
 
 /// Tabs in the Settings sheet, one per section group.
 private enum SettingsTab: String, CaseIterable, Identifiable {
+    // Seven tabs. API keys live inside Models (they are provider credentials for
+    // the same models), and the workspace list lives inside General (it is the
+    // same "where does this app work" question as the folder row). Memory has
+    // its own tab because it is a first-class surface for agents.
     case general = "General"
     case models = "Models"
-    case apiKeys = "API Keys"
     case dispatcher = "Dispatcher"
-    case workspaces = "Workspaces"
     case tools = "Tools"
     case skills = "Skills"
+    case memory = "Memory"
     case version = "Version"
 
     var id: String { rawValue }
@@ -1813,7 +1816,7 @@ private struct SettingsView: View {
                         SettingsNote("OpenAI-compatible /v1 base URL: LM Studio, LAN host, or HTTPS endpoint.")
                     }
                     }
-                    if tab == .apiKeys {
+                    if tab == .models {
                     VStack(alignment: .leading, spacing: 8) {
                         SettingsSectionHeader(title: "Cloud provider")
                         HStack(spacing: 8) {
@@ -1900,7 +1903,7 @@ private struct SettingsView: View {
                         }
                     }
                     }
-                    if tab == .workspaces {
+                    if tab == .general {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
                             SettingsSectionHeader(title: "Workspaces")
@@ -2001,6 +2004,9 @@ private struct SettingsView: View {
                     SkillsView(workspaceURL: chat.workspaceURL, embedded: true)
                         .frame(height: 512)
                         .accessibilityIdentifier("settings.skills")
+                    }
+                    if tab == .memory {
+                    MemorySettingsView()
                     }
                     if tab == .version {
                     versionPane
