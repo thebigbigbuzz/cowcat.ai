@@ -2242,15 +2242,14 @@ enum SelfTest {
                 && SensitiveModePolicy.isLANOnly(loopback)
                 && !SensitiveModePolicy.isLANOnly(remote)
 
-            let suiteName = "cowcat.ai-sensitive-test-\(UUID().uuidString)"
-            if let suite = UserDefaults(suiteName: suiteName) {
-                checks["sensitive_defaults_off"] =
-                    !RouterControlSettings.sensitiveModeEnabled(defaults: suite)
-                suite.set(true, forKey: RouterControlSettings.sensitiveModeKey)
-                checks["sensitive_defaults_on"] =
-                    RouterControlSettings.sensitiveModeEnabled(defaults: suite)
-                suite.removePersistentDomain(forName: suiteName)
-            }
+            // In-memory defaults: a suite would leave a plist in the user's real
+            // preferences (cfprefsd recreates it after removePersistentDomain).
+            let suite = VolatileDefaults()
+            checks["sensitive_defaults_off"] =
+                !RouterControlSettings.sensitiveModeEnabled(defaults: suite)
+            suite.set(true, forKey: RouterControlSettings.sensitiveModeKey)
+            checks["sensitive_defaults_on"] =
+                RouterControlSettings.sensitiveModeEnabled(defaults: suite)
 
             let envSensitive = RouterClient.subprocessEnvironment(
                 primaryModel: nil, wakeLocalValue: "0", mobileMode: false,
@@ -4894,8 +4893,7 @@ else:
         checks["lm_link_hint_present"] = DiscoveryPresentation.lmLinkHint(lmsAvailable: false)?
             .contains("llmster") == true
         MainActor.assumeIsolated {
-            let suite = UserDefaults(suiteName: "cowcat_ai.discovery.test")!
-            suite.removePersistentDomain(forName: "cowcat_ai.discovery.test")
+            let suite = VolatileDefaults()
             let trust = TrustedResearchEndpoints(defaults: suite)
             trust.setTrusted("http://10.0.0.3:1234/v1", trusted: true)
             checks["trust_roundtrip"] = trust.isTrusted("http://10.0.0.3:1234/v1")
@@ -4912,8 +4910,7 @@ else:
             for: "HTTP://10.0.0.9:11434/v1/", in: wsList) == "remote-a"
         checks["ws_dedupe_misses"] = ChatModel.matchingWorkspaceID(
             for: "http://10.0.0.9:1234/v1", in: wsList) == nil
-        let wakeSuite = UserDefaults(suiteName: "cowcat_ai.wake.test")!
-        wakeSuite.removePersistentDomain(forName: "cowcat_ai.wake.test")
+        let wakeSuite = VolatileDefaults()
         checks["wake_default_on"] = RouterControlSettings.wakeLocalModelsEnabled(defaults: wakeSuite)
         wakeSuite.set(false, forKey: RouterControlSettings.wakeLocalKey)
         checks["wake_off_persists"] = !RouterControlSettings.wakeLocalModelsEnabled(defaults: wakeSuite)
