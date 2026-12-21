@@ -76,6 +76,18 @@ enum MasterMemory {
         return byteLimited(text, limit: limit)
     }
 
+    /// Whether a promote source may be read: inside this workspace only.
+    static func promoteSourceAllowed(_ sourceDir: URL) -> Bool {
+        let workspace = MemoryAccess.activeWorkspaceURL
+            .standardizedFileURL.resolvingSymlinksInPath()
+        let candidate = sourceDir.standardizedFileURL.resolvingSymlinksInPath()
+        return candidate.path == workspace.path
+            || candidate.path.hasPrefix(workspace.path + "/")
+    }
+
+    /// Serialises index read-modify-write cycles inside this process.
+    private static let indexLock = NSLock()
+
     static func noteURL(_ slug: String) -> URL {
         root.appendingPathComponent(slug + ".md")
     }
@@ -107,7 +119,15 @@ enum MasterMemory {
             let slugHit = note.slug.contains(needle.replacingOccurrences(of: " ", with: "-"))
                 || note.slug.contains(needle)
             var bodyHit = false
-            if let text = try? String(contentsOf: root.appendingPathComponent(note.slug + ".md"), encoding: .utf8) {
+            let url = root.appendingPathComponent(note.slug + ".md")
+            // A stray oversized file in the store must not be loaded whole just
+            // to search it; slugs and descriptions still match.
+            let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size]
+                as? NSNumber
+            // Only read when the size is known and sane: unknown metadata is
+            // not a licence to load the file.
+            if let bytes = size?.intValue, bytes <= 1_048_576,
+               let text = try? String(contentsOf: url, encoding: .utf8) {
                 bodyHit = text.lowercased().contains(needle)
             }
             if slugHit || note.description.lowercased().contains(needle) || bodyHit {
@@ -175,6 +195,11 @@ enum MasterMemory {
         \(cleanBody)
 
         """
+        // The index is a read-modify-write cycle: two concurrent writes could
+        // each build from the same index and one pointer would be lost. Hold a
+        // process-wide lock across the whole cycle (note + index).
+        indexLock.lock()
+        defer { indexLock.unlock() }
         let (newIndex, warning) = try indexWithPointer(slug: slug, description: desc,
                                                        type: type, existing: exists,
                                                        in: root)
@@ -210,11 +235,44 @@ enum MasterMemory {
         let indexURL = root.appendingPathComponent(indexName)
         let current = (try? String(contentsOf: indexURL, encoding: .utf8)) ?? seedIndex()
         let hasPointer = current.contains("](" + slug + ".md)")
-        if existing && hasPointer { return (current, softCapWarning(for: current)) }
+        // A pointer already in the index is authoritative: a missing note file
+        // must not append a second, duplicate pointer for the same slug. Its
+        // hook and description still follow a replaced note, or the index would
+        // keep advertising the old text forever.
+        var base = current
+        if hasPointer {
+            let pointer = "- [\(indexHook(description, fallback: slug))](\(slug).md) — \(description)"
+            var lines = base.split(separator: "\n", omittingEmptySubsequences: false)
+                .map(String.init)
+            var changed = false
+            var wrongSection = false
+            if let index = lines.firstIndex(where: { $0.contains("](\(slug).md)") }) {
+                var section = ""
+                var cursor = index - 1
+                while cursor >= 0 {
+                    if lines[cursor].hasPrefix("## ") { section = lines[cursor]; break }
+                    cursor -= 1
+                }
+                if section != "## \(type)" {
+                    // The note changed type: drop the stale line so it can be
+                    // inserted again under its new heading.
+                    lines.remove(at: index)
+                    wrongSection = true
+                } else if lines[index] != pointer {
+                    lines[index] = pointer
+                    changed = true
+                }
+            }
+            if !wrongSection {
+                let updated = changed ? lines.joined(separator: "\n") : base
+                return (updated, softCapWarning(for: updated))
+            }
+            base = lines.joined(separator: "\n")
+        }
         // A note written outside the app may have no pointer: fall through and
         // repair it (the same insertion path handles both cases).
         let heading = "## \(type)"
-        var lines = current.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        var lines = base.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         let pointer = "- [\(indexHook(description, fallback: slug))](\(slug).md) — \(description)"
         if let start = lines.firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == heading }) {
             var insertAt = start + 1
@@ -265,7 +323,15 @@ enum MasterMemory {
         let trimmed = cut.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return fallback }
         if trimmed.utf8.count <= 60 { return trimmed }
-        return String(AgentContext.cutToBudget(trimmed, budget: 60))
+        // Inline truncation only. The hook is rendered inside a Markdown link
+        // (`- [hook](slug.md)`), so cutToBudget's newline and bracketed notice
+        // would break the pointer syntax it is supposed to write.
+        var clipped = ""
+        for character in trimmed {
+            if (clipped + String(character)).utf8.count > 60 { break }
+            clipped.append(character)
+        }
+        return clipped.trimmingCharacters(in: .whitespacesAndNewlines) + "…"
     }
 
     static func atomicWrite(_ data: Data, to url: URL) throws {
@@ -434,7 +500,9 @@ enum MasterMemory {
             throw MemoryError.refused("archive already holds '\(slug)'")
         }
         try fm.moveItem(at: source, to: dest)
-        // index pointer out
+        // index pointer out (same read-modify-write cycle as write/delete)
+        indexLock.lock()
+        defer { indexLock.unlock() }
         if let index = try? String(contentsOf: indexURL, encoding: .utf8) {
             let kept = index.split(separator: "\n", omittingEmptySubsequences: false)
                 .filter { !$0.contains("](\(slug).md)") }
@@ -489,6 +557,12 @@ enum MasterMemory {
             throw MemoryError.refused("poll '\(pollID)' does not approve promoting '\(slug)'")
         }
         let sourceDir = URL(fileURLWithPath: sourceStore, isDirectory: true)
+            .standardizedFileURL.resolvingSymlinksInPath()
+        // Promote is not a way to copy an arbitrary file into memory: the source
+        // must be this workspace (or a store inside it).
+        guard promoteSourceAllowed(sourceDir) else {
+            throw MemoryError.refused("promote source '\(sourceStore)' is outside this workspace")
+        }
         let note = sourceDir.appendingPathComponent(slug + ".md")
         guard let raw = try? String(contentsOf: note, encoding: .utf8) else {
             throw MemoryError.refused("no note '\(slug).md' in \(sourceStore)")
@@ -524,6 +598,8 @@ enum MasterMemory {
         guard fm.fileExists(atPath: noteURL(slug).path) else {
             throw MemoryError.refused("no note named '\(slug)'")
         }
+        indexLock.lock()
+        defer { indexLock.unlock() }
         try fm.removeItem(at: noteURL(slug))
         if let index = try? String(contentsOf: indexURL, encoding: .utf8) {
             let kept = index.split(separator: "\n", omittingEmptySubsequences: false)

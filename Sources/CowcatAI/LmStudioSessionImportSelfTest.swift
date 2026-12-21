@@ -595,8 +595,10 @@ extension SelfTest {
         checks["context block respects its budget"] = block.utf8.count <= 3_000 + 400
         checks["tool specs are offered"] = MasterMemoryTools.specs.count == 11
 
-        // promotion from a workspace store is poll-gated like deletion
-        let ws = root.appendingPathComponent("ws/.engramory-memory", isDirectory: true)
+        // promotion from a workspace store is poll-gated like deletion. The
+        // source is the active workspace's own store: promote may not read
+        // outside it, so this is the only place it can legitimately point.
+        let ws = MemoryAccess.workspaceStore(testWS)
         try? fm.createDirectory(at: ws, withIntermediateDirectories: true)
         try? """
         ---
@@ -757,6 +759,63 @@ extension SelfTest {
         checks["read_digest_states_size"] = readMode("digest").contains("bytes")
         checks["read_path_names_the_file"] = readMode("path").hasSuffix("mode-note.md")
         checks["read_full_returns_the_body"] = readMode("full").count > 800
+        // A long description must not break the index pointer: the hook is
+        // rendered inside a Markdown link, so it must stay on one line.
+        let longDescription = String(repeating: "word ", count: 30)
+        _ = MasterMemoryTools.execute(
+            name: "memory_write",
+            argumentsJSON: "{\"name\":\"long-hook\",\"type\":\"reference\","
+                + "\"description\":\"\(longDescription)\",\"body\":\"body\"}")
+        let indexText = (try? String(contentsOf: wsStore.appendingPathComponent("MEMORY.md"),
+                                     encoding: .utf8)) ?? ""
+        let hookLine = indexText.split(separator: "\n").first { $0.contains("long-hook.md") }
+        checks["long_description_keeps_the_pointer"] = hookLine != nil
+            && !hookLine!.contains("memory truncated")
+        // Promote may only read from inside this workspace.
+        checks["promote_source_outside_workspace_refused"] =
+            !MasterMemory.promoteSourceAllowed(URL(fileURLWithPath: "/etc"))
+        checks["promote_source_inside_workspace_allowed"] =
+            MasterMemory.promoteSourceAllowed(isoWS)
+        // Re-writing a note whose file vanished must not duplicate its pointer.
+        _ = MasterMemoryTools.execute(
+            name: "memory_write",
+            argumentsJSON: "{\"name\":\"dup-note\",\"type\":\"reference\","
+                + "\"description\":\"dup test\",\"body\":\"body\"}")
+        try? fm.removeItem(at: wsStore.appendingPathComponent("dup-note.md"))
+        _ = MasterMemoryTools.execute(
+            name: "memory_write",
+            argumentsJSON: "{\"name\":\"dup-note\",\"type\":\"reference\","
+                + "\"description\":\"dup test\",\"body\":\"body\"}")
+        let dupIndex = (try? String(contentsOf: wsStore.appendingPathComponent("MEMORY.md"),
+                                    encoding: .utf8)) ?? ""
+        checks["rewrite_does_not_duplicate_the_pointer"] =
+            dupIndex.components(separatedBy: "](dup-note.md)").count - 1 == 1
+        // Replacing a note must update the description the index advertises.
+        _ = try? MasterMemory.write(slug: "desc-note", type: "reference",
+                                    description: "alpha-desc", body: "body", in: wsStore)
+        _ = try? MasterMemory.write(slug: "desc-note", type: "reference",
+                                    description: "beta-desc", body: "body",
+                                    replace: true, in: wsStore)
+        let descIndex = (try? String(contentsOf: wsStore.appendingPathComponent("MEMORY.md"),
+                                     encoding: .utf8)) ?? ""
+        checks["description_update_reaches_the_index"] =
+            descIndex.contains("beta-desc") && !descIndex.contains("alpha-desc")
+        // Changing a note's type moves its pointer to that heading.
+        _ = try? MasterMemory.write(slug: "type-note", type: "project",
+                                    description: "type test", body: "body", in: wsStore)
+        _ = try? MasterMemory.write(slug: "type-note", type: "reference",
+                                    description: "type test", body: "body",
+                                    replace: true, in: wsStore)
+        let typeIndex = (try? String(contentsOf: wsStore.appendingPathComponent("MEMORY.md"),
+                                     encoding: .utf8)) ?? ""
+        checks["type_change_moves_the_pointer"] = {
+            var section = ""
+            for line in typeIndex.split(separator: "\n") {
+                if line.hasPrefix("## ") { section = String(line) }
+                if line.contains("](type-note.md)") { return section == "## reference" }
+            }
+            return false
+        }()
         var masterRefused = false
         if case .error(let message) = MasterMemoryTools.execute(
             name: "memory_write",
