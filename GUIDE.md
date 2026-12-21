@@ -196,7 +196,7 @@ The model menu nests as **class → machine/vendor → model**: a section per
 provider (Local, LAN, Gemini, HF, OpenRouter, …), a submenu only when a class
 holds more than one origin (LAN devices), and leaves that are the model's own
 name — no `machine - vendor - model` prefixes. A class with a single origin
-names it in the section header instead ("LAN: dev-mini.lan"). Menu copy
+names it in the section header instead ("LAN: Mac-mini.lan"). Menu copy
 uses colons, never em dashes: "High: deepest, slowest", "Thinking: Auto".
 
 The status strip has one chip per provider — Local, LAN, HF, Gemini, OpenRouter,

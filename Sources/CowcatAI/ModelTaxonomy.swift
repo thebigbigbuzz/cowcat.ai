@@ -227,7 +227,7 @@ enum ModelTaxonomy {
     }
 
     /// Section header: the class, plus the machine or vendor when there is only
-    /// one inside it ("LAN: dev-mini.lan"). Singular origins would
+    /// one inside it ("LAN: Mac-mini.lan"). Singular origins would
     /// otherwise vanish, since no submenu is drawn for them.
     static func sectionTitle(cls: ModelClass, origins: [String]) -> String {
         guard origins.count == 1, let only = origins.first,

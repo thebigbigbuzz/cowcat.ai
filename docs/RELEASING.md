@@ -22,6 +22,19 @@ Run these steps in order. The release gate enforces most of them automatically.
    `scripts/scan_release_privacy.py`. The build fails on provider keys, private
    keys, `/Users/<name>` paths, emails, real device identifiers, or known
    device/host names. Never upload an artifact that fails the sweep.
+
+   The sweep also reads the code signature, because `Contents/_CodeSignature/`
+   is opaque to a byte scan and macOS shows the certificate's common name to
+   every user who opens the app. A `Developer ID` signer whose name is not
+   allow-listed fails the build: pass
+   `--allow-signing-identity "<name>"` or set
+   `COWCAT_ALLOWED_SIGNING_IDENTITIES="Name One,Name Two"`. Unsigned builds are
+   unaffected, so `make_app.sh` before signing stays green.
+
+   `--git-history <repo>` applies the same rule to `git log` across all refs
+   (author and committer addresses that are not GitHub *noreply* or
+   `localhost`/`example.invalid`). It is not part of the build gate because it
+   reports historical commits that only a history rewrite can fix.
 7. **Build the installer and publish it (every version change):**
 
    ```sh

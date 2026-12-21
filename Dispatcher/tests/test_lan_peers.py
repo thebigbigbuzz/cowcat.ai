@@ -92,12 +92,12 @@ class LanPeerSnapshotTest(unittest.TestCase):
                         "task_id": "tid-secret", "model": "models/gemini-3-flash",
                         "ws": "SECRET-WORKSPACE", "success": True, "quality": 4,
                         "task_class": "code",
-                        "note": "SECRET NOTE /Users/dev/private"}], f)
+                        "note": "SECRET NOTE /Users/you/private"}], f)
         with open(os.path.join(self.state, "local_inventory.json"), "w") as f:
             json.dump({"entries": [{
                 "id": "local:qwen3", "api_model": "qwen3", "context": 40960,
                 "capabilities": {"text": True, "tools": True},
-                "path": "/Users/dev/SECRET-PATH/model",
+                "path": "/Users/you/SECRET-PATH/model",
                 "family": "lmstudio-local", "privacy": "local",
                 "strengths": ["chat", "code"]}]}, f)
         with open(os.path.join(self.state, "llamaswap_inventory.json"), "w") as f:
@@ -466,7 +466,7 @@ class IngestAndWatchTest(unittest.TestCase):
 
     def test_ingest_sanitizes_and_stores(self):
         payload = valid_snapshot(node_id="peerabcdef12", name="Laptop")
-        payload["models"][0]["path"] = "/Users/dev/secret"
+        payload["models"][0]["path"] = "/Users/you/secret"
         payload["reviews"][0]["note"] = "secret note"
         p = self.run_cli(["ingest", "--json"], stdin_text=json.dumps(payload))
         self.assertEqual(p.returncode, 0, p.stderr)
@@ -476,7 +476,7 @@ class IngestAndWatchTest(unittest.TestCase):
             state = json.load(fh)
         self.assertIn("peerabcdef12", state["peers"])
         blob = json.dumps(state)
-        self.assertNotIn("/Users/dev/secret", blob)
+        self.assertNotIn("/Users/you/secret", blob)
         self.assertNotIn("secret note", blob)
 
     def test_ingest_rejects_own_snapshot_and_bad_protocol(self):
