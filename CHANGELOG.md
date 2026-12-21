@@ -4,6 +4,21 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.19 — 2026-12-21
+### Fixed
+- **Deleting a chat could do nothing.** The confirmation dialog read
+  `sessionPendingDelete` inside its Delete action, but dismissing a dialog clears
+  that state through the binding, and when the dismissal runs first the action sees
+  nil: the dialog closes and the chat stays. The dialog now hands the session to
+  the action with `presenting:`, the same pattern the skill-install dialog already
+  used, so the value cannot be cleared underneath it.
+- Chat deletion moved into `SessionFiles.delete` (the transcript plus every index
+  entry naming it), so the disk contract is testable: `--session-delete-test`
+  covers a normal delete, other chats surviving, a repeated delete, an index entry
+  whose transcript is already gone, and an unreadable index.
+
+`--session-delete-test`: 6 checks. App 0.72.10.19; dispatcher 0.14.21 unchanged.
+
 ## v0.72.10.18 — 2026-12-21
 ### Fixed
 - **The dispatcher could drop a real completion without saying so.** The inbox cap

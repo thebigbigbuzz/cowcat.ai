@@ -115,6 +115,9 @@ jobs:
       - name: Verify the cross-domain preference migration
         run: .build/debug/CowcatAI --defaults-migration-test
 
+      - name: Verify chat deletion removes the transcript and its index entry
+        run: .build/debug/CowcatAI --session-delete-test
+
       - name: Verify always-allow approval persistence
         run: .build/debug/CowcatAI --always-allow-test
 

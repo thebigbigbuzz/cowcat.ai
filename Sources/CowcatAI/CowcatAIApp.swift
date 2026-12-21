@@ -78,6 +78,9 @@ struct CowcatAIApp: App {
         if args.contains("--defaults-migration-test") {
             SelfTest.defaultsMigrationTest()
         }
+        if args.contains("--session-delete-test") {
+            SelfTest.sessionDeleteTest()
+        }
         if args.contains("--memory-report") {
             SelfTest.memoryReport()
         }

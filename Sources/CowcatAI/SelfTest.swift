@@ -4181,6 +4181,71 @@ extension SelfTest {
 
 
 extension SelfTest {
+    /// `--session-delete-test`: deleting a chat must remove its transcript and its
+    /// index entry, leave the other chats alone, survive being asked twice, and
+    /// still clean the index when only the file is gone. The UI dialog used to
+    /// read its state inside the action, so a dismissal that cleared the state
+    /// first deleted nothing: this covers the disk half of that contract.
+    static func sessionDeleteTest() -> Never {
+        var checks: [String: Bool] = [:]
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory
+            .appendingPathComponent("cowcat-session-delete-\(UUID().uuidString.prefix(6))")
+        let sessions = SessionFiles.sessionsDir(stateDir: dir)
+        try? fm.createDirectory(at: sessions, withIntermediateDirectories: true)
+
+        func entry(_ id: String) -> SessionIndexEntry {
+            SessionIndexEntry(id: id, title: id, updated: Date(), workspace: "local|/tmp/ws",
+                              model: "m", titleGenerated: false)
+        }
+        func writeFixture(_ ids: [String]) {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            let data = try! encoder.encode(ids.map(entry))
+            try! data.write(to: SessionFiles.indexURL(stateDir: dir), options: .atomic)
+            for id in ids {
+                try! Data("{}".utf8).write(to: sessions.appendingPathComponent(id + ".json"))
+            }
+        }
+        func indexIDs() -> [String] {
+            guard let data = try? Data(contentsOf: SessionFiles.indexURL(stateDir: dir)),
+                  let rows = try? JSONDecoder().decode([SessionIndexEntry].self, from: data)
+            else { return [] }
+            return rows.map(\.id)
+        }
+
+        writeFixture(["aaa111", "bbb222", "ccc333"])
+        let first = SessionFiles.delete(id: "bbb222", stateDir: dir)
+        checks["transcript_removed"] = first.transcriptRemoved
+            && !fm.fileExists(atPath: sessions.appendingPathComponent("bbb222.json").path)
+        checks["index_entry_removed"] = first.entriesRemoved == 1
+            && indexIDs() == ["aaa111", "ccc333"]
+        checks["other_sessions_untouched"] =
+            fm.fileExists(atPath: sessions.appendingPathComponent("aaa111.json").path)
+            && fm.fileExists(atPath: sessions.appendingPathComponent("ccc333.json").path)
+
+        let again = SessionFiles.delete(id: "bbb222", stateDir: dir)
+        checks["repeat_delete_is_a_noop"] = again == SessionFiles.DeleteResult()
+            && indexIDs() == ["aaa111", "ccc333"]
+
+        // A transcript already gone must still clean up its index entry.
+        try? fm.removeItem(at: sessions.appendingPathComponent("ccc333.json"))
+        let orphan = SessionFiles.delete(id: "ccc333", stateDir: dir)
+        checks["orphaned_entry_still_removed"] = orphan.entriesRemoved == 1
+            && !orphan.transcriptRemoved
+            && indexIDs() == ["aaa111"]
+
+        // An unreadable index must not lose the transcript or crash.
+        try? Data("{ not json".utf8).write(to: SessionFiles.indexURL(stateDir: dir))
+        let broken = SessionFiles.delete(id: "aaa111", stateDir: dir)
+        checks["corrupt_index_is_tolerated"] = broken.transcriptRemoved
+            && broken.entriesRemoved == 0
+
+        try? fm.removeItem(at: dir)
+        emit(["status": checks.values.allSatisfy { $0 } ? "ok" : "error", "checks": checks])
+        exit(checks.values.allSatisfy { $0 } ? 0 : 1)
+    }
+
     /// `--defaults-migration-test`: the cross-domain preference copy fills only
     /// the keys the current domain lacks, and the current domain is never used as
     /// a source (that self-copy is what made the old migration a no-op).
