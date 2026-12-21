@@ -801,9 +801,14 @@ extension SelfTest {
         out["workspace_stores"] = {
             let docs = NSHomeDirectory() + "/Documents"
             let names = (try? FileManager.default.contentsOfDirectory(atPath: docs)) ?? []
-            return names.filter {
-                FileManager.default.fileExists(atPath: docs + "/" + $0 + "/.engramory-memory")
+            var found: [String] = []
+            for name in names {
+                let store = docs + "/" + name + "/" + MemoryAccess.workspaceFolder
+                guard FileManager.default.fileExists(atPath: store + "/MEMORY.md") else { continue }
+                let count = MasterMemory.notes(in: URL(fileURLWithPath: store)).count
+                found.append("\(name): \(count) notes")
             }
+            return found
         }()
         emitImport(out)
     }

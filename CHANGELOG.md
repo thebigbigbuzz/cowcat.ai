@@ -4,6 +4,21 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.12 — 2026-12-20
+### Fixed
+- **The master-memory sync is one-way and authoritative.** The previous two-way
+  `--update` merge resurrected the project notes that had just been moved into
+  their workspaces, because a note deleted on one side survived on the other.
+  `memory-sync.sh` now pushes master (and every workspace store) from this Mac to
+  the mini with `--delete`; pulling a change made on the node is a deliberate
+  manual step, never a background merge.
+- The store's own `memory-storage.md` documents that rule, and `--memory-report`
+  lists workspace stores by their real folder (`.cowcat-memory/`) with note counts.
+
+Master memory on the mini: 35 general notes, index 52 lines, lint clean. Each
+workspace keeps its own isolated store (Enterprise 9 notes, Commodore 2).
+App 0.72.10.12.
+
 ## v0.72.10.11 — 2026-12-20
 ### Changed
 - **Workspaces are isolated from master memory by default.** Each workspace keeps
