@@ -17,6 +17,15 @@ STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 
 [[ -d cowcat.ai.app ]] || ./scripts/make_app.sh
+# Never package a bundle whose version does not match VERSION: the 0.72.10.21 and
+# 0.72.10.22 artifacts were built from a stale 0.72.10.19 app this way.
+BUILT_VERSION="$(plutil -extract CFBundleShortVersionString raw \
+  cowcat.ai.app/Contents/Info.plist 2>/dev/null || true)"
+if [[ "$BUILT_VERSION" != "$VERSION" ]]; then
+  echo "make_dist: cowcat.ai.app is '$BUILT_VERSION' but VERSION is '$VERSION'" >&2
+  echo "make_dist: rebuild it first: ./scripts/make_app.sh" >&2
+  exit 1
+fi
 
 # Every release artifact re-proves the LM Studio import path. It is the one
 # feature that depends on another application's CLI, so it is tested against a
