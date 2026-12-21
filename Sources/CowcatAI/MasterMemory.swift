@@ -564,10 +564,12 @@ enum MasterMemoryTools {
                     "required": ["query"]]]],
             ["type": "function", "function": [
                 "name": "memory_read",
-                "description": "Read one memory note by its slug (the filename without .md). scope=workspace by default.",
+                "description": "Read one memory note by its slug (the filename without .md). scope=workspace by default. mode=digest (the cheap default for deciding) returns the first 600 characters and the size; mode=path returns only the note's file path, for handing it to the dispatcher; mode=full returns the whole note.",
                 "parameters": ["type": "object", "properties": [
                     "name": ["type": "string", "description": "note slug, e.g. delegation-cost-policy"],
-                    "scope": ["type": "string", "description": "workspace (default) or master"]],
+                    "scope": ["type": "string", "description": "workspace (default) or master"],
+                    "mode": ["type": "string", "enum": ["digest", "full", "path"],
+                             "description": "digest (default): head plus size. full: the whole note. path: the file path only."]],
                     "required": ["name"]]]],
             ["type": "function", "function": [
                 "name": "memory_write",
@@ -691,7 +693,24 @@ enum MasterMemoryTools {
                 return .ok(hits.map { "- \($0.slug): \($0.description)" }.joined(separator: "\n"))
             case "memory_read":
                 guard let slug = args["name"] as? String else { return .error("missing name") }
-                return .ok(try MasterMemory.read(slug, in: try resolveStore(args)))
+                let store = try resolveStore(args)
+                let mode = (args["mode"] as? String ?? "digest").lowercased()
+                // Validate the slug and confirm the note exists before any
+                // mode answers, so mode=path never becomes a traversal probe.
+                let text = try MasterMemory.read(slug, in: store)
+                switch mode {
+                case "path":
+                    return .ok(store.appendingPathComponent(slug + ".md").path)
+                case "full":
+                    return .ok(text)
+                default:
+                    let bytes = text.utf8.count
+                    let head = String(text.prefix(600))
+                    let tail = head.count < text.count
+                        ? "\n[… \(head.count) of \(bytes) bytes; mode=full or mode=path]"
+                        : ""
+                    return .ok(head + tail)
+                }
             case "memory_write":
                 guard let slug = args["name"] as? String,
                       let type = args["type"] as? String,

@@ -4488,7 +4488,7 @@ extension SelfTest {
         let batchSem = DispatchSemaphore(value: 0)
         Task {
             batchBox.text = await DispatcherTools.runDispatcherBatch(
-                mixed, maxOutputTokens: nil) { prompt, _, _ in
+                mixed, maxOutputTokens: nil) { prompt, _, _, _ in
                 ["job_id": "q:" + prompt, "status": "queued"]
             }
             batchSem.signal()
@@ -4503,7 +4503,7 @@ extension SelfTest {
         let fallbackSem = DispatchSemaphore(value: 0)
         Task {
             fallbackBox.text = await DispatcherTools.runDispatcherBatch(
-                ["x"], maxOutputTokens: nil) { _, _, _ in
+                ["x"], maxOutputTokens: nil) { _, _, _, _ in
                 ["job_id": "q9", "status": "queued",
                  "handoff": ["requested_delivery": "push",
                              "events": [["kind": "fallback"]]]]
@@ -4527,6 +4527,59 @@ extension SelfTest {
                 == ["q2:running", "q3:unknown"]
         checks["batch_lines_include_done"] =
             DispatcherTools.batchResultLines(entries, includeDone: true, cap: 400).count == 3
+
+        // Non-token channels: a file is read here and handed to the router as a
+        // prompt file, so its bytes never enter the conversation; anything
+        // outside the workspace and its memory stores is refused.
+        let channelRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("dispatch-channel-\(UUID().uuidString.prefix(6))")
+        try? FileManager.default.createDirectory(at: channelRoot,
+                                                 withIntermediateDirectories: true)
+        try? "THE BRIEF BODY".write(to: channelRoot.appendingPathComponent("brief.md"),
+                                    atomically: true, encoding: .utf8)
+        checks["path_inside_workspace_resolves"] =
+            (try? DispatcherTools.resolvePath("brief.md", workspace: channelRoot))?.text
+                == "THE BRIEF BODY"
+        checks["path_outside_roots_refused"] =
+            (try? DispatcherTools.resolvePath("/etc/hosts", workspace: channelRoot)) == nil
+        checks["path_traversal_refused"] =
+            (try? DispatcherTools.resolvePath("../../etc/hosts", workspace: channelRoot)) == nil
+        checks["both_path_and_ref_is_an_error"] = {
+            let resolved = try? DispatcherTools.reference(
+                from: ["path": "brief.md", "ref": "memory:x"],
+                workspace: channelRoot)
+            return resolved == nil
+        }()
+        checks["prompt_file_is_private"] = {
+            guard let file = try? DispatcherTools.writePromptFile("x") else { return false }
+            defer { DispatcherTools.removePromptFile(file) }
+            func mode(_ path: String) -> Int {
+                let attrs = try? FileManager.default.attributesOfItem(atPath: path)
+                return (attrs?[.posixPermissions] as? NSNumber)?.intValue ?? 0
+            }
+            return mode(file.path) == 0o600
+                && mode(file.deletingLastPathComponent().path) == 0o700
+        }()
+        checks["slice_reports_bounds"] =
+            DispatcherTools.sliceText("abcdefghij", offset: 3, limit: 4)
+                == "[3..<7 of 10 chars]\nabcd"
+        checks["slice_end_is_explicit"] =
+            DispatcherTools.sliceText("abc", offset: 9, limit: 4)
+                == "[end: reply is 3 chars]"
+        let longJob: [String: Any] = ["status": "succeeded",
+                                      "result": ["reply": String(repeating: "x", count: 900)]]
+        let digest = DispatcherTools.renderResult(id: "q7", job: longJob,
+                                                  mode: "digest", cap: 400,
+                                                  recordPath: "/tmp/q7.json")
+        checks["digest_reports_size_not_body"] =
+            digest.contains("\"chars\":900") && digest.count < 800
+        checks["digest_names_the_slice"] = digest.contains("dispatcher_slice id=q7")
+        checks["handle_has_no_body"] =
+            !DispatcherTools.renderResult(id: "q7", job: longJob, mode: "handle", cap: 400)
+                .contains("\"reply\"")
+        checks["inline_keeps_text"] =
+            DispatcherTools.renderResult(id: "q7", job: longJob, mode: "inline", cap: 400)
+                .contains("\"reply\"")
 
         // dispatcher_jobs line format (Task 7): delivery state for handoffs only.
         checks["job_line_plain"] =
@@ -4725,7 +4778,7 @@ else:
         let nineSem = DispatchSemaphore(value: 0)
         Task {
             nineBox.text = await DispatcherTools.runDispatcherBatch(
-                nine, maxOutputTokens: nil) { prompt, _, _ in
+                nine, maxOutputTokens: nil) { prompt, _, _, _ in
                 ["job_id": "q:" + prompt, "status": "queued"]
             }
             nineSem.signal()

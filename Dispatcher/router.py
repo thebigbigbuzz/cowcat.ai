@@ -8673,7 +8673,10 @@ def cmd_queue_status(args):
     counts = queue_summary()
     recent = sorted(jobs, key=lambda j: j.get("updated", ""), reverse=True)[:10]
     if args.json:
+        # `home`/`state_dir` let a client find a job's record on disk without
+        # re-deriving the router's home logic (checkout vs .app bundle).
         print(json.dumps({"schema": 1, "counts": counts,
+                          "home": HOME_DIR, "state_dir": STATE_DIR,
                           "recent": recent}, indent=2))
         return 0
     print("Queue: " + " · ".join("%s=%d" % (k, counts.get(k, 0)) for k in

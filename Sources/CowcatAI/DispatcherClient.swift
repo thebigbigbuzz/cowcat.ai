@@ -729,7 +729,11 @@ public struct RouterClient: Sendable {
         return String(decoding: data, as: UTF8.self)
     }
 
+    /// `promptFile` is the non-token channel: the router reads the file itself,
+    /// so a large payload never has to be materialised in the caller's context
+    /// (or its argv).
     public func interact(task: String, prompt: String? = nil,
+                         promptFile: String? = nil,
                          model: String? = nil, policy: String = "balanced",
                          complexity: String = "medium",
                          needs: String? = nil, privateOnly: Bool = false,
@@ -745,6 +749,7 @@ public struct RouterClient: Sendable {
                     "--complexity", complexity, "--priority", priority,
                     "--json"]
         if let prompt { args += ["--prompt", prompt] }
+        if let promptFile { args += ["--prompt-file", promptFile] }
         if let model { args += ["--model", model] }
         if let needs { args += ["--needs", needs] }
         // Sensitive mode is carried by COWCAT_AI_SENSITIVE (on-device + LAN-only);
