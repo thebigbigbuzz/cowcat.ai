@@ -4,6 +4,70 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.21 — 2026-12-21
+### Added
+- **Memory rules live in the context, not in a skill.** `AgentContext` injects
+  one short block (recall before acting, one durable fact per note, workspace
+  scope by default, master behind the grant, note size and review cadence),
+  built from the same constants the tools enforce. The imported `agent-memory`
+  skill documented a CLI the app does not ship and a store layout it retired.
+- **`dispatcher_interact` takes files and memory by reference.** An item may be
+  `{"path": …}` or `{"ref": "memory:<slug>"}`: the app reads it, writes a `0600`
+  prompt file in a `0700` directory and hands that to the router, so the bytes
+  are paid for in the worker's context instead of the primary's. Reads are
+  contained to the workspace and its memory stores (master only when granted),
+  and capped at 256 KB.
+- **`dispatcher_result` returns a handle by default.** `mode=digest` gives id,
+  state, size, sha256, record path and a short head; `dispatcher_slice` pages
+  the rest. `mode=inline` keeps the old behaviour.
+
+### Changed
+- `memory_read` has `mode=digest|full|path`; the slug is validated before any
+  mode answers.
+- `queue status --json` reports `home` and `state_dir`, so clients find a job
+  record without re-deriving the router's home rules.
+
+### Fixed
+- **Master memory was readable by an ungranted workspace** through the new
+  path/ref channel. The master root is only an input root when the workspace has
+  the grant, and `memory:master:` refuses with the grant prompt.
+- **`memory_promote` copied a note from any directory.** The source must resolve
+  inside the active workspace.
+- **The memory index could corrupt or lie.** Long descriptions injected a
+  newline into the Markdown link; replaced notes kept stale descriptions; a type
+  change left the pointer under the wrong heading; concurrent writes, deletes and
+  archives were unlocked read-modify-write cycles; a missing note file could add
+  a duplicate pointer.
+- **Batch dispatch was misleading.** Prompts were cut at 6,000 characters with
+  no marker and `max_prompt_chars` was ignored; polling ran serially and could
+  overrun its deadline; an unresolvable id spun until the deadline; cancellation
+  was swallowed.
+- **An inbox short-circuit could drop notices.** Bulk mark-read now requires that
+  every unread row was examined.
+- **The workspace was a process global.** Tool calls now receive it explicitly
+  from both dispatch sites, so two windows cannot redirect each other's reads,
+  grants, writes or inbox.
+- **A ballot for `master-config` approved `config`.** Approval matches a whole
+  slug on its own ballot line.
+- **The privacy sweep reported CLEAN on artifacts that carried a Developer ID
+  name.** It now reads the signature, and the tool descriptions no longer claim
+  master for workspace-default tools.
+- **`sync_dispatcher_skill.sh` deleted `config.json`** (this machine's keys) on
+  every sync; it is now preserved across the reinstall.
+- **Hosts without a dispatcher looked like broken SSH links.** Exit 127 with the
+  probe marker is classified `no_dispatcher`; `peers status` says
+  `not_a_dispatcher`.
+- Router: `call` with an `open:` id now points at `openai-call`.
+
+### Tests
+- Dispatcher tests no longer inherit `MODEL_ROUTER_*`/`COWCAT_AI_*` from the
+  shell (`tests/_support.py`), which is what made a dozen tests depend on
+  whether the app had run in that terminal.
+- New coverage: path containment, prompt-file permissions and cleanup, batch
+  truncation markers, result digest/handle/slice, memory modes, index
+  invariants, ballot matching, peer classification, and the open-net verb.
+- Privacy scanner refuses a non-`.app`/`.pkg` target with a clear message.
+
 ## v0.72.10.20 — 2026-12-21
 ### Added
 - **Every chat in the session list can be deleted, not just the open one.** Each row
