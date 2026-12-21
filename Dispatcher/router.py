@@ -365,8 +365,12 @@ def load_registry_strict():
              % (REGISTRY_PATH, e))
     if not isinstance(reg, dict):
         fail(EXIT_POLICY, "registry", "registry.json has wrong root type; refusing to admit calls")
-    return registry_with_discovery(registry_with_llamaswap(registry_with_local(reg)))
-
+    reg = registry_with_local(reg)
+    reg = registry_with_llamaswap(reg)
+    reg = registry_with_discovery(reg)
+    # Link-device models are dropped when their peer is disconnected; a
+    # connected peer is a relay model, classified with the cloud providers.
+    return prune_inactive_link_models(reg)
 
 def load_device_policy():
     """Machine-local device policy shared with the cowcat.ai app.
@@ -491,7 +495,10 @@ def active_device_ids():
     """Connected LM Link device ids, or None when never elucidated this run.
 
     None means "do not prune": a process that has not synced LM Link (and may
-    not have the lms binary) keeps the historical registry view."""
+    not have the lms binary) keeps the historical registry view. The inventory
+    fixture seam declares its own truth, so it also opts out of pruning."""
+    if (os.environ.get("COWCAT_AI_LOCAL_INVENTORY_FIXTURE") or "").strip():
+        return None
     snapshot = _link_snapshot()
     if snapshot is None:
         return None
@@ -567,14 +574,18 @@ def local_inventory_entries(rows, device_names, rules, active_devices=None):
                 "stream": True,
             },
             "speed": "fast",
-            "strengths": ["chat", "code", "reasoning", "private"],
-            "privacy": "remote" if device else "local",
+            "strengths": ["chat", "code", "reasoning",
+                          "private" if not device else "research"],
+            # A linked device may be relayed over the internet, so it is not a
+            # LAN privacy domain and sensitive mode must refuse it.
+            "privacy": "cloud" if device else "local",
             "max_concurrency": 1,
             "api_model": key,
             "path": row.get("path") or "",
         }
         if device:
             entry["device"] = device_names.get(device, "linked device")
+            entry["device_id"] = device
         billions = _params_billions(row.get("paramsString"))
         if billions is not None and billions < 8:
             entry["capability_class"] = "lite"
@@ -638,6 +649,41 @@ def local_inventory_overlay():
     return entries if isinstance(entries, list) else []
 
 
+def prune_inactive_link_models(reg):
+    """Hide LM Link device models whose peer is not connected.
+
+    The registry file ships `local:<device>:<model>` entries for linked devices.
+    A model on the registry cannot tell whether that device is reachable right
+    now, and a disconnected peer answers a bare 400 "invalid model identifier"
+    that reads like a broken model. When the link snapshot is known, only
+    connected devices survive the read, and their privacy is "cloud": a peer can
+    be reached through LM Studio's relay, so it is not LAN.
+    """
+    active = active_device_ids()
+    if active is None:
+        return reg          # never elucidated here: keep the historical view
+    provider = reg.get("lmstudio-local")
+    if not isinstance(provider, dict):
+        return reg
+    models = provider.get("models")
+    if not isinstance(models, list):
+        return reg
+    kept = []
+    for m in models:
+        if not isinstance(m, dict):
+            kept.append(m)
+            continue
+        device = _entry_link_device(m)
+        if device:
+            if device not in active:
+                continue    # disconnected peer: it cannot serve this model
+            m = dict(m)
+            m["privacy"] = "cloud"
+        kept.append(m)
+    provider["models"] = kept
+    return reg
+
+
 def registry_with_local(reg):
     """Merge synced local/LM Link models into any registry read."""
     overlay = local_inventory_overlay()
@@ -652,9 +698,19 @@ def registry_with_local(reg):
     have_ids = {m.get("id") for m in models if isinstance(m, dict)}
     have_api = {m.get("api_model") for m in models
                 if isinstance(m, dict) and m.get("api_model")}
+    active = active_device_ids()
     for entry in overlay:
         if not isinstance(entry, dict):
             continue
+        device = _entry_link_device(entry)
+        if device:
+            # An overlay written while a peer was connected must not keep
+            # advertising it after the peer is gone: a disconnected device
+            # cannot serve the model, and it is a relay, not LAN.
+            if active is not None and device not in active:
+                continue
+            entry = dict(entry)
+            entry["privacy"] = "cloud"
         # Same id, or the same underlying model already in the registry under
         # an older id: never list one model twice.
         if entry.get("id") in have_ids:
@@ -2354,6 +2410,20 @@ def provider_label(provider_id):
         provider_id, (provider_id or "provider").replace("-", " ").title())
 
 
+def _entry_link_device(entry):
+    """Device id for an LM Link model entry ("" when it is a local model).
+
+    The id carries the identity (`local:<device>:<model>`); the `device` field
+    is only the human label, so it cannot be compared with a link client id.
+    """
+    ident = str((entry or {}).get("id") or "")
+    if ident.startswith("local:") and ident.count(":") >= 2:
+        device = ident.split(":", 2)[1].strip()
+        return "" if device.lower() == "local" else device
+    device = str((entry or {}).get("device") or "").strip()
+    return "" if device.lower() in ("", "local") else device
+
+
 def model_class(provider, m, server=None):
     """One taxonomy for every surface: one class per provider.
 
@@ -2369,9 +2439,11 @@ def model_class(provider, m, server=None):
     if provider == "lmstudio-cloud":
         return "lmstudio-cloud"
     if provider == "lmstudio-local":
-        device = (m.get("device") or "").strip()
-        if device and device.lower() != "local":
-            return "lan"
+        device = _entry_link_device(m)
+        if device:
+            # An LM Link peer is reached through LM Studio's relay, which can
+            # traverse the internet: it belongs with the cloud class, not LAN.
+            return "lmstudio-cloud"
         return "lan" if (m.get("privacy") or "").lower() == "remote" else "local"
     if provider == "open-net":
         return (m.get("endpoint") or "").strip() or "provider"

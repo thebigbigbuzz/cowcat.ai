@@ -2138,7 +2138,7 @@ class LocalInventoryTest(unittest.TestCase):
         self.assertEqual(local["context"], 40960)
         self.assertEqual(local["capability_class"], "standard")
         peer = by_id["local:devicec:qwen3.5-4b-mlx"]
-        self.assertEqual(peer["privacy"], "remote")
+        self.assertEqual(peer["privacy"], "cloud")
         self.assertEqual(peer["device"], "TestDeviceC.lan")
         self.assertEqual(peer["capability_class"], "lite")
 
@@ -2148,11 +2148,30 @@ class LocalInventoryTest(unittest.TestCase):
             self.LS_JSON, self.mod._device_names(self.LINK_JSON), rules=rules)
         self.assertEqual([e["id"] for e in entries], ["local:qwen3-14b-mlx"])
 
-    def test_overlay_is_merged_into_registry_reads(self):
+    def test_link_device_models_follow_the_connection_state(self):
+        """The shipped registry carries local:<device>:<model> entries. A
+        disconnected peer cannot serve them (a bare 400 "invalid model
+        identifier" looks like a broken model), so they leave the read; a
+        connected peer's models are relay models, not LAN."""
         self.sync()
+        self.mod._LINK_CLIENTS.update(at=self.mod.time.time(), snapshot={
+            "peers": {"devicea": {"deviceName": "Linked", "connected": True}},
+            "active": ["devicea"]})
         reg = self.mod.load_registry_strict()
         ids = [m.get("id") for m in reg["lmstudio-local"]["models"]]
-        self.assertIn("local:devicec:qwen3.5-4b-mlx", ids)
+        self.assertIn("local:devicea:nvidia/nemotron-3.5-super-vl", ids)
+        linked = next(m for m in reg["lmstudio-local"]["models"]
+                      if m.get("id") == "local:devicea:nvidia/nemotron-3.5-super-vl")
+        self.assertEqual(linked.get("privacy"), "cloud")
+        self.assertEqual(self.mod.model_class("lmstudio-local", linked), "lmstudio-cloud")
+        # Peer gone: every link-device model leaves the view.
+        self.mod._LINK_CLIENTS.update(at=self.mod.time.time(), snapshot={
+            "peers": {"devicea": {"deviceName": "Linked", "connected": False}},
+            "active": []})
+        reg = self.mod.load_registry_strict()
+        ids = [m.get("id") for m in reg["lmstudio-local"]["models"]]
+        self.assertNotIn("local:devicea:nvidia/nemotron-3.5-super-vl", ids)
+        self.assertNotIn("local:deviceb:google/gemma-4-e4b", ids)
 
     def test_sync_is_idempotent(self):
         first = self.sync()
@@ -3801,7 +3820,9 @@ class SensitiveModeTest(_Harness):
     WAN API, WAN model or LM Link peer refuses with a privacy error."""
 
     SENSITIVE_ENV = {"COWCAT_AI_SENSITIVE": "1",
-                     "COWCAT_AI_WAKE_LOCAL_MODELS": "0"}
+                     "COWCAT_AI_WAKE_LOCAL_MODELS": "0",
+                     # the fixtures declare their own inventory (incl. link devices)
+                     "COWCAT_AI_LOCAL_INVENTORY_FIXTURE": "1"}
 
     def _dispatch(self, *extra):
         p = self.run_router("dispatch", "--task", "summarize a document",

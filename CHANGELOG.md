@@ -4,6 +4,21 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.01 — 2026-12-20
+### Fixed
+- **LM Link models are cloud models, and dead devices are no longer listed.**
+  They were classified `lan` with `privacy: remote` even though a linked peer is
+  reached through LM Studio's relay and can traverse the internet. They are now
+  `lmstudio-cloud` with `privacy: cloud`, so sensitive/on-device routing refuses
+  them (correctly) and they never appear as local-network capacity.
+- **Disconnected link devices leave the inventory.** The shipped registry carries
+  `local:<device>:<model>` entries; with every peer offline they were still
+  advertised, and choosing one produced a bare 400 "invalid model identifier"
+  that reads like a broken model. The device id is now taken from the entry id
+  (`entry["device"]` is only a display name), and a model whose peer is not
+  connected is dropped from the read. The link snapshot's fixture seam opts out
+  so tests can declare their own inventory. Dispatcher 0.14.18.
+
 ## v0.72.10 — 2026-12-20
 Patch release: the findings of a full application review, and LAN inference servers
 retuned so the dispatcher can actually use their capacity.
