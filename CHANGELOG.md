@@ -4,6 +4,22 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.03 — 2026-12-20
+### Security
+Sweep of the dispatcher changes in this release line.
+- **`auto-review` no longer deletes an arbitrary file.** The reviewer releases its
+  launch slot by unlinking the path it was handed in
+  `COWCAT_AI_AUTO_REVIEW_SLOT`; any caller could point that at a file of their
+  choosing and have it removed. The path is now validated to be a `slot-*` file
+  inside the slot directory before it is unlinked (proven fixed: the same command
+  that deleted `/tmp/dcx_victim.txt` before now leaves it alone).
+- Auto-review slot files live in a 0700 directory.
+- A slot file's pid is only probed when it is a plain positive pid; `0`/`-1`
+  addressed a process group rather than a process.
+- The dispatcher shim writes request bodies to `mktemp` paths on the node instead
+  of a predictable `/tmp/dcx-body-<ms>.json`, which a pre-created symlink could
+  have redirected. Dispatcher 0.14.20; shim 1.4.3.
+
 ## v0.72.10.02 — 2026-12-20
 ### Fixed
 - **A model served by a linked device is no longer reported as this Mac's own.**

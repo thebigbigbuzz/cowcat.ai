@@ -6,6 +6,8 @@ import importlib.util
 import json
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -53,6 +55,49 @@ class AutoReviewCapTest(unittest.TestCase):
         try:
             mod.auto_review_enabled = lambda: False
             self.assertFalse(mod._auto_review_launch("j1", spawn=lambda c, e: None))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class AutoReviewSlotSecurityTest(unittest.TestCase):
+    """The slot path arrives through the environment; it must not be a delete
+    primitive for arbitrary files."""
+
+    def tearDown(self):
+        os.environ.pop("MODEL_ROUTER_HOME", None)
+        os.environ.pop("COWCAT_AI_AUTO_REVIEW_SLOT", None)
+
+    def test_reviewer_only_unlinks_its_own_slot(self):
+        mod, tmp = fresh_router()
+        try:
+            victim = os.path.join(tmp, "victim.txt")
+            with open(victim, "w") as fh:
+                fh.write("keep me")
+            env = dict(os.environ, MODEL_ROUTER_HOME=tmp,
+                       COWCAT_AI_AUTO_REVIEW_SLOT=victim)
+            subprocess.run([sys.executable, os.path.join(tmp, "router.py"),
+                            "auto-review", "--id", "qnone"], cwd=tmp,
+                           capture_output=True, text=True, timeout=60, env=env)
+            self.assertTrue(os.path.exists(victim), "foreign file was deleted")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_slot_directory_is_private(self):
+        mod, tmp = fresh_router()
+        try:
+            slot = mod._auto_review_slot()
+            self.assertIsNotNone(slot)
+            mode = os.stat(mod._AUTO_REVIEW_SLOT_DIR).st_mode & 0o777
+            self.assertEqual(mode, 0o700, oct(mode))
+            mod._auto_review_slot_release(slot)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_hostile_pid_values_are_not_probed(self):
+        mod, tmp = fresh_router()
+        try:
+            for bad in ("-1", "0", "abc", "", "99999999999999"):
+                self.assertFalse(mod._pid_alive(bad), bad)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

@@ -5593,11 +5593,32 @@ _AUTO_REVIEW_SLOT_DIR = os.path.join(STATE_DIR, "auto_review_slots")
 _AUTO_REVIEW_SLOT_ENV = "COWCAT_AI_AUTO_REVIEW_SLOT"
 
 
+def _auto_review_slot_is_ours(path):
+    """True only for a slot file inside the slot directory.
+
+    The slot path travels to the reviewer through the environment, so it must be
+    validated before it is unlinked: otherwise `COWCAT_AI_AUTO_REVIEW_SLOT=/any
+    /file router.py auto-review` deletes that file."""
+    try:
+        real = os.path.realpath(path)
+        base = os.path.realpath(_AUTO_REVIEW_SLOT_DIR)
+        return (os.path.dirname(real) == base
+                and os.path.basename(real).startswith("slot-"))
+    except OSError:
+        return False
+
+
 def _pid_alive(pid):
     try:
-        os.kill(int(pid), 0)
+        value = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if value <= 1 or value >= (1 << 31):
+        return False        # 0/-1 would address a process group, not a process
+    try:
+        os.kill(value, 0)
         return True
-    except (OSError, TypeError, ValueError):
+    except OSError:
         return False
 
 
@@ -5610,7 +5631,8 @@ def _auto_review_slot():
     bound holds across worker processes and stale slots (crashed reviewers) are
     reclaimed. The reviewer deletes its own slot when it exits."""
     try:
-        os.makedirs(_AUTO_REVIEW_SLOT_DIR, exist_ok=True)
+        os.makedirs(_AUTO_REVIEW_SLOT_DIR, mode=0o700, exist_ok=True)
+        os.chmod(_AUTO_REVIEW_SLOT_DIR, 0o700)
     except OSError:
         return None
     for i in range(AUTO_REVIEW_MAX_CONCURRENT):
@@ -5700,7 +5722,7 @@ def cmd_auto_review(args):
     except Exception:  # noqa: BLE001
         pass
     finally:
-        if slot_path:
+        if slot_path and _auto_review_slot_is_ours(slot_path):
             try:
                 os.remove(slot_path)  # release the launch slot for the next job
             except OSError:
