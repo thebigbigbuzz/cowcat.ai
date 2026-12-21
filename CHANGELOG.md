@@ -4,6 +4,31 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.18 — 2026-12-21
+### Fixed
+- **The dispatcher could drop a real completion without saying so.** The inbox cap
+  was a blind `inbox[-1000:]` slice, so a burst of newer rows evicted older ones
+  that were still unread. Trimming now drops a hint only when its job record is
+  gone (read rows at once, unread rows after an hour, so an in-flight save is not
+  raced), caps read rows, keeps unread rows, and turns any overflow into one
+  coalesced `truncated: N` row: "you missed completions" survives as a signal.
+- **Queue state grew without bound.** Nothing pruned terminal job records or their
+  prompt bodies; one stress day produced 1296 records and 22 MB of payloads that
+  stayed until purged by hand, and purging left 1000 dangling hints behind. The
+  runner now applies retention at startup: terminal jobs older than 14 days or
+  beyond 2000 records are removed with their bodies, and the inbox is trimmed in
+  the same pass. Overridable per node with `COWCAT_AI_QUEUE_RETENTION_DAYS` and
+  `COWCAT_AI_QUEUE_RETENTION_MAX_JOBS`; housekeeping failures never block a start.
+
+### Fixed (tests)
+- `--agent-context-test` required a master store on the build machine to prove that
+  master context precedes the skill index; a machine without one (the authoring copy
+  lives on the mini) failed the check. It now seeds a temp master root.
+
+Dispatcher 0.14.21. `Dispatcher/tests/test_queue_retention.py`: 11 cases (orphan
+hints, in-flight grace, read cap, unread coalescing, idempotence, retention by age
+and cap, non-terminal jobs untouched, inbox trimmed with the purge).
+
 ## v0.72.10.17 — 2026-12-20
 ### Fixed
 - **Self-tests no longer write into the user's preferences.** Three suites used

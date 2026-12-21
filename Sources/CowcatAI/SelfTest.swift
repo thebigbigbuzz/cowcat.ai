@@ -3595,9 +3595,18 @@ enum SelfTest {
 
         // 6. Master memory precedes the skill list when this workspace is allowed,
         //    and stays out of it for any workspace the user has not granted.
+        //    The master store is seeded in a temp root: a machine without one (the
+        //    authoring copy lives on the mini) must not turn this into a failure.
+        let masterRoot = temp.appendingPathComponent("master", isDirectory: true)
+        try? FileManager.default.createDirectory(at: masterRoot, withIntermediateDirectories: true)
+        try? "# Master Memory Index\n\n## feedback\n- [rule](rule.md) — r\n"
+            .write(to: masterRoot.appendingPathComponent("MEMORY.md"),
+                   atomically: true, encoding: .utf8)
+        setenv("COWCAT_AI_MEMORY_ROOT", masterRoot.path, 1)
         checks["master_off_by_default"] = !MemoryAccess.masterAllowed(temp)
         MemoryAccess.setMasterAllowed(true, for: temp)
         let both = AgentContext.build(workspaceURL: temp, skills: many)
+        unsetenv("COWCAT_AI_MEMORY_ROOT")
         checks["ordering_memory_first"] = position(both, "Master memory") >= 0
             && position(both, "Master memory") < position(both, "Installed skills")
         checks["grant_is_scoped_to_the_workspace"] =

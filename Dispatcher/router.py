@@ -257,6 +257,17 @@ QUEUE_BODIES_DIR = os.path.join(QUEUE_DIR, "bodies")
 QUEUE_LOCK_PATH = os.path.join(QUEUE_DIR, "runner.lock")
 QUEUE_LOG_PATH = os.path.join(QUEUE_DIR, "runner.log")
 QUEUE_INBOX_PATH = os.path.join(QUEUE_DIR, "inbox.json")
+# Bounds for the derived completion hints and for the job ledger itself. Hints
+# are convenience rows rebuilt from job records, so bounding them must never be
+# silent: see _queue_inbox_trim. Job records are the audit trail and the durable
+# delivery floor, so they are bounded by age and count rather than dropped
+# eagerly (one stress day once produced 1296 records and 22 MB of bodies that
+# nothing ever removed).
+QUEUE_INBOX_LIMIT = 1000
+QUEUE_INBOX_READ_LIMIT = 200
+QUEUE_INBOX_ORPHAN_GRACE = 3600
+QUEUE_RETENTION_DAYS = 14
+QUEUE_RETENTION_MAX_JOBS = 2000
 CIRCUIT_PATH = os.path.join(STATE_DIR, "circuits.json")
 FITNESS_PATH = os.path.join(STATE_DIR, "fitness.json")
 LOCK_PATH = os.path.join(STATE_DIR, ".lock")
@@ -7016,6 +7027,138 @@ def queue_all():
     return jobs
 
 
+def _inbox_row_age(row, now):
+    """Seconds since a hint was written; None when it cannot be dated."""
+    stamp = _parse_aware(row.get("ts"))
+    if stamp is None:
+        return None
+    return (now - stamp).total_seconds()
+
+
+def _queue_inbox_trim(inbox, now=None):
+    """Bound the completion inbox without dropping a completion silently.
+
+    The old cap was a blind ``inbox[-1000:]`` slice: a burst of 1000 newer rows
+    evicted older rows that were still unread, so a real completion could vanish
+    before anyone collected it. This trims instead:
+
+    * a hint whose job record is gone is dropped (read rows at once, unread rows
+      after QUEUE_INBOX_ORPHAN_GRACE seconds, so an in-flight save is never
+      raced). The job file is the durable floor, so such a row carries nothing.
+    * read rows are capped at QUEUE_INBOX_READ_LIMIT.
+    * unread rows keep the newest QUEUE_INBOX_LIMIT; anything dropped becomes
+      one coalesced ``truncated`` row, so "you missed completions" survives as
+      a signal rather than disappearing.
+
+    Idempotent: trimming a trimmed inbox returns an equal list.
+    """
+    now = now or datetime.now(PACIFIC)
+    rows = [r for r in inbox if isinstance(r, dict)]
+    dropped_by_summary = 0
+    summary_ts = None
+    kept = []
+    for row in rows:
+        if row.get("state") == "truncated":
+            try:
+                dropped_by_summary += int(row.get("truncated") or 0)
+            except (TypeError, ValueError):
+                pass
+            summary_ts = summary_ts or row.get("ts")
+            continue
+        job_id = row.get("job_id")
+        if job_id and not os.path.exists(_queue_path(job_id)):
+            if row.get("read"):
+                continue
+            age = _inbox_row_age(row, now)
+            if age is None or age > QUEUE_INBOX_ORPHAN_GRACE:
+                continue
+        kept.append(row)
+    read_rows = [r for r in kept if r.get("read")][-QUEUE_INBOX_READ_LIMIT:]
+    unread_rows = [r for r in kept if not r.get("read")]
+    if len(unread_rows) > QUEUE_INBOX_LIMIT:
+        dropped_by_summary += len(unread_rows) - QUEUE_INBOX_LIMIT
+        unread_rows = unread_rows[-QUEUE_INBOX_LIMIT:]
+    bounded = read_rows + unread_rows
+    bounded.sort(key=lambda r: r.get("ts") or "")
+    if dropped_by_summary:
+        bounded.insert(0, {"ts": summary_ts or now.isoformat(), "job_id": "",
+                           "workspace": "", "state": "truncated",
+                           "model": "", "error": None, "read": False,
+                           "truncated": dropped_by_summary})
+    return bounded
+
+
+def _queue_retention_limits():
+    """Retention defaults, overridable per node for tests or tighter policies."""
+    days = QUEUE_RETENTION_DAYS
+    cap = QUEUE_RETENTION_MAX_JOBS
+    raw_days = os.environ.get("COWCAT_AI_QUEUE_RETENTION_DAYS")
+    raw_cap = os.environ.get("COWCAT_AI_QUEUE_RETENTION_MAX_JOBS")
+    for raw, attr in ((raw_days, "days"), (raw_cap, "cap")):
+        if raw is None:
+            continue
+        try:
+            value = max(0, int(float(raw)))
+        except (TypeError, ValueError):
+            continue
+        if attr == "days":
+            days = value
+        else:
+            cap = value
+    return days, cap
+
+
+def _queue_retention(log=None):
+    """Prune terminal jobs past retention and beyond the hard cap, with bodies.
+
+    Runs at runner startup: a node that is never hand-purged must still be
+    bounded. Returns (jobs removed, body files removed).
+    """
+    days, cap = _queue_retention_limits()
+    cutoff = time.time() - days * 86400 if days else None
+    removed = bodies = 0
+    with state_lock():
+        terminal = []
+        for job in queue_all():
+            if job.get("status") not in ("succeeded", "failed", "cancelled"):
+                continue
+            try:
+                updated = datetime.fromisoformat(job.get("updated", "")).timestamp()
+            except (TypeError, ValueError):
+                updated = 0
+            terminal.append((updated, job))
+        terminal.sort(key=lambda pair: pair[0])
+        survivors = [pair for pair in terminal
+                     if cutoff is None or pair[0] >= cutoff]
+        if cap and len(survivors) > cap:
+            survivors = survivors[len(survivors) - cap:]
+        keep = {job["id"] for _, job in survivors}
+        for _, job in terminal:
+            if job["id"] in keep:
+                continue
+            for key in ("prompt_file", "body_file"):
+                path = job.get(key)
+                if not path:
+                    continue
+                try:
+                    os.remove(path)
+                    bodies += 1
+                except OSError:
+                    pass
+            try:
+                os.remove(_queue_path(job["id"]))
+                removed += 1
+            except OSError:
+                pass
+        if removed:
+            save_json(QUEUE_INBOX_PATH,
+                      _queue_inbox_trim(load_json(QUEUE_INBOX_PATH, [])))
+        if log and removed:
+            log("queue retention: removed %d terminal jobs (%d bodies), "
+                "kept %d" % (removed, bodies, len(keep)))
+    return removed, bodies
+
+
 def _queue_terminal(job):
     return job.get("status") in ("succeeded", "failed", "cancelled")
 
@@ -7057,7 +7200,7 @@ def _queue_update(job_id, event=None, expected_pid=None, **fields):
                           "workspace": job.get("workspace", ""),
                           "state": after, "model": job.get("model", ""),
                           "error": job.get("error"), "read": False})
-            save_json(QUEUE_INBOX_PATH, inbox[-1000:])
+            save_json(QUEUE_INBOX_PATH, _queue_inbox_trim(inbox))
         return job
 
 
@@ -7805,8 +7948,9 @@ def _queue_delivery_recovery_locked():
                       "error": job.get("error"), "read": False})
         known.add(job["id"])
         repaired += 1
-    if repaired:
-        save_json(QUEUE_INBOX_PATH, inbox[-1000:])
+    trimmed = _queue_inbox_trim(inbox, now)
+    if repaired or trimmed != inbox:
+        save_json(QUEUE_INBOX_PATH, trimmed)
     return repaired
 
 
@@ -8358,7 +8502,7 @@ def _apply_terminal_locked(job, status, error=None):
                   "workspace": job.get("workspace", ""),
                   "state": status, "model": job.get("model", ""),
                   "error": job.get("error"), "read": False})
-    save_json(QUEUE_INBOX_PATH, inbox[-1000:])
+    save_json(QUEUE_INBOX_PATH, _queue_inbox_trim(inbox))
 
 
 def _reconcile_running_on_start():
@@ -8434,6 +8578,13 @@ def cmd_queue_run(args):
             # running jobs under the shared lock, honoring in-flight cancels and
             # never re-running a job whose orphaned worker could not be stopped.
             _reconcile_running_on_start()
+            # Housekeeping never blocks a start: a node left running for weeks has
+            # to bound its own state, but a retention failure must not take the
+            # runner down with it.
+            try:
+                _queue_retention(lambda msg: print(msg, file=sys.stderr))
+            except Exception as exc:  # pragma: no cover - defensive
+                print("queue retention skipped: %s" % exc, file=sys.stderr)
             idle_until = time.time() + args.idle_timeout
             active = set()
             watcher = QueueWatcher(QUEUE_JOBS_DIR)
