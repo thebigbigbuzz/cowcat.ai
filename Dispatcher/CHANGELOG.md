@@ -3,6 +3,35 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.14.17 — 2026-12-20
+### Fixed
+- `sync_llamaswap_inventory` performed the per-server HTTP catalogue scan while
+  holding `_LLAMASWAP_SYNC_LOCK` (up to 5 s per server). The scan now runs before
+  the lock and only the overlay read-merge-write is serialized.
+
+## v0.14.16 — 2026-12-20
+### Added
+- `_llamaswap_model_concurrency` reads `llamaswap.model_concurrency` from the node
+  config (`{api_model: slots}` or full model ids) and applies it to the overlay
+  entry's `max_concurrency` (clamped 1..16). The overlay previously hardcoded 1,
+  so llama.cpp slots started with `--parallel N` were unreachable by the queue.
+
+## v0.14.15 — 2026-12-20
+### Fixed
+- `_auto_review_launch` is bounded: one detached reviewer per finished job was
+  unbounded fan-out, so a burst of successes spawned a reviewer each, every one
+  calling a model. Slots are exclusive files holding the reviewer pid
+  (`COWCAT_AI_AUTO_REVIEW_MAX`, default 2), stale slots are reclaimed, and the
+  reviewer deletes its slot on exit. Gated after the full-app review.
+- `queue retry` resets `capacity_retries` (both the in-place and the cloned
+  handoff path), so a retried job is not punished for capacity waits it already
+  spent.
+- `_ssh_peer_exec` rejects peer aliases that start with `-` or contain
+  whitespace and inserts `--`, so an ssh alias can never be parsed as an option.
+- `cache_path` validates the key (`[A-Za-z0-9_-]{8,96}`) instead of concatenating
+  it into a path.
+- `_WORKER_ENV_KEYS` no longer forwards `PYTHONPATH`/`PYTHONHOME` to node workers.
+
 ## v0.14.14 — 2026-12-20
 ### Fixed
 - **Cross-workspace queue mutation.** `queue cancel`, `queue retry` and

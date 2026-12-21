@@ -1,0 +1,139 @@
+"""Regression tests for the five findings of the full-app review.
+
+Run: python3 -m unittest discover -s tests -v
+"""
+import importlib.util
+import json
+import os
+import shutil
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def fresh_router(env=None):
+    tmp = tempfile.mkdtemp(prefix="review-fix-")
+    for name in ("router.py", "registry.json"):
+        shutil.copy(os.path.join(ROOT, name), os.path.join(tmp, name))
+    with open(os.path.join(tmp, "config.json"), "w") as fh:
+        json.dump({"api_key": "dummy"}, fh)
+    os.environ["MODEL_ROUTER_HOME"] = tmp
+    for k, v in (env or {}).items():
+        os.environ[k] = v
+    spec = importlib.util.spec_from_file_location(
+        "router_fix_%d" % abs(hash(tmp)), os.path.join(tmp, "router.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod, tmp
+
+
+class AutoReviewCapTest(unittest.TestCase):
+    """One reviewer per finished job is a fan-out; a burst must not spawn N."""
+
+    def tearDown(self):
+        os.environ.pop("MODEL_ROUTER_HOME", None)
+        os.environ.pop("COWCAT_AI_AUTO_REVIEW_MAX", None)
+
+    def test_slots_bound_the_fan_out(self):
+        mod, tmp = fresh_router({"COWCAT_AI_AUTO_REVIEW_MAX": "2"})
+        try:
+            mod.auto_review_enabled = lambda: True
+            spawned = []
+            # Two reviewers can be launched, the third is refused.
+            self.assertTrue(mod._auto_review_launch("j1", spawn=lambda c, e: spawned.append(c)))
+            self.assertTrue(mod._auto_review_launch("j2", spawn=lambda c, e: spawned.append(c)))
+            self.assertFalse(mod._auto_review_launch("j3", spawn=lambda c, e: spawned.append(c)))
+            self.assertEqual(len(spawned), 2)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_disabled_never_spawns(self):
+        mod, tmp = fresh_router()
+        try:
+            mod.auto_review_enabled = lambda: False
+            self.assertFalse(mod._auto_review_launch("j1", spawn=lambda c, e: None))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class CacheKeyTest(unittest.TestCase):
+    def tearDown(self):
+        os.environ.pop("MODEL_ROUTER_HOME", None)
+
+    def test_rejects_traversal_and_accepts_digests(self):
+        mod, tmp = fresh_router()
+        try:
+            for bad in ("../../etc/passwd", "a/b", "", "x" * 200, "key with space"):
+                with self.assertRaises(ValueError, msg=bad):
+                    mod.cache_path(bad)
+            ok = mod.cache_path("0a1b2c3d4e5f6071")
+            self.assertTrue(ok.endswith("0a1b2c3d4e5f6071.json"))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class RetryResetTest(unittest.TestCase):
+    """A retried job gets its full capacity budget back."""
+
+    def tearDown(self):
+        os.environ.pop("MODEL_ROUTER_HOME", None)
+
+    def test_retry_clone_resets_capacity_retries(self):
+        mod, tmp = fresh_router()
+        try:
+            jid = "qtestcapacity"
+            job = {"id": jid, "status": "failed", "attempts": 3, "capacity_retries": 58,
+                   "model": "models/gemini-flash-lite-latest",
+                   "provider": "gemini", "workspace": "alpha", "max_attempts": 3,
+                   "job_task_class": "chat", "created": mod.now_iso(), "updated": mod.now_iso(),
+                   "events": []}
+            mod.queue_save(job)
+            import subprocess, sys
+            env = dict(os.environ, MODEL_ROUTER_HOME=tmp, MODEL_ROUTER_WORKSPACE="alpha")
+            proc = subprocess.run([sys.executable, os.path.join(tmp, "router.py"), "queue",
+                                   "retry", "--id", jid, "--no-start"],
+                                  cwd=tmp, capture_output=True, text=True, timeout=60, env=env)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            new_id = json.loads(proc.stdout)["id"]
+            fresh = mod.queue_load(new_id)
+            self.assertEqual(fresh.get("capacity_retries"), 0)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class WorkerEnvTest(unittest.TestCase):
+    def tearDown(self):
+        os.environ.pop("MODEL_ROUTER_HOME", None)
+        os.environ.pop("PYTHONPATH", None)
+
+    def test_no_inherited_module_path(self):
+        mod, tmp = fresh_router()
+        try:
+            env = {"PYTHONPATH": "/tmp/evil", "PYTHONHOME": "/tmp/evilhome", "PATH": "/usr/bin"}
+            out = mod.worker_env(environment=env, workspace="alpha")
+            self.assertNotIn("PYTHONPATH", out)
+            self.assertNotIn("PYTHONHOME", out)
+            self.assertEqual(out.get("PATH"), "/usr/bin")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class PeerAliasTest(unittest.TestCase):
+    def tearDown(self):
+        os.environ.pop("MODEL_ROUTER_HOME", None)
+
+    def test_alias_cannot_become_an_option(self):
+        mod, tmp = fresh_router()
+        try:
+            target = {"ip": "192.168.1.5", "alias": "-oProxyCommand=touch /tmp/pwn",
+                      "hostname": "x", "port": 22}
+            res = mod._ssh_peer_exec(target, "true")
+            self.assertFalse(res["ok"])
+            self.assertEqual(res["error"], "bad_alias")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

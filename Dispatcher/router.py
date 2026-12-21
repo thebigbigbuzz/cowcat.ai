@@ -908,6 +908,32 @@ def _llamaswap_server_is_lan(server):
     return all(_host_is_lan(urllib.parse.urlparse(u).hostname) for u in cands)
 
 
+def _llamaswap_model_concurrency(server_ids=None):
+    """Per-model slot overrides from config `llamaswap.model_concurrency`.
+
+    A llama-swap model started with `--parallel N` can serve N requests at once,
+    but the overlay used to hardcode max_concurrency=1, so those slots never got
+    used and every job queued behind the first. Keys are the api_model id (or the
+    full `llamaswap:<server>:<api>` id); values are clamped to the server."""
+    cfg = _llamaswap_config() or {}
+    raw = cfg.get("model_concurrency")
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for key, value in raw.items():
+        name = str(key or "").strip()
+        if not name:
+            continue
+        try:
+            n = int(value)
+        except (TypeError, ValueError):
+            continue
+        if n < 1:
+            continue
+        out[name] = min(n, 16)
+    return out
+
+
 def _llamaswap_allowed_servers(servers=None):
     """Configured llama-swap servers this process may contact or list.
 
@@ -1000,6 +1026,8 @@ def _llamaswap_inventory_scan(servers=None):
             arch = m.get("architecture") if isinstance(m.get("architecture"), dict) else {}
             modalities = "".join(arch.get("input_modalities")
                                   or m.get("input_modalities") or [])
+            overrides = _llamaswap_model_concurrency()
+            slots = overrides.get(api) or overrides.get("llamaswap:%s:%s" % (sid, api)) or 1
             entries.append({
                 "id": "llamaswap:%s:%s" % (sid, api),
                 "name": "llamaswap:%s:%s" % (sid, api),
@@ -1008,7 +1036,7 @@ def _llamaswap_inventory_scan(servers=None):
                 "family": "llamaswap",
                 "tier": "free",
                 "privacy": "remote",
-                "max_concurrency": 1,
+                "max_concurrency": max(1, int(slots)),
                 "context": (int(m.get("context_length")
                                     or (m.get("meta") or {}).get("n_ctx") or 0) or None),
                 "capability_class": meta["capability_class"],
@@ -1083,9 +1111,12 @@ def sync_llamaswap_inventory(force=False):
         return {"changed": False, "count": len(before), "stale": llamaswap_inventory_stale()}
     if not llamaswap_enabled():
         return {"changed": False, "count": 0, "stale": llamaswap_inventory_stale()}
+    # Catalogue outside the lock: the scan is HTTP against each server (up to a
+    # 5 s timeout each), and holding the lock across it made every other thread
+    # that wanted the overlay wait on the network.
+    entries, failed = _llamaswap_inventory_scan()
     with _LLAMASWAP_SYNC_LOCK:
         try:
-            entries, failed = _llamaswap_inventory_scan()
             before = llamaswap_inventory_overlay()
             if failed and before:
                 # Keep last known entries for servers we could not reach, and
@@ -1880,6 +1911,10 @@ def gate_check(reg, model, fam, approval_topic, state, tier=None,
 # ---------- response cache ----------
 
 def cache_path(key):
+    """Cache files are named by an opaque digest. Refuse anything else so a
+    caller can never traverse out of CACHE_DIR."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{8,96}", str(key or "")):
+        raise ValueError("cache key must be an opaque token, got %r" % (key,))
     return os.path.join(CACHE_DIR, key + ".json")
 
 
@@ -5453,34 +5488,123 @@ def auto_review_job(job_id, invoke=None):
     return record_auto_review(job, reviewer, parsed[0], parsed[1])
 
 
+AUTO_REVIEW_MAX_CONCURRENT = max(1, int(os.environ.get("COWCAT_AI_AUTO_REVIEW_MAX", "2")))
+_AUTO_REVIEW_SLOT_DIR = os.path.join(STATE_DIR, "auto_review_slots")
+_AUTO_REVIEW_SLOT_ENV = "COWCAT_AI_AUTO_REVIEW_SLOT"
+
+
+def _pid_alive(pid):
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def _auto_review_slot():
+    """Reserve one of AUTO_REVIEW_MAX_CONCURRENT review slots, or None.
+
+    One detached reviewer per finished job is unbounded fan-out: a burst of
+    successes used to spawn a reviewer each, every one making its own model
+    call, silently. Slots are exclusive files holding the reviewer's pid, so the
+    bound holds across worker processes and stale slots (crashed reviewers) are
+    reclaimed. The reviewer deletes its own slot when it exits."""
+    try:
+        os.makedirs(_AUTO_REVIEW_SLOT_DIR, exist_ok=True)
+    except OSError:
+        return None
+    for i in range(AUTO_REVIEW_MAX_CONCURRENT):
+        path = os.path.join(_AUTO_REVIEW_SLOT_DIR, "slot-%d" % i)
+        for attempt in (0, 1):
+            try:
+                fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                return {"path": path, "fd": fd, "pid": None}
+            except FileExistsError:
+                try:
+                    holder = int((open(path).read().strip() or "0"))
+                except (OSError, ValueError):
+                    holder = 0
+                if holder and _pid_alive(holder):
+                    break          # slot genuinely busy, try the next one
+                try:
+                    os.remove(path)  # stale slot from a dead reviewer
+                except OSError:
+                    break
+                if attempt:
+                    break
+            except OSError:
+                break
+    return None
+
+
+def _auto_review_slot_set_pid(slot, pid):
+    try:
+        slot["pid"] = int(pid)
+        os.write(slot["fd"], str(int(pid)).encode())
+        os.close(slot["fd"])
+        slot["fd"] = None
+    except (OSError, TypeError, ValueError):
+        _auto_review_slot_release(slot)
+
+
+def _auto_review_slot_release(slot):
+    if not slot:
+        return
+    try:
+        if slot.get("fd") is not None:
+            os.close(slot["fd"])
+    except OSError:
+        pass
+    try:
+        os.remove(slot["path"])
+    except OSError:
+        pass
+
+
 def _auto_review_launch(job_id, env=None, spawn=None):
     """Spawn the detached reviewer for a succeeded queue job. Silent: no
     queue entry, no inbox notification, no output. Never raises."""
     if not auto_review_enabled():
         return False
+    slot = _auto_review_slot()
+    if slot is None:
+        return False  # saturated: skip this review instead of fanning out
     try:
         cmd = [sys.executable, "-B", os.path.abspath(__file__),
                "auto-review", "--id", job_id]
+        child_env = dict(env if env is not None else os.environ)
+        child_env[_AUTO_REVIEW_SLOT_ENV] = slot["path"]
         if spawn is not None:
-            spawn(cmd, env)
+            spawn(cmd, child_env)
+            _auto_review_slot_set_pid(slot, os.getpid())
         else:
-            subprocess.Popen(cmd, stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL,
-                             start_new_session=True, close_fds=True,
-                             env=env if env is not None else dict(os.environ))
+            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL,
+                                    start_new_session=True, close_fds=True,
+                                    env=child_env)
+            # The reviewer owns the slot from here: it removes the file on exit.
+            _auto_review_slot_set_pid(slot, proc.pid)
         return True
     except Exception:  # noqa: BLE001 - review must never break a job
+        _auto_review_slot_release(slot)
         return False
 
 
 def cmd_auto_review(args):
     # Detached internal command: silent by contract (never prints to a user
     # surface); exit 0 whether or not a review was recorded.
+    slot_path = os.environ.get(_AUTO_REVIEW_SLOT_ENV)
     try:
         auto_review_job(args.id)
     except Exception:  # noqa: BLE001
         pass
+    finally:
+        if slot_path:
+            try:
+                os.remove(slot_path)  # release the launch slot for the next job
+            except OSError:
+                pass
     return 0
 
 
@@ -7073,9 +7197,11 @@ def _autoswitch_choose(job, tried):
 # Queue workers get only what the router itself needs. Everything else in the
 # parent environment (unrelated tokens, proxy overrides, DYLD_* tricks) stays out.
 _WORKER_ENV_KEYS = (
+    # PYTHONPATH/PYTHONHOME are deliberately absent: the worker runs the same
+    # interpreter and script by absolute path, and an inherited module path lets
+    # the caller shadow stdlib modules inside the node's worker process.
     "PATH", "HOME", "TMPDIR", "TZ", "LANG", "LC_ALL", "LC_CTYPE",
-    "PYTHONPATH", "PYTHONHOME", "PYTHONDONTWRITEBYTECODE",
-    "PYTHONIOENCODING", "SSL_CERT_FILE", "SSL_CERT_DIR",
+    "PYTHONDONTWRITEBYTECODE", "PYTHONIOENCODING", "SSL_CERT_FILE", "SSL_CERT_DIR",
     "GEMINI_API_KEY", "MODEL_ROUTER_HOME", "MODEL_ROUTER_SCRIPT",
     "MODEL_ROUTER_PYTHON", "MODEL_ROUTER_WORKSPACE",
     "MODEL_ROUTER_KEYCHAIN", "MODEL_ROUTER_PRIMARY_MODEL",
@@ -8269,7 +8395,7 @@ def cmd_queue_retry(args):
             clone = dict(job)
             clone.update(id=new_id, status="queued", created=ts, updated=ts,
                          started=None, finished=None, heartbeat=None, pid=None,
-                         attempts=0, error=None, result=None,
+                         attempts=0, capacity_retries=0, error=None, result=None,
                          cancel_requested=False, run_after=ts,
                          tried_models=[], autoswitches=0,
                          retry_of=args.id,
@@ -8296,7 +8422,8 @@ def cmd_queue_retry(args):
             queue_save(clone)
             retry_id = new_id
         else:
-            job.update(status="queued", attempts=0, error=None, result=None,
+            job.update(status="queued", attempts=0, capacity_retries=0,
+                       error=None, result=None,
                        started=None, finished=None, heartbeat=None, pid=None,
                        cancel_requested=False, run_after=now_iso(),
                        updated=now_iso())
@@ -9569,8 +9696,13 @@ def _ssh_peer_exec(target, remote_command, stdin_bytes=None, timeout=8.0):
     stdout must be a single JSON document, bounded by LAN_PEERS_MAX_BYTES."""
     if not _is_lan_ip_address(target.get("ip")):
         return {"ok": False, "error": "non_lan_target"}
+    alias = str(target.get("alias") or "")
+    # ssh parses a leading '-' as an option: refuse it outright and keep the
+    # '--' sentinel so a hostile alias can never smuggle -oProxyCommand.
+    if not alias or alias.startswith("-") or any(c.isspace() for c in alias):
+        return {"ok": False, "error": "bad_alias"}
     cmd = [LAN_PEERS_SSH_BIN] + _lan_peer_ssh_options(target) \
-        + [target["alias"], remote_command]
+        + ["--", alias, remote_command]
     kwargs = {"capture_output": True, "timeout": timeout,
               "env": _lan_peer_ssh_env()}
     try:

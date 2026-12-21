@@ -4,6 +4,40 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.9.47 — 2026-12-20
+### Fixed
+- **LAN inventory sync no longer holds its lock across the network.** The scan
+  calls each server's `/v1/models` with up to a 5 s timeout while holding
+  `_LLAMASWAP_SYNC_LOCK`, so any other thread that needed the overlay waited on
+  HTTP. The catalogue is now fetched outside the lock and only the read-merge-write
+  is serialized. Dispatcher 0.14.17.
+
+## v0.72.9.46 — 2026-12-20
+### Added
+- **Per-model LAN slot support.** `llamaswap.model_concurrency` in the node config
+  now sets a model's `max_concurrency` in the inventory overlay (clamped to 16),
+  so a llama-swap model started with `--parallel N` can actually serve N queued
+  jobs at once instead of one. Default stays 1 for every model without an entry.
+  Dispatcher 0.14.16.
+
+## v0.72.9.45 — 2026-12-20
+### Fixed
+Five findings from the full application review, all verified against the code:
+- **Auto-review fan-out is capped.** One detached reviewer per succeeded job had
+  no bound, so a burst of finishes spawned a reviewer each, every one making a
+  silent model call (quota burn exactly when the queue is busiest). Reviewers
+  now take one of `COWCAT_AI_AUTO_REVIEW_MAX` (default 2) exclusive slots; stale
+  slots from crashed reviewers are reclaimed and the reviewer releases its slot
+  on exit. Dispatcher 0.14.15.
+- **`queue retry` resets `capacity_retries`**, in place and in the cloned-handoff
+  path, so a retried job gets its full capacity-wait budget back.
+- **Peer SSH aliases cannot become options**: a leading `-`, whitespace or an
+  empty alias is refused and `--` guards the positional.
+- **Cache keys are validated** (`[A-Za-z0-9_-]{8,96}`), so `cache_path` can no
+  longer be talked into traversing out of the cache directory.
+- **Workers no longer inherit `PYTHONPATH`/`PYTHONHOME`**, which let a caller
+  shadow stdlib modules inside the node's worker process.
+
 ## v0.72.9.44 — 2026-12-20
 ### Fixed
 - **A job belongs to the workspace that submitted it.** The queue is shared by

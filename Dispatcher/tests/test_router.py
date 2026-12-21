@@ -4088,7 +4088,10 @@ class AutoReviewTest(unittest.TestCase):
                 "qid", env={"X": "1"},
                 spawn=lambda cmd, env: spawned.append((cmd, env))))
             self.assertEqual(spawned[0][0][-3:], ["auto-review", "--id", "qid"])
-            self.assertEqual(spawned[0][1], {"X": "1"})
+            # The caller's env is preserved and the reviewer is told which
+            # launch slot it owns, so it can release it on exit.
+            self.assertEqual(spawned[0][1].get("X"), "1")
+            self.assertIn("COWCAT_AI_AUTO_REVIEW_SLOT", spawned[0][1])
             os.environ["COWCAT_AI_AUTO_REVIEW"] = "0"
             try:
                 self.assertFalse(self.mod._auto_review_launch(
