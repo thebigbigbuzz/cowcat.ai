@@ -4,6 +4,15 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.22 — 2026-12-21
+### Fixed
+- **The 0.72.10.21 artifacts were not notarized** while the release notes said they
+  were. `make_dist.sh` branched the install text on the pkg signature alone; it now
+  distinguishes signed-and-notarized, app-notarized-only, and development-signed.
+  0.72.10.22 ships a Developer ID-signed, notarized, stapled app.
+- Release notes for a development-signed build no longer claim notarization and
+  describe the right-click > Open path instead.
+
 ## v0.72.10.21 — 2026-12-21
 ### Added
 - **Memory rules live in the context, not in a skill.** `AgentContext` injects
