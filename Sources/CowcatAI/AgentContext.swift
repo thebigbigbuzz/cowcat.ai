@@ -15,6 +15,20 @@ enum AgentContext {
     /// out the conversation.
     static let defaultSkillLimit = 25
 
+    /// How to use memory, injected with the indexes whenever a store exists.
+    ///
+    /// These rules used to live in a skill, which meant the tools, the stores
+    /// and the instructions could drift apart. They belong to the system, so
+    /// they are built from the same constants the tools enforce.
+    static let memoryGuidance = """
+    Memory rules:
+    - Recall first: memory_search on the task's terms, then memory_read the note. An index line is a pointer, not the fact.
+    - Record when done: one durable fact per note, with a description that makes future-you open it. No file contents, no keys, no transcripts.
+    - Scope: tools default to this workspace's private store. Master is shared and gated - scope=master without a grant returns \(MemoryAccess.approvalMarker); ask the user once, do not retry.
+    - Placement: project state, drafts and session detail stay in the workspace; general rules, preferences and shared-hardware facts belong in master, moved with memory_promote after a poll.
+    - Curate: one fact per note, under \(MasterMemory.noteByteLimit / 1000) KB, split rather than grow it; the index is capped. memory_due lists reviews that have come round; memory_validate before trusting the index.
+    """
+
 
     // MARK: - Public API
 
@@ -26,12 +40,19 @@ enum AgentContext {
         var blocks: [String] = []
         // Workspaces are isolated by default: their own store first, and the
         // shared master store only when the user has allowed it for this one.
+        // The rules ride along with whichever stores are visible, and stay out
+        // of the prompt entirely when neither exists.
+        var memory: [String] = []
         if let workspace = workspaceMemoryBlock(workspaceURL: workspaceURL), !workspace.isEmpty {
-            blocks.append(workspace)
+            memory.append(workspace)
         }
         if MemoryAccess.masterAllowed(workspaceURL),
            let master = masterMemoryBlock(), !master.isEmpty {
-            blocks.append(master)
+            memory.append(master)
+        }
+        if !memory.isEmpty {
+            blocks.append(memoryGuidance)
+            blocks.append(contentsOf: memory)
         }
         let discovered = skills ?? SkillStore.discover(workspaceURL: workspaceURL)
         if let index = skillIndex(skills: discovered, limit: skillLimit), !index.isEmpty {
@@ -47,9 +68,8 @@ enum AgentContext {
         guard let text = MasterMemory.indexText(limit: budgetBytes * 2, in: store) else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        let header = "Workspace memory (private to this workspace). Read a note with "
-            + "memory_read, search with memory_search, record with memory_write; all default "
-            + "to this store. Master memory is not available here unless the user allows it. Index:"
+        let header = "Workspace memory (private to this workspace; master is not "
+            + "available here unless the user allows it). Index:"
         return header + "\n" + cutToBudget(trimmed, budget: budgetBytes)
     }
 
@@ -59,9 +79,7 @@ enum AgentContext {
         guard let text = MasterMemory.indexText(limit: budgetBytes * 2) else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        var header = "Master memory (shared by every workspace on this machine). "
-            + "Read a note with memory_read, search with memory_search, record something "
-            + "with memory_write."
+        var header = "Master memory (shared by every workspace on this machine)."
         let due = MasterMemory.dueNotes()
         if !due.isEmpty {
             header += " \(due.count) note(s) are due for review (memory_due): "

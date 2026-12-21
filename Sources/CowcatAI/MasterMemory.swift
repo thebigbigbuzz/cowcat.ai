@@ -556,7 +556,7 @@ enum MasterMemoryTools {
                     "required": []]]],
             ["type": "function", "function": [
                 "name": "memory_search",
-                "description": "Search master memory by name, description or body text. Returns matching notes with their descriptions.",
+                "description": "Search memory notes by name, description or body text. Returns matching notes with their descriptions. scope=workspace by default.",
                 "parameters": ["type": "object", "properties": [
                     "query": ["type": "string", "description": "words to find"],
                     "limit": ["type": "integer", "description": "max notes (default 8)"],
@@ -564,7 +564,7 @@ enum MasterMemoryTools {
                     "required": ["query"]]]],
             ["type": "function", "function": [
                 "name": "memory_read",
-                "description": "Read one master-memory note by its slug (the filename without .md).",
+                "description": "Read one memory note by its slug (the filename without .md). scope=workspace by default.",
                 "parameters": ["type": "object", "properties": [
                     "name": ["type": "string", "description": "note slug, e.g. delegation-cost-policy"],
                     "scope": ["type": "string", "description": "workspace (default) or master"]],
@@ -614,7 +614,7 @@ enum MasterMemoryTools {
                 "description": "Copy a note from a workspace store into master memory once a ballot approves it. Never moves the source; refuses without a matching poll.",
                 "parameters": ["type": "object", "properties": [
                     "name": ["type": "string", "description": "note slug"],
-                    "source": ["type": "string", "description": "workspace store directory, e.g. <workspace>/.engramory-memory"],
+                    "source": ["type": "string", "description": "workspace store directory, e.g. <workspace>/.cowcat-memory"],
                     "poll": ["type": "string", "description": "ballot file name without .md"]],
                     "required": ["name", "source", "poll"]]]],
             ["type": "function", "function": [

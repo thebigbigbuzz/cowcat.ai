@@ -800,9 +800,19 @@ extension SelfTest {
         checks["context carries workspace memory"] = gatedContext.contains("Workspace memory")
         checks["context omits master when not allowed"] =
             !gatedContext.contains("Master memory (shared by every workspace")
+        // The rules travel with the indexes; they are not a skill any more.
+        checks["context carries the memory rules"] = gatedContext.contains("Memory rules:")
+            && gatedContext.contains(MemoryAccess.approvalMarker)
+            && gatedContext.contains("memory_due")
+        let bareContext = AgentContext.build(
+            workspaceURL: root.appendingPathComponent("no-store", isDirectory: true), skills: [])
+        checks["memory rules stay out when there is no store"] =
+            !bareContext.contains("Memory rules:")
         MemoryAccess.setMasterAllowed(true, for: isoWS)
         let sharedContext = AgentContext.build(workspaceURL: isoWS, skills: [])
         checks["context adds master when allowed"] = sharedContext.contains("Master memory")
+        checks["rules are injected once"] =
+            sharedContext.components(separatedBy: "Memory rules:").count - 1 == 1
         checks["context is scoped to the workspace asking"] =
             sharedContext.contains("Master memory")
             && !MemoryAccess.masterAllowed(otherWS)
