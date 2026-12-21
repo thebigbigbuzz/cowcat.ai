@@ -107,3 +107,38 @@ class DisconnectedPeerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LinkAttributionTest(unittest.TestCase):
+    """A model served by a link device must not be reported as this machine's."""
+
+    def tearDown(self):
+        os.environ.pop("MODEL_ROUTER_HOME", None)
+
+    def test_local_entry_is_tagged_when_a_link_device_serves_it(self):
+        mod, tmp = fresh_router()
+        try:
+            local_row = {"id": "local:lmstudio-community/Qwen3-14B-MLX-4bit",
+                         "api_model": "qwen3-14b-mlx", "privacy": "local",
+                         "family": "lmstudio-local"}
+            mod.save_json(mod.LOCAL_INVENTORY_PATH, {
+                "schema": 1, "generated": mod.now_iso(), "hash": "x", "retired": [],
+                "entries": [dict(LINK_ENTRY, id="local:devicea:qwen3-14b-mlx",
+                                 api_model="qwen3-14b-mlx")]})
+            mod._LINK_CLIENTS.update(at=mod.time.time(), snapshot={
+                "peers": {"devicea": {"deviceName": "Box", "connected": True}},
+                "active": ["devicea"]})
+            reg = mod.registry_with_local({"lmstudio-local": {"models": [local_row]}})
+            row = reg["lmstudio-local"]["models"][0]
+            self.assertEqual(row.get("device_id"), "devicea")
+            self.assertEqual(row.get("privacy"), "cloud")
+            self.assertEqual(mod.model_class("lmstudio-local", row), "lmstudio-cloud")
+            # and it disappears when that device goes away
+            mod._LINK_CLIENTS.update(at=mod.time.time(), snapshot={
+                "peers": {"devicea": {"deviceName": "Box", "connected": False}},
+                "active": []})
+            reg = mod.load_registry_strict()
+            ids = [m.get("id") for m in reg["lmstudio-local"]["models"]]
+            self.assertNotIn("local:lmstudio-community/Qwen3-14B-MLX-4bit", ids)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)

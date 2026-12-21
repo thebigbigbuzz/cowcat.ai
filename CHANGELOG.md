@@ -4,6 +4,16 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.02 — 2026-12-20
+### Fixed
+- **A model served by a linked device is no longer reported as this Mac's own.**
+  When the registry also carried a same-name local entry, dedupe kept the local
+  one, so an LM Link model appeared as `local`/`privacy: local` and could be
+  chosen for on-device or sensitive work it cannot satisfy. The overlay knows
+  which device serves an api_model: such an entry is now attributed to the device
+  (class `lmstudio-cloud`, `privacy: cloud`) while it is connected, and dropped
+  when it is not. Dispatcher 0.14.19.
+
 ## v0.72.10.01 — 2026-12-20
 ### Fixed
 - **LM Link models are cloud models, and dead devices are no longer listed.**

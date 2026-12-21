@@ -3,6 +3,13 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.14.19 — 2026-12-20
+### Fixed
+- `registry_with_local` attributes a registry "local" entry to the link device
+  that actually serves its api_model (device_id + `privacy: cloud`, class
+  `lmstudio-cloud`) and drops it when that device is not connected, instead of
+  letting the local entry win the dedupe and masquerade as on-device hardware.
+
 ## v0.14.18 — 2026-12-20
 ### Fixed
 - `model_class` maps an LM Link device model to `lmstudio-cloud` (a relay can
