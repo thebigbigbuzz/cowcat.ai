@@ -485,6 +485,12 @@ extension SelfTest {
                                     isDirectory: true)
         setenv("COWCAT_AI_MEMORY_ROOT", root.path, 1)
         defer { unsetenv("COWCAT_AI_MEMORY_ROOT") }
+        // The master cases below run as an approved workspace; the isolation
+        // block later revokes the approval to prove the gate.
+        let testWS = root.appendingPathComponent("wsbase", isDirectory: true)
+        try? fm.createDirectory(at: testWS, withIntermediateDirectories: true)
+        MemoryAccess.activeWorkspaceURL = testWS
+        MemoryAccess.setMasterAllowed(true, for: testWS)
 
         try? fm.createDirectory(at: root, withIntermediateDirectories: true)
         let seed = """
@@ -510,21 +516,21 @@ extension SelfTest {
 
         checks["store detected"] = MasterMemory.isInstalled
         checks["index tool returns the index"] = {
-            if case .ok(let text) = MasterMemoryTools.execute(name: "memory_index", argumentsJSON: "{}") {
+            if case .ok(let text) = MasterMemoryTools.execute(name: "memory_index", argumentsJSON: "{\"scope\":\"master\"}") {
                 return text.contains("Master Memory Index")
             }
             return false
         }()
         checks["search finds a note by body text"] = {
             if case .ok(let text) = MasterMemoryTools.execute(
-                name: "memory_search", argumentsJSON: "{\"query\":\"assertions\"}") {
+                name: "memory_search", argumentsJSON: "{\"query\":\"assertions\",\"scope\":\"master\"}") {
                 return text.contains("verification-before-trust")
             }
             return false
         }()
         checks["read returns the note"] = {
             if case .ok(let text) = MasterMemoryTools.execute(
-                name: "memory_read", argumentsJSON: "{\"name\":\"verification-before-trust\"}") {
+                name: "memory_read", argumentsJSON: "{\"name\":\"verification-before-trust\",\"scope\":\"master\"}") {
                 return text.contains("Evidence before assertions")
             }
             return false
@@ -532,7 +538,7 @@ extension SelfTest {
 
         // write: new note + pointer, frontmatter supplied by the store
         let writeArgs = "{\"name\":\"memory-tool-probe\",\"type\":\"feedback\","
-            + "\"description\":\"probe note\",\"body\":\"One fact only.\"}"
+            + "\"description\":\"probe note\",\"body\":\"One fact only.\",\"scope\":\"master\"}"
         let wrote: Bool = {
             if case .ok = MasterMemoryTools.execute(name: "memory_write", argumentsJSON: writeArgs) {
                 return true
@@ -633,7 +639,7 @@ extension SelfTest {
         if case .error = MasterMemoryTools.execute(
             name: "memory_write",
             argumentsJSON: "{\"name\":\"long-desc\",\"type\":\"reference\","
-                + "\"description\":\"\(String(repeating: "d", count: 200))\",\"body\":\"b\"}") {
+                + "\"description\":\"\(String(repeating: "d", count: 400))\",\"body\":\"b\"}") {
             shortDescRefused = true
         }
         checks["description over the budget refused"] = shortDescRefused
@@ -643,7 +649,8 @@ extension SelfTest {
             .write(to: strayNote, atomically: true, encoding: .utf8)
         _ = MasterMemoryTools.execute(name: "memory_write",
                                       argumentsJSON: "{\"name\":\"stray-note\",\"type\":\"reference\","
-                                        + "\"description\":\"stray\",\"body\":\"body\",\"replace\":true}")
+                                        + "\"description\":\"stray\",\"body\":\"body\",\"replace\":true,"
+                                        + "\"scope\":\"master\"}")
         let repaired = (try? String(contentsOf: root.appendingPathComponent("MEMORY.md"),
                                     encoding: .utf8)) ?? ""
         checks["replace repairs a missing pointer"] = repaired.contains("stray-note.md")
@@ -714,6 +721,48 @@ extension SelfTest {
         }()
         checks["poll then delete works"] = pollPath != nil && deleted
             && !fm.fileExists(atPath: root.appendingPathComponent("stray-note.md").path)
+
+        // ---- workspace isolation: own store by default, master gated
+        let isoWS = root.appendingPathComponent("workspace", isDirectory: true)
+        try? fm.createDirectory(at: ws, withIntermediateDirectories: true)
+        MemoryAccess.activeWorkspaceURL = isoWS
+        MemoryAccess.setMasterAllowed(false, for: isoWS)
+        _ = MasterMemoryTools.execute(name: "memory_write",
+                                      argumentsJSON: "{\"name\":\"ws-note\",\"type\":\"project\","
+                                        + "\"description\":\"workspace fact\",\"body\":\"private to ws\"}")
+        let wsStore = MemoryAccess.workspaceStore(isoWS)
+        checks["default scope writes into the workspace store"] =
+            fm.fileExists(atPath: wsStore.appendingPathComponent("ws-note.md").path)
+        checks["workspace write does not touch master"] =
+            !fm.fileExists(atPath: root.appendingPathComponent("ws-note.md").path)
+        var masterRefused = false
+        if case .error(let message) = MasterMemoryTools.execute(
+            name: "memory_write",
+            argumentsJSON: "{\"name\":\"master-note\",\"type\":\"reference\","
+                + "\"description\":\"shared fact\",\"body\":\"shared\",\"scope\":\"master\"}") {
+            masterRefused = message.contains(MemoryAccess.approvalMarker)
+        }
+        checks["master refused until approved"] = masterRefused
+        MemoryAccess.setMasterAllowed(true, for: isoWS)
+        var masterWritten = false
+        if case .ok = MasterMemoryTools.execute(
+            name: "memory_write",
+            argumentsJSON: "{\"name\":\"master-note\",\"type\":\"reference\","
+                + "\"description\":\"shared fact\",\"body\":\"shared\",\"scope\":\"master\"}") {
+            masterWritten = true
+        }
+        checks["approved master write lands in master"] = masterWritten
+            && fm.fileExists(atPath: root.appendingPathComponent("master-note.md").path)
+        // context: workspace index always, master only when allowed
+        MemoryAccess.setMasterAllowed(false, for: isoWS)
+        let gatedContext = AgentContext.build(workspaceURL: isoWS, skills: [])
+        checks["context carries workspace memory"] = gatedContext.contains("Workspace memory")
+        checks["context omits master when not allowed"] =
+            !gatedContext.contains("Master memory (shared by every workspace")
+        MemoryAccess.setMasterAllowed(true, for: isoWS)
+        let sharedContext = AgentContext.build(workspaceURL: isoWS, skills: [])
+        checks["context adds master when allowed"] = sharedContext.contains("Master memory")
+        MemoryAccess.setMasterAllowed(false, for: isoWS)
 
         detail["root"] = root.path
         detail["index_bytes"] = indexAfter.utf8.count

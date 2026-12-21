@@ -69,8 +69,10 @@ enum MasterMemory {
         return slug.range(of: "^[a-z0-9]+(-[a-z0-9]+)*$", options: .regularExpression) != nil
     }
 
-    static func indexText(limit: Int = hardIndexBytes) -> String? {
-        guard let text = try? String(contentsOf: indexURL, encoding: .utf8) else { return nil }
+    static func indexText(limit: Int = hardIndexBytes, in store: URL? = nil) -> String? {
+        let root = store ?? Self.root
+        let url = root.appendingPathComponent(indexName)
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
         return byteLimited(text, limit: limit)
     }
 
@@ -79,7 +81,8 @@ enum MasterMemory {
     }
 
     /// Every note as (slug, description, type), read from frontmatter.
-    static func notes() -> [(slug: String, description: String, type: String)] {
+    static func notes(in store: URL? = nil) -> [(slug: String, description: String, type: String)] {
+        let root = store ?? Self.root
         guard let files = try? FileManager.default.contentsOfDirectory(
             at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
         else { return [] }
@@ -94,15 +97,17 @@ enum MasterMemory {
         return out
     }
 
-    static func search(_ query: String, limit: Int = 8) -> [(slug: String, description: String)] {
+    static func search(_ query: String, limit: Int = 8,
+                       in store: URL? = nil) -> [(slug: String, description: String)] {
+        let root = store ?? Self.root
         let needle = query.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         guard !needle.isEmpty else { return [] }
         var hits: [(String, String)] = []
-        for note in notes() {
+        for note in notes(in: root) {
             let slugHit = note.slug.contains(needle.replacingOccurrences(of: " ", with: "-"))
                 || note.slug.contains(needle)
             var bodyHit = false
-            if let text = try? String(contentsOf: noteURL(note.slug), encoding: .utf8) {
+            if let text = try? String(contentsOf: root.appendingPathComponent(note.slug + ".md"), encoding: .utf8) {
                 bodyHit = text.lowercased().contains(needle)
             }
             if slugHit || note.description.lowercased().contains(needle) || bodyHit {
@@ -113,9 +118,10 @@ enum MasterMemory {
         return hits
     }
 
-    static func read(_ slug: String) throws -> String {
+    static func read(_ slug: String, in store: URL? = nil) throws -> String {
+        let root = store ?? Self.root
         guard slugIsValid(slug) else { throw MemoryError.badSlug(slug) }
-        let url = noteURL(slug)
+        let url = root.appendingPathComponent(slug + ".md")
         guard let text = try? String(contentsOf: url, encoding: .utf8) else {
             throw MemoryError.refused("no note named '\(slug)' in \(root.path)")
         }
@@ -125,9 +131,13 @@ enum MasterMemory {
     /// Create a note (or replace one with `replace`) and add its index pointer.
     @discardableResult
     static func write(slug: String, type: String, description: String, body: String,
-                      scope: String? = nil, replace: Bool = false) throws -> String {
-        guard isInstalled else { throw MemoryError.missingStore }
+                      scope: String? = nil, replace: Bool = false,
+                      in store: URL? = nil) throws -> String {
+        let root = store ?? Self.root
         let slug = slug.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard slug != "memory" else {
+            throw MemoryError.refused("'memory' is the index file, not a note name")
+        }
         guard slugIsValid(slug) else { throw MemoryError.badSlug(slug) }
         guard validTypes.contains(type) else { throw MemoryError.badType(type) }
         let desc = description.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -142,7 +152,7 @@ enum MasterMemory {
         if let scope, !validScopes.contains(scope) {
             throw MemoryError.refused("invalid scope '\(scope)': use global or repo")
         }
-        let url = noteURL(slug)
+        let url = root.appendingPathComponent(slug + ".md")
         let fm = FileManager.default
         let exists = fm.fileExists(atPath: url.path)
         if exists && !replace { throw MemoryError.exists(slug) }
@@ -166,9 +176,10 @@ enum MasterMemory {
 
         """
         let (newIndex, warning) = try indexWithPointer(slug: slug, description: desc,
-                                                       type: type, existing: exists)
+                                                       type: type, existing: exists,
+                                                       in: root)
         try atomicWrite(Data(text.utf8), to: url)
-        try atomicWrite(Data(newIndex.utf8), to: indexURL)
+        try atomicWrite(Data(newIndex.utf8), to: root.appendingPathComponent(indexName))
         var message = "wrote \(url.path) and updated the index"
         if let warning { message += "\nNOTE: \(warning)" }
         return message
@@ -194,11 +205,11 @@ enum MasterMemory {
     }
 
     static func indexWithPointer(slug: String, description: String, type: String,
-                                 existing: Bool) throws -> (String, String?) {
-        guard let current = try? String(contentsOf: indexURL, encoding: .utf8) else {
-            throw MemoryError.missingStore
-        }
-        let hasPointer = current.contains("](\(slug).md)")
+                                 existing: Bool, in store: URL? = nil) throws -> (String, String?) {
+        let root = store ?? Self.root
+        let indexURL = root.appendingPathComponent(indexName)
+        let current = (try? String(contentsOf: indexURL, encoding: .utf8)) ?? seedIndex()
+        let hasPointer = current.contains("](" + slug + ".md)")
         if existing && hasPointer { return (current, softCapWarning(for: current)) }
         // A note written outside the app may have no pointer: fall through and
         // repair it (the same insertion path handles both cases).
@@ -240,6 +251,11 @@ enum MasterMemory {
                 + "\(softIndexLines)/\(softIndexBytes)). Run memory_compact for what to merge or archive."
         }
         return nil
+    }
+
+    /// A brand-new store (a workspace on first write) starts with a valid index.
+    static func seedIndex() -> String {
+        "# Memory Index\n\n> Pointers only. The content lives in the linked files.\n\n## feedback\n\n## project\n\n## reference\n"
     }
 
     /// A short hook for an index line, from the description's first clause.
@@ -534,31 +550,36 @@ enum MasterMemoryTools {
         [
             ["type": "function", "function": [
                 "name": "memory_index",
-                "description": "Master memory index: the pointer list shared by every workspace on this machine. Read it before assuming you do not know something.",
-                "parameters": ["type": "object", "properties": [:], "required": []]]],
+                "description": "Memory index. scope=workspace (default) is this workspace's own store; scope=master is the shared store, which needs the user's approval first.",
+                "parameters": ["type": "object", "properties": [
+                    "scope": ["type": "string", "description": "workspace (default) or master"]],
+                    "required": []]]],
             ["type": "function", "function": [
                 "name": "memory_search",
                 "description": "Search master memory by name, description or body text. Returns matching notes with their descriptions.",
                 "parameters": ["type": "object", "properties": [
                     "query": ["type": "string", "description": "words to find"],
-                    "limit": ["type": "integer", "description": "max notes (default 8)"]],
+                    "limit": ["type": "integer", "description": "max notes (default 8)"],
+                    "scope": ["type": "string", "description": "workspace (default) or master"]],
                     "required": ["query"]]]],
             ["type": "function", "function": [
                 "name": "memory_read",
                 "description": "Read one master-memory note by its slug (the filename without .md).",
                 "parameters": ["type": "object", "properties": [
-                    "name": ["type": "string", "description": "note slug, e.g. delegation-cost-policy"]],
+                    "name": ["type": "string", "description": "note slug, e.g. delegation-cost-policy"],
+                    "scope": ["type": "string", "description": "workspace (default) or master"]],
                     "required": ["name"]]]],
             ["type": "function", "function": [
                 "name": "memory_write",
-                "description": "Record one durable, general fact in master memory (one fact per note, frontmatter added for you, index pointer added for you). Promotion from a workspace store and any deletion are poll-gated: this tool refuses both.",
+                "description": "Record one durable fact (one fact per note; frontmatter and the index pointer are added for you). scope=workspace (default) writes to this workspace's private store; scope=master writes the shared store and needs the user's approval first. Promotion and deletion are poll-gated and refused here.",
                 "parameters": ["type": "object", "properties": [
                     "name": ["type": "string", "description": "kebab-case slug, <=60 chars"],
                     "type": ["type": "string", "description": "user | feedback | project | reference"],
                     "description": ["type": "string", "description": "one line that makes future you open it"],
                     "body": ["type": "string", "description": "the fact, plain prose"],
-                    "scope": ["type": "string", "description": "global or repo (optional)"],
-                    "replace": ["type": "boolean", "description": "true to update an existing note"]],
+                    "note_scope": ["type": "string", "description": "global or repo (optional)"],
+                    "replace": ["type": "boolean", "description": "true to update an existing note"],
+                    "scope": ["type": "string", "description": "workspace (default) or master (approval required)"]],
                     "required": ["name", "type", "description", "body"]]]],
             ["type": "function", "function": [
                 "name": "memory_validate",
@@ -606,6 +627,31 @@ enum MasterMemoryTools {
         ]
     }
 
+    enum ScopeError: LocalizedError {
+        case masterNeedsApproval
+        var errorDescription: String? {
+            MemoryAccess.approvalMarker + ": " + MemoryAccess.masterRefusal
+        }
+    }
+
+    /// workspace (default) resolves to this workspace's own store; master needs
+    /// the user's permission for this workspace.
+    static func resolveStore(_ args: [String: Any]) throws -> URL {
+        let scope = (args["scope"] as? String ?? "workspace").lowercased()
+        if scope == "master" || scope == "global" {
+            guard MemoryAccess.masterAllowed() else { throw ScopeError.masterNeedsApproval }
+            return MasterMemory.root
+        }
+        let store = MemoryAccess.workspaceStore()
+        try? FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+        return store
+    }
+
+    static func scopeName(_ args: [String: Any]) -> String {
+        let scope = (args["scope"] as? String ?? "workspace").lowercased()
+        return (scope == "master" || scope == "global") ? "master" : "workspace"
+    }
+
     static func execute(name: String, argumentsJSON: String) -> ToolResult {
         let args: [String: Any]
         if let data = argumentsJSON.data(using: .utf8),
@@ -617,19 +663,21 @@ enum MasterMemoryTools {
         do {
             switch name {
             case "memory_index":
-                guard let text = MasterMemory.indexText() else {
-                    throw MasterMemory.MemoryError.missingStore
+                let store = try resolveStore(args)
+                guard let text = MasterMemory.indexText(in: store) else {
+                    return .ok("this \(scopeName(args)) store has no notes yet")
                 }
                 return .ok(text)
             case "memory_search":
                 guard let query = args["query"] as? String else { return .error("missing query") }
                 let limit = min(max((args["limit"] as? Int) ?? 8, 1), 20)
-                let hits = MasterMemory.search(query, limit: limit)
+                let store = try resolveStore(args)
+                let hits = MasterMemory.search(query, limit: limit, in: store)
                 guard !hits.isEmpty else { return .ok("no notes matched '\(query)'") }
                 return .ok(hits.map { "- \($0.slug): \($0.description)" }.joined(separator: "\n"))
             case "memory_read":
                 guard let slug = args["name"] as? String else { return .error("missing name") }
-                return .ok(try MasterMemory.read(slug))
+                return .ok(try MasterMemory.read(slug, in: try resolveStore(args)))
             case "memory_write":
                 guard let slug = args["name"] as? String,
                       let type = args["type"] as? String,
@@ -639,8 +687,9 @@ enum MasterMemoryTools {
                 }
                 let path = try MasterMemory.write(slug: slug, type: type,
                                                   description: description, body: body,
-                                                  scope: args["scope"] as? String,
-                                                  replace: (args["replace"] as? Bool) ?? false)
+                                                  scope: args["note_scope"] as? String,
+                                                  replace: (args["replace"] as? Bool) ?? false,
+                                                  in: try resolveStore(args))
                 return .ok("wrote \(path) and added its index pointer")
             case "memory_validate":
                 let findings = MasterMemory.validate()

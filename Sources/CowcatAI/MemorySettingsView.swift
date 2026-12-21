@@ -30,6 +30,7 @@ struct MemorySettingsView: View {
     @State private var query = ""
     @State private var notes: [(slug: String, description: String, type: String)]
     @State private var due: [(slug: String, due: String)]
+    @State private var masterAllowed = MemoryAccess.masterAllowed()
 
     init() {
         // Preload so the first frame is already correct (and an offscreen render
@@ -47,6 +48,10 @@ struct MemorySettingsView: View {
         return "\(lines) lines · \(text.utf8.count) bytes (soft \(MasterMemory.softIndexLines)/\(MasterMemory.softIndexBytes), hard \(MasterMemory.hardIndexLines)/\(MasterMemory.hardIndexBytes))"
     }
 
+    private var workspaceNoteCount: Int {
+        MasterMemory.notes(in: MemoryAccess.workspaceStore()).count
+    }
+
     private var filtered: [(slug: String, description: String, type: String)] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !needle.isEmpty else { return notes }
@@ -57,6 +62,37 @@ struct MemorySettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                SettingsSectionHeader(title: "Workspace memory")
+                SettingsRow(label: "Workspace") {
+                    Text(MemoryAccess.activeWorkspaceURL.path)
+                        .font(AppTheme.Text.label)
+                        .lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 8)
+                    Button("Reveal in Finder") {
+                        NSWorkspace.shared.open(MemoryAccess.workspaceStore())
+                    }
+                }
+                SettingsRow(label: "Store") {
+                    Text("\(MemoryAccess.workspaceFolder)/ · \(workspaceNoteCount) notes")
+                        .font(AppTheme.Text.label)
+                }
+                SettingsRow(label: "Master access") {
+                    Toggle("Allow this workspace to use master memory",
+                           isOn: $masterAllowed)
+                        .toggleStyle(.switch)
+                        .font(AppTheme.Text.label)
+                        .onChange(of: masterAllowed) { _, allowed in
+                            MemoryAccess.setMasterAllowed(allowed)
+                            refresh()
+                        }
+                }
+                SettingsNote("Workspaces are isolated by default: their own notes, their own "
+                             + "index. Master memory - shared by every workspace - is injected and "
+                             + "readable only after you allow it here, or approve the prompt the "
+                             + "first time a workspace asks for it.")
+            }
+
             VStack(alignment: .leading, spacing: 8) {
                 SettingsSectionHeader(title: "Master memory")
                 SettingsRow(label: "Folder") {
