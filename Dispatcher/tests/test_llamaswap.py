@@ -581,3 +581,35 @@ class SensitiveLlamaswapTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ModelConcurrencyTest(unittest.TestCase):
+    """Slots a server really has must reach the queue's capacity model."""
+
+    def tearDown(self):
+        os.environ.pop("MODEL_ROUTER_HOME", None)
+
+    def test_model_concurrency_override_is_applied(self):
+        with Stub() as a:
+            mod, tmp = fresh_router({
+                "servers": [{"id": "a", "base_url": a.base()}],
+                "llamaswap_keys": {"a": "sekret"},
+                "model_concurrency": {"qwen4-35b": 2, "flint-1.1": 3}})
+            mod.sync_llamaswap_inventory(force=True)
+            by_api = {e["api_model"]: e for e in mod.llamaswap_inventory_overlay()}
+            self.assertEqual(by_api["qwen4-35b"]["max_concurrency"], 2)
+            self.assertEqual(by_api["flint-1.1"]["max_concurrency"], 3)
+            self.assertEqual(by_api["gemma-4-12b"]["max_concurrency"], 1)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_override_is_clamped(self):
+        with Stub() as a:
+            mod, tmp = fresh_router({
+                "servers": [{"id": "a", "base_url": a.base()}],
+                "llamaswap_keys": {"a": "sekret"},
+                "model_concurrency": {"qwen4-35b": 999, "flint-1.1": 0}})
+            mod.sync_llamaswap_inventory(force=True)
+            by_api = {e["api_model"]: e for e in mod.llamaswap_inventory_overlay()}
+            self.assertLessEqual(by_api["qwen4-35b"]["max_concurrency"], 16)
+            self.assertEqual(by_api["flint-1.1"]["max_concurrency"], 1)
+        shutil.rmtree(tmp, ignore_errors=True)
