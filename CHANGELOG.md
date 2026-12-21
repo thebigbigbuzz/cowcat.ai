@@ -4,6 +4,20 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.13 — 2026-12-20
+### Changed
+- **Memory access is one user decision, applied to every agent and model.**
+  Master-memory sharing is a single switch (Settings → Memory → "Share master
+  memory with agents"). It is no longer scoped per workspace, so a remote
+  workspace, a LAN model and a cloud model get exactly the same answer as the
+  local one - the user decides once, and no agent class is special-cased.
+- Storage stays isolated by design: each workspace keeps its own
+  `.cowcat-memory/` store and tools default to it. Isolation is about where notes
+  live, not who is allowed to read them.
+
+`--memory-tool-test`: 36 checks, including that the gate is global rather than
+per workspace. App 0.72.10.13.
+
 ## v0.72.10.12 — 2026-12-20
 ### Fixed
 - **The master-memory sync is one-way and authoritative.** The previous two-way

@@ -3592,11 +3592,11 @@ enum SelfTest {
             && AgentContext.shortSummary(longSummary).hasSuffix("…")
 
         // 6. Master memory precedes the skill list when the workspace is allowed.
-        MemoryAccess.setMasterAllowed(true, for: temp)
+        MemoryAccess.setMasterAllowed(true)
         let both = AgentContext.build(workspaceURL: temp, skills: many)
         checks["ordering_memory_first"] = position(both, "Master memory") >= 0
             && position(both, "Master memory") < position(both, "Installed skills")
-        MemoryAccess.setMasterAllowed(false, for: temp)
+        MemoryAccess.setMasterAllowed(false)
 
         // 7. Prefix injection keeps order and never mutates the history.
         let history = [ChatMessage(role: "user", content: "hi")]

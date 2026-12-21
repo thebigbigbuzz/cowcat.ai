@@ -490,7 +490,7 @@ extension SelfTest {
         let testWS = root.appendingPathComponent("wsbase", isDirectory: true)
         try? fm.createDirectory(at: testWS, withIntermediateDirectories: true)
         MemoryAccess.activeWorkspaceURL = testWS
-        MemoryAccess.setMasterAllowed(true, for: testWS)
+        MemoryAccess.setMasterAllowed(true)
 
         try? fm.createDirectory(at: root, withIntermediateDirectories: true)
         let seed = """
@@ -742,7 +742,13 @@ extension SelfTest {
                 + "\"description\":\"shared fact\",\"body\":\"shared\",\"scope\":\"master\"}") {
             masterRefused = message.contains(MemoryAccess.approvalMarker)
         }
-        checks["master refused until approved"] = masterRefused
+        checks["master refused until the user enables sharing"] = masterRefused
+        // access is not per workspace: a different workspace sees the same answer
+        let otherWS = root.appendingPathComponent("other-ws", isDirectory: true)
+        try? fm.createDirectory(at: otherWS, withIntermediateDirectories: true)
+        MemoryAccess.setMasterAllowed(false)
+        checks["gate is global, not per workspace"] =
+            !MemoryAccess.masterAllowed(otherWS) && !MemoryAccess.masterAllowed(isoWS)
         MemoryAccess.setMasterAllowed(true, for: isoWS)
         var masterWritten = false
         if case .ok = MasterMemoryTools.execute(
