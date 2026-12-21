@@ -1805,10 +1805,12 @@ enum SelfTest {
         try? "---\nname: demo-skill\ndescription: fixture\n---\n".write(
             to: projectRoot.appendingPathComponent("SKILL.md"),
             atomically: true, encoding: .utf8)
+        // Skills come only from the app storage directory now: a skill sitting
+        // in a workspace must NOT be discovered, and nothing else may be either.
         let discovered = SkillStore.discover(workspaceURL: dir.appendingPathComponent("project"))
-        let discoveryOK = discovered.contains {
-            $0.source == "project" && $0.name == "demo-skill"
-        }
+        let discoveryOK = !discovered.contains { $0.name == "demo-skill" || $0.source == "project" }
+            && SkillStore.rootURLs(workspaceURL: dir.appendingPathComponent("project"))
+                == [CowcatAIPaths.skillsRoot]
         let file = dir.appendingPathComponent("SKILL.md")
         let original = "---\nname: demo\ndescription: \"demo skill\"\n---\n\n# Demo\nBody text.\n"
         try? original.write(to: file, atomically: true, encoding: .utf8)
@@ -1881,26 +1883,18 @@ enum SelfTest {
             }
         }
         try? FileManager.default.removeItem(at: marketRoot)
-        // Courtesy roots are never written to, not even by a direct call.
-        var courtesyGuardOK = false
-        let courtesyRoot = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".lmstudio/skills", isDirectory: true)
-        if let candidate = try? SkillMarketplace.fetchText(
-            good, rawURL: URL(string: "https://raw.githubusercontent.com/o/r/HEAD/SKILL.md")!) {
-            do {
-                _ = try SkillMarketplace.install(candidate, into: courtesyRoot)
-            } catch {
-                courtesyGuardOK = true
-            }
-        }
-        // cowcat.ai' own library is a visible folder under Documents.
-        let cowcatAIRootOK = SkillStore.cowcatAIRoot().path.hasSuffix("Documents/cowcat.ai/Skills")
+        // Skills live permanently in the app storage directory; the loader and
+        // the sandbox see that one root and never a legacy folder.
+        let storageSkills = CowcatAIPaths.skillsRoot
+        let courtesyGuardOK = SkillStore.globalRoots() == [storageSkills]
+            && SkillStore.rootURLs(workspaceURL: nil) == [storageSkills]
+        let cowcatAIRootOK = storageSkills.path.hasSuffix("Application Support/cowcat.ai/skills")
         let marketOK = market && installOK && provenanceOK && secondaryOK
             && courtesyGuardOK && cowcatAIRootOK
 
         let allOK = ok && discoveryOK && marketOK
         emit(["status": allOK ? "ok" : "error",
-              "front_matter_edits": ok, "project_discovery": discoveryOK,
+              "front_matter_edits": ok, "workspace_scan_disabled": discoveryOK,
               "skill_marketplace": marketOK, "marketplace_urls": market,
               "marketplace_secondary": secondaryOK,
               "marketplace_courtesy_guard": courtesyGuardOK,

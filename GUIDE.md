@@ -372,18 +372,22 @@ least one model, either unauthenticated or with a configured key.
 
 ## Skills
 
-cowcat.ai keeps its skills in a normal, visible folder:
+Skills live permanently in cowcat.ai's own storage directory:
 
 ```
-~/Documents/cowcat.ai/Skills/<skill-name>/SKILL.md
+~/Library/Application Support/cowcat.ai/skills/<skill-name>/SKILL.md
 ```
 
-LM Studio's folders (`~/.lmstudio/skills`, and the bundled set) are read as a
-**courtesy** so an existing library keeps working. cowcat.ai never writes to them
-and never removes anything there. Open a skill that came from LM Studio and the
-detail pane offers **Copy to cowcat.ai** when the skill parses cleanly — the copy
-lands in `~/Documents/cowcat.ai/Skills` and the original stays where it is; delete
-it yourself once you are happy.
+That is the only place cowcat.ai reads skills from, the only place it installs
+them, and the only skill path the tool sandbox may open.
+
+**Moving in from LM Studio.** The first launch copies skills in from the folders
+you already had — `~/.lmstudio/skills`, LM Studio's bundled set, the old
+`~/Documents/cowcat.ai/Skills` library and a workspace's `skills/` — using a
+newer-or-absent rule, then writes `.skill-import.json` in the storage directory.
+The copy is one-time: after that marker exists, cowcat.ai never reads those
+folders again, so a skill you add to LM Studio later is deliberately ignored.
+Your originals are never written to or removed; delete them whenever you like.
 
 ### Find skills online
 
@@ -419,9 +423,9 @@ tools.
 Skills add reusable abilities to the agent. Open **Settings → Skills** (or press ⇧⌘K)
 to see what's installed and turn skills on or off.
 
-cowcat.ai lists skills from `~/.lmstudio/skills`, the skills bundled with
-LM Studio, and project skills in `skills/` or `.agents/skills` inside the
-workspace folder. The list re-scans each time the manager opens.
+cowcat.ai lists skills from its storage directory only
+(`~/Library/Application Support/cowcat.ai/skills`). The list re-scans each time
+the manager opens; nothing outside that directory is consulted.
 
 **Importing skills when moving in.** `cowcat.ai --import-skills` copies existing
 skills into an installed skill folder when they are newer or not already
