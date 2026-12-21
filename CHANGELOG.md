@@ -4,6 +4,32 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.10 — 2026-12-20
+### Changed
+- **Engramory is retired; the app's store is the only one.** Every note from the
+  three workspace stores (Commodore, Enterprise, Node) was imported into master
+  memory with a workspace prefix (`enterprise-worker-roster`), its `scope:`
+  preserved, provenance recorded in the body, and its archive copied into
+  `archive/`. The skill folder and all `.engramory-memory` directories are gone
+  (a tarball is kept in the `cowcat.ai Master` Drive folder). The workspace
+  memory block is removed from the agent context: memory now travels from one
+  store.
+- `memory-backup.sh` replaces `engramory-backup.sh` (same tool, honest name).
+- The Settings → Memory backup button follows the renamed script.
+- Curation from the merge: the completed M19 phase log and a duplicated
+  "master memory location" note were retired into `archive/` with reasons.
+- `memory_validate` honours the runbook exception (a `reference` with a `review:`
+  date may exceed 12 KB) and reports a `[[link]]` with no note as information,
+  since the discipline allows it. The description cap is 320 bytes, which is what
+  the store's own notes use (longest 256).
+
+### Added
+- `--memory-report`: JSON proof that the app's memory layer serves the real store
+  (counts, index health, live searches, a read, lint, and confirmation that the
+  engramory tier is gone).
+
+46 notes, 63-line index. App 0.72.10.10.
+
 ## v0.72.10.09 — 2026-12-20
 ### Added
 - **Settings → Memory.** The master-memory store now has its own tab: folder and

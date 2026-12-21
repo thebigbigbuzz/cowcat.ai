@@ -72,6 +72,9 @@ struct CowcatAIApp: App {
         if args.contains("--memory-tool-test") {
             SelfTest.memoryToolTest()
         }
+        if args.contains("--memory-report") {
+            SelfTest.memoryReport()
+        }
         if let renderIndex = args.firstIndex(of: "--memory-settings-render") {
             MainActor.assumeIsolated {
                 let path = renderIndex + 1 < args.count ? args[renderIndex + 1] : "/tmp/memory-settings.png"

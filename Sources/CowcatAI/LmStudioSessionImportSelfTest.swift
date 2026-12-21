@@ -724,6 +724,41 @@ extension SelfTest {
     /// `--skills-storage-test`: the loader reads exactly one directory (the
     /// app storage dir), the `.lmstudio` import happens once, and nothing
     /// outside the storage directory is scanned afterwards.
+    /// `--memory-report`: black-box proof that the app's memory layer serves the
+    /// real store - counts, index health, live searches, a read, and lint.
+    static func memoryReport() -> Never {
+        let notes = MasterMemory.notes()
+        var out: [String: Any] = [
+            "root": MasterMemory.root.path,
+            "installed": MasterMemory.isInstalled,
+            "notes": notes.count,
+            "due": MasterMemory.dueNotes().map(\.slug),
+            "validate": MasterMemory.validate(),
+        ]
+        if let index = MasterMemory.indexText() {
+            out["index_lines"] = index.split(separator: "\n", omittingEmptySubsequences: false).count
+            out["index_bytes"] = index.utf8.count
+        }
+        for query in ["dispatcher", "enterprise", "commodore", "node", "zzz-nothing"] {
+            out["search_" + query] = MasterMemory.search(query, limit: 5).map(\.slug)
+        }
+        if let first = MasterMemory.search("dispatcher", limit: 1).first,
+           let text = try? MasterMemory.read(first.slug) {
+            out["read_ok"] = text.count > 40
+            out["read_bytes"] = text.utf8.count
+        }
+        out["engramory_skill_gone"] =
+            !FileManager.default.fileExists(atPath: NSHomeDirectory() + "/.lmstudio/skills/engramory")
+        out["workspace_stores"] = {
+            let docs = NSHomeDirectory() + "/Documents"
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: docs)) ?? []
+            return names.filter {
+                FileManager.default.fileExists(atPath: docs + "/" + $0 + "/.engramory-memory")
+            }
+        }()
+        emitImport(out)
+    }
+
     static func skillsStorageTest() -> Never {
         var checks: [String: Bool] = [:]
         var detail: [String: Any] = [:]
