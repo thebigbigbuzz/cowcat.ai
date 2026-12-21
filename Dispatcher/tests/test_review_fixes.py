@@ -180,5 +180,33 @@ class PeerAliasTest(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+class QueueStatusChannelTest(unittest.TestCase):
+    """A client locates a job record through queue status, not by re-deriving
+    the router's home logic (checkout, bundle, MODEL_ROUTER_HOME override)."""
+
+    def tearDown(self):
+        os.environ.pop("MODEL_ROUTER_HOME", None)
+
+    def test_state_dir_is_reported_and_absolute(self):
+        tmp = tempfile.mkdtemp(prefix="status-home-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        for name in ("router.py", "registry.json"):
+            shutil.copy(os.path.join(ROOT, name), os.path.join(tmp, name))
+        with open(os.path.join(tmp, "config.json"), "w") as fh:
+            json.dump({"api_key": "dummy"}, fh)
+        env = dict(os.environ, MODEL_ROUTER_HOME=tmp)
+        proc = subprocess.run(
+            [sys.executable, os.path.join(tmp, "router.py"),
+             "queue", "status", "--json"],
+            capture_output=True, text=True, timeout=60, env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-400:])
+        payload = json.loads(proc.stdout)
+        self.assertTrue(os.path.isabs(payload["state_dir"]), payload)
+        self.assertEqual(os.path.realpath(payload["state_dir"]),
+                         os.path.realpath(os.path.join(tmp, "state")))
+        self.assertEqual(os.path.realpath(payload["home"]),
+                         os.path.realpath(tmp))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -740,6 +740,23 @@ extension SelfTest {
             fm.fileExists(atPath: wsStore.appendingPathComponent("ws-note.md").path)
         checks["workspace write does not touch master"] =
             !fm.fileExists(atPath: root.appendingPathComponent("ws-note.md").path)
+        // memory_read modes: digest is bounded, path is the file, full is the body.
+        let modeNote = wsStore.appendingPathComponent("mode-note.md")
+        try? ("---\nname: mode-note\ndescription: mode test\ntype: reference\n---\n"
+              + String(repeating: "z", count: 900))
+            .write(to: modeNote, atomically: true, encoding: .utf8)
+        func readMode(_ mode: String) -> String {
+            if case .ok(let text) = MasterMemoryTools.execute(
+                name: "memory_read",
+                argumentsJSON: "{\"name\":\"mode-note\",\"mode\":\"\(mode)\"}") {
+                return text
+            }
+            return ""
+        }
+        checks["read_digest_is_bounded"] = readMode("digest").count <= 700
+        checks["read_digest_states_size"] = readMode("digest").contains("bytes")
+        checks["read_path_names_the_file"] = readMode("path").hasSuffix("mode-note.md")
+        checks["read_full_returns_the_body"] = readMode("full").count > 800
         var masterRefused = false
         if case .error(let message) = MasterMemoryTools.execute(
             name: "memory_write",
@@ -816,6 +833,12 @@ extension SelfTest {
         checks["context is scoped to the workspace asking"] =
             sharedContext.contains("Master memory")
             && !MemoryAccess.masterAllowed(otherWS)
+        // Prefix stability (D): identical inputs must produce identical bytes,
+        // or provider prefix caching can never hit.
+        checks["prefix_is_byte_stable"] = {
+            let again = AgentContext.build(workspaceURL: isoWS, skills: [])
+            return !sharedContext.isEmpty && again == sharedContext
+        }()
         MemoryAccess.setMasterAllowed(false, for: isoWS)
 
         // The superseded key forms are dropped and grant nothing afterwards. The

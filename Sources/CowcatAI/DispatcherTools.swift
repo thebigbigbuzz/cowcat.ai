@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Native dispatcher tools.
@@ -21,6 +22,7 @@ enum DispatcherTools {
     static let toolNames: Set<String> = [
         "dispatcher_plan",
         "dispatcher_interact", "dispatcher_updates", "dispatcher_result",
+        "dispatcher_slice",
         "dispatcher_jobs", "dispatcher_inbox", "dispatcher_cancel",
         "dispatcher_refresh_registry",
     ]
@@ -59,16 +61,22 @@ enum DispatcherTools {
                  ids and end your turn; never wait or poll. A DISPATCHER \
                  completion notice arrives later; accept it with \
                  dispatcher_result. tasks[] sends up to 8 packets in one call.
+                 Prefer path/ref over pasting text: the dispatcher reads the file,
+                 so its bytes never enter this conversation.
                  """,
                  ["tasks": ["type": "array",
-                            "description": "Up to 8 self-contained prompts in one call; returns one id line per item. Keep each packet within max_prompt_chars (default 6000); split larger input. Items: string or {\"prompt\": \"...\", \"delivery\": \"push|inject|notify\"}. Prefer this over single submits.",
-                            "items": ["anyOf": [["type": "string"],
-                                                ["type": "object",
-                                                 "properties": [
-                                                     "prompt": ["type": "string"],
-                                                     "delivery": ["type": "string", "enum": ["push", "inject", "notify"]],
-                                                 ],
-                                                 "required": ["prompt"]]]]],
+                            "description": "Up to 8 self-contained tasks in one call; returns one id line per item. An item is a string, or an object with exactly one of prompt (inline text), path (a file in this workspace, its memory store, or dispatcher state), or ref (memory:<slug>). Path/ref content is read by the dispatcher and never enters this conversation: prefer it for anything longer than a couple of paragraphs. Keep an inline prompt within max_prompt_chars (default 6000); split larger input.",
+                            "items": ["anyOf": [
+                                ["type": "string"],
+                                ["type": "object",
+                                 "properties": [
+                                     "prompt": ["type": "string", "description": "Inline prompt text."],
+                                     "path": ["type": "string", "description": "Absolute or workspace-relative file to read as the prompt body."],
+                                     "ref": ["type": "string", "description": "memory:<slug> for this workspace's store, memory:master:<slug> for the shared store."],
+                                     "instruction": ["type": "string", "description": "What to do with the referenced file; becomes the first line of the prompt."],
+                                     "delivery": ["type": "string", "enum": ["push", "inject", "notify"]],
+                                 ],
+                                 "required": []]]]],
                   "max_prompt_chars": ["type": "integer",
                                        "description": "Per-packet prompt cap (default 6000, max 24000). Longer prompts are truncated with a marker; split the input across packets instead."],
                   "task": ["type": "string",
@@ -109,9 +117,13 @@ enum DispatcherTools {
                  job (this acknowledges its completion notice). Never wait \
                  in-turn for a running job; timeout_seconds (0-30) is only for \
                  a result the user is waiting on. ids[] polls several; done \
-                 jobs are omitted unless include_done.
+                 jobs are omitted unless include_done. mode=digest (default) \
+                 gives state, size, hash, record path and a short head; page the \
+                 rest with dispatcher_slice. mode=inline returns more text now.
                  """,
-                 ["ids": ["type": "array", "items": ["type": "string"],
+                 ["mode": ["type": "string", "enum": ["digest", "inline", "handle"],
+                           "description": "digest (default): metadata plus a short head. inline: the reply truncated to max_chars. handle: metadata only."],
+                  "ids": ["type": "array", "items": ["type": "string"],
                           "description": "Batch form: poll several ids in one call."],
                   "include_done": ["type": "boolean",
                                    "description": "Include finished jobs in a batch poll. Default false."],
@@ -121,6 +133,16 @@ enum DispatcherTools {
                   "timeout_seconds": ["type": "number",
                                       "description": "Brief wait (0-30) when the user is waiting on this exact result; never for a background job. In the ids[] batch form it is one overall deadline. Default 0."]],
                  []),
+            spec("dispatcher_slice",
+                 """
+                 Read a slice of a finished job's reply. Use it when the digest's
+                 head is not enough; page with offset/limit instead of re-reading
+                 the whole reply.
+                 """,
+                 ["id": ["type": "string", "description": "Job id from dispatcher_interact."],
+                  "offset": ["type": "integer", "description": "Characters to skip. Default 0."],
+                  "limit": ["type": "integer", "description": "Characters to return (100-8000). Default 2000."]],
+                 ["id"]),
             spec("dispatcher_jobs",
                  """
                  This workspace's dispatched jobs, newest first.
@@ -198,10 +220,13 @@ enum DispatcherTools {
                     // routing — a private_only request must never route off-device.
                     let routing = DispatcherTools.batchRoutingOptions(args)
                     let text = await DispatcherTools.runDispatcherBatch(
-                        tasks, maxOutputTokens: int(args["max_output_tokens"])) {
-                        prompt, delivery, maxOut in
+                        tasks, maxOutputTokens: int(args["max_output_tokens"]),
+                        workspace: MemoryAccess.activeWorkspaceURL) {
+                        prompt, promptFile, delivery, maxOut in
                         try await router.interact(
-                            task: String(prompt.prefix(200)), prompt: prompt,
+                            task: String(prompt.prefix(200)),
+                            prompt: promptFile == nil ? prompt : nil,
+                            promptFile: promptFile,
                             model: routing.model, policy: routing.policy,
                             complexity: routing.complexity,
                             needs: routing.needs,
@@ -216,20 +241,40 @@ enum DispatcherTools {
                         + "\nnext: report the ids; end your turn; accept each "
                         + "DISPATCHER notice with dispatcher_result.")
                 }
-                let task = (args["task"] as? String)?
+                var task = (args["task"] as? String)?
                     .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                guard !task.isEmpty else { return .error("task is required") }
+                var inlinePrompt = nonEmpty(args["prompt"])
+                var promptFile: URL?
+                defer { if let promptFile { DispatcherTools.removePromptFile(promptFile) } }
+                do {
+                    // Non-token channel: a path or memory ref is read here and
+                    // handed to the router as a file, so its bytes never enter
+                    // this conversation.
+                    if let reference = try DispatcherTools.reference(
+                        from: args, workspace: MemoryAccess.activeWorkspaceURL) {
+                        let instruction = nonEmpty(args["instruction"])
+                            ?? (task.isEmpty ? "Review the referenced file." : task)
+                        promptFile = try DispatcherTools.writePromptFile(
+                            [instruction, reference.text].joined(separator: "\n\n"))
+                        task = String(instruction.prefix(200))
+                        inlinePrompt = nil
+                    }
+                } catch {
+                    return .error(DispatcherTools.referenceErrorText(error))
+                }
+                guard !task.isEmpty else {
+                    return .error("task, prompt, path, or ref is required")
+                }
                 // Hard prompt cap: a pasted file must not blow the budget.
-                let rawPrompt = (args["prompt"] as? String).flatMap {
-                    $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0
-                } ?? task
+                let rawPrompt = inlinePrompt ?? task
                 let promptCap = min(max(int(args["max_prompt_chars"]) ?? 6_000, 400), 24_000)
                 let prompt = rawPrompt.count > promptCap
                     ? String(rawPrompt.prefix(promptCap))
                         + "\n[...truncated \(rawPrompt.count - promptCap) chars]"
                     : rawPrompt
                 var payload = try await router.interact(
-                    task: task, prompt: prompt,
+                    task: task, prompt: promptFile == nil ? prompt : nil,
+                    promptFile: promptFile?.path,
                     model: nonEmpty(args["model"]),
                     policy: nonEmpty(args["policy"]) ?? "balanced",
                     complexity: nonEmpty(args["complexity"]) ?? "medium",
@@ -303,11 +348,23 @@ enum DispatcherTools {
                 let job = timeout > 0
                     ? try await router.queueWait(id: id, timeout: timeout)
                     : try await router.queueGet(id: id)
-                // Token-conservative by default: replies are truncated to
-                // max_chars (800) with an explicit marker; ask for more only
-                // when the job actually needs it.
+                // Token-conservative by default: digest gives state, size, a
+                // hash and the record path plus a short head; the rest is paged
+                // with dispatcher_slice. mode=inline keeps the old behaviour.
                 let cap = min(max(int(args["max_chars"]) ?? 400, 120), 8000)
-                return .ok(jsonText(truncate(condense(job), cap: cap)))
+                let mode = (nonEmpty(args["mode"]) ?? "digest").lowercased()
+                let record = await DispatcherTools.recordPath(id: id, router: router)
+                return .ok(DispatcherTools.renderResult(id: id, job: job,
+                                                        mode: mode, cap: cap,
+                                                        recordPath: record))
+
+            case "dispatcher_slice":
+                guard let id = nonEmpty(args["id"]) else { return .error("id is required") }
+                let job = try await router.queueGet(id: id)
+                let reply = DispatcherTools.resultText(job) ?? ""
+                let offset = max(int(args["offset"]) ?? 0, 0)
+                let limit = min(max(int(args["limit"]) ?? 2_000, 100), 8_000)
+                return .ok(DispatcherTools.sliceText(reply, offset: offset, limit: limit))
 
             case "dispatcher_jobs":
                 let limit = min(max(int(args["limit"]) ?? 20, 1), 100)
@@ -719,10 +776,18 @@ enum DispatcherTools {
     /// core validates availability and records fallbacks at submission.
     static let batchDeliveries: Set<String> = ["notify", "inject", "push"]
 
+    /// One decoded `tasks[]` item. `file` is the non-token channel: the
+    /// dispatcher reads it, so its bytes never enter this conversation.
+    struct BatchItem {
+        let prompt: String
+        let delivery: String
+        let file: URL?
+    }
+
     /// Decode one `tasks[]` item: a plain string or an object with "prompt"
     /// (required) and optional "delivery". nil means unusable — callers emit
     /// an explicit error line so nothing vanishes silently.
-    static func decodeBatchItem(_ item: Any) -> (prompt: String, delivery: String)? {
+    static func decodeBatchItem(_ item: Any) -> BatchItem? {
         let prompt: String
         var delivery = "push"
         if let s = item as? String {
@@ -742,7 +807,32 @@ enum DispatcherTools {
             return nil
         }
         guard !prompt.isEmpty else { return nil }
-        return (prompt, delivery)
+        return BatchItem(prompt: prompt, delivery: delivery, file: nil)
+    }
+
+    /// Decode an item that may carry `path` or `ref` instead of inline text.
+    /// A referenced file is composed with its instruction and written to a
+    /// private prompt file; the item still yields exactly one result line.
+    static func resolveBatchItem(_ item: Any, workspace: URL?) -> BatchItem? {
+        guard let obj = item as? [String: Any], obj["prompt"] == nil else {
+            return decodeBatchItem(item)
+        }
+        let resolved: Reference?
+        do { resolved = try reference(from: obj, workspace: workspace) }
+        catch { return nil }
+        guard let reference = resolved else { return nil }
+        var delivery = "push"
+        if let raw = obj["delivery"] {
+            guard let d = raw as? String, batchDeliveries.contains(d) else { return nil }
+            delivery = d
+        }
+        let instruction = (obj["instruction"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let body = [instruction, reference.text].filter { !$0.isEmpty }
+            .joined(separator: "\n\n")
+        guard let file = try? writePromptFile(body) else { return nil }
+        return BatchItem(prompt: instruction.isEmpty ? "Review the referenced file." : instruction,
+                         delivery: delivery, file: file)
     }
 
     /// Submit decoded batch items through `submit`, returning exactly one
@@ -751,8 +841,9 @@ enum DispatcherTools {
     /// fallback), "error:<index>:<kind>" on failure. Injectable so the offline
     /// selftest exercises the real pipeline.
     static func runDispatcherBatch(
-        _ items: [Any], maxOutputTokens: Int?,
-        submit: @escaping @Sendable (_ prompt: String, _ delivery: String,
+        _ items: [Any], maxOutputTokens: Int?, workspace: URL? = nil,
+        submit: @escaping @Sendable (_ prompt: String, _ promptFile: String?,
+                                     _ delivery: String,
                                      _ maxOutputTokens: Int?) async throws -> [String: Any]
     ) async -> String {
         var lines: [String] = []
@@ -763,12 +854,14 @@ enum DispatcherTools {
                 lines.append("error:\(index):over_limit")
                 continue
             }
-            guard let decoded = decodeBatchItem(item) else {
+            guard let decoded = resolveBatchItem(item, workspace: workspace) else {
                 lines.append("error:\(index):invalid_item")
                 continue
             }
+            defer { if let file = decoded.file { removePromptFile(file) } }
             do {
                 let payload = try await submit(String(decoded.prompt.prefix(6_000)),
+                                               decoded.file?.path,
                                                decoded.delivery, maxOutputTokens)
                 let id = payload["job_id"] as? String
                     ?? payload["id"] as? String ?? "?"
@@ -978,5 +1071,202 @@ enum DispatcherTools {
             return "{}"
         }
         return text
+    }
+
+    // MARK: - Non-token channels (paths, refs, handles)
+
+    /// A file or memory note handed to the dispatcher instead of pasted text.
+    struct Reference {
+        let text: String
+        let label: String
+    }
+
+    enum ChannelError: LocalizedError {
+        case outsideRoots(String)
+        case unreadable(String)
+        case tooLarge(Int)
+        case badRef(String)
+        case ambiguous
+
+        var errorDescription: String? {
+            switch self {
+            case .outsideRoots(let p):
+                return "path is outside the workspace and its memory stores: \(p)"
+            case .unreadable(let p):
+                return "cannot read \(p) as text"
+            case .tooLarge(let n):
+                return "file is \(n) bytes; a referenced file must be under "
+                    + "\(DispatcherTools.maxReferenceBytes) bytes - dispatch a path "
+                    + "to a worker that can summarize it instead"
+            case .badRef(let r):
+                return "unrecognised ref '\(r)' (use memory:<slug> or memory:master:<slug>)"
+            case .ambiguous:
+                return "give exactly one of prompt, path or ref"
+            }
+        }
+    }
+
+    /// A referenced file is read whole, so it is capped: past this size the
+    /// right move is a worker that summarizes, not a bigger prompt.
+    static let maxReferenceBytes = 262_144
+
+    /// Directories a path reference may read from. The workspace already
+    /// contains its own store; master is separate. Anything else (a home
+    /// directory, ~/.ssh, dispatcher state) is refused, so a model cannot hand
+    /// a secret to a cloud worker by path.
+    static func inputRoots(workspace: URL?) -> [URL] {
+        let base = workspace ?? MemoryAccess.activeWorkspaceURL
+        return [base, MemoryAccess.workspaceStore(base), MasterMemory.root]
+            .map { $0.standardizedFileURL.resolvingSymlinksInPath() }
+    }
+
+    /// Resolve `path` or `ref` on a tool-call object, or nil when neither is
+    /// present. Both at once is an error rather than a silent preference.
+    static func reference(from args: [String: Any], workspace: URL?) throws -> Reference? {
+        let path = (args["path"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let ref = (args["ref"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasPath = !(path ?? "").isEmpty
+        let hasRef = !(ref ?? "").isEmpty
+        if hasPath && hasRef { throw ChannelError.ambiguous }
+        if hasRef { return try resolveRef(ref ?? "", workspace: workspace) }
+        if hasPath { return try resolvePath(path ?? "", workspace: workspace) }
+        return nil
+    }
+
+    static func resolveRef(_ raw: String, workspace: URL?) throws -> Reference {
+        guard raw.hasPrefix("memory:") else { throw ChannelError.badRef(raw) }
+        var rest = String(raw.dropFirst("memory:".count))
+        let store: URL
+        if rest.hasPrefix("master:") {
+            rest = String(rest.dropFirst("master:".count))
+            store = MasterMemory.root
+        } else {
+            store = MemoryAccess.workspaceStore(workspace ?? MemoryAccess.activeWorkspaceURL)
+        }
+        guard !rest.isEmpty else { throw ChannelError.badRef(raw) }
+        guard let text = try? MasterMemory.read(rest, in: store) else {
+            throw ChannelError.unreadable(raw)
+        }
+        let bytes = text.utf8.count
+        guard bytes <= maxReferenceBytes else { throw ChannelError.tooLarge(bytes) }
+        return Reference(text: text, label: rest)
+    }
+
+    static func resolvePath(_ raw: String, workspace: URL?) throws -> Reference {
+        let base = (workspace ?? MemoryAccess.activeWorkspaceURL).standardizedFileURL
+        let expanded = (raw as NSString).expandingTildeInPath
+        let url = (expanded.hasPrefix("/")
+                   ? URL(fileURLWithPath: expanded)
+                   : base.appendingPathComponent(expanded))
+            .standardizedFileURL.resolvingSymlinksInPath()
+        let roots = inputRoots(workspace: workspace)
+        let inside = roots.contains {
+            url.path == $0.path || url.path.hasPrefix($0.path + "/")
+        }
+        guard inside else { throw ChannelError.outsideRoots(raw) }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
+              !isDirectory.boolValue,
+              let data = try? Data(contentsOf: url),
+              data.count <= maxReferenceBytes,
+              let text = String(data: data, encoding: .utf8) else {
+            if let data = try? Data(contentsOf: url), data.count > maxReferenceBytes {
+                throw ChannelError.tooLarge(data.count)
+            }
+            throw ChannelError.unreadable(raw)
+        }
+        return Reference(text: text, label: url.lastPathComponent)
+    }
+
+    /// Writes the composed prompt to a private temporary file the router reads.
+    static func writePromptFile(_ text: String) throws -> URL {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory
+            .appendingPathComponent("cowcat-dispatch-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true,
+                               attributes: [.posixPermissions: 0o700])
+        let file = dir.appendingPathComponent("prompt.txt")
+        try text.write(to: file, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        return file
+    }
+
+    /// Removes the prompt file and its private directory after submission.
+    static func removePromptFile(_ file: URL) {
+        try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+    }
+
+    static func referenceErrorText(_ error: Error) -> String {
+        (error as? LocalizedError)?.errorDescription ?? "\(error)"
+    }
+
+    /// The reply text of a finished job, whichever shape the router used.
+    static func resultText(_ job: [String: Any]) -> String? {
+        if let result = job["result"] as? [String: Any] {
+            if let reply = result["reply"] as? String { return reply }
+            if let text = result["text"] as? String { return text }
+        }
+        if let text = job["result"] as? String { return text }
+        return nil
+    }
+
+    /// `dispatcher_result` rendering. digest (default) keeps the record small:
+    /// state, size, hash, record path and a head; the rest is paged by
+    /// dispatcher_slice. inline preserves the previous truncate-and-return.
+    static func renderResult(id: String, job: [String: Any], mode: String,
+                             cap: Int, recordPath: String? = nil) -> String {
+        if mode == "inline" {
+            return jsonText(truncate(condense(job), cap: cap))
+        }
+        let reply = resultText(job) ?? ""
+        var out = condense(job)
+        // condense() keeps the whole reply; a digest or handle must never ship it.
+        out.removeValue(forKey: "result")
+        out["id"] = id
+        out["chars"] = reply.count
+        if let recordPath { out["file"] = recordPath }
+        if !reply.isEmpty {
+            out["sha256"] = shortHash(reply)
+            if mode != "handle" {
+                let head = String(reply.prefix(min(cap, 400)))
+                out["result"] = ["reply": head]
+                if reply.count > head.count {
+                    out["more"] = "\(head.count) of \(reply.count) chars shown; "
+                        + "dispatcher_slice id=\(id) offset=\(head.count)"
+                }
+            }
+        }
+        return jsonText(out)
+    }
+
+    /// One page of a reply, with explicit bounds so the model knows where it is.
+    static func sliceText(_ text: String, offset: Int, limit: Int) -> String {
+        let total = text.count
+        guard total > 0 else { return "no reply text" }
+        guard offset < total else { return "[end: reply is \(total) chars]" }
+        let start = text.index(text.startIndex, offsetBy: offset)
+        let end = text.index(start, offsetBy: min(limit, total - offset))
+        let bounds = "[\(offset)..<\(min(offset + limit, total)) of \(total) chars]"
+        return bounds + "\n" + String(text[start..<end])
+    }
+
+    static func shortHash(_ text: String) -> String {
+        let digest = SHA256.hash(data: Data(text.utf8))
+        return String(digest.map { String(format: "%02x", $0) }.joined().prefix(12))
+    }
+
+    /// Where the router keeps a job's record. Asked of the router (`queue
+    /// status` reports its state dir) and cached, so a checkout and a bundle
+    /// both resolve without duplicating the home rules here.
+    nonisolated(unsafe) private static var cachedStateDir: URL?
+
+    static func recordPath(id: String, router: RouterClient) async -> String? {
+        if cachedStateDir == nil,
+           let status = try? await router.queueStatus(),
+           let dir = status["state_dir"] as? String, !dir.isEmpty {
+            cachedStateDir = URL(fileURLWithPath: dir, isDirectory: true)
+        }
+        guard let base = cachedStateDir else { return nil }
+        return base.appendingPathComponent("queue/jobs/\(id).json").path
     }
 }
