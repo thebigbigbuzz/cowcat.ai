@@ -1737,6 +1737,8 @@ private struct SettingsView: View {
     @State private var keyEntries: [RouterClient.APIKeyEntry] = []
     @State private var keyListUnavailable = false
     @State private var showKeyValues = false
+    /// Result line from the last provider scan (Settings → Models → Refresh).
+    @State private var keyScanNote = ""
 
     private var chat: ChatModel { panes.primary }
 
@@ -2098,10 +2100,18 @@ private struct SettingsView: View {
                     .onChange(of: showKeyValues) { _, reveal in
                         Task { await loadKeyList(reveal: reveal) }
                     }
-                Button("Refresh") { Task { await loadKeyList() } }
-                    .accessibilityIdentifier("settings.keys.refresh")
+                Button("Refresh") {
+                    Task {
+                        await loadKeyList()
+                        await scanKeyedProviders()
+                    }
+                }
+                .accessibilityIdentifier("settings.keys.refresh")
             }
-            SettingsNote("Every provider the dispatcher can call and where its key comes from. Values stay masked until Show key values is on.")
+            SettingsNote("Every provider the dispatcher can call and where its key comes from. Values stay masked until Show key values is on. Refresh also scans keyed providers so a newly added key shows as connected.")
+            if !keyScanNote.isEmpty {
+                SettingsNote(keyScanNote)
+            }
             if keyListUnavailable {
                 SettingsNote("Dispatcher unavailable - the key listing could not be loaded.")
             } else if keyEntries.isEmpty {
@@ -2193,6 +2203,27 @@ private struct SettingsView: View {
             keyEntries = []
             keyListUnavailable = true
         }
+    }
+
+    /// Refresh's second half: ask the dispatcher to probe the keyed providers and
+    /// record their catalogues, which is what turns "key stored" into "connected"
+    /// in the provider strip.
+    private func scanKeyedProviders() async {
+        guard let router = RouterClient() else { keyScanNote = ""; return }
+        do {
+            let result = try await router.probeOpenNet()
+            let summary = (result["summary"] as? [String: Any]) ?? [:]
+            let reachable = summary.filter {
+                (($0.value as? [String: Any])?["kind"] as? String) == "ok"
+            }.count
+            let catalogued = result["probed"] as? Int ?? summary.count
+            keyScanNote = catalogued == 0
+                ? "No providers to scan."
+                : "Scanned \(catalogued) providers: \(reachable) reachable with their key."
+        } catch {
+            keyScanNote = "Provider scan failed: \(error.localizedDescription)"
+        }
+        await loadKeyList()
     }
 
     /// Settings → Version tab: the version numbers that used to sit in the

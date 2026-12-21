@@ -866,6 +866,20 @@ public struct RouterClient: Sendable {
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
     }
 
+    /// Probe the open-network providers with their stored keys and write the
+    /// reachable catalogues into the registry (`--update-registry`), so the
+    /// provider strip can show a keyed provider as connected. Keys alone are not
+    /// enough: `connector-status` marks a provider available only when it also
+    /// knows at least one of its models, which is why a freshly added key looked
+    /// dead until something scanned the catalogue.
+    public func probeOpenNet(updateRegistry: Bool = true,
+                             timeout: Int = 6) async throws -> [String: Any] {
+        var args = ["probe-open-net", "--json", "--timeout", String(timeout)]
+        if updateRegistry { args.append("--update-registry") }
+        let data = try await run(args)
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+    }
+
     public func connectorStatus() async throws -> [String: Any] {
         let data = try await run(["connector-status", "--json"])
         return (try JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]

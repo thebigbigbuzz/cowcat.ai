@@ -32,6 +32,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
   as `no_catalogue` instead of `-1`. `Dispatcher/tests/test_probe_urls.py` covers the
   path rules and the non-JSON case.
 
+### Fixed
+- **A freshly added API key still showed as not connected.** The provider strip marks a
+  provider available only when the dispatcher knows one of its models, so storing a key
+  was not enough: OpenRouter, Groq, NVIDIA and Hugging Face stayed dark until something
+  scanned their catalogues. Settings → Models → Refresh now also probes the keyed
+  providers with `probe-open-net --update-registry` and reports how many answered.
+
 Not released yet: built and installed locally at the user's request.
 
 ## v0.72.10.19 — 2026-12-21
