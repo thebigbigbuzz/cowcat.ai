@@ -12,6 +12,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
   only offered "Delete this chat…" for whichever chat was open, so deleting any
   other chat looked impossible.
 
+### Changed
+- **Chats are named immediately.** The naming scan ran after five user turns, so
+  every new chat sat in the list as "New session" until then. The title is now set
+  from the first message the moment it is sent and saved right away, so the chat
+  list stops showing a placeholder immediately; the tiny naming scan then runs after
+  the first completed reply to improve it.
+- The naming scan now survives models that think before answering: a 32-token
+  budget was entirely consumed by `reasoning_content`, so the scan asked for a
+  title and got an empty answer and never retried. It asks with a 400-token budget
+  (96 for Gemini), retries on a later turn when a scan yields nothing, and stops
+  after three attempts per chat rather than asking on every turn forever.
+
 Not released yet: built and installed locally at the user's request.
 
 ## v0.72.10.19 — 2026-12-21

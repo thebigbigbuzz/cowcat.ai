@@ -79,7 +79,7 @@ struct SessionIndexEntry: Codable, Identifiable {
     /// Model id recorded when the chat was saved; used to hide chats whose
     /// model is no longer available in this workspace.
     var model: String? = nil
-    /// True once the five-turn AI naming pass produced the title; optional so
+    /// True once the first-turn AI naming pass produced the title; optional so
     /// older index files decode unchanged.
     var titleGenerated: Bool? = nil
 }
@@ -334,12 +334,15 @@ final class ChatModel: ObservableObject {
     private var runContextCache: (token: UUID, text: String)?
     /// Throttles dispatcher inbox polls (each is a router subprocess).
     private var lastInboxPoll = Date.distantPast
-    /// Current chat title: the first-message fallback until the five-turn AI
+    /// Current chat title: the first-message fallback until the AI
     /// scan replaces it. Always stored at or under `ChatTitle.limit`.
     private var sessionTitle: String = ""
-    /// True once this chat's title scan has run (or the title came from disk),
-    /// so the five-turn scan happens at most once per chat.
+    /// True once this chat's title scan produced a title (or the title came from
+    /// disk). A scan that fails or returns nothing leaves this false so the next
+    /// turn retries, bounded by `titleScanAttempts`.
     private var titleScanDone = false
+    private var titleScanAttempts = 0
+    private var titleScanInFlight = false
     private var titleScanTask: Task<Void, Never>?
     /// Dispatcher jobs submitted by this conversation that have not been
     /// accepted or acknowledged yet; the idle watcher polls while non-empty.
@@ -1435,6 +1438,17 @@ final class ChatModel: ObservableObject {
         // pane was detached to read earlier text.
         resetPaneScroll()
         messages.append(Message(role: .user, text: text))
+        // Name the chat the moment it has a first message, so the chat list and
+        // the pane bar never show a row of identical placeholders while the
+        // naming scan is still pending. The scan refines it after the reply.
+        let placeholder = sessionTitle.isEmpty || sessionTitle == "New Chat"
+            || sessionTitle == "New session"
+        if placeholder {
+            sessionTitle = ChatTitle.fromFirstUserMessage(text)
+            // Persist it now, not at the end of the turn: the chat list should
+            // stop showing a placeholder the moment the chat has a message.
+            saveCurrentDebounced()
+        }
         refreshTranscript()
         runAgent()
     }
@@ -1607,7 +1621,7 @@ final class ChatModel: ObservableObject {
                 self.status = "connected"
             }
             self.saveCurrentDebounced()
-            // After five user turns, name the chat with one tiny scan. Silent:
+            // After the first turn, name the chat with one tiny scan. Silent:
             // the fallback title stays if the scan fails or the model is busy.
             self.maybeNameChat()
             // Jobs still in flight: watch for completions while the pane is idle.
@@ -1683,23 +1697,31 @@ final class ChatModel: ObservableObject {
     // MARK: - Chat titles
 
     /// Drop the current title state: a new or reopened chat starts from its
-    /// first-message fallback until its own five-turn scan runs.
+    /// first-message fallback until its own naming scan runs.
     private func resetChatTitle() {
         titleScanTask?.cancel()
         titleScanTask = nil
         sessionTitle = ""
         titleScanDone = false
+        titleScanAttempts = 0
+        titleScanInFlight = false
     }
 
-    /// After five user turns, ask the model for a short title once per chat.
-    /// The scan runs in the background; the capped first-message title remains
-    /// if it fails, is blocked, or the pane starts another turn.
+    /// After the first completed turn, ask the model for a short title once per
+    /// chat (it used to wait five turns, which left every new chat called the
+    /// same thing). The scan runs in the background; the capped first-message
+    /// title set at send time remains if it fails, is blocked, or the pane
+    /// starts another turn.
     private func maybeNameChat() {
-        guard !titleScanDone, !isStreaming, !selectedModel.isEmpty else { return }
+        guard !titleScanDone, !titleScanInFlight, !isStreaming,
+              !selectedModel.isEmpty else { return }
+        // A model that answers a 32-token, tool-free prompt with nothing must not
+        // be asked every single turn forever.
+        guard titleScanAttempts < 3 else { return }
         let userTurns = messages.filter {
             $0.role == .user && !$0.isNotice
         }.count
-        guard userTurns >= 5,
+        guard userTurns >= 1,
               let first = messages.first(where: {
                   $0.role == .user && !$0.isNotice
               })?.text else { return }
@@ -1707,7 +1729,8 @@ final class ChatModel: ObservableObject {
         let lastReply = messages.last(where: {
             $0.role == .assistant && !$0.text.isEmpty
         })?.text ?? ""
-        titleScanDone = true
+        titleScanAttempts += 1
+        titleScanInFlight = true
         let session = currentSessionId
         titleScanTask?.cancel()
         titleScanTask = Task { [weak self] in
@@ -1751,19 +1774,24 @@ final class ChatModel: ObservableObject {
         let (provider, modelName) = AppModel.parse(selectedModel)
         let stream: AsyncThrowingStream<StreamEvent, Error>
         switch provider {
+        // A reasoning model spends a small budget in `reasoning_content` and
+        // returns an empty answer, so a 32-token scan asked for a title and got
+        // nothing. Local servers ignore `reasoning_effort` for some models, so
+        // the budget has to leave room for the thinking *and* the title.
         case .lmstudio where routesToDispatcher(modelName, provider: provider):
             stream = client.streamOpenNetwork(routerModel: modelName,
                                               messages: history, tools: nil,
-                                              maxOutputTokens: 32)
+                                              maxOutputTokens: 400)
         case .lmstudio:
             stream = client.streamChat(model: localEndpointModel(modelName),
                                        messages: history,
-                                       tools: nil, reasoning: nil,
-                                       maxOutputTokens: 32)
+                                       tools: nil, reasoning: "off",
+                                       maxOutputTokens: 400)
         case .gemini:
             stream = client.streamGemini(model: modelName, messages: history,
-                                         tools: nil, maxOutputTokens: 32)
+                                         tools: nil, maxOutputTokens: 96)
         }
+        defer { titleScanInFlight = false }
         var reply = ""
         do {
             for try await event in stream {
@@ -1771,11 +1799,12 @@ final class ChatModel: ObservableObject {
                 if case .text(let delta) = event { reply += delta }
             }
         } catch {
-            return
+            return   // retried on a later turn, bounded by titleScanAttempts
         }
         guard !Task.isCancelled, sessionID == currentSessionId,
               !isStreaming,
               let title = ChatTitle.aiTitle(from: reply) else { return }
+        titleScanDone = true
         sessionTitle = title
         // A debounced save scheduled before the scan carries the fallback
         // title; cancel it so it cannot overwrite the generated one.
@@ -2553,6 +2582,9 @@ final class ChatModel: ObservableObject {
                 self.messages = Self.messages(from: stored)
                 self.sessionTitle = ChatTitle.short(stored.title)
                 self.titleScanDone = stored.titleGenerated ?? false
+                // A scan started for the previous chat must not block this one.
+                self.titleScanAttempts = 0
+                self.titleScanInFlight = false
                 if !stored.model.isEmpty {
                     self.selectedModel = stored.model  // provider-qualified; legacy ids too
                 }
@@ -2637,7 +2669,7 @@ final class ChatModel: ObservableObject {
                              title: String, titleGenerated: Bool) {
         guard !id.isEmpty else { return }
         let derived = msgs.first(where: { $0.role == .user && !$0.isNotice })?.text
-            ?? "New session"
+            ?? ""
         let resolvedTitle = ChatTitle.short(title.isEmpty
             ? ChatTitle.fromFirstUserMessage(derived) : title)
         let stored = StoredSession(
@@ -3034,7 +3066,7 @@ enum ChatTitle {
         return short(line)
     }
 
-    /// Tiny, tool-free prompt for the five-turn naming scan.
+    /// Tiny, tool-free prompt for the first-turn naming scan.
     static func scanPrompt(firstUser: String, lastReply: String) -> String {
         let first = firstUser.replacingOccurrences(of: "\n", with: " ").prefix(200)
         let last = lastReply.replacingOccurrences(of: "\n", with: " ").prefix(200)
