@@ -46,10 +46,18 @@ enum AgentContext {
         guard let text = MasterMemory.indexText(limit: budgetBytes * 2) else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        let header = "Master memory (shared by every workspace on this machine). "
+        var header = "Master memory (shared by every workspace on this machine). "
             + "Read a note with memory_read, search with memory_search, record something "
-            + "with memory_write. Index:"
-        return header + "\n" + cutToBudget(trimmed, budget: budgetBytes)
+            + "with memory_write."
+        let due = MasterMemory.dueNotes()
+        if !due.isEmpty {
+            header += " \(due.count) note(s) are due for review (memory_due): "
+                + due.prefix(4).map(\.slug).joined(separator: ", ") + "."
+        }
+        if let warning = MasterMemory.softCapWarning(for: text) {
+            header += " " + warning
+        }
+        return header + "\nIndex:\n" + cutToBudget(trimmed, budget: budgetBytes)
     }
 
     /// The memory index file, verbatim when it fits and cut at a line boundary
