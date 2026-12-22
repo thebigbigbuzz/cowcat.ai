@@ -858,7 +858,7 @@ struct ChatPaneView: View {
             isStreaming: chat.isStreaming,
             hasApproval: chat.pendingApproval != nil,
             status: chat.status,
-            activeModelIsRemote: chat.isCloudModel(chat.selectedModel))
+            activeModelIsRemote: !chat.selectedModelUsesLocalServer)
     }
 
     private var activityDetail: String {

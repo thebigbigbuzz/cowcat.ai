@@ -1186,13 +1186,32 @@ final class ChatModel: ObservableObject {
                               window - CloudContextLimit.outputReserve(for: window)))
     }
 
-    /// Context window shown by the meter. For a cloud model with an explicit
-    /// limit the limit replaces the window, so the meter matches what is sent.
+    /// Denominator of the context meter: the tokens a request may actually
+    /// carry, which is `promptBudget`, never the raw window.
+    ///
+    /// The meter used to divide by the model's window (49.2K for a LAN model,
+    /// 1M for Gemini Auto) while the request was capped at 20K, so a long
+    /// conversation read as "170% of the window" while the pipeline was
+    /// silently dropping three quarters of it. A meter that says one number and
+    /// a trimmer that uses another is worse than no meter.
     var selectedModelContextLength: Int {
-        let window = modelContextLength(for: selectedModel)
-        guard isCloudModel(selectedModel) else { return window }
-        let limit = CloudContextLimit.stored()
-        return limit > 0 ? min(limit, window) : window
+        promptBudget(for: selectedModel)
+    }
+
+    /// True when this Mac's LM Studio endpoint is the thing that serves the
+    /// selected model. Cloud routes and LAN/llama-swap models the dispatcher
+    /// drives do not, so that endpoint going down must not paint the pane
+    /// Offline while those models answer normally.
+    var selectedModelUsesLocalServer: Bool {
+        if isCloudModel(selectedModel) { return false }
+        let (provider, name) = AppModel.parse(selectedModel)
+        let origin = models.first {
+            $0.id == AppModel.qualify(provider: provider, name: name)
+        }?.origin
+        // The full id is tested, not the parsed name: a llamaswap id keeps its
+        // provider prefix only in the qualified form.
+        return !AppModel.routesViaDispatcher(selectedModel, origin: origin,
+                                             localBase: client.baseURL)
     }
 
     /// Sum of per-message token estimates, rebuilt with the transcript window.
@@ -2156,6 +2175,15 @@ final class ChatModel: ObservableObject {
         if let last = messages.indices.last {
             if calls.isEmpty && messages[last].text.isEmpty {
                 messages.removeLast()
+                // A blank round after tool output ends the turn on the raw tool
+                // result: the user sees no answer and no error, and cannot tell
+                // whether the model refused, ran out of room, or crashed. Say
+                // it. The dispatcher already treats an empty completion as a
+                // hard failure (`empty_reply`); the in-app path was silent.
+                if toolRoundDepth > 0 {
+                    recordError("The model returned no answer after its tool output. "
+                                + "Retry the request, or shorten the tool output.")
+                }
             } else if !calls.isEmpty {
                 messages[last].toolCalls = calls
                 if messages[last].text.isEmpty {

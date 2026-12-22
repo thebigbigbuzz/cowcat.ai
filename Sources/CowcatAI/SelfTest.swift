@@ -2288,9 +2288,24 @@ enum SelfTest {
             model.selectedModel = geminiModel.id
             checks["cloud_limit_meter"] = model.selectedModelContextLength == 32_000
             CloudContextLimit.set(0)
+            // Auto reports the prompt budget the request actually gets, not the
+            // raw window: the meter and the trimmer must agree.
             checks["cloud_limit_auto_defaults"] =
                 autoGemini == 200_000 && autoCloud == 20_000
-                && model.selectedModelContextLength == 1_000_000
+                && model.selectedModelContextLength == autoGemini
+            // A routed model is not served by this Mac's LM Studio endpoint, so
+            // that endpoint's health must not label the pane Offline; and the
+            // meter must use the send budget, not the window.
+            model.selectedModel = lanModel.id
+            checks["context_meter_uses_send_budget"] =
+                model.selectedModelContextLength == model.promptBudget(for: lanModel.id)
+                && model.selectedModelContextLength > 0
+            checks["routed_model_ignores_local_server_status"] =
+                !model.selectedModelUsesLocalServer
+            model.selectedModel = localModel.id
+            checks["local_model_uses_local_server_status"] =
+                model.selectedModelUsesLocalServer
+            model.selectedModel = geminiModel.id
             let windowBound = CloudContextLimit.cloudBudget(
                 auto: 20_000, limit: 128_000, modelWindow: 32_768)
             checks["cloud_limit_window_bound"] =
