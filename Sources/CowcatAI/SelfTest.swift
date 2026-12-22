@@ -842,6 +842,12 @@ enum SelfTest {
             isStreaming: false, hasApproval: false,
             status: "LM Studio offline - Gemini via router",
             activeModelIsRemote: true) == .ready
+        // A remote model already streaming must not flip to Offline when a
+        // catalog refresh reports the local server down mid-stream.
+        checks["status_offline_remote_streaming"] = ChatStatusClassifier.activity(
+            isStreaming: true, hasApproval: false,
+            status: "LM Studio offline - Gemini via router",
+            activeModelIsRemote: true) == .thinking
         checks["status_offline_local"] = ChatStatusClassifier.activity(
             isStreaming: false, hasApproval: false,
             status: "LM Studio offline - Gemini via router",

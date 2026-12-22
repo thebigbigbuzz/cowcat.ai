@@ -81,11 +81,10 @@ enum ChatStatusClassifier {
         if hasApproval { return .approval }
         if lower.hasPrefix("error") || lower.contains(" error") { return .error }
         // "LM Studio offline" only matters when the selected model needs the
-        // local server. A selected cloud/open model is ready without it.
-        if lower.contains("offline") {
-            if activeModelIsRemote && !isStreaming { return .ready }
-            return .offline
-        }
+        // local server. A selected cloud/open model never uses it, so it is
+        // ready without it - and stays ready mid-stream instead of dropping to
+        // Offline the moment a catalog refresh reports the server down.
+        if lower.contains("offline"), !activeModelIsRemote { return .offline }
         if isStreaming {
             if lower.contains("tool") { return .usingTool }
             return .thinking
