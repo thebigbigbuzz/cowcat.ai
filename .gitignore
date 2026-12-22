@@ -24,6 +24,9 @@ dist/
 bench/
 Dispatcher-test-report*.md
 
+# Review-slice payloads for dispatcher batch runs (generated, regenerable)
+ergo_packets/
+
 # Local render/screenshot artifacts from --render-ui
 .artifacts/
 
