@@ -3722,7 +3722,23 @@ def _openai_message(data):
             choice.get("finish_reason"), message.get("tool_calls"))
 
 
+def apply_thinking_control(body, thinking_budget):
+    """Map a thinking budget onto an OpenAI-compatible request body.
+
+    These servers expose thinking through the chat template: a budget <= 0 asks
+    the template to skip the reasoning phase. Before this, `--thinking-budget`
+    was accepted by `openai-call` and silently ignored, so a coder model could
+    spend the whole output budget thinking and return an empty reply."""
+    if thinking_budget is None:
+        return body
+    if thinking_budget <= 0:
+        body.setdefault("chat_template_kwargs", {})["enable_thinking"] = False
+    return body
+
+
 def cmd_openai_call(args):
+    if getattr(args, "no_thinking", False) and args.thinking_budget is None:
+        args.thinking_budget = 0
     reg = load_registry_strict()
     # The llamaswap overlay is what `list` and `dispatch` see; without merging it
     # here, the router could route to a llama-swap model this command then calls
@@ -3779,6 +3795,7 @@ def cmd_openai_call(args):
         body = {"messages": [{"role": "user", "content": prompt}]}
     body["model"] = api_model
     body["stream"] = False
+    apply_thinking_control(body, getattr(args, "thinking_budget", None))
     if args.max_output_tokens is not None:
         body["max_tokens"] = args.max_output_tokens
     if mobile_mode(args):
@@ -10624,6 +10641,8 @@ def main():
     sp.add_argument("--system")
     sp.add_argument("--max-output-tokens", type=int)
     sp.add_argument("--thinking-budget", type=int)
+    sp.add_argument("--no-thinking", action="store_true",
+                    help="skip the reasoning phase (same as --thinking-budget 0)")
     sp.add_argument("--wait", action="store_true")
     sp.add_argument("--timeout", type=int, default=120)
     sp.add_argument("--retries", type=int, default=0,
@@ -10658,6 +10677,9 @@ def main():
     sp.add_argument("--prompt-file")
     sp.add_argument("--body-file")
     sp.add_argument("--max-output-tokens", type=int)
+    sp.add_argument("--thinking-budget", type=int)
+    sp.add_argument("--no-thinking", action="store_true",
+                    help="skip the reasoning phase (same as --thinking-budget 0)")
     sp.add_argument("--timeout", type=int, default=600)
     sp.add_argument("--approval-topic")
     sp.add_argument("--allow-self-approval", action="store_true")
