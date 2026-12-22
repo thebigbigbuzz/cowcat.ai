@@ -70,6 +70,10 @@ if [ "$SIGNED" = "1" ]; then
   xcrun stapler staple "$STAGE/Applications/cowcat.ai.app"
   xcrun stapler validate "$STAGE/Applications/cowcat.ai.app"
   rm -f "$TMPZIP"
+  # The first sweep ran before Developer ID signing, so it could not see the
+  # release certificate's legal name. Re-scan the exact signed bundle that ships
+  # (allow-list the Developer ID name via COWCAT_ALLOWED_SIGNING_IDENTITIES).
+  ./scripts/scan_release_privacy.py "$STAGE/Applications/cowcat.ai.app"
 fi
 
 PKG_SIGN_ARGS=()
@@ -95,6 +99,12 @@ pkgbuild --root "$STAGE" \
          "${PKG_SIGN_ARGS[@]}" \
          "$DIST/cowcat.ai-$VERSION.pkg"
 
+if [ "$PKG_SIGNED" = "1" ]; then
+  # Scan the signed installer too: its Installer certificate is a second
+  # Developer ID identity separate from the app's Application certificate.
+  ./scripts/scan_release_privacy.py "$DIST/cowcat.ai-$VERSION.pkg"
+fi
+
 if [ "$SIGNED" = "1" ] && [ "$PKG_SIGNED" = "1" ]; then
   NOTARY="${NOTARY_PROFILE:-cowcat.ai-Notary}"
   echo "make_dist: notarizing pkg via profile '$NOTARY'..."
@@ -116,7 +126,11 @@ fi
 (
   cd "$DIST"
   shasum -a 256 "cowcat.ai-$VERSION.pkg" > "cowcat.ai-$VERSION.sha256"
-  [ -f "cowcat.ai-$VERSION.zip" ] && shasum -a 256 "cowcat.ai-$VERSION.zip" >> "cowcat.ai-$VERSION.sha256"
+  # A signed pkg ships alone (no zip). Do not let a failed test abort the
+  # script under `set -e` before the checksum file and release notes are written.
+  if [ -f "cowcat.ai-$VERSION.zip" ]; then
+    shasum -a 256 "cowcat.ai-$VERSION.zip" >> "cowcat.ai-$VERSION.sha256"
+  fi
 )
 
 {

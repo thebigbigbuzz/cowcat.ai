@@ -3,6 +3,28 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.14.22 — 2026-12-22
+### Fixed
+- Corrupt non-UTF8 state is quarantined instead of raising a traceback, and
+  unreadable state (`OSError`) fails closed with a warning instead of crashing
+  every command that touches shared state.
+- RFC 3339 `Z` timestamps parse on Python 3.9 for retention and purge.
+- Delivered-handoff retries copy their payload files, fail cleanly on a copy
+  error without leaving a partial clone, and reset stale cancel owner/note
+  fields.
+- `interact --prompt-file` keeps the mobile instruction when `--mobile` is set.
+
+## v0.14.21 — 2026-12-20
+### Fixed
+- **The queue inbox no longer drops completions under pressure.** Trimming now
+  removes a hint only when its job record is gone (read rows immediately, unread
+  after an hour so an in-flight save is not raced), caps read rows, keeps unread
+  rows, and coalesces overflow into one `truncated: N` row.
+- **Terminal jobs and prompt bodies are retained.** The runner applies retention
+  at startup: terminal jobs older than 14 days or beyond 2000 records, with
+  bodies, then trims the inbox. `COWCAT_AI_QUEUE_RETENTION_DAYS` and
+  `COWCAT_AI_QUEUE_MAX_JOBS` override the limits; failures never block a start.
+
 ## v0.14.20 — 2026-12-20
 ### Security
 - `cmd_auto_review` validates `COWCAT_AI_AUTO_REVIEW_SLOT` with

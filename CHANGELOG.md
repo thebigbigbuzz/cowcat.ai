@@ -4,6 +4,47 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.24 — 2026-12-22
+### Fixed
+- **Settings validation errors stay inline.** Invalid endpoint URLs and workspace
+  forms are rejected in place instead of overwriting the live connection status,
+  and the sheet stays open. Save & Reconnect from another tab now switches to
+  Models.
+- **The 8-round tool cap ends visibly.** A turn stopped by the cap shows an error
+  row, and per-round state resets so a final answer on round 8 is not flagged.
+- **Context budgeting no longer assumes a window it does not know.** A local model
+  with an unknown context window keeps the 20k default; a known window spends the
+  window minus the reply reserve. The context meter updates while streaming, says
+  when history is trimmed, and clears cached estimates across same-length session
+  switches.
+- **Duplicate session-index ids merge safely** instead of trapping.
+- **Model-check review prompts fit the reviewer's real budget.**
+- **Accessibility:** Settings Memory/Skills identifiers propagate correctly, the
+  approval card is an accessibility container with labelled buttons, and pickers
+  and inline validation anchors have labels.
+
+### Dispatcher
+- Dispatcher 0.14.22: non-UTF8 state is quarantined without a traceback and
+  unreadable state fails closed; RFC 3339 `Z` timestamps parse on Python 3.9 for
+  retention and purge; delivered-handoff retries copy their payload files, fail
+  cleanly on a copy error, and reset stale cancel owner/note fields; `interact
+  --prompt-file` keeps the mobile instruction.
+
+### Release tooling
+- **`make_dist.sh` no longer aborts after building a signed `.pkg`.** It produced
+  no zip when the installer certificate is available, and the bare `[ -f zip ] &&`
+  check returned 1 under `set -e` before the checksum file and release notes were
+  written.
+- **`make_dist.sh` re-runs the privacy sweep after Developer ID signing** on the
+  staged app and on the signed `.pkg`, so the certificate legal name must be
+  allow-listed instead of escaping the pre-sign sweep.
+
+### Tests
+- `ax_helper` and UI automation now cover key codes/modifiers, segment presses,
+  click/focus, ASCII keys, resize and move, Send state, Settings tab navigation,
+  cross-tab invalid URLs, menu shortcuts, the Latest jump, compact layout, and
+  activation waits.
+
 ## v0.72.10.23 — 2026-12-21
 ### Fixed
 - **A model served through LM Link no longer claims to run on this Mac.** Its
