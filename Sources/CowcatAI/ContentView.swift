@@ -1555,18 +1555,24 @@ struct ChatPaneView: View {
                 // field must never approve a tool call (QA-8 default-deny).
                 Button(memoryWorkspace == nil ? "Deny" : "Not now") { chat.deny() }
                     .keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("approval.deny")
                 if memoryWorkspace == nil {
                     Button("Always allow \(pending.call.name)") { chat.approveAlways() }
                         .help("Allow this tool without further prompts")
+                        .accessibilityIdentifier("approval.always")
                 }
                 Button(memoryWorkspace == nil
                        ? "Approve"
                        : "Allow this workspace") { chat.approve() }
-                    .accessibilityIdentifier("approval.allow_workspace")
+                    .accessibilityIdentifier("approval.approve")
             }
         }
+        // The sheet container keeps its own id. It used to sit on the whole
+        // stack, which made every button inside answer to `approval.tool` with
+        // an empty title: VoiceOver announced three unnamed buttons and the
+        // automation harness could not tell Deny from Approve.
         .accessibilityIdentifier(memoryWorkspace == nil
-                                 ? "approval.tool" : "approval.master_memory")
+                                 ? "approval.sheet.tool" : "approval.sheet.memory")
         .padding(12)
         .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: AppTheme.Radius.card))
         .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.card)
