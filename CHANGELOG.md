@@ -4,6 +4,24 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.25 — 2026-12-22
+### Fixed
+- **Keyboard Shortcuts opens from the keyboard.** `Cmd+?` is reserved by macOS
+  Help search, so the menu item now uses `Option+Cmd+/` (shown in the Shortcuts
+  sheet and the command catalog); the UI automation gate covers the chord.
+- **Mobile Chat Start reports why it failed.** When the detached chat cannot
+  start (for example LM Studio is not listening on `127.0.0.1:1234`), the app
+  now shows the child's real error (`cannot reach LM Studio server… Start it
+  with: lms server start`) instead of the generic "chat did not take the lock".
+  Startup errors are recorded privately in `~/.wsk/mobile-start-error.txt`,
+  cleared on launch/stop, and the start wait returns as soon as the child exits.
+- **Mobile tests no longer touch the real config.** The test sandbox isolates
+  `WSK_CONFIG` alongside `WSK_HOME`, so test model choices stop leaking into
+  `~/.wsk/workspaces.json`.
+
+### Mobile
+- Mobile client 2.9.3.
+
 ## v0.72.10.24 — 2026-12-22
 ### Fixed
 - **Settings validation errors stay inline.** Invalid endpoint URLs and workspace
