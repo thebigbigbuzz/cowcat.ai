@@ -708,12 +708,26 @@ extension SelfTest {
             argumentsJSON: "{\"name\":\"stray-note\",\"poll\":\"none\"}") { deleteRefused = true }
         checks["delete refused without a poll"] = deleteRefused
         let pollPath: URL? = {
-            if case .ok = MasterMemoryTools.execute(
+            if case .ok(let text) = MasterMemoryTools.execute(
                 name: "memory_poll",
                 argumentsJSON: "{\"topic\":\"stray\",\"action\":\"delete\","
                     + "\"names\":[\"stray-note\"]}") {
+                // The tool names the ballot it wrote. The polls directory also
+                // holds the promotion ballot, and its enumeration order is not
+                // stable, so taking `.first` picked the wrong poll and made a
+                // correct refusal look like a failed delete.
+                if let range = text.range(of: "wrote ballot ") {
+                    let raw = text[range.upperBound...]
+                        .split(separator: ";").first.map(String.init) ?? ""
+                    let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !name.isEmpty {
+                        return root.appendingPathComponent("polls")
+                            .appendingPathComponent(name)
+                    }
+                }
                 return (try? fm.contentsOfDirectory(at: root.appendingPathComponent("polls"),
-                                                    includingPropertiesForKeys: nil))?.first
+                                                    includingPropertiesForKeys: nil))?
+                    .first { $0.lastPathComponent.contains("stray") }
             }
             return nil
         }()
