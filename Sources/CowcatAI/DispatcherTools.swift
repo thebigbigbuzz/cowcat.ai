@@ -78,7 +78,7 @@ enum DispatcherTools {
                                  ],
                                  "required": []]]]],
                   "max_prompt_chars": ["type": "integer",
-                                       "description": "Per-packet prompt cap (default 6000, max 24000). Longer prompts are truncated with a marker; split the input across packets instead."],
+                                       "description": "Per-packet prompt cap (default 6000, max 100000). Longer prompts are truncated with a marker; split the input across packets instead."],
                   "task": ["type": "string",
                            "description": "Short description of the work; used for model selection."],
                   "prompt": ["type": "string",
@@ -229,7 +229,7 @@ enum DispatcherTools {
                     // Final-review I5: every item inherits the top-level
                     // routing — a private_only request must never route off-device.
                     let routing = DispatcherTools.batchRoutingOptions(args)
-                    let batchCap = min(max(int(args["max_prompt_chars"]) ?? 6_000, 400), 24_000)
+                    let batchCap = min(max(int(args["max_prompt_chars"]) ?? 6_000, 400), 100_000)
                     let text = await DispatcherTools.runDispatcherBatch(
                         tasks, maxOutputTokens: int(args["max_output_tokens"]),
                         promptCap: batchCap,
@@ -279,7 +279,7 @@ enum DispatcherTools {
                 }
                 // Hard prompt cap: a pasted file must not blow the budget.
                 let rawPrompt = inlinePrompt ?? task
-                let promptCap = min(max(int(args["max_prompt_chars"]) ?? 6_000, 400), 24_000)
+                let promptCap = min(max(int(args["max_prompt_chars"]) ?? 6_000, 400), 100_000)
                 let prompt = rawPrompt.count > promptCap
                     ? String(rawPrompt.prefix(promptCap))
                         + "\n[...truncated \(rawPrompt.count - promptCap) chars]"
