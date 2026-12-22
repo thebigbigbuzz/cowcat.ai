@@ -9,8 +9,6 @@ import Foundation
 /// result is injected as a system message per request - never stored in the
 /// transcript or the session file.
 enum AgentContext {
-    /// Hard cap on the memory block; oversized files are cut at a line boundary.
-    static let defaultMemoryBudget = 4096
     /// Cap on how many skills are listed, so a large skill folder cannot crowd
     /// out the conversation.
     static let defaultSkillLimit = 25
@@ -33,9 +31,10 @@ enum AgentContext {
     // MARK: - Public API
 
     /// Builds the context block, or "" when there is nothing to say.
+    /// Each memory block carries its own byte budget (`workspaceMemoryBlock`,
+    /// `masterMemoryBlock`); there is no cross-block budget to pass in.
     nonisolated static func build(workspaceURL: URL,
                                   skills: [SkillInfo]? = nil,
-                                  memoryBudgetBytes: Int = defaultMemoryBudget,
                                   skillLimit: Int = defaultSkillLimit) -> String {
         var blocks: [String] = []
         // Workspaces are isolated by default: their own store first, and the
