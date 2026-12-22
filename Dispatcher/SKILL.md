@@ -153,6 +153,12 @@ router.py queue submit --model M [--prompt P|--prompt-file F|--body-file B]
                   [--idempotency-key K] [--schedule run_now|run_later|at:<ISO>] [--run-after <ISO>]
                   [--delivery notify|inject|push] [--controller ID]
                   [--workspace W] [--no-start] [--json]
+router.py queue batch --payload-dir DIR [--pattern GLOB] --model M [--model M2 ...]
+                  [--max-output-tokens N] [--priority normal|high] [--max-attempts N]
+                  [--timeout S] [--privacy this-device|trusted-LAN|wan-allowed]
+                  [--private-only] [--no-autoswitch] [--workers N] [--workspace W]
+                  [--attach-runner] [--json]
+                  # one job per payload file per model; prints the job ids and returns
 router.py queue list [--limit N] [--json]
 router.py queue get --id JOB [--json]
 router.py queue wait --id JOB [--timeout S] [--json]
@@ -366,6 +372,19 @@ The queue is a file-backed, multi-worker request broker under `state/queue/`:
 - `queue get` returns the full job/result; `queue wait` waits for completion;
   `queue list/status` show counts and recent jobs; `queue retry` requeues
   failed/cancelled jobs; `queue purge` removes old terminal jobs.
+- **Submission returns ids, never results.** `queue submit`, `queue batch` and
+  `interact` print the job ids and exit immediately; they do not block. Collect
+  with `queue wait --id JOB --timeout S` (blocks, polls internally at 0.5 s,
+  exits 0 with the reply and 1 with the job's error) or with
+  `queue updates --id JOB --wait S` for incremental events. `queue status` and
+  `queue list` are dashboards for humans: a shell `sleep`/re-poll loop over them
+  duplicates work the dispatcher already owns and hides per-job failures.
+- **`--attach-runner` is about the network, not about blocking.** It keeps the
+  queue runner inside the caller's session instead of detaching it. On macOS a
+  detached runner inherits no Local Network permission, so every llama-swap call
+  fails with ENETUNREACH and the job autoswitches to a WAN model — pass
+  `--attach-runner` for LAN work and keep that session open. The runner still
+  runs in the background; waiting is always `queue wait`.
 - Queue submission and `interact` are idempotent when `--idempotency-key`
   matches a queued/running/succeeded job.
 
@@ -389,6 +408,11 @@ fail loudly with `empty_reply` or `truncated` (a reasoning model that hit
 `max_tokens` before answering) so you never receive a silent empty "success";
 the adapter first retries with a wider token budget, then rotates to a fallback
 model. Read the job's `error` field to see why.
+
+`queue batch` has no per-job thinking switch, so a reasoning model spends
+`--max-output-tokens` on its reasoning before it answers at all. Size the cap for
+that (a 35B reviewer can spend ~11k tokens reasoning about one 400-line slice)
+or the job ends as `truncated`.
 
 ## Handoffs & delivery (controller v1)
 
