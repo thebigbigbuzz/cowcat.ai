@@ -47,7 +47,15 @@ enum DispatcherLog {
         case "dispatcher_updates":
             return "* \(id) updates"
         case "dispatcher_jobs":
-            let count = (text.split(separator: "\n")).count
+            // DispatcherTools emits "no jobs" for an empty queue, otherwise one
+            // compact line per job. Counting raw split lines reported one job
+            // for "no jobs" and an extra job for any trailing newline.
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let count = trimmed.isEmpty || trimmed == "no jobs"
+                ? 0
+                : trimmed.split(whereSeparator: \.isNewline)
+                    .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+                    .count
             return "* jobs \(count)"
         default:
             return "- \(id) \(state)"

@@ -677,6 +677,7 @@ class RouterTest(unittest.TestCase):
                                 "models/gemini-flash-lite-latest",
                                 "--prompt", "autoswitch test",
                                 "--dispatch-task", "autoswitch test",
+                                "--fallback-models", "models/gemini-flash-latest",
                                 "--no-start", "--retry-backoff", "30",
                                 "--max-attempts", "2", "--json")
             self.assertEqual(p.returncode, 0, p.stderr)
@@ -3179,6 +3180,58 @@ class FinalReviewFixTest(unittest.TestCase):
         self.assertEqual(old_job["handoff"]["delivery_state"], "delivered",
                          "the delivered record stays immutable")
 
+    def _deliver(self, job_id):
+        claim = json.loads(self.run_router(
+            "queue", "claim", "--id", job_id,
+            "--controller", "ws/sess", "--json").stdout)
+        a = self.run_router("queue", "ack", "--id", job_id,
+                            "--token", claim["token"], "--via", "notify")
+        self.assertEqual(a.returncode, 0, a.stderr)
+
+    def test_retry_of_delivered_handoff_owns_its_payload_copy(self):
+        job_id = self.ready_handoff()
+        self._deliver(job_id)
+        original = self.load_job(job_id).get("prompt_file")
+        self.assertTrue(original and os.path.exists(original))
+        r = self.run_router("queue", "retry", "--id", job_id,
+                            "--no-start")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        new_id = json.loads(r.stdout)["id"]
+        clone = self.load_job(new_id)
+        copied = clone.get("prompt_file")
+        self.assertNotEqual(copied, original,
+                            "retry clone must not share the original payload")
+        self.assertFalse(clone.get("cancel_requested"))
+        self.assertIsNone(clone.get("cancel_requested_by"),
+                          "retry clone must not inherit the old cancel owner")
+        with open(original, encoding="utf-8") as f:
+            expected = f.read()
+        with open(copied, encoding="utf-8") as f:
+            self.assertEqual(f.read(), expected)
+        os.remove(original)
+        self.assertTrue(os.path.exists(copied),
+                        "purging the original payload must not break the retry")
+
+    def test_retry_payload_copy_failure_fails_cleanly(self):
+        job_id = self.ready_handoff()
+        self._deliver(job_id)
+        job = self.load_job(job_id)
+        job["body_file"] = os.path.join(self.tmp, "missing-body.json")
+        self.save_job(job_id, job)
+        bodies = os.path.join(self.tmp, "state", "queue", "bodies")
+        before = set(os.listdir(bodies))
+        jobs_dir = os.path.join(self.tmp, "state", "queue", "jobs")
+        jobs_before = set(os.listdir(jobs_dir))
+        r = self.run_router("queue", "retry", "--id", job_id,
+                            "--no-start")
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertEqual(json.loads(r.stderr)["error"],
+                         "queue_retry_payload")
+        self.assertEqual(set(os.listdir(bodies)), before,
+                         "a partial retry payload copy must be cleaned up")
+        self.assertEqual(set(os.listdir(jobs_dir)), jobs_before,
+                         "a failed retry must not create a clone")
+
     # --- C3a: ack clears the derived inbox hint for that job ---
 
     def test_ack_clears_inbox_hint(self):
@@ -3811,6 +3864,24 @@ class InteractLargePayloadTest(_Harness):
         self.assertIn(mod.MOBILE_INSTRUCTION, captured.get("prompt", ""),
                       "mobile instruction survives the stdin payload")
         self.assertNotIn("--prompt", captured["qargs"])
+
+    def test_mobile_prompt_file_keeps_mobile_instruction(self):
+        tmp = tempfile.mkdtemp(prefix="router-ip-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        mod = self._load_router(tmp)
+        prompt_path = os.path.join(tmp, "payload.prompt")
+        body = "large file payload"
+        with open(prompt_path, "w", encoding="utf-8") as f:
+            f.write(body)
+        captured = self._capture(mod)
+        mod.cmd_interact(self._ns(prompt_file=prompt_path, mobile=True))
+        self.assertIn(body, captured.get("prompt", ""))
+        self.assertIn(mod.MOBILE_INSTRUCTION, captured.get("prompt", ""),
+                      "mobile instruction survives a prompt-file payload")
+        self.assertNotIn("--prompt", captured["qargs"])
+        with open(prompt_path, encoding="utf-8") as f:
+            self.assertEqual(f.read(), body,
+                             "the caller's prompt file must not be rewritten")
 
     def test_oversized_task_rejected_for_no_model_dispatch(self):
         tmp = tempfile.mkdtemp(prefix="router-ip-")

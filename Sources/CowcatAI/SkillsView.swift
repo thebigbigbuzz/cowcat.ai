@@ -124,6 +124,9 @@ struct SkillsView: View {
         Text(verbatim: TechnicalFormat.count(store.skills.count) + " installed")
             .font(AppTheme.Text.body)
             .opacity(0.7)
+            // One anchor for the Settings tab probe; the outer SkillsView is a
+            // container, so an identifier there would overwrite every control.
+            .accessibilityIdentifier(embedded ? "settings.skills" : "skills.count")
         Button {
             showFinder = true
         } label: {

@@ -3,7 +3,10 @@
 import json, os, re, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SRC = os.path.join(ROOT, "Sources", "cowcat.ai")
+SRC = os.path.join(ROOT, "Sources", "CowcatAI")
+if not os.path.isdir(SRC):
+    print(f"UI audit: source directory not found: {SRC}", file=sys.stderr)
+    sys.exit(2)
 
 patterns = {
     "labeled_button": re.compile(r'Button\s*\(\s*"([^"]+)"'),
@@ -14,7 +17,7 @@ patterns = {
     "toggle": re.compile(r'\bToggle\s*\('),
     "slider": re.compile(r'\bSlider\s*\('),
     "stepper": re.compile(r'\bStepper\s*\('),
-    "link": re.compile(r'\bLink\s*\('),
+    "link": re.compile(r'(?<!LM )\bLink\s*\('),
     "tap_gesture": re.compile(r'\.onTapGesture'),
     "shortcut": re.compile(r'\.keyboardShortcut\("([^"]+)"[^)]*modifiers:\s*\[([^\]]*)\]'),
 }
@@ -81,4 +84,7 @@ print(f"  duplicate shortcuts: {len(duplicates)}")
 for k, v in list(duplicates.items())[:8]:
     print(f"    {k}: {[x['file']+':'+str(x['line']) for x in v]}")
 print(f"-> {out}")
-sys.exit(0 if not duplicates else 1)
+if report["total_interactables"] == 0:
+    print("UI audit: scanned no interactive controls; refusing an empty pass", file=sys.stderr)
+    sys.exit(2)
+sys.exit(0 if not duplicates and not unlabeled else 1)

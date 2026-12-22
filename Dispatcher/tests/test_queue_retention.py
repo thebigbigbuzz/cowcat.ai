@@ -170,6 +170,33 @@ class RetentionTest(unittest.TestCase):
         mod, _ = fresh_router({"COWCAT_AI_QUEUE_RETENTION_DAYS": "3"})
         self.assertEqual(mod._queue_retention_limits(), (3, 2000))
 
+    def test_utc_z_timestamp_parses_on_python39(self):
+        mod, _ = fresh_router({"COWCAT_AI_QUEUE_RETENTION_DAYS": "7"})
+        mod._queue_dirs()
+        stamp = (datetime.datetime.now(datetime.timezone.utc)
+                 .strftime("%Y-%m-%dT%H:%M:%S.%fZ"))
+        parsed = mod._parse_aware(stamp)
+        self.assertIsNotNone(parsed, "RFC 3339 'Z' timestamps must parse")
+        self.assertIsNotNone(parsed.tzinfo)
+        job = {"id": "zjob", "status": "succeeded", "created": stamp,
+               "updated": stamp, "workspace": "bionic", "model": "llama"}
+        mod.queue_save(job)
+        removed, _ = mod._queue_retention()
+        self.assertEqual(removed, 0,
+                         "a fresh UTC-Z job must not be treated as epoch 0")
+        self.assertIsNotNone(mod.queue_load("zjob"))
+        # purge follows the same parser: a fresh job survives purge.
+        import io
+        from contextlib import redirect_stdout
+        job["workspace"] = mod.workspace_label()
+        mod.queue_save(job)
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            mod.cmd_queue_purge(type("Args", (), {"days": 7})())
+        self.assertEqual(json.loads(buf.getvalue())["removed"], 0,
+                         "purge must not treat a fresh UTC-Z job as epoch 0")
+        self.assertIsNotNone(mod.queue_load("zjob"))
+
 
 if __name__ == "__main__":
     unittest.main()

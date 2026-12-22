@@ -630,24 +630,26 @@ final class LMSServerStore: ObservableObject {
             errorText = "\(origin.label) models are managed on their endpoint."
             return false
         }
+        var restoreDevice: (device: String, previous: String?)?
         if origin.isLink, let device = model.deviceIdentifier {
             // `lms load` resolves ambiguous keys to the preferred device; point
             // that at the owning device for the duration of this load, then
-            // restore the user's previous preference.
+            // restore the user's previous preference after the load returns.
             let previous = preferredDevice
             guard await setPreferredDevice(device) else {
                 errorText = "Could not target \(origin.label) for loading."
                 return false
             }
-            defer {
-                if let previous, previous != device {
-                    Task { await self.setPreferredDevice(previous) }
-                }
-            }
+            restoreDevice = (device, previous)
         }
-        return await mutate("Loading \(model.title)...",
-                             command: .load(modelKey: model.modelKey, options: options),
-                             timeout: 600)
+        let loaded = await mutate("Loading \(model.title)...",
+                                  command: .load(modelKey: model.modelKey, options: options),
+                                  timeout: 600)
+        if let restoreDevice, restoreDevice.previous != restoreDevice.device,
+           let previous = restoreDevice.previous {
+            _ = await setPreferredDevice(previous)
+        }
+        return loaded
     }
 
     @discardableResult

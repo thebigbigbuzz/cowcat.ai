@@ -20,20 +20,19 @@ final class LmStudioImportModel: ObservableObject {
         guard !isBusy else { return }
         isBusy = true
         errorText = nil
-        Task.detached(priority: .userInitiated) { [weak self] in
+        let model = self
+        Task.detached(priority: .userInitiated) { [model] in
             do {
                 let found = try LmStudioImporter.scan()
                 await MainActor.run {
-                    guard let self else { return }
-                    self.candidates = found
-                    self.selection = Set(found.map(\.id))
-                    self.isBusy = false
+                    model.candidates = found
+                    model.selection = Set(found.map(\.id))
+                    model.isBusy = false
                 }
             } catch {
                 await MainActor.run {
-                    guard let self else { return }
-                    self.errorText = error.localizedDescription
-                    self.isBusy = false
+                    model.errorText = error.localizedDescription
+                    model.isBusy = false
                 }
             }
         }
@@ -48,22 +47,21 @@ final class LmStudioImportModel: ObservableObject {
         }
         isBusy = true
         errorText = nil
-        Task.detached(priority: .userInitiated) { [weak self] in
+        let model = self
+        let workspace = workspaceURL
+        Task.detached(priority: .userInitiated) { [model, workspace] in
             do {
                 let report = try LmStudioImporter.importSessions(
-                    selected, workspaceURL: self?.workspaceURL ?? URL(fileURLWithPath: "."),
-                    dryRun: dryRun)
+                    selected, workspaceURL: workspace, dryRun: dryRun)
                 await MainActor.run {
-                    guard let self else { return }
-                    self.reportText = Self.describe(report)
-                    self.isBusy = false
+                    model.reportText = Self.describe(report)
+                    model.isBusy = false
                     if !dryRun && report.importedCount > 0 { onImported() }
                 }
             } catch {
                 await MainActor.run {
-                    guard let self else { return }
-                    self.errorText = error.localizedDescription
-                    self.isBusy = false
+                    model.errorText = error.localizedDescription
+                    model.isBusy = false
                 }
             }
         }

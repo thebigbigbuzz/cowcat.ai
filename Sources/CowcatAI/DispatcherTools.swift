@@ -286,7 +286,7 @@ enum DispatcherTools {
                     : rawPrompt
                 // The task line is routing metadata, not a payload: keep it short.
                 task = String(task.prefix(200))
-                var payload = try await router.interact(
+                let payload = try await router.interact(
                     task: task, prompt: promptFile == nil ? prompt : nil,
                     promptFile: promptFile?.path,
                     model: nonEmpty(args["model"]),
@@ -571,7 +571,7 @@ enum DispatcherTools {
             default: break
             }
         }
-        var pending = classifyNotifications(rows: unread, limit: limit,
+        let pending = classifyNotifications(rows: unread, limit: limit,
                                             outcomes: outcomes)
         guard !pending.note.isEmpty else { return nil }
         // Legacy (no-envelope) rows keep the old best-effort semantics: cleared
@@ -1342,19 +1342,26 @@ enum DispatcherTools {
     nonisolated(unsafe) private static var cachedStateDir: URL?
     private static let stateDirLock = NSLock()
 
-    static func recordPath(id: String, router: RouterClient) async -> String? {
+    private static func stateDirSnapshot() -> URL? {
         stateDirLock.lock()
-        let cached = cachedStateDir
+        defer { stateDirLock.unlock() }
+        return cachedStateDir
+    }
+
+    private static func cacheStateDir(_ base: URL) {
+        stateDirLock.lock()
+        cachedStateDir = base
         stateDirLock.unlock()
-        if let cached {
+    }
+
+    static func recordPath(id: String, router: RouterClient) async -> String? {
+        if let cached = stateDirSnapshot() {
             return cached.appendingPathComponent("queue/jobs/\(id).json").path
         }
         guard let status = try? await router.queueStatus(),
               let dir = status["state_dir"] as? String, !dir.isEmpty else { return nil }
         let base = URL(fileURLWithPath: dir, isDirectory: true)
-        stateDirLock.lock()
-        cachedStateDir = base
-        stateDirLock.unlock()
+        cacheStateDir(base)
         return base.appendingPathComponent("queue/jobs/\(id).json").path
     }
 }

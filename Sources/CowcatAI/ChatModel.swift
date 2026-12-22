@@ -405,8 +405,8 @@ final class ChatModel: ObservableObject {
     /// Default reading size for conversation and thinking text: 20% larger
     /// than the original 20 pt default. The Dispatcher protocol trace stays at
     /// its terminal size unless the user changes it.
-    static let defaultTextSize: CGFloat = 24
-    static let textSizes: [Int] = [10, 12, 14, 16, 18, 20, 22, 24, 28, 32]
+    nonisolated static let defaultTextSize: CGFloat = 24
+    nonisolated static let textSizes: [Int] = [10, 12, 14, 16, 18, 20, 22, 24, 28, 32]
 
     private static func storedSize(_ key: String,
                                    default def: CGFloat = defaultTextSize) -> CGFloat {
@@ -443,6 +443,21 @@ final class ChatModel: ObservableObject {
         /// generation plus any tool executions). Prevents a loop that keeps
         /// asking to run tools forever.
         static let maxToolRounds = 8
+
+        /// True when the loop stopped because it used its last round on tool
+        /// calls instead of producing a final answer. A cancelled/superseded
+        /// run is not a limit hit.
+        static func reachedToolRoundLimit(rounds: Int, lastRoundHadCalls: Bool,
+                                         cancelled: Bool) -> Bool {
+            !cancelled && rounds >= maxToolRounds && lastRoundHadCalls
+        }
+
+        /// User-visible notice for the stopped turn. The model cannot see
+        /// this row (errors are excluded from history); a new user turn can
+        /// continue from the tool output left in the transcript.
+        static let toolRoundLimitMessage =
+            "Stopped after \(maxToolRounds) tool rounds without a final answer. "
+            + "Reply \"continue\" to keep working on the same request, or narrow the task."
         /// Gemini windows are much larger than local models.
         static let geminiPromptBudget = 200_000
         /// Flush text deltas to the transcript at most ~12 Hz.
@@ -518,9 +533,16 @@ final class ChatModel: ObservableObject {
         if messages.isEmpty {
             transcriptCache = NSMutableAttributedString()
             transcriptLastBlockRange = nil
-            renderedMessageCount = 0
+            renderedMessageCount = -1
             publishTranscript()
             contextMessageTokens = 0
+            // A session switch passes through the empty state. Keeping the old
+            // estimate array made a same-length session reuse the previous
+            // messages' sizes (and window decisions) until the next rebuild.
+            messageEstimateCache = []
+            estimateCache = [:]
+            estimateFingerprint = (-1, nil)
+            lastEstimateRefresh = .distantPast
             // The right-hand panes still need their headers and empty states.
             rebuildActivity()
             return
@@ -536,8 +558,8 @@ final class ChatModel: ObservableObject {
     /// and at most twice a second for the growing streaming message.
     /// Recompute the cached prompt total from the same estimates the
     /// transcript window uses; called only when messages change.
-    private func refreshContextTokens() {
-        contextMessageTokens = messageEstimates().reduce(0, +)
+    private func refreshContextTokens(forceLast: Bool = false) {
+        contextMessageTokens = messageEstimates(forceLast: forceLast).reduce(0, +)
     }
 
     // Per-message estimates are a BUDGETING heuristic: they feed the transcript
@@ -548,10 +570,15 @@ final class ChatModel: ObservableObject {
     // overhead. Results are memoised per message id, so a window change or an
     // appended message only costs the new text.
     private var estimateCache: [UUID: Int] = [:]
+    /// Identity of the array the estimate cache belongs to. Count alone is not
+    /// enough: switching between two chats with the same message count used to
+    /// pass the count check and reuse the previous chat's token sizes.
+    private var estimateFingerprint: (count: Int, lastID: UUID?) = (-1, nil)
 
-    private func messageEstimates() -> [Int] {
-        var rebuilt = false
-        if messageEstimateCache.count != messages.count { rebuilt = true }
+    private func messageEstimates(forceLast: Bool = false) -> [Int] {
+        let rebuilt = messageEstimateCache.count != messages.count
+            || estimateFingerprint.count != messages.count
+            || estimateFingerprint.lastID != messages.last?.id
         if rebuilt {
             var next = [Int]()
             next.reserveCapacity(messages.count)
@@ -570,10 +597,12 @@ final class ChatModel: ObservableObject {
                 estimateCache = estimateCache.filter { live.contains($0.key) }
             }
             messageEstimateCache = next
+            estimateFingerprint = (messages.count, messages.last?.id)
             lastEstimateRefresh = Date()
             return messageEstimateCache
         }
-        if !messages.isEmpty, Date().timeIntervalSince(lastEstimateRefresh) >= 0.5,
+        if !messages.isEmpty,
+           forceLast || Date().timeIntervalSince(lastEstimateRefresh) >= 0.5,
            let last = messages.last {
             let estimate = max(1, last.text.count / 4) + 6
             estimateCache[last.id] = estimate
@@ -804,6 +833,9 @@ final class ChatModel: ObservableObject {
         transcriptCache.append(block)
         transcriptLastBlockRange = NSRange(location: range.location, length: block.length)
         publishTranscript()
+        // The streaming message is part of the context total too: update the
+        // meter as text arrives instead of only when the turn finishes.
+        refreshContextTokens(forceLast: true)
     }
 
     init() {
@@ -1058,7 +1090,8 @@ final class ChatModel: ObservableObject {
         let trimmedUser = user.trimmingCharacters(in: .whitespaces)
         let trimmedHost = host.trimmingCharacters(in: .whitespaces)
         guard !trimmedUser.isEmpty, !trimmedHost.isEmpty else {
-            status = "ssh user and host are required"
+            // The Settings form shows this inline; a rejected draft must not
+            // overwrite the live connection status.
             return nil
         }
         var custom = WorkspaceStore.customWorkspaces()
@@ -1085,7 +1118,7 @@ final class ChatModel: ObservableObject {
     @discardableResult
     func addRemoteWorkspace(name: String, url: String) -> String? {
         guard let base = EndpointInput.normalizedBase(url) else {
-            status = "invalid remote URL (host[:port] or http(s)://host:port)"
+            // Callers show the rejected draft inline.
             return nil
         }
         // Double-click / double-submit: an endpoint that is already a workspace
@@ -1182,10 +1215,12 @@ final class ChatModel: ObservableObject {
         // know. Fill it, minus room for the model's reply, so a normal turn's
         // tool output fits instead of being trimmed against an arbitrary 20k.
         // A 49k LAN model was being sent 20k and dropping most of the
-        // conversation; the 20k default now survives only for an unknown
-        // window. External models keep their provider budget and pulldown.
-        guard window > 0 else { return auto }
-        return max(1_024, window - CloudContextLimit.outputReserve(for: window))
+        // conversation; the 20k default survives for an unknown window (the
+        // 40k fallback in modelContextLength is a guess, not capacity).
+        // External models keep their provider budget and pulldown.
+        guard let known = models.first(where: { $0.id == modelID })?.contextLength,
+              known > 0 else { return auto }
+        return max(1_024, known - CloudContextLimit.outputReserve(for: known))
     }
 
     /// Denominator of the context meter: the tokens a request may actually
@@ -1427,18 +1462,21 @@ final class ChatModel: ObservableObject {
         return result
     }
 
-    func saveServerURL(_ value: String) {
+    @discardableResult
+    func saveServerURL(_ value: String) -> Bool {
         // http(s) only, no embedded credentials.
         guard let base = WorkspaceStore.chatBase(for: value),
               let url = URL(string: base) else {
-            status = "invalid server URL (use http(s)://host:port)"
-            return
+            // Callers surface the rejected draft inline. Rejecting it must not
+            // touch the live connection status or the saved server URL.
+            return false
         }
         AppSettings.saveServerURL(base)
         serverURLString = base
         client = LLMClient(baseURL: url)
         clientGeneration += 1
         Task { await refreshModels() }
+        return true
     }
 
     // MARK: - Agent loop
@@ -1567,13 +1605,20 @@ final class ChatModel: ObservableObject {
         streamTask = Task { [weak self] in
             guard let self else { return }
             var rounds = 0
+            var lastRoundHadCalls = false
             toolRoundDepth = 0
             memoryApprovalAsked.removeAll()
             while rounds < ChatModel.AgentTuning.maxToolRounds && !Task.isCancelled {
                 rounds += 1
+                // Reset per round: only the round that actually ends the loop
+                // decides whether the cap stopped a pending tool call. A final
+                // answer on the last round must not inherit the previous
+                // round's tool calls and report a false limit error.
+                lastRoundHadCalls = false
                 toolRoundDepth = rounds - 1
                 let calls = await self.streamOnce(modelId: modelId, token: token)
                 if Task.isCancelled || calls.isEmpty { break }
+                lastRoundHadCalls = true
                 for call in calls {
                     if Task.isCancelled { break }
                     // Every tool call - workspace, web and dispatcher - follows
@@ -1639,6 +1684,12 @@ final class ChatModel: ObservableObject {
                 self.saveCurrentDebounced()
             }
             guard token == self.runToken else { return }
+            if ChatModel.AgentTuning.reachedToolRoundLimit(
+                rounds: rounds, lastRoundHadCalls: lastRoundHadCalls,
+                cancelled: Task.isCancelled) {
+                status = "error: stopped after \(ChatModel.AgentTuning.maxToolRounds) tool rounds"
+                recordError(ChatModel.AgentTuning.toolRoundLimitMessage)
+            }
             self.stampTurnReply(started: turnStarted)
             self.turnStartedAt = nil
             self.isStreaming = false
@@ -2334,31 +2385,12 @@ final class ChatModel: ObservableObject {
                                           candidates: reviewCandidates)
         let reviewModel = secondary?.name ?? primaryName
         let request = messages.last(where: { $0.role == .user && !$0.isNotice })?.text ?? ""
-        // The reviewer must see the whole call, not a 6k slice: a tail that is
-        // cut away is exactly where a malicious argument would hide, and the
-        // cap was arbitrary for a model with a window of its own. Half the
-        // reviewer's budget, so the answer still fits.
-        let reviewBudget = max(4_000, promptBudget(for: secondary?.modelID ?? selectedModel) / 2)
-        let arguments = String(call.arguments.prefix(reviewBudget))
-        let truncated = call.arguments.count > arguments.count ? "\n[arguments truncated]" : ""
-        let prompt = """
-        Review a proposed tool call before execution. Allow it only when it directly
-        advances the user's request and stays within the selected workspace. Deny
-        destructive, unrelated, credential-seeking, or exfiltration-like actions.
-
-        User request:
-        \(String(request.prefix(reviewBudget)))
-
-        Tool: \(call.name)
-        Arguments:
-        \(arguments)\(truncated)
-
-        Return JSON only, exactly: {"allow":true|false,"reason":"short reason"}
-        """
-        let reviewMessages: [ChatMessage] = [
-            .init(role: "system", content: "You are a strict tool-safety reviewer."),
-            .init(role: "user", content: prompt),
-        ]
+        // Size request + arguments together inside the reviewer's real prompt
+        // budget. The previous half-budget caps could overflow when both fields
+        // were large (or when a small model forced two 4k minimums).
+        let reviewMessages = ToolReviewer.reviewMessages(
+            toolName: call.name, request: request, arguments: call.arguments,
+            budget: promptBudget(for: secondary?.modelID ?? selectedModel))
         func collect(_ stream: AsyncThrowingStream<StreamEvent, Error>)
             async -> Result<String, Error> {
             var text = ""
@@ -2710,6 +2742,19 @@ final class ChatModel: ObservableObject {
                     title: sessionTitle, titleGenerated: titleScanDone)
     }
 
+    /// Merge one saved session entry into an existing index. Duplicate ids on
+    /// disk (older migrations or a hand-edited file) must not trap the saving
+    /// queue: keep the first copy, let the fresh entry win, and sort newest
+    /// first like the in-memory list.
+    nonisolated static func mergedSessionIndex(existing: [SessionIndexEntry],
+                                               entry: SessionIndexEntry)
+        -> [SessionIndexEntry] {
+        var byID = Dictionary(existing.map { ($0.id, $0) },
+                              uniquingKeysWith: { first, _ in first })
+        byID[entry.id] = entry
+        return byID.values.sorted { $0.updated > $1.updated }
+    }
+
     private func saveSession(workspaceID: String, id: String,
                              messages msgs: [Message], model: String,
                              reasoning reason: String,
@@ -2740,10 +2785,7 @@ final class ChatModel: ObservableObject {
                                       model: stored.model,
                                       titleGenerated: titleGenerated)
         if workspaceID == activeWorkspaceID, id == currentSessionId {
-            var entries = sessions.filter { $0.id != id }
-            entries.append(entry)
-            entries.sort { $0.updated > $1.updated }
-            sessions = entries
+            sessions = Self.mergedSessionIndex(existing: sessions, entry: entry)
         }
 
         let dir = stateDir(workspaceID: workspaceID)
@@ -2771,9 +2813,7 @@ final class ChatModel: ObservableObject {
                 if let existingData = try? Data(contentsOf: idx),
                    let existing = try? JSONDecoder().decode(
                        [SessionIndexEntry].self, from: existingData) {
-                    var byID = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0) })
-                    byID[entry.id] = entry
-                    merged = byID.values.sorted { $0.updated > $1.updated }
+                    merged = Self.mergedSessionIndex(existing: existing, entry: entry)
                 }
                 try enc.encode(merged).write(to: idx, options: .atomic)
                 try? FileManager.default.setAttributes([.posixPermissions: 0o600],

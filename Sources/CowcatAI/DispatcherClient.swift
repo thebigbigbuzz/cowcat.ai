@@ -153,7 +153,6 @@ public struct RouterClient: Sendable {
             let url = URL(fileURLWithPath: explicit)
             if FileManager.default.isReadableFile(atPath: url.path) { return url }
         }
-        let home = FileManager.default.homeDirectoryForCurrentUser
         let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
         var candidates: [URL] = []
         // The app ships the dispatcher in its own bundle. That copy is the

@@ -51,6 +51,7 @@ func walk(_ el: AXUIElement, depth: Int, out: inout [[String: Any]]) {
     d["identifier"] = str(attr(el, kAXIdentifierAttribute)) ?? ""
     d["value"] = str(attr(el, kAXValueAttribute)) ?? ""
     d["enabled"] = bool(attr(el, kAXEnabledAttribute)) ?? true
+    d["focused"] = bool(attr(el, kAXFocusedAttribute)) ?? false
     // A split pane can report an infinite frame; JSONSerialization throws on
     // that and the whole tree is lost. Record what is finite, never crash.
     func finite(_ v: CGFloat) -> Double? {
@@ -97,6 +98,39 @@ func appPID(_ explicit: pid_t?) -> pid_t? {
     }
     return all.first?.processIdentifier
 }
+func mainWindow(_ app: AXUIElement) -> AXUIElement? {
+    var best: AXUIElement?
+    var bestArea: CGFloat = 0
+    for key in [kAXWindowsAttribute, kAXChildrenAttribute] {
+        guard let list = attr(app, key) as? [AXUIElement] else { continue }
+        for el in list {
+            guard (str(attr(el, kAXRoleAttribute)) ?? "") == "AXWindow" else { continue }
+            let s = sizeAttr(attr(el, kAXSizeAttribute))
+            let area = (s?.width ?? 0) * (s?.height ?? 0)
+            if best == nil || area > bestArea { best = el; bestArea = area }
+        }
+        if best != nil { break }
+    }
+    return best
+}
+func findSegment(_ el: AXUIElement, _ query: String, depth: Int = 0) -> AXUIElement? {
+    if depth > 12 { return nil }
+    let role = str(attr(el, kAXRoleAttribute)) ?? ""
+    let subrole = str(attr(el, kAXSubroleAttribute)) ?? ""
+    let title = str(attr(el, kAXTitleAttribute)) ?? ""
+    let desc = str(attr(el, kAXDescriptionAttribute)) ?? ""
+    if role == "AXRadioButton" && subrole == "AXSegment"
+        && (title.caseInsensitiveCompare(query) == .orderedSame
+            || desc.caseInsensitiveCompare(query) == .orderedSame) {
+        return el
+    }
+    if let children = attr(el, kAXChildrenAttribute) as? [AXUIElement] {
+        for child in children {
+            if let hit = findSegment(child, query, depth: depth + 1) { return hit }
+        }
+    }
+    return nil
+}
 func windowID(pid: pid_t) -> CGWindowID? {
     let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
                                           kCGNullWindowID) as? [[String: Any]] ?? []
@@ -114,6 +148,22 @@ func windowID(pid: pid_t) -> CGWindowID? {
     }
     return bestID == 0 ? nil : bestID
 }
+func activate(_ pid: pid_t) -> Bool {
+    guard let running = NSRunningApplication(processIdentifier: pid) else { return false }
+    return running.activate(options: [.activateAllWindows])
+}
+/// Bring the app to the front and wait until it really is frontmost; input
+/// events posted during the activation transition can land in the old app.
+func activateAndWait(_ pid: pid_t, timeout: Double = 1.5) -> Bool {
+    let ok = activate(pid)
+    let deadline = Date().addingTimeInterval(timeout)
+    while Date() < deadline {
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid { break }
+        usleep(30_000)
+    }
+    usleep(80_000)
+    return ok && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+}
 func postKey(_ code: CGKeyCode, flags: CGEventFlags = []) {
     let source = CGEventSource(stateID: .hidSystemState)
     let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true)!
@@ -128,8 +178,61 @@ func keyCode(_ name: String) -> CGKeyCode? {
     case "escape", "esc": return 53
     case "return", "enter": return 36
     case "tab": return 48
-    case "space": return 49
+    case "space", " ": return 49
+    case "delete", "backspace": return 51
+    case "forwarddelete": return 117
+    case "left": return 123
+    case "right": return 124
+    case "down": return 125
+    case "up": return 126
+    // ANSI virtual key codes for letters, digits and punctuation so app
+    // shortcuts (Cmd+Shift+D/L/R, Cmd+,) can be driven by name.
+    case "a": return 0
+    case "s": return 1
+    case "d": return 2
+    case "f": return 3
+    case "h": return 4
+    case "g": return 5
+    case "z": return 6
+    case "x": return 7
+    case "c": return 8
+    case "v": return 9
+    case "b": return 11
+    case "q": return 12
     case "w": return 13
+    case "e": return 14
+    case "r": return 15
+    case "y": return 16
+    case "t": return 17
+    case "1": return 18
+    case "2": return 19
+    case "3": return 20
+    case "4": return 21
+    case "6": return 22
+    case "5": return 23
+    case "=": return 24
+    case "9": return 25
+    case "7": return 26
+    case "-": return 27
+    case "8": return 28
+    case "0": return 29
+    case "]": return 30
+    case "o": return 31
+    case "u": return 32
+    case "[": return 33
+    case "i": return 34
+    case "p": return 35
+    case "l": return 37
+    case "j": return 38
+    case "'": return 39
+    case "k": return 40
+    case ";": return 41
+    case "\\": return 42
+    case ",": return 43
+    case "/": return 44
+    case "n": return 45
+    case "m": return 46
+    case ".": return 47
     default: return nil
     }
 }
@@ -167,6 +270,42 @@ if let i = args.firstIndex(of: "--press"), i + 1 < args.count {
     let err = AXUIElementPerformAction(el, kAXPressAction as CFString)
     emit(["ok": err == .success, "query": query, "error": err.rawValue], code: err == .success ? 0 : 1)
 }
+if let i = args.firstIndex(of: "--press-segment"), i + 1 < args.count {
+    let query = args[i + 1]
+    guard let el = findSegment(app, query) else { emit(["ok": false, "error": "not_found", "query": query], code: 1) }
+    let err = AXUIElementPerformAction(el, kAXPressAction as CFString)
+    emit(["ok": err == .success, "query": query, "error": err.rawValue], code: err == .success ? 0 : 1)
+}
+if let i = args.firstIndex(of: "--focus"), i + 1 < args.count {
+    let query = args[i + 1]
+    guard let el = find(app, query) else { emit(["ok": false, "error": "not_found", "query": query], code: 1) }
+    _ = activateAndWait(pid)
+    let err = AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+    usleep(120_000)
+    let focused = bool(attr(el, kAXFocusedAttribute)) ?? false
+    emit(["ok": err == .success, "focused": focused, "query": query, "error": err.rawValue],
+         code: (err == .success && focused) ? 0 : 1)
+}
+if let i = args.firstIndex(of: "--click-element"), i + 1 < args.count {
+    let query = args[i + 1]
+    guard let el = find(app, query) else { emit(["ok": false, "error": "not_found", "query": query], code: 1) }
+    guard let p = pointAttr(attr(el, kAXPositionAttribute)),
+          let s = sizeAttr(attr(el, kAXSizeAttribute)) else {
+        emit(["ok": false, "error": "no_frame", "query": query], code: 1)
+    }
+    let point = CGPoint(x: p.x + s.width / 2, y: p.y + s.height / 2)
+    _ = activateAndWait(pid)
+    CGWarpMouseCursorPosition(point)
+    let source = CGEventSource(stateID: .hidSystemState)
+    CGEvent(mouseEventSource: source, mouseType: .leftMouseDown,
+            mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+    usleep(60_000)
+    CGEvent(mouseEventSource: source, mouseType: .leftMouseUp,
+            mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+    usleep(120_000)
+    let focused = bool(attr(el, kAXFocusedAttribute)) ?? false
+    emit(["ok": true, "query": query, "x": point.x, "y": point.y, "focused": focused])
+}
 if let i = args.firstIndex(of: "--set-value"), i + 2 < args.count {
     let query = args[i + 1], value = args[i + 2]
     guard let el = find(app, query) else { emit(["ok": false, "error": "not_found", "query": query], code: 1) }
@@ -175,14 +314,63 @@ if let i = args.firstIndex(of: "--set-value"), i + 2 < args.count {
 }
 if let i = args.firstIndex(of: "--key"), i + 1 < args.count {
     guard let code = keyCode(args[i + 1]) else { emit(["ok": false, "error": "unknown_key"], code: 1) }
-    let flags: CGEventFlags = args.contains("--cmd") ? .maskCommand : []
+    var flags: CGEventFlags = []
+    if args.contains("--cmd") { flags.insert(.maskCommand) }
+    if args.contains("--shift") { flags.insert(.maskShift) }
+    if args.contains("--option") || args.contains("--alt") { flags.insert(.maskAlternate) }
+    if args.contains("--ctrl") || args.contains("--control") { flags.insert(.maskControl) }
+    // Target keyboard events at the requested app, not whichever helper/app
+    // happened to be frontmost when the event was posted.
+    let activated = activateAndWait(pid)
     postKey(code, flags: flags)
-    emit(["ok": true, "key": args[i + 1]])
+    emit(["ok": true, "key": args[i + 1], "activated": activated])
+}
+if let i = args.firstIndex(of: "--resize"), i + 2 < args.count,
+   let width = Double(args[i + 1]), let height = Double(args[i + 2]) {
+    guard let win = mainWindow(app) else { emit(["ok": false, "error": "no_window"], code: 2) }
+    let originalOrigin = pointAttr(attr(win, kAXPositionAttribute))
+    var target = CGSize(width: width, height: height)
+    guard let value = AXValueCreate(.cgSize, &target) else {
+        emit(["ok": false, "error": "bad_size"], code: 2)
+    }
+    let err = AXUIElementSetAttributeValue(win, kAXSizeAttribute as CFString, value)
+    usleep(250_000)
+    // Resizing near the minimum can make AppKit recenter the window; put the
+    // origin back when the caller asks so tests leave the layout untouched.
+    if args.contains("--keep-origin"), let origin = originalOrigin {
+        var restored = origin
+        if let pv = AXValueCreate(.cgPoint, &restored) {
+            _ = AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, pv)
+            usleep(150_000)
+        }
+    }
+    let now = sizeAttr(attr(win, kAXSizeAttribute))
+    emit(["ok": err == .success, "error": err.rawValue,
+          "w": now.map { Double($0.width) } ?? 0,
+          "h": now.map { Double($0.height) } ?? 0])
+}
+if let i = args.firstIndex(of: "--move"), i + 2 < args.count,
+   let x = Double(args[i + 1]), let y = Double(args[i + 2]) {
+    guard let win = mainWindow(app) else { emit(["ok": false, "error": "no_window"], code: 2) }
+    var origin = CGPoint(x: x, y: y)
+    guard let value = AXValueCreate(.cgPoint, &origin) else {
+        emit(["ok": false, "error": "bad_point"], code: 2)
+    }
+    let err = AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, value)
+    usleep(150_000)
+    let now = pointAttr(attr(win, kAXPositionAttribute))
+    emit(["ok": err == .success, "error": err.rawValue,
+          "x": now.map { Double($0.x) } ?? 0,
+          "y": now.map { Double($0.y) } ?? 0])
+}
+if args.contains("--activate") {
+    emit(["ok": activate(pid), "pid": pid])
 }
 // Real mouse click at a screen point: SwiftUI fields take focus from a
 // mouse-down, and an AX press cannot stand in for it.
 if let i = args.firstIndex(of: "--click"), i + 2 < args.count {
     let point = CGPoint(x: Double(args[i + 1]) ?? 0, y: Double(args[i + 2]) ?? 0)
+    _ = activateAndWait(pid)
     CGWarpMouseCursorPosition(point)
     let source = CGEventSource(stateID: .hidSystemState)
     CGEvent(mouseEventSource: source, mouseType: .leftMouseDown,
@@ -192,9 +380,33 @@ if let i = args.firstIndex(of: "--click"), i + 2 < args.count {
             mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
     emit(["ok": true, "x": point.x, "y": point.y])
 }
+// ASCII text via virtual key codes. Unlike --type (a Unicode string event),
+// this is delivered to modal sheet fields as normal keyDown/keyUp pairs.
+if let i = args.firstIndex(of: "--keys"), i + 1 < args.count {
+    let text = args[i + 1]
+    _ = activateAndWait(pid)
+    let source = CGEventSource(stateID: .hidSystemState)
+    var sent = 0
+    for ch in text {
+        let lower = String(ch).lowercased()
+        guard let code = keyCode(lower) else { continue }
+        var flags: CGEventFlags = []
+        if ch.isUppercase { flags.insert(.maskShift) }
+        let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true)!
+        down.flags = flags
+        down.post(tap: .cghidEventTap)
+        let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)!
+        up.flags = flags
+        up.post(tap: .cghidEventTap)
+        sent += 1
+        usleep(12_000)
+    }
+    emit(["ok": true, "keys": sent])
+}
 // Type arbitrary text as Unicode keystrokes (layout independent).
 if let i = args.firstIndex(of: "--type"), i + 1 < args.count {
     let text = args[i + 1]
+    _ = activateAndWait(pid)
     let source = CGEventSource(stateID: .hidSystemState)
     // Post in small chunks: one code unit per event drops characters when the
     // app's input is slower than the event tap.
@@ -220,6 +432,8 @@ if let i = args.firstIndex(of: "--type"), i + 1 < args.count {
 }
 if let i = args.firstIndex(of: "--scroll"), i + 2 < args.count {
     let dx = Int(args[i + 1]) ?? 0, dy = Int(args[i + 2]) ?? 0
+    // Wheel events follow the frontmost window, not the requested pid.
+    let activated = activateAndWait(pid)
     let center: CGPoint
     if let win = windowID(pid: pid),
        let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, win) as? [[String: Any]],
@@ -234,7 +448,7 @@ if let i = args.firstIndex(of: "--scroll"), i + 2 < args.count {
                         wheelCount: 1, wheel1: Int32(dy), wheel2: Int32(dx), wheel3: 0)!
     event.location = center
     event.post(tap: .cghidEventTap)
-    emit(["ok": true, "dx": dx, "dy": dy])
+    emit(["ok": true, "dx": dx, "dy": dy, "activated": activated])
 }
 if let i = args.firstIndex(of: "--screenshot"), i + 1 < args.count {
     guard let win = windowID(pid: pid) else { emit(["ok": false, "error": "no_window"], code: 2) }

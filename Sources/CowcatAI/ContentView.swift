@@ -430,6 +430,14 @@ private struct ResizeHandleView: View {
             hovering = inside
             if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
         }
+        // A pane removed while hovered would otherwise leave the resize cursor
+        // on the stack for the next view.
+        .onDisappear {
+            if hovering {
+                NSCursor.pop()
+                hovering = false
+            }
+        }
         .frame(maxHeight: .infinity)
         .contentShape(Rectangle())
         .gesture(
@@ -1567,10 +1575,12 @@ struct ChatPaneView: View {
                     .accessibilityIdentifier("approval.approve")
             }
         }
-        // The sheet container keeps its own id. It used to sit on the whole
-        // stack, which made every button inside answer to `approval.tool` with
-        // an empty title: VoiceOver announced three unnamed buttons and the
-        // automation harness could not tell Deny from Approve.
+        // A real container: its label and id belong to the group, while the
+        // buttons keep their own ids/labels. Without `.contain`, the id leaked
+        // onto every child and VoiceOver announced unnamed buttons.
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(memoryWorkspace == nil
+                            ? "Tool approval required" : "Master memory approval")
         .accessibilityIdentifier(memoryWorkspace == nil
                                  ? "approval.sheet.tool" : "approval.sheet.memory")
         .padding(12)
@@ -1745,6 +1755,11 @@ private struct SettingsView: View {
     @State private var showKeyValues = false
     /// Result line from the last provider scan (Settings → Models → Refresh).
     @State private var keyScanNote = ""
+    /// Inline validation for the Settings footer/workspace forms. Previously
+    /// an invalid URL dismissed the sheet and an invalid add cleared the
+    /// fields while the error sat behind the modal where nobody could see it.
+    @State private var serverURLError: String?
+    @State private var workspaceFormError: String?
 
     private var chat: ChatModel { panes.primary }
 
@@ -1773,6 +1788,7 @@ private struct SettingsView: View {
             Picker("", selection: $tab) {
                 ForEach(SettingsTab.allCases) { item in
                     Text(item.rawValue).tag(item)
+                        .accessibilityIdentifier("settings.tab.\(item.rawValue.lowercased())")
                 }
             }
             .labelsHidden()
@@ -1814,23 +1830,27 @@ private struct SettingsView: View {
                             }
                             .labelsHidden()
                             .frame(width: 240)
+                            .accessibilityLabel("Conversation font")
                             Spacer(minLength: 0)
                         }
                         SettingsRow(label: "Conversation pane") {
                             PaneSizePicker(chat: chat,
                                            keyPath: \.conversationTextSize,
+                                           label: "Conversation pane text size",
                                            identifier: "settings.size.conversation")
                             Spacer(minLength: 0)
                         }
                         SettingsRow(label: "Dispatcher pane") {
                             PaneSizePicker(chat: chat,
                                            keyPath: \.dispatcherTextSize,
+                                           label: "Dispatcher pane text size",
                                            identifier: "settings.size.dispatcher")
                             Spacer(minLength: 0)
                         }
                         SettingsRow(label: "Thinking & tools") {
                             PaneSizePicker(chat: chat,
                                            keyPath: \.activityTextSize,
+                                           label: "Thinking and tools text size",
                                            identifier: "settings.size.activity")
                             Spacer(minLength: 0)
                         }
@@ -1843,6 +1863,7 @@ private struct SettingsView: View {
                             .labelsHidden()
                             .pickerStyle(.segmented)
                             .frame(width: 260)
+                            .accessibilityLabel("Transcript theme")
                             .onChange(of: crtStyle) { _, style in
                                 CRTStyle.set(style)
                             }
@@ -1859,9 +1880,21 @@ private struct SettingsView: View {
                                 .textFieldStyle(.roundedBorder)
                                 .font(AppTheme.Text.label)
                                 .frame(width: 400)
+                                .accessibilityLabel("Model server base URL")
+                                .accessibilityIdentifier("settings.serverURL")
+                                .onChange(of: draft.url) { _, _ in
+                                    serverURLError = nil
+                                }
                             Spacer(minLength: 0)
                         }
                         SettingsNote("OpenAI-compatible /v1 base URL: LM Studio, LAN host, or HTTPS endpoint.")
+                        if let serverURLError {
+                            Text(serverURLError)
+                                .font(AppTheme.Text.label)
+                                .foregroundStyle(AppTheme.danger)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("settings.serverError")
+                        }
                     }
                     }
                     if tab == .models {
@@ -1912,6 +1945,7 @@ private struct SettingsView: View {
                         Toggle("Wake local models before dispatch",
                                isOn: $routerControl.wakeLocalModels)
                             .toggleStyle(.switch)
+                            .accessibilityIdentifier("settings.dispatcher.wakeLocal")
                         SettingsNote("Starts LM Studio's server and JIT-loads local or LM Link models on demand during dispatch.")
                         Toggle("Treat dispatcher calls as mobile",
                                isOn: $routerControl.mobileDispatcher)
@@ -1990,13 +2024,17 @@ private struct SettingsView: View {
                             Button("Add remote") {
                                 if let id = chat.addRemoteWorkspace(name: draft.wsName,
                                                                     url: draft.wsURL) {
+                                    workspaceFormError = nil
+                                    draft.wsName = ""
+                                    draft.wsURL = ""
                                     Task {
                                         await panes.refreshAll()
                                         panes.switchWorkspace(id)
                                     }
+                                } else {
+                                    workspaceFormError =
+                                        "Enter a valid host[:port] or http(s) URL for the remote workspace."
                                 }
-                                draft.wsName = ""
-                                draft.wsURL = ""
                             }
                         }
                         if let preview = EndpointInput.normalizedBase(draft.wsURL),
@@ -2012,22 +2050,38 @@ private struct SettingsView: View {
                             TextField("22", text: $draft.sshPort).frame(width: 42)
                             TextField("~/path", text: $draft.sshRoot).frame(width: 110)
                             Button("Add SSH") {
-                                if let id = chat.addSSHWorkspace(
+                                let portText = draft.sshPort
+                                    .trimmingCharacters(in: .whitespaces)
+                                let port = portText.isEmpty ? 22 : Int(portText)
+                                if let port, (1...65_535).contains(port),
+                                   let id = chat.addSSHWorkspace(
                                     name: draft.sshName,
                                     user: draft.sshUser,
                                     host: draft.sshHost,
-                                    port: Int(draft.sshPort) ?? 22,
+                                    port: port,
                                     root: draft.sshRoot) {
+                                    workspaceFormError = nil
+                                    draft.sshName = ""
+                                    draft.sshUser = ""
+                                    draft.sshHost = ""
+                                    draft.sshRoot = "~"
                                     Task {
                                         await panes.refreshAll()
                                         panes.switchWorkspace(id)
                                     }
+                                } else if port == nil || !(1...65_535).contains(port ?? 0) {
+                                    workspaceFormError = "SSH port must be a number from 1 to 65535."
+                                } else {
+                                    workspaceFormError = "SSH user and host are required."
                                 }
-                                draft.sshName = ""
-                                draft.sshUser = ""
-                                draft.sshHost = ""
-                                draft.sshRoot = "~"
                             }
+                        }
+                        if let workspaceFormError {
+                            Text(workspaceFormError)
+                                .font(AppTheme.Text.label)
+                                .foregroundStyle(AppTheme.danger)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("settings.workspaceError")
                         }
                         SettingsNote("Requires Remote Login on the target host. Agent tools execute remotely under the given path.")
                     }
@@ -2037,9 +2091,12 @@ private struct SettingsView: View {
                         SettingsSectionHeader(title: "Tools")
                         HStack(spacing: 8) {
                             Button("Markdown Viewer…") { openTool(.markdown) }
+                                .accessibilityIdentifier("settings.tools.markdown")
                             Button("Keyboard Shortcuts…") { openTool(.shortcuts) }
+                                .accessibilityIdentifier("settings.tools.shortcuts")
                             Button("Remote Workspace Files…") { openTool(.remoteFiles) }
                                 .disabled(chat.activeWorkspace.sshConfig == nil)
+                                .accessibilityIdentifier("settings.tools.remoteFiles")
                         }
                         SettingsNote("Remote Workspace Files requires an active SSH workspace.")
                     }
@@ -2051,7 +2108,6 @@ private struct SettingsView: View {
                     if tab == .skills {
                     SkillsView(workspaceURL: chat.workspaceURL, embedded: true)
                         .frame(height: 512)
-                        .accessibilityIdentifier("settings.skills")
                     }
                     if tab == .memory {
                     MemorySettingsView()
@@ -2069,11 +2125,21 @@ private struct SettingsView: View {
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }
+                    .accessibilityIdentifier("settings.cancel")
                 Button("Save & Reconnect") {
-                    chat.saveServerURL(draft.url)
-                    dismiss()
+                    if chat.saveServerURL(draft.url) {
+                        serverURLError = nil
+                        dismiss()
+                    } else {
+                        serverURLError =
+                            "Enter an http(s) URL with a host, for example http://127.0.0.1:1234/v1."
+                        // Save is global to the sheet; make sure the inline
+                        // error is visible even when another tab triggered it.
+                        tab = .models
+                    }
                 }
                 .keyboardShortcut(.defaultAction)
+                .accessibilityIdentifier("settings.save")
             }
             .padding(.top, 10)
         }
@@ -2299,6 +2365,7 @@ private struct SettingsView: View {
 private struct PaneSizePicker: View {
     @ObservedObject var chat: ChatModel
     let keyPath: ReferenceWritableKeyPath<ChatModel, CGFloat>
+    let label: String
     let identifier: String
 
     var body: some View {
@@ -2316,6 +2383,7 @@ private struct PaneSizePicker: View {
         }
         .labelsHidden()
         .frame(width: 90)
+        .accessibilityLabel(label)
         .accessibilityIdentifier(identifier)
     }
 }

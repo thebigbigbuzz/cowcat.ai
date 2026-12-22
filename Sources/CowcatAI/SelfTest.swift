@@ -1118,6 +1118,146 @@ enum SelfTest {
         checks["model_name_capped"] = ModelName.display(
             "a-very-long-model-family-name-that-cannot-fit").count <= ModelName.limit
 
+        // Agent loop safety: the tool-round cap is visible, not a silent stop.
+        checks["tool_round_limit_reached"] =
+            ChatModel.AgentTuning.reachedToolRoundLimit(
+                rounds: ChatModel.AgentTuning.maxToolRounds,
+                lastRoundHadCalls: true, cancelled: false)
+        checks["tool_round_limit_not_early"] = !ChatModel.AgentTuning.reachedToolRoundLimit(
+            rounds: ChatModel.AgentTuning.maxToolRounds - 1,
+            lastRoundHadCalls: true, cancelled: false)
+        checks["tool_round_limit_final_answer"] = !ChatModel.AgentTuning.reachedToolRoundLimit(
+            rounds: ChatModel.AgentTuning.maxToolRounds,
+            lastRoundHadCalls: false, cancelled: false)
+        checks["tool_round_limit_cancelled"] = !ChatModel.AgentTuning.reachedToolRoundLimit(
+            rounds: ChatModel.AgentTuning.maxToolRounds,
+            lastRoundHadCalls: true, cancelled: true)
+        checks["tool_round_limit_message"] =
+            ChatModel.AgentTuning.toolRoundLimitMessage.contains(
+                "\(ChatModel.AgentTuning.maxToolRounds)")
+            && ChatModel.AgentTuning.toolRoundLimitMessage.contains("continue")
+
+        // Model-check review prompt: request + arguments together stay inside
+        // the reviewer's own budget, and truncation is explicit.
+        func reviewCost(_ messages: [ChatMessage]) -> Int {
+            messages.reduce(0) { $0 + PromptWindow.messageCost($1, estimator: TokenEstimator.estimate) }
+        }
+        let smallReview = ToolReviewer.reviewMessages(
+            toolName: "read_file", request: "read the notes",
+            arguments: "{\"path\":\"notes.txt\"}", budget: 8_192)
+        checks["review_prompt_small_exact"] =
+            reviewCost(smallReview) <= 8_192
+            && smallReview.count == 2
+            && smallReview[1].content.contains("read the notes")
+            && smallReview[1].content.contains("notes.txt")
+            && !smallReview[1].content.contains("truncated")
+        let bigReview = ToolReviewer.reviewMessages(
+            toolName: "run_shell",
+            request: String(repeating: "request ", count: 20_000),
+            arguments: String(repeating: "{\"x\":1},", count: 20_000),
+            budget: 8_192)
+        checks["review_prompt_fits_budget"] =
+            reviewCost(bigReview) <= 8_192
+            && bigReview[1].content.contains("[request truncated]")
+            && bigReview[1].content.contains("[arguments truncated]")
+        let mixedReview = ToolReviewer.reviewMessages(
+            toolName: "run_shell", request: "show git status",
+            arguments: String(repeating: "x", count: 200_000), budget: 8_192)
+        checks["review_prompt_keeps_short_request"] =
+            reviewCost(mixedReview) <= 8_192
+            && mixedReview[1].content.contains("show git status")
+            && !mixedReview[1].content.contains("[request truncated]")
+            && mixedReview[1].content.contains("[arguments truncated]")
+        let tinyReview = ToolReviewer.reviewMessages(
+            toolName: "run_shell", request: String(repeating: "r", count: 50_000),
+            arguments: String(repeating: "a", count: 50_000), budget: 1_024)
+        checks["review_prompt_small_budget_fits"] = reviewCost(tinyReview) <= 1_024
+
+        // Dispatcher protocol trace: an empty queue is zero jobs, not one.
+        checks["dispatcher_log_no_jobs_zero"] =
+            DispatcherLog.line(toolName: "dispatcher_jobs", text: "no jobs")
+            == "* jobs 0"
+        checks["dispatcher_log_ignores_trailing_blank"] =
+            DispatcherLog.line(toolName: "dispatcher_jobs",
+                               text: "q1 running\nq2 queued\n") == "* jobs 2"
+
+        // Context estimate caching: a session switch must not reuse the previous
+        // chat's per-message sizes, and a streaming message must update the
+        // meter as text arrives rather than only when the turn ends.
+        MainActor.assumeIsolated {
+            let temp = FileManager.default.temporaryDirectory
+                .appendingPathComponent("mb-ui-ctx-\(UUID().uuidString.prefix(6))")
+            try? FileManager.default.createDirectory(at: temp,
+                                                     withIntermediateDirectories: true)
+            setenv("COWCAT_AI_WORKSPACE", temp.path, 1)
+            defer { try? FileManager.default.removeItem(at: temp) }
+            let model = ChatModel()
+            model.messages = [
+                .init(role: .user, text: String(repeating: "a", count: 4_000)),
+                .init(role: .assistant, text: String(repeating: "b", count: 4_000)),
+            ]
+            model.refreshTranscript()
+            let large = model.contextMessageTokens
+            model.messages = []
+            model.refreshTranscript()
+            let cleared = model.contextMessageTokens
+            model.messages = [
+                .init(role: .user, text: "hi"),
+                .init(role: .assistant, text: "ok"),
+            ]
+            model.refreshTranscript()
+            let small = model.contextMessageTokens
+            checks["context_cache_resets_on_session_switch"] =
+                large > 1_500 && cleared == 0 && small < 100
+
+            model.messages = [.init(role: .user, text: "hello")]
+            model.refreshTranscript()
+            let before = model.contextMessageTokens
+            model.isStreaming = true
+            model.messages.append(.init(role: .assistant, text: ""))
+            model.refreshTranscript()
+            model.messages[model.messages.count - 1].text =
+                String(repeating: "token ", count: 2_000)
+            model.refreshTranscript()
+            let after = model.contextMessageTokens
+            model.isStreaming = false
+            checks["context_updates_while_streaming"] =
+                before < 50 && after > 2_000
+
+            // An invalid server URL must be rejected without persisting or
+            // disturbing the live connection status.
+            let statusBefore = model.status
+            let urlBefore = model.serverURLString
+            checks["invalid_server_url_rejected"] =
+                !model.saveServerURL("not a url")
+                && model.status == statusBefore
+                && model.serverURLString == urlBefore
+            checks["invalid_workspace_forms_leave_status"] =
+                model.addRemoteWorkspace(name: "x", url: "not a url") == nil
+                && model.addSSHWorkspace(name: "x", user: "", host: "",
+                                         port: 22, root: "~") == nil
+                && model.status == statusBefore
+        }
+
+        // Duplicate session ids on disk must merge, not trap the save queue.
+        let oldA = SessionIndexEntry(
+            id: "dup", title: "first", updated: Date(timeIntervalSince1970: 200),
+            workspace: "local", model: "m", titleGenerated: false)
+        let oldB = SessionIndexEntry(
+            id: "dup", title: "older", updated: Date(timeIntervalSince1970: 100),
+            workspace: "local", model: "m", titleGenerated: false)
+        let other = SessionIndexEntry(
+            id: "other", title: "other", updated: Date(timeIntervalSince1970: 150),
+            workspace: "local", model: "m", titleGenerated: false)
+        let fresh = SessionIndexEntry(
+            id: "dup", title: "fresh", updated: Date(timeIntervalSince1970: 300),
+            workspace: "local", model: "m", titleGenerated: true)
+        let merged = ChatModel.mergedSessionIndex(existing: [oldA, oldB, other],
+                                                  entry: fresh)
+        checks["session_index_duplicate_ids_safe"] =
+            merged.count == 2 && merged.first?.id == "dup"
+            && merged.first?.title == "fresh" && merged.last?.id == "other"
+
         let ok = checks.values.allSatisfy { $0 }
         emit(["status": ok ? "ok" : "error", "checks": checks])
         exit(ok ? 0 : 1)
@@ -1330,7 +1470,7 @@ enum SelfTest {
         // must still decode instead of throwing; the two new fields fall back
         // to their nil defaults.
         do {
-            var task = ResearchTask(
+            let task = ResearchTask(
                 question: "q", depth: .quick, scopes: [.workspace],
                 modelID: "local", baseURL: "http://x", budget: .init(
                     maxWorkers: 2, maxSources: 8, maxQueries: 6,
@@ -2317,8 +2457,15 @@ enum SelfTest {
             model.models = catalog + [smallLocal]
             checks["local_budget_respects_small_window"] =
                 model.promptBudget(for: smallLocal.id)
-                == min(ChatModel.localPromptBudget,
-                       8_192 - CloudContextLimit.outputReserve(for: 8_192))
+                == max(1_024, 8_192 - CloudContextLimit.outputReserve(for: 8_192))
+            // The 40k fallback window is only a guess; an unknown local
+            // window must keep the conservative default budget, not spend
+            // capacity the model may not have.
+            let unknownLocal = AppModel.lmStudio(name: "unknown-local",
+                                                 origin: .local, contextLength: nil)
+            model.models = catalog + [unknownLocal]
+            checks["local_budget_unknown_window_uses_default"] =
+                model.promptBudget(for: unknownLocal.id) == ChatModel.localPromptBudget
             model.models = catalog
             if let oldCloudLimit {
                 UserDefaults.standard.set(oldCloudLimit,
@@ -2884,8 +3031,6 @@ enum SelfTest {
             c["local_has_transcript"] = paneA.transcript.length > 0
             paneA.saveCurrent()
             let seededID = paneA.currentSessionId
-            let seededIndex = temp
-                .appendingPathComponent(".cowcat.ai/workspaces/local/index.json")
             let seededFile = temp
                 .appendingPathComponent(".cowcat.ai/workspaces/local/sessions/\(seededID).json")
             for _ in 0..<200 {
@@ -3442,10 +3587,12 @@ enum SelfTest {
         var updateCount = 0
         var eventsSeen = 0
         while Date().timeIntervalSince(started) < 180 {
+            let pollID = id
+            let pollSince = eventsSeen
             let update = blocking {
                 await DispatcherTools.execute(
                     name: "dispatcher_updates",
-                    argumentsJSON: "{\"id\": \(jsonString(id)), \"since\": \(eventsSeen)}")
+                    argumentsJSON: "{\"id\": \(jsonString(pollID)), \"since\": \(pollSince)}")
             }
             if case .ok(let text) = update,
                let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8)))
@@ -3460,10 +3607,11 @@ enum SelfTest {
                 }
                 updateCount += 1
             }
+            let resultID = id
             let fetched = blocking {
                 await DispatcherTools.execute(
                     name: "dispatcher_result",
-                    argumentsJSON: "{\"id\": \(jsonString(id))}")
+                    argumentsJSON: "{\"id\": \(jsonString(resultID))}")
             }
             if case .ok(let text) = fetched {
                 resultText = text
@@ -3495,9 +3643,10 @@ enum SelfTest {
            let reply = result["reply"] as? String {
             replyLength = reply.count
         }
+        let cancelID = id
         _ = blocking {
             await DispatcherTools.execute(name: "dispatcher_cancel",
-                                          argumentsJSON: "{\"id\": \(jsonString(id))}")
+                                          argumentsJSON: "{\"id\": \(jsonString(cancelID))}")
         }
         let elapsed = Int(Date().timeIntervalSince(started))
         let ok = status == "succeeded" && replyLength > 0 && inboxHasJob
@@ -4323,8 +4472,12 @@ extension SelfTest {
                             + "\"scope\":\"master\"}")
             }
             func run(_ c: ToolCall) async -> ToolResult {
-                await Task.detached { MasterMemoryTools.execute(name: c.name,
-                                                               argumentsJSON: c.arguments) }.value
+                await withCheckedContinuation { continuation in
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        continuation.resume(returning: MasterMemoryTools.execute(
+                            name: c.name, argumentsJSON: c.arguments))
+                    }
+                }
             }
             // Wait for the prompt to appear, then answer it.
             @MainActor func awaitPrompt(_ model: ChatModel) async -> ChatModel.PendingApproval? {

@@ -128,7 +128,7 @@ class APIToolMatrix(_Harness):
             proc = self.run_router("call", "--model", "models/gemini-flash-lite-latest",
                                    "--prompt", "hi", "--timeout", "1", "--json")
             self.assertEqual(proc.returncode, 1, proc.stderr)
-            self.assertIn("timeout", proc.stderr.lower())
+            self.assertRegex(proc.stderr.lower(), r"\btimed out\b|\btimeout\b")
 
     def test_gemini_stream_contract(self):
         frames = (

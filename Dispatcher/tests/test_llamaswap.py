@@ -95,6 +95,7 @@ class Stub:
 
     def close(self):
         self._srv.shutdown()
+        self._srv.server_close()
 
     def __enter__(self):
         return self

@@ -57,6 +57,19 @@ class PreReleaseBugSearch(_Harness):
         quarantined = [f for f in os.listdir(state) if ".corrupt-" in f]
         self.assertTrue(quarantined, "corrupt state was not quarantined")
 
+    def test_non_utf8_state_fails_closed_and_quarantines(self):
+        state = os.path.join(self.tmp, "state")
+        os.makedirs(state, exist_ok=True)
+        for name in ("usage.json", "reservations.json", "idempotency.json"):
+            with open(os.path.join(state, name), "wb") as f:
+                f.write(b"\xff\xfe\x00\x01")
+        proc = self.run_router("call", "--model", "models/gemini-flash-lite-latest",
+                               "--prompt", "x", "--json")
+        self.assertEqual(proc.returncode, 6, proc.stderr[:300])
+        self.assertNotIn("Traceback", proc.stderr)
+        quarantined = [f for f in os.listdir(state) if ".corrupt-" in f]
+        self.assertTrue(quarantined, "non-UTF8 state was not quarantined")
+
     def test_corrupt_registry_fails_closed(self):
         with open(self.registry, "w") as f:
             f.write("{ not json")

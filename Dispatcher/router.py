@@ -308,7 +308,7 @@ def load_json(path, default):
             return json.load(f)
     except FileNotFoundError:
         return default
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, UnicodeDecodeError):
         stamp = datetime.now(PACIFIC).strftime("%Y%m%d%H%M%S")
         q = "%s.corrupt-%s" % (path, stamp)
         try:
@@ -318,6 +318,12 @@ def load_json(path, default):
         except OSError:
             pass
         CORRUPT_PATHS.append(path)
+        return default
+    except OSError as exc:
+        # Permission denied, an I/O error, or a transient path failure must not
+        # traceback every command that touches shared state.
+        WARNINGS.append("WARNING: %s could not be read (%s); using empty state"
+                        % (os.path.basename(path), exc))
         return default
 
 
@@ -7203,10 +7209,8 @@ def _queue_retention(log=None):
         for job in queue_all():
             if job.get("status") not in ("succeeded", "failed", "cancelled"):
                 continue
-            try:
-                updated = datetime.fromisoformat(job.get("updated", "")).timestamp()
-            except (TypeError, ValueError):
-                updated = 0
+            parsed = _parse_aware(job.get("updated"))
+            updated = parsed.timestamp() if parsed else 0
             terminal.append((updated, job))
         terminal.sort(key=lambda pair: pair[0])
         survivors = [pair for pair in terminal
@@ -8394,6 +8398,13 @@ def cmd_queue_cancel(args):
 
 def _parse_aware(iso_text):
     """Parse an ISO timestamp this module produced; None when unusable."""
+    if not isinstance(iso_text, str):
+        return None
+    iso_text = iso_text.strip()
+    # Python 3.9 (still supported for checkout runs) predates fromisoformat's
+    # support for the RFC 3339 `Z` suffix.
+    if iso_text.endswith(("Z", "z")):
+        iso_text = iso_text[:-1] + "+00:00"
     try:
         dt = datetime.fromisoformat(iso_text)
     except (TypeError, ValueError):
@@ -8753,7 +8764,8 @@ def cmd_queue_retry(args):
             clone.update(id=new_id, status="queued", created=ts, updated=ts,
                          started=None, finished=None, heartbeat=None, pid=None,
                          attempts=0, capacity_retries=0, error=None, result=None,
-                         cancel_requested=False, run_after=ts,
+                         cancel_requested=False, cancel_requested_by=None,
+                         note=None, run_after=ts,
                          tried_models=[], autoswitches=0,
                          retry_of=args.id,
                          handoff={"controller": handoff.get("controller", ""),
@@ -8764,7 +8776,10 @@ def cmd_queue_retry(args):
                                   "events": [{"ts": ts, "kind": "retry_of",
                                               "detail": args.id}]})
             # The clone owns its own payload files: purging the original job
-            # must not unlink a retried job's prompt/body.
+            # must not unlink a retried job's prompt/body. If a copy fails,
+            # refuse the retry instead of leaving the clone pointing at the
+            # original (or a nonexistent) file.
+            copied_paths = []
             for key, suffix in (("prompt_file", ".prompt"),
                                 ("body_file", ".json")):
                 source = job.get(key)
@@ -8773,16 +8788,24 @@ def cmd_queue_retry(args):
                 dest = os.path.join(QUEUE_BODIES_DIR, new_id + suffix)
                 try:
                     shutil.copy2(source, dest)
-                    clone[key] = dest
-                except OSError:
-                    pass
+                except OSError as exc:
+                    for path in copied_paths:
+                        try:
+                            os.remove(path)
+                        except OSError:
+                            pass
+                    fail(EXIT_TASK, "queue_retry_payload",
+                         "could not copy %s for retry: %s" % (key, exc))
+                copied_paths.append(dest)
+                clone[key] = dest
             queue_save(clone)
             retry_id = new_id
         else:
             job.update(status="queued", attempts=0, capacity_retries=0,
                        error=None, result=None,
                        started=None, finished=None, heartbeat=None, pid=None,
-                       cancel_requested=False, run_after=now_iso(),
+                       cancel_requested=False, cancel_requested_by=None,
+                       note=None, run_after=now_iso(),
                        updated=now_iso())
             if isinstance(handoff, dict):
                 # Undelivered handoffs retry in place with a fresh generation.
@@ -8819,10 +8842,8 @@ def cmd_queue_purge(args):
             if owner and owner != (workspace_label() or "").strip() \
                     and not _queue_operator(args):
                 continue
-            try:
-                updated = datetime.fromisoformat(job.get("updated", "")).timestamp()
-            except (TypeError, ValueError):
-                updated = 0
+            parsed = _parse_aware(job.get("updated"))
+            updated = parsed.timestamp() if parsed else 0
             if updated >= cutoff:
                 continue
             for key in ("prompt_file", "body_file"):
@@ -8942,7 +8963,18 @@ def cmd_interact(args):
     if args.body_file:
         qargs += ["--body-file", args.body_file]
     elif args.prompt_file:
-        qargs += ["--prompt-file", args.prompt_file]
+        if mobile:
+            # Prompt files carry large prompts from the app; mobile routing
+            # still needs the terse instruction appended, just like --prompt
+            # and --prompt-stdin.
+            prompt_text = (_read_text_file(args.prompt_file, "prompt_file")
+                           .rstrip() + "\n\n" + MOBILE_INSTRUCTION)
+            fd, _tmp_prompt = tempfile.mkstemp(prefix="interact_", suffix=".prompt")
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(prompt_text)
+            qargs += ["--prompt-file", _tmp_prompt]
+        else:
+            qargs += ["--prompt-file", args.prompt_file]
     else:
         # Large payloads (or --prompt-stdin) travel by file, never by argv, so
         # a multi-hundred-KB prompt cannot hit ARG_MAX on the submit hop.

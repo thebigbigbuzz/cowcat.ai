@@ -449,17 +449,41 @@ struct StatusStripView: View {
         }
         .foregroundStyle(contextColor)
         .help(contextHelp)
+        // The meter is a summary, not three unrelated static labels. Combine
+        // it so VoiceOver and automation hear one value instead of "84.0k",
+        // "/", "20.0k" as separate fragments with no unit.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Conversation history")
+        .accessibilityValue(contextValueText)
         .accessibilityIdentifier("status.context")
     }
 
+    /// Spoken/automation value for the meter. The numerator is the full
+    /// conversation history; once it passes the send budget older turns are
+    /// trimmed, so say that explicitly instead of claiming "context used"
+    /// exceeds a limit that is enforced by trimming.
+    private var contextValueText: String {
+        let history = chat.contextEstimate
+        let budget = chat.selectedModelContextLength
+        var text = "\(history) of \(budget) tokens"
+        if history > budget { text += ", older messages trimmed to fit" }
+        return text
+    }
+
     private var contextHelp: String {
-        let used = chat.contextEstimate
-        let limit = chat.selectedModelContextLength
-        if chat.isCloudModel(chat.selectedModel), cloudLimit > 0 {
-            return "Context used: \(used) of \(limit) tokens"
-                + " (cloud limit \(CloudContextLimit.label(for: cloudLimit)))"
+        let history = chat.contextEstimate
+        let budget = chat.selectedModelContextLength
+        var lines = [
+            "Conversation history: \(history) tokens.",
+            "Request budget: \(budget) tokens."
+        ]
+        if history > budget {
+            lines.append("Older messages are trimmed to fit each request.")
         }
-        return "Context used: \(used) of \(limit) tokens"
+        if chat.isCloudModel(chat.selectedModel), cloudLimit > 0 {
+            lines.append("Cloud limit: \(CloudContextLimit.label(for: cloudLimit)).")
+        }
+        return lines.joined(separator: " ")
     }
 
     private func refresh() async {

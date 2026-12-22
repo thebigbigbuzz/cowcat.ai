@@ -71,6 +71,7 @@ struct MemorySettingsView: View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 8) {
                 SettingsSectionHeader(title: "Workspace memory")
+                    .accessibilityIdentifier("settings.memory")
                 SettingsRow(label: "Workspace") {
                     Text(MemoryAccess.activeWorkspaceURL.path)
                         .font(AppTheme.Text.label)
@@ -132,13 +133,16 @@ struct MemorySettingsView: View {
 
             HStack(spacing: 8) {
                 Button("Validate") { run("validate") }
+                    .accessibilityIdentifier("settings.memory.validate")
                 Button("Compaction report") { run("compact") }
+                    .accessibilityIdentifier("settings.memory.compact")
                 Button("Back up now") { runScript("~/.local/bin/memory-backup.sh") }
+                    .accessibilityIdentifier("settings.memory.backup")
                 Button("Sync with mini") { runScript("~/.local/bin/memory-sync.sh") }
+                    .accessibilityIdentifier("settings.memory.sync")
                 if busy { ProgressView().controlSize(.small) }
             }
             .disabled(!installed || busy)
-            .accessibilityIdentifier("settings.memory.actions")
 
             if !report.isEmpty {
                 ScrollView {
@@ -164,6 +168,7 @@ struct MemorySettingsView: View {
                     }
                     .contentShape(Rectangle())
                     .onTapGesture { open(item.slug) }
+                    .help("Open \(item.slug).md")
                 }
             }
 
@@ -198,7 +203,6 @@ struct MemorySettingsView: View {
             .frame(minHeight: 120, maxHeight: 220)
         }
         .onAppear(perform: refresh)
-        .accessibilityIdentifier("settings.memory")
     }
 
     private func refresh() {
