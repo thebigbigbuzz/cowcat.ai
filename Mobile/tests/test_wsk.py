@@ -6,12 +6,16 @@ model resolution and session bookkeeping are exercised in isolation.
 Run: python3 -m unittest discover -s Mobile/tests
 """
 
+import contextlib
+import io
 import json
 import os
 import shutil
 import sys
 import tempfile
 import unittest
+import urllib.error
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -27,12 +31,15 @@ class Sandbox(unittest.TestCase):
         self.root = os.path.join(self.home, "workspace")
         os.makedirs(self.root)
         self._saved_home = wsk.WSK_HOME
+        self._saved_config = wsk.WSK_CONFIG
         wsk.WSK_HOME = os.path.join(self.home, ".wsk")
+        wsk.WSK_CONFIG = os.path.join(wsk.WSK_HOME, "workspaces.json")
         wsk._JOB_CACHE.update(at=0.0, jobs=[])
         self._saved_job_cache_at = 0.0
 
     def tearDown(self):
         wsk.WSK_HOME = self._saved_home
+        wsk.WSK_CONFIG = self._saved_config
         shutil.rmtree(self.home, ignore_errors=True)
 
 
@@ -332,6 +339,68 @@ class SessionTests(Sandbox):
     def test_version_matches_the_repo_file(self):
         with open(os.path.join(os.path.dirname(HERE), "VERSION")) as f:
             self.assertEqual(f.read().strip(), wsk.VERSION)
+
+
+class StartFailureTests(Sandbox):
+    """--start must surface the detached child's real startup error."""
+
+    class _Ok:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    def test_child_error_becomes_the_start_reason(self):
+        def fake_run(*args, **kwargs):
+            wsk._write_start_error(
+                "error: cannot reach LM Studio server at http://127.0.0.1:1234/v1.\n"
+                "Start it with: lms server start")
+            return self._Ok()
+
+        with mock.patch.object(wsk.subprocess, "run", side_effect=fake_run), \
+             mock.patch.object(wsk, "chat_is_running", return_value=False):
+            result = wsk.start_session(self.root)
+        self.assertFalse(result["started"])
+        self.assertIn("cannot reach LM Studio server", result["reason"])
+        self.assertIn("lms server start", result["reason"])
+        self.assertNotIn("did not take the lock", result["reason"])
+        self.assertFalse(result["reason"].startswith("error:"))
+        self.assertNotIn("\n", result["reason"])
+
+    def test_missing_child_error_keeps_the_generic_reason(self):
+        clock = iter([0.0, 7.0])
+        with mock.patch.object(wsk.subprocess, "run", return_value=self._Ok()), \
+             mock.patch.object(wsk, "chat_is_running", return_value=False), \
+             mock.patch.object(wsk.time, "time", side_effect=lambda: next(clock)):
+            result = wsk.start_session(self.root)
+        self.assertFalse(result["started"])
+        self.assertEqual(result["reason"], "chat did not take the lock")
+
+    def test_unreachable_server_is_recorded_before_exit(self):
+        err = urllib.error.URLError("Connection refused")
+        with mock.patch.object(sys, "argv", ["wsk.py", "--dir", self.root]), \
+             mock.patch.object(wsk.LMStudioClient, "models", side_effect=err), \
+             contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                wsk.main()
+        detail = wsk._read_start_error()
+        self.assertIn("cannot reach LM Studio server", detail)
+        self.assertIn("lms server start", detail)
+        self.assertEqual(os.stat(wsk._start_error_file()).st_mode & 0o777, 0o600)
+
+    def test_no_chat_models_is_recorded_before_exit(self):
+        with mock.patch.object(sys, "argv", ["wsk.py", "--dir", self.root]), \
+             mock.patch.object(wsk.LMStudioClient, "models",
+                               return_value=[{"id": "text-embed"}]), \
+             contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                wsk.main()
+        self.assertIn("no chat models", wsk._read_start_error())
+
+    def test_stop_clears_the_recorded_error(self):
+        wsk._write_start_error("error: stale failure")
+        wsk.stop_session()
+        self.assertEqual(wsk._read_start_error(), "")
+        self.assertEqual(wsk._start_failure_reason(), "chat did not take the lock")
 
 
 if __name__ == "__main__":

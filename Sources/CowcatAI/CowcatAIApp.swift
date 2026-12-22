@@ -236,7 +236,10 @@ struct CowcatAIApp: App {
                 Button("Keyboard Shortcuts...") {
                     NotificationCenter.default.post(name: .showShortcuts, object: nil)
                 }
-                .keyboardShortcut("?", modifiers: [.command])
+                // Cmd+? is owned by macOS Help search (_SC_SEARCH_FIELD), so
+                // the menu never sees it. Option+Cmd+/ is unclaimed and opens
+                // the shortcuts sheet reliably.
+                .keyboardShortcut("/", modifiers: [.command, .option])
             }
         }
     }

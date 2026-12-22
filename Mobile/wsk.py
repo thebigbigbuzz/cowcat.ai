@@ -27,7 +27,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "2.9.2"
+VERSION = "2.9.3"
 SCREEN_NAME = "wsk-mobile"  # the one allowed screen session; not configurable
 DEFAULT_MODEL = "qwen4-35b-a3b-unsloth-abliterated"  # when nothing else is chosen
 
@@ -1132,6 +1132,45 @@ def _state_file():
     return os.path.join(_private_dir(), "mobile-session.json")
 
 
+def _start_error_file():
+    return os.path.join(_private_dir(), "mobile-start-error.txt")
+
+
+def _clear_start_error():
+    try:
+        os.remove(_start_error_file())
+    except OSError:
+        pass
+
+
+def _write_start_error(message):
+    """Record why the detached chat failed so --start can report it."""
+    try:
+        path = _start_error_file()
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(str(message).strip() + "\n")
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def _read_start_error():
+    try:
+        with open(_start_error_file(), encoding="utf-8") as fh:
+            return fh.read().strip()
+    except OSError:
+        return ""
+
+
+def _start_failure_reason(fallback="chat did not take the lock"):
+    """One-line reason for a failed start, preferring the child's own error."""
+    detail = " ".join(line.strip() for line in _read_start_error().splitlines()
+                      if line.strip())
+    if detail.lower().startswith("error:"):
+        detail = detail[6:].strip()
+    return detail or fallback
+
+
 def _locked_pid():
     """PID recorded in the lock file, or 0 when there is none."""
     try:
@@ -1229,6 +1268,7 @@ def stop_session():
         os.remove(_state_file())
     except OSError:
         pass
+    _clear_start_error()
     return session_state()
 
 
@@ -1243,6 +1283,7 @@ def start_session(root, model=None):
                            capture_output=True, timeout=5)
         except (OSError, subprocess.TimeoutExpired):
             pass
+    _clear_start_error()
     launcher = os.path.join(_private_dir(), "launch.sh")
     argv = [sys.executable, "-B", os.path.abspath(__file__), "--dir", root]
     if model:
@@ -1273,10 +1314,15 @@ def start_session(root, model=None):
         pass
     deadline = time.time() + 6
     while time.time() < deadline and not chat_is_running():
+        # The child records its own startup error before exiting; stop waiting
+        # as soon as it does so the real cause is reported immediately.
+        if _read_start_error():
+            break
         time.sleep(0.15)
     current = session_state()
     if not current["running"]:
-        return dict(current, started=False, reason="chat did not take the lock")
+        return dict(current, started=False, reason=_start_failure_reason())
+    _clear_start_error()
     try:
         with open(_state_file(), "w", encoding="utf-8") as fh:
             json.dump({"pid": current["pid"],
@@ -1574,33 +1620,42 @@ def main():
     ws = Workspace(root)
     client = LMStudioClient(args.base_url)
 
-    saved = load_workspace_model(root)
+    if not args.once:
+        _clear_start_error()
     try:
+        saved = load_workspace_model(root)
         # An explicit --model must fail loudly; a saved choice that has since
         # been unloaded falls back so the chat still starts.
         model = pick_model(client, args.model or saved, strict=bool(args.model))
+        if saved and model != saved and not args.model:
+            print(style.amber_dim(f"  saved model {saved} is unavailable; using {model}"))
+        if args.model:
+            save_workspace_model(root, model)
+
+        if args.once:
+            # One-shot mode is ephemeral; the single-instance lock only guards
+            # long-lived interactive sessions.
+            messages = [{"role": "system", "content": system_prompt(root)},
+                        {"role": "user", "content": args.once}]
+            run_turn(client, model, ws, messages, style,
+                     {"auto_yes": args.yes, "show_thinking": args.thinking,
+                      "show_tools": args.tools}, show_meta=False)
+            return
+
+        session = {"auto_yes": args.yes, "show_thinking": args.thinking,
+                   "show_tools": args.tools}
+        acquire_single_instance_lock(root)
+        setup_readline(root)
+    except SystemExit as e:
+        if not args.once and isinstance(e.code, str):
+            _write_start_error(e.code)
+        raise
     except urllib.error.URLError as e:
-        sys.exit(f"error: cannot reach LM Studio server at {args.base_url} ({e}).\n"
-                 "Start it with: lms server start")
-    if saved and model != saved and not args.model:
-        print(style.amber_dim(f"  saved model {saved} is unavailable; using {model}"))
-    if args.model:
-        save_workspace_model(root, model)
-
-    if args.once:
-        # One-shot mode is ephemeral; the single-instance lock only guards
-        # long-lived interactive sessions.
-        messages = [{"role": "system", "content": system_prompt(root)},
-                    {"role": "user", "content": args.once}]
-        run_turn(client, model, ws, messages, style,
-                 {"auto_yes": args.yes, "show_thinking": args.thinking,
-                  "show_tools": args.tools}, show_meta=False)
-        return
-
-    session = {"auto_yes": args.yes, "show_thinking": args.thinking,
-               "show_tools": args.tools}
-    acquire_single_instance_lock(root)
-    setup_readline(root)
+        message = (f"error: cannot reach LM Studio server at {args.base_url} ({e}).\n"
+                   "Start it with: lms server start")
+        if not args.once:
+            _write_start_error(message)
+        sys.exit(message)
 
     items = [("sys", short_system_name()),
              ("bion", lmstudio_version()),

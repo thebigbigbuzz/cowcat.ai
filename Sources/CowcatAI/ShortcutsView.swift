@@ -16,7 +16,7 @@ struct ShortcutsView: View {
             ("Shift+Cmd+L", "Open Models: This Mac & LM Link"),
             ("Shift+Cmd+R", "Open Data Mining"),
             ("Shift+Cmd+D", "Open Dispatcher dashboard"),
-            ("Shift+Cmd+/", "Show keyboard shortcuts"),
+            ("Option+Cmd+/", "Show keyboard shortcuts"),
         ]),
         ("Chat", [
             ("Cmd+Enter", "Send message"),

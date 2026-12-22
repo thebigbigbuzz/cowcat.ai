@@ -446,22 +446,24 @@ def main():
 
     # App menu shortcuts open their sheets; Escape dismisses each one.
     shortcuts = [
-        ("d", True, True, "dispatcher"),
-        ("l", True, True, "models"),
-        ("r", True, True, "research"),
-        (",", True, False, "settings"),
+        ("d", True, True, False, "dispatcher"),
+        ("l", True, True, False, "models"),
+        ("r", True, True, False, "research"),
+        (",", True, False, False, "settings"),
+        # Cmd+? belongs to macOS Help search; the sheet is on Option+Cmd+/.
+        ("/", True, False, True, "shortcuts"),
     ]
-    for key_name, is_cmd, is_shift, label in shortcuts:
+    for key_name, is_cmd, is_shift, is_option, label in shortcuts:
         if not close_modals(pid):
             warnings.append(f"shortcut {label} started with a modal still open")
         # Let the previous sheet finish dismissing before the next chord; a
         # chord sent mid-animation can be swallowed by the closing window.
         time.sleep(0.5)
-        r = key(pid, key_name, cmd=is_cmd, shift=is_shift)
+        r = key(pid, key_name, cmd=is_cmd, shift=is_shift, option=is_option)
         opened = wait_modal(pid, timeout=4.0) if r[0] == 0 else False
         if not opened:
             time.sleep(0.8)
-            r = key(pid, key_name, cmd=is_cmd, shift=is_shift)
+            r = key(pid, key_name, cmd=is_cmd, shift=is_shift, option=is_option)
             opened = wait_modal(pid, timeout=4.0) if r[0] == 0 else False
         checks[f"shortcut_{label}_opens"] = bool(
             r[0] == 0 and r[1].get("ok") and r[1].get("activated") is True
@@ -499,6 +501,17 @@ def main():
             and os.path.isfile(after_png) and os.path.getsize(after_png) > 0):
         h1 = hashlib.sha256(open(before_png, "rb").read()).hexdigest()
         h2 = hashlib.sha256(open(after_png, "rb").read()).hexdigest()
+        # A wheel event can land on a window still regaining focus after Finder
+        # was forced frontmost; retry once before calling it a defect.
+        if h1 == h2 and not empty:
+            time.sleep(0.4)
+            retry = run(["--pid", str(pid), "--scroll", "0", "-240"], timeout=20)
+            time.sleep(0.8)
+            if retry[0] == 0 and bool(retry[1].get("ok")):
+                shot_retry = screenshot(pid, after_png)
+                if (shot_retry[0] == 0 and os.path.isfile(after_png)
+                        and os.path.getsize(after_png) > 0):
+                    h2 = hashlib.sha256(open(after_png, "rb").read()).hexdigest()
         checks["screenshots_captured"] = True
         # A frame can only change when the conversation has something to scroll.
         # An empty transcript on a healthy app is not a scroll defect, so that
