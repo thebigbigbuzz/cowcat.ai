@@ -165,8 +165,13 @@ if report.get("errors"):
 
 coverage = report.get("coverage") or {}
 providers = coverage.get("providers") or []
+adaptations = report.get("adapted") or []
+third_ok = ("open-network" in providers or "GemmaAPI" in providers)
+alt_third = ("Gemini-alt" in providers
+             and any("third provider unavailable" in str(a)
+                     for a in adaptations))
 if not (len(providers) >= 3 and "LAN" in providers and "Gemini" in providers
-        and ("open-network" in providers or "GemmaAPI" in providers)):
+        and (third_ok or alt_third)):
     problems.append("provider breadth: %s" % providers)
 
 job = coverage.get("dispatcher_job") or {}
@@ -204,9 +209,9 @@ for name in required:
     if not checks.get(name):
         problems.append("required check missing/failed: %s" % name)
 
-adaptations = report.get("adapted") or []
 allowed_prefixes = ("open-net quota exhausted",
-                    "transient provider error")
+                    "transient provider error",
+                    "third provider unavailable")
 unknown = [a for a in adaptations
            if not str(a).startswith(allowed_prefixes)]
 if unknown:

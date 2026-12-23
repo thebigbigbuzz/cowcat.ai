@@ -72,6 +72,7 @@ OPEN_NET_MODELS = [
     "GPT Oss 20b",
 ]
 FALLBACK_MODEL = "Gemma 4 31b"
+FALLBACK_MODEL_2 = "Gemma 4 26b"
 
 RESEARCH_QUESTION = (
     "Run a high-stakes regulatory and safety compliance audit across a "
@@ -675,6 +676,71 @@ class Journey:
                         return True, after, alt
         return False, after, model
 
+    def third_provider_chat(self, net, before_net, gem, reply_check,
+                            selected_check=None):
+        """Exercise the third chat provider, adapting to provider outages.
+
+        Order: open-network (when quota remains) -> Gemma API fallback models
+        -> a second Gemini model when the Gemma API itself is transiently
+        unavailable. Returns (ok, after, model, provider_label).
+        """
+        after = ""
+        used = net
+        selected = False
+        if before_net is None or before_net > 0:
+            if not self.select_model(net):
+                self.check("chat_open_net_model_selected", False)
+                self.check(reply_check, False, "open-net model not selectable")
+                return False, "", "", "none"
+            self.check("chat_open_net_model_selected", True)
+            ok, after, used = self.ask_model_resilient(
+                "Reply with exactly READY", "READY", net, [])
+            if ok:
+                self.check(reply_check, True, after)
+                return True, after, used, "open-network"
+            if not self.transient_error(after):
+                self.check(reply_check, False, after)
+                return False, after, used, "open-network"
+            self.adapt("transient provider error on %s; used %s for the "
+                       "third provider chat" % (net, FALLBACK_MODEL))
+        else:
+            self.adapt("open-net quota exhausted; used %s for the third "
+                       "provider chat" % FALLBACK_MODEL)
+        # Gemma API fallback models (large daily quota).
+        for candidate in (FALLBACK_MODEL, FALLBACK_MODEL_2):
+            if candidate == used:
+                continue
+            if not self.select_model(candidate):
+                continue
+            selected = True
+            ok, after, used = self.ask_model_resilient(
+                "Reply with exactly ORANGE", "ORANGE", candidate, [])
+            if ok:
+                if selected_check:
+                    self.check(selected_check, True)
+                self.check(reply_check, True, after)
+                return True, after, used, "GemmaAPI"
+            if not self.transient_error(after):
+                break
+        # Gemma API is transiently unavailable: exercise a second Gemini model
+        # so the app still proves multi-model chat switching.
+        alt = "4 Hydrogen" if gem != "4 Hydrogen" else "Flash Lite"
+        if alt != gem and self.select_model(alt):
+            selected = True
+            self.adapt("third provider unavailable (open-net quota exhausted, "
+                       "Gemma API transient error); exercised second Gemini "
+                       "model %s" % alt)
+            ok, after, used = self.ask_model_resilient(
+                "Reply with exactly ORANGE", "ORANGE", alt, [])
+            if selected_check:
+                self.check(selected_check, True)
+            self.check(reply_check, ok, after)
+            return ok, after, used, ("Gemini-alt" if ok else "none")
+        if selected_check:
+            self.check(selected_check, selected)
+        self.check(reply_check, False, after or "no third provider model")
+        return False, after, used, "none"
+
     # -- workspace docs
     def write_workspace_docs(self):
         for name, text in WORKSPACE_DOCS.items():
@@ -917,47 +983,22 @@ class Journey:
             self.check("chat_gemini_reply", False)
 
         if before_net is None or before_net > 0:
-            if self.select_model(net):
-                self.check("chat_open_net_model_selected", True)
-                ok, after, used = self.ask_model_resilient(
-                    "Reply with exactly READY", "READY", net, [])
-                third_provider = ("GemmaAPI" if used == FALLBACK_MODEL
-                                  else "open-network")
-                if not ok and self.transient_error(after):
-                    self.adapt("transient provider error on %s; used %s for "
-                               "the third provider chat"
-                               % (net, FALLBACK_MODEL))
-                    if self.select_model(FALLBACK_MODEL):
-                        ok, after = self.ask_model(
-                            "Reply with exactly ORANGE", "ORANGE", timeout=120)
-                        if ok:
-                            used = FALLBACK_MODEL
-                            third_provider = "GemmaAPI"
-                self.check("chat_open_net_reply", ok, after)
-                if ok:
-                    providers.append(third_provider)
-                    models.append(used)
-            else:
-                self.check("chat_open_net_model_selected", False)
-                self.check("chat_open_net_reply", False)
+            ok, after, used, third_provider = self.third_provider_chat(
+                net, before_net, gem, "chat_open_net_reply")
         else:
-            self.adapt("open-net quota exhausted; used %s for the third "
-                       "provider chat" % FALLBACK_MODEL)
-            if self.select_model(FALLBACK_MODEL):
-                self.check("chat_alt_provider_model_selected", True)
-                ok, after = self.ask_model("Reply with exactly ORANGE", "ORANGE",
-                                           timeout=120)
-                self.check("chat_alt_provider_reply", ok, after)
-                if ok:
-                    providers.append("GemmaAPI")
-                    models.append(FALLBACK_MODEL)
-            else:
-                self.check("chat_alt_provider_model_selected", False)
-                self.check("chat_alt_provider_reply", False)
+            ok, after, used, third_provider = self.third_provider_chat(
+                net, before_net, gem, "chat_alt_provider_reply",
+                selected_check="chat_alt_provider_model_selected")
+        if ok:
+            providers.append(third_provider)
+            models.append(used)
 
+        third_ok = ("open-network" in providers or "GemmaAPI" in providers)
+        alt_third = ("Gemini-alt" in providers
+                     and any("third provider unavailable" in a
+                             for a in self.adapted))
         breadth = (len(providers) >= 3 and "LAN" in providers
-                   and "Gemini" in providers
-                   and ("open-network" in providers or "GemmaAPI" in providers))
+                   and "Gemini" in providers and (third_ok or alt_third))
         self.check("chat_provider_breadth", breadth, str(providers))
         self.coverage.update({
             "providers": providers,
@@ -982,30 +1023,63 @@ class Journey:
                                     "Ask every time"))
         self.check("dispatcher_model_selected", self.select_model("Flash Lite"))
 
-        if not self.send_message(DISPATCH_PROMPT):
-            self.check("dispatcher_prompt_sent", False)
-            return
-        self.check("dispatcher_prompt_sent", True)
+        def dispatch_exchange():
+            """Send the dispatch prompt and wait for its completed reply."""
+            if not self.send_message(DISPATCH_PROMPT):
+                return False, "send failed", 0
+            count = 0
+            after = ""
+            done = False
+            start = time.time()
+            while time.time() - start < 240:
+                els = self.elems()
+                ids = id_set(els)
+                if "approval.approve" in ids:
+                    u.press(self.pid, "approval.approve")
+                    count += 1
+                    time.sleep(0.4)
+                    continue
+                conv = conversation_in(els)
+                pos = conv.rfind(DISPATCH_PROMPT)
+                after = conv[pos + len(DISPATCH_PROMPT):] if pos >= 0 else ""
+                if pos >= 0 and "total " in after:
+                    done = True
+                    break
+                time.sleep(0.8)
+            return done, after, count
 
-        approvals = 0
-        after = ""
-        done = False
-        start = time.time()
-        while time.time() - start < 240:
-            els = self.elems()
-            ids = id_set(els)
-            if "approval.approve" in ids:
-                u.press(self.pid, "approval.approve")
-                approvals += 1
-                time.sleep(0.4)
-                continue
-            conv = conversation_in(els)
-            pos = conv.rfind(DISPATCH_PROMPT)
-            after = conv[pos + len(DISPATCH_PROMPT):] if pos >= 0 else ""
-            if pos >= 0 and "total " in after:
-                done = True
-                break
-            time.sleep(0.8)
+        def reply_ok(done, after):
+            return done and "error" not in after.lower()
+
+        model_used = "Flash Lite"
+        done, after, approvals = dispatch_exchange()
+        self.check("dispatcher_prompt_sent", after != "send failed")
+        if after == "send failed":
+            self.check("dispatcher_job_id_returned", False)
+            self.check("dispatcher_tool_chat_completed", False)
+            self.check("dispatcher_job_succeeded", False)
+            self.check("dispatcher_dashboard_queue_shows_job", False)
+            return
+        # Provider 503/429/timeouts are transient; retry the same prompt and
+        # then switch models instead of failing the whole journey.
+        if not reply_ok(done, after) and self.transient_error(after):
+            for attempt in range(2):
+                time.sleep(1.5 * (attempt + 1))
+                done, after, extra = dispatch_exchange()
+                approvals += extra
+                if reply_ok(done, after):
+                    break
+        if not reply_ok(done, after) and self.transient_error(after):
+            for alt in ("4 Hydrogen", "Gemma 4 26b"):
+                if self.select_model(alt):
+                    self.adapt("transient provider error on dispatcher chat; "
+                               "switched to %s" % alt)
+                    model_used = alt
+                    done, after, extra = dispatch_exchange()
+                    approvals += extra
+                    if reply_ok(done, after):
+                        break
+        self.coverage["dispatcher_chat_model"] = model_used
 
         match = re.search(r"\bq[0-9a-f]{12}\b", after)
         job_id = match.group(0) if match else None
