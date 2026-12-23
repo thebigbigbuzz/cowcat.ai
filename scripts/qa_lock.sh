@@ -397,9 +397,9 @@ if ! python3 scripts/ui_usage_journey.py --restore-baseline >> "$REPORT" 2>&1; t
   exit 1
 fi
 
-KEY=$(python3 - "$ATTEMPTS_LOG" "$LOOPS" <<'PY'
+KEY=$(python3 - "$ATTEMPTS_LOG" "$LOOPS" "$STAMP" <<'PY'
 import hashlib, json, subprocess, sys
-attempts_log, loops = sys.argv[1], int(sys.argv[2])
+attempts_log, loops, stamp = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 entries = [json.loads(line) for line in open(attempts_log) if line.strip()]
 clean = [e for e in entries if e.get("clean")][-loops:]
 steps = []
@@ -410,7 +410,7 @@ for entry in clean:
 version = open("VERSION").read().strip()
 head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True,
                       text=True).stdout.strip()
-material = "|".join(["cowcat.ai-qa-v2", version, head] + steps
+material = "|".join(["cowcat.ai-qa-v2", version, head, stamp] + steps
                     + ["ALL_CLEAN_%d" % loops])
 print(hashlib.sha256(material.encode()).hexdigest()[:32])
 PY
