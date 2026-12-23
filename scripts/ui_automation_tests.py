@@ -6,7 +6,7 @@ tree, presses, text entry, keys, scrolls, and window screenshots. Requires
 macOS Accessibility (and optionally Screen Recording) for the process running
 the test. If denied, the suite records SKIP and opens the Settings panes.
 """
-import hashlib, json, os, subprocess, sys, tempfile, time
+import hashlib, json, os, shutil, subprocess, sys, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SOURCE = os.path.join(ROOT, "scripts", "ax_helper.swift")
@@ -149,6 +149,94 @@ def app_pid():
             local.append(pid)
     return max(local) if local else None
 
+def seed_workspace(ws):
+    """Put one long chat in the isolated workspace.
+
+    An empty workspace would make the scroll/screenshot checks skip; a seeded
+    transcript exercises the real conversation pane and its scrolling.
+    """
+    state = os.path.join(ws, ".cowcat.ai", "workspaces", "local")
+    sessions = os.path.join(state, "sessions")
+    os.makedirs(sessions, exist_ok=True)
+    now = time.time() - 978307200  # Cocoa reference date (2001-01-01)
+    messages = []
+    for i in range(30):
+        messages.append({
+            "role": "user",
+            "text": f"Probe question {i + 1}: " + "lorem ipsum dolor sit amet " * 5,
+            "cancelled": False, "hidden": False, "isError": False,
+            "isNotice": False, "order": 0,
+        })
+        messages.append({
+            "role": "assistant",
+            "text": f"Probe answer {i + 1}: " + "consectetur adipiscing elit " * 6,
+            "cancelled": False, "hidden": False, "isError": False,
+            "isNotice": False, "order": 0,
+        })
+    model = "llamaswap:fatbob:/models/gguf/Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf"
+    session = {"id": "seed0001", "title": "UI Probe Session", "model": model,
+               "reasoning": "medium", "titleGenerated": True,
+               "updated": now, "messages": messages}
+    with open(os.path.join(sessions, "seed0001.json"), "w") as fh:
+        json.dump(session, fh)
+    entry = {"id": "seed0001", "title": "UI Probe Session", "updated": now,
+             "workspace": "local", "model": model, "titleGenerated": True}
+    with open(os.path.join(state, "index.json"), "w") as fh:
+        json.dump([entry], fh)
+
+def launch_isolated_app():
+    """Launch the checkout bundle against a throwaway workspace.
+
+    The suite opens sheets, creates chats with Cmd+N and opens an extra window.
+    COWCAT_AI_WORKSPACE points the session store at a temp folder so the user's
+    real workspace and chat history are never touched.
+    """
+    ws = tempfile.mkdtemp(prefix="cowcat.ai-ui-workspace-")
+    seed_workspace(ws)
+    subprocess.run(["open", "-n", os.path.join(ROOT, "cowcat.ai.app"),
+                    "--env", "COWCAT_AI_WORKSPACE=" + ws], check=False)
+    deadline = time.time() + 25
+    pid = None
+    while time.time() < deadline and not pid:
+        pid = app_pid()
+        time.sleep(0.3)
+    if not pid:
+        return None, ws
+    # The process exists before SwiftUI has built the window and app bar; wait
+    # for the real controls so the first snapshot is not an empty AX tree, then
+    # give the seeded transcript a moment to finish rendering before the first
+    # key event (a click sent mid-render can be swallowed).
+    controls_ready_at = None
+    while time.time() < deadline:
+        t = tree(pid)
+        found = ids(t)
+        if (any(e.get("role") == "AXWindow" for e in t.get("elements", []))
+                and "composer" in found and "appbar.settings" in found):
+            if controls_ready_at is None:
+                controls_ready_at = time.time()
+            if ("hint.conversation" not in found
+                    or time.time() - controls_ready_at > 6.0):
+                time.sleep(0.5)
+                return pid, ws
+        time.sleep(0.4)
+    return pid, ws
+
+def stop_isolated_app(pid, ws):
+    """Quit the instance this suite launched and drop its temp workspace."""
+    try:
+        os.kill(pid, 15)
+    except OSError:
+        pass
+    deadline = time.time() + 5
+    while time.time() < deadline:
+        try:
+            os.kill(pid, 0)
+        except OSError:
+            break
+        time.sleep(0.2)
+    if ws:
+        shutil.rmtree(ws, ignore_errors=True)
+
 def tree(pid):
     return run(["--pid", str(pid), "--json"], timeout=45)[1]
 
@@ -288,11 +376,14 @@ def main():
     # need to open the Settings panes (and none opens automatically).
 
     pid = app_pid()
+    temp_ws = None
+    launched_here = False
     if not pid:
-        subprocess.run(["open", "-n", os.path.join(ROOT, "cowcat.ai.app")])
-        time.sleep(2)
-        pid = app_pid()
+        pid, temp_ws = launch_isolated_app()
+        launched_here = True
     if not pid:
+        if temp_ws:
+            shutil.rmtree(temp_ws, ignore_errors=True)
         write_report("failed", {}, [], "cowcat.ai checkout bundle is not running")
         return 1
 
@@ -311,6 +402,23 @@ def main():
     if not all(checks.values()):
         warnings.append("core controls missing; UI may still be loading")
 
+    # File menu: New Chat owns ⌘N, New Window is ⇧⌘N, New Tab is ⌘T, and
+    # SwiftUI's default "New cowcat.ai Window" (which used to win ⌘N) is gone.
+    menu_items = {}
+    for e in t.get("elements", []):
+        if e.get("role") == "AXMenuItem":
+            menu_items.setdefault((e.get("title") or "").strip(), []).append(e)
+    def has_shortcut(title, char, modifiers):
+        return any((e.get("cmdChar") or "").upper() == char
+                   and e.get("cmdModifiers") == modifiers
+                   for e in menu_items.get(title, []))
+    checks["menu_new_chat_shortcut"] = has_shortcut("New Chat", "N", 0)
+    checks["menu_new_window_shortcut"] = has_shortcut("New Window", "N", 1)
+    checks["menu_new_tab_shortcut"] = has_shortcut("New Tab", "T", 0)
+    checks["menu_no_legacy_new_window"] = not any(
+        (title.startswith("New cowcat.ai Window"))
+        for title in menu_items)
+
     # Sheets.
     for control, label in (("appbar.settings", "settings"),
                            ("appbar.dispatcher", "dispatcher"),
@@ -323,6 +431,11 @@ def main():
         after = tree(pid)
         checks[f"open_{label}"] = len(after.get("elements", [])) > before + 5 or any(
             e.get("role") in ("AXSheet", "AXDialog") for e in after.get("elements", []))
+        if label == "dispatcher":
+            dash_ids = ids(after)
+            for toggle in ("dashboard.mobileRouting", "dashboard.wakeModels",
+                           "dashboard.paid", "dashboard.taskText"):
+                checks[f"toggle_{toggle.split('.')[-1]}_identified"] = toggle in dash_ids
         if not close_modals(pid):
             warnings.append(f"{label} sheet did not dismiss with Escape")
 
@@ -344,13 +457,13 @@ def main():
     # Clear the draft without sending (re-focus and retry once if a key event
     # was swallowed while the Send button changed state).
     cleared = False
-    for _ in range(2):
+    for _ in range(3):
         click_element(pid, "composer")
-        time.sleep(0.3)
+        time.sleep(0.45)
         key(pid, "a", cmd=True)
-        time.sleep(0.35)
+        time.sleep(0.4)
         key(pid, "delete")
-        time.sleep(0.5)
+        time.sleep(0.6)
         t_clear = tree(pid)
         comp = next((e for e in t_clear.get("elements", [])
                      if e.get("identifier") == "composer"), None)
@@ -397,8 +510,17 @@ def main():
     for tab_name, probe_id in settings_tabs:
         r = press_segment(pid, tab_name)
         time.sleep(0.6)
+        tab_tree = tree(pid)
+        tab_ids = ids(tab_tree)
         checks[f"settings_tab_{tab_name.lower()}"] = bool(
-            r[0] == 0 and r[1].get("ok") and probe_id in ids(tree(pid)))
+            r[0] == 0 and r[1].get("ok") and probe_id in tab_ids)
+        if tab_name == "Dispatcher":
+            for toggle in ("settings.dispatcher.wakeLocal",
+                           "settings.dispatcher.mobileMode",
+                           "settings.dispatcher.openNet",
+                           "settings.dispatcher.sensitiveMode"):
+                checks[f"settings_toggle_{toggle.split('.')[-1]}_identified"] = (
+                    toggle in tab_ids)
 
     # Invalid Base URL: stay on the Models tab, show the inline error, keep the
     # rejected draft out of the saved setting.
@@ -470,6 +592,14 @@ def main():
             and opened)
         if not checks[f"shortcut_{label}_opens"]:
             warnings.append(f"shortcut {label}: helper={r[1]} modal={opened}")
+        if opened and label == "shortcuts":
+            sheet_text = {(e.get("value") or "").strip()
+                          for e in tree(pid).get("elements", [])
+                          if e.get("role") == "AXStaticText"}
+            checks["shortcuts_sheet_lists_new_chat"] = "New chat" in sheet_text
+            checks["shortcuts_sheet_lists_new_window"] = "New window" in sheet_text
+            checks["shortcuts_sheet_lists_activity"] = (
+                "Show or hide the activity panel" in sheet_text)
         if opened and not close_modals(pid):
             warnings.append(f"shortcut {label} sheet did not dismiss with Escape")
 
@@ -591,9 +721,79 @@ def main():
     else:
         checks["window_restored"] = False
 
+    # Behavioral shortcuts, run last because ⌘N switches to an empty chat and
+    # ⇧⌘N opens another window. Against a temp workspace, count session files
+    # to prove each new chat was really persisted, and check that ⌘N in a
+    # second window does not reset the chat shown in the original window.
+    close_modals(pid)
+    def window_count():
+        return sum(1 for e in tree(pid).get("elements", [])
+                   if e.get("role") == "AXWindow")
+    def context_titles():
+        return [e.get("value") or "" for e in tree(pid).get("elements", [])
+                if e.get("identifier") == "appbar.context"]
+    def seed_visible():
+        return any("UI Probe Session" in c for c in context_titles())
+    def session_count():
+        if not temp_ws:
+            return None
+        folder = os.path.join(temp_ws, ".cowcat.ai", "workspaces", "local",
+                              "sessions")
+        try:
+            return len([n for n in os.listdir(folder) if n.endswith(".json")])
+        except OSError:
+            return None
+    wins_before = window_count()
+    # 1. ⇧⌘N opens a second window; the original window keeps the seeded chat.
+    r_win = key(pid, "n", cmd=True, shift=True)
+    time.sleep(1.6)
+    wins_after_window = window_count()
+    if wins_after_window <= wins_before:
+        # A chord sent during a redraw can be swallowed once; retry.
+        r_win = key(pid, "n", cmd=True, shift=True)
+        time.sleep(1.6)
+        wins_after_window = window_count()
+    checks["shift_cmd_n_opens_window"] = bool(
+        r_win[0] == 0 and r_win[1].get("ok") and wins_after_window > wins_before)
+    checks["new_window_keeps_original_chat"] = seed_visible()
+    # 2. ⌘N with the new window active starts a chat only there: the original
+    # window must still show the seeded chat, and one session file is added.
+    sessions_after_window = session_count()
+    r_new = key(pid, "n", cmd=True)
+    time.sleep(1.0)
+    wins_after_chat = window_count()
+    sessions_after_chat = session_count()
+    checks["cmd_n_new_chat_same_window"] = bool(
+        r_new[0] == 0 and r_new[1].get("ok")
+        and wins_after_chat == wins_after_window
+        and (sessions_after_window is None
+             or sessions_after_chat == sessions_after_window + 1))
+    checks["cmd_n_targets_only_key_window"] = seed_visible()
+    # 3. Close the extra window(s); the seeded window is still there.
+    for _ in range(3):
+        if window_count() <= wins_before:
+            break
+        key(pid, "w", cmd=True)
+        time.sleep(1.2)
+    checks["new_window_closed_cleanly"] = (
+        window_count() == wins_before and seed_visible())
+    # 4. ⌘N in the remaining window switches it to a fresh empty chat, still
+    # in the same single window.
+    sessions_before_single = session_count()
+    r_new_single = key(pid, "n", cmd=True)
+    time.sleep(1.0)
+    sessions_after_single = session_count()
+    checks["cmd_n_switches_active_chat"] = bool(
+        r_new_single[0] == 0 and r_new_single[1].get("ok")
+        and window_count() == wins_before and not seed_visible()
+        and (sessions_before_single is None
+             or sessions_after_single == sessions_before_single + 1))
+
     checks["app_alive"] = app_pid() == pid
     status = "ok" if all(checks.values()) else "failed"
     write_report(status, checks, warnings)
+    if launched_here:
+        stop_isolated_app(pid, temp_ws)
     return 0 if status == "ok" else 1
 
 if __name__ == "__main__":

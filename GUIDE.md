@@ -67,8 +67,10 @@ The model list refreshes automatically when you start the server or load a model
   **Add workspace on …** at the end of each machine's submenu.
 - The **chat menu**, immediately to its right, shows the open chat's title and
   lists this workspace's chats with a checkmark on the open one. It also holds
-  **New chat** (⌘N), **Delete this chat…**, **Add workspace on …**, and
-  **Show/Hide activity** (⇧⌘A). A machine with a single workspace skips the
+  **New chat** (also **File → New Chat**, ⌘N), **Delete this chat…**,
+  **Add workspace on …**, and **Show/Hide activity** (⇧⌘A). File → New Window
+  (⇧⌘N) opens another window and File → New Tab (⌘T) opens a tab. A machine
+  with a single workspace skips the
   middle level instead of making you click through a menu of one.
 - The **model menu** groups models by where they live: this Mac, a linked
   device, or a remote server. Cloud models get their own sections — Gemini's

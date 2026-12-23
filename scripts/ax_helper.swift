@@ -52,6 +52,13 @@ func walk(_ el: AXUIElement, depth: Int, out: inout [[String: Any]]) {
     d["value"] = str(attr(el, kAXValueAttribute)) ?? ""
     d["enabled"] = bool(attr(el, kAXEnabledAttribute)) ?? true
     d["focused"] = bool(attr(el, kAXFocusedAttribute)) ?? false
+    // Menu items expose their key equivalent as attribute pairs. Without
+    // these the UI suite could only see the title, not whether ⌘N is really
+    // bound to New Chat or whether SwiftUI's default New Window still owns it.
+    if (d["role"] as? String) == "AXMenuItem" {
+        d["cmdChar"] = str(attr(el, kAXMenuItemCmdCharAttribute)) ?? ""
+        d["cmdModifiers"] = (attr(el, kAXMenuItemCmdModifiersAttribute) as? NSNumber)?.intValue ?? 0
+    }
     // A split pane can report an infinite frame; JSONSerialization throws on
     // that and the whole tree is lost. Record what is finite, never crash.
     func finite(_ v: CGFloat) -> Double? {

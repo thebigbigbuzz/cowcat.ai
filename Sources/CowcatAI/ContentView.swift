@@ -2417,10 +2417,20 @@ private struct WindowTabbingAccessor: NSViewRepresentable {
     static let preferredSize = NSSize(width: 1220, height: 810)
     var onWindow: ((NSWindow) -> Void)? = nil
 
+    /// Remembers which window was last reported so updateNSView only fires
+    /// when the host actually changes (e.g. a tab moved to another window).
+    final class Coordinator: @unchecked Sendable {
+        weak var window: NSWindow?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
+        let coordinator = context.coordinator
         DispatchQueue.main.async {
             guard let window = view.window else { return }
+            coordinator.window = window
             onWindow?(window)
             window.tabbingMode = .preferred
             window.tabbingIdentifier = NSWindow.TabbingIdentifier("cowcat.ai")
@@ -2445,6 +2455,13 @@ private struct WindowTabbingAccessor: NSViewRepresentable {
         return view
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) {}
+    func updateNSView(_ nsView: NSView, context: Context) {
+        // Moving a tab into another window reparents this view; keep the
+        // window-targeted commands pointed at its current host.
+        guard let window = nsView.window,
+              window !== context.coordinator.window else { return }
+        context.coordinator.window = window
+        onWindow?(window)
+    }
 }
 
