@@ -57,13 +57,14 @@ run_step() {
   fi
 }
 
-# Only kills the checkout bundle app (`$ROOT/cowcat.ai.app`), never the
-# installed /Applications copy the user may have open.
+# Only kills processes started from the checkout bundle (`$ROOT/cowcat.ai.app`),
+# including its dispatcher helpers left behind when the app is killed; the
+# installed /Applications copy the user may have open is never touched.
 cleanup_checkout_app() {
   local pid cmd
-  for pid in $(pgrep -x cowcat.ai 2>/dev/null); do
+  for pid in $(pgrep -f "$ROOT/cowcat.ai.app/Contents/" 2>/dev/null); do
     cmd="$(ps -p "$pid" -o command= 2>/dev/null)"
-    if [[ "$cmd" == "$ROOT/cowcat.ai.app/Contents/MacOS/cowcat.ai"* ]]; then
+    if [[ "$cmd" == "$ROOT/cowcat.ai.app/Contents/"* ]]; then
       kill "$pid" 2>/dev/null || true
     fi
   done

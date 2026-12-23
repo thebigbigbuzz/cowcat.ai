@@ -204,8 +204,11 @@ def launch_isolated_app():
         return None, ws
     # The process exists before SwiftUI has built the window and app bar; wait
     # for the real controls so the first snapshot is not an empty AX tree, then
-    # give the seeded transcript a moment to finish rendering before the first
-    # key event (a click sent mid-render can be swallowed).
+    # give the seeded transcript time to finish loading and rendering before
+    # the first key event (a click sent mid-render can be swallowed). Wait for
+    # the seeded title to actually appear rather than assuming any non-hint
+    # layout means the seed loaded: an empty new session also has no transcript
+    # hint only while it is still rendering.
     controls_ready_at = None
     while time.time() < deadline:
         t = tree(pid)
@@ -214,15 +217,43 @@ def launch_isolated_app():
                 and "composer" in found and "appbar.settings" in found):
             if controls_ready_at is None:
                 controls_ready_at = time.time()
-            if ("hint.conversation" not in found
-                    or time.time() - controls_ready_at > 6.0):
+            contexts = [e.get("value") or "" for e in t.get("elements", [])
+                        if e.get("identifier") == "appbar.context"]
+            if any("UI Probe Session" in c for c in contexts):
                 time.sleep(0.5)
                 return pid, ws
+            if time.time() - controls_ready_at > 12.0:
+                break
         time.sleep(0.4)
+    # Diagnose a seed that did not appear instead of letting the transcript
+    # checks silently skip later.
+    print("UI automation: seeded session not visible after launch:", file=sys.stderr)
+    print("  workspace: " + ws, file=sys.stderr)
+    try:
+        for name in ("index.json", "sessions/seed0001.json"):
+            p = os.path.join(ws, ".cowcat.ai", "workspaces", "local", name)
+            print(f"  {name}: exists={os.path.exists(p)} size="
+                  f"{os.path.getsize(p) if os.path.exists(p) else -1}",
+                  file=sys.stderr)
+    except OSError as exc:
+        print("  workspace inspection failed: %s" % exc, file=sys.stderr)
     return pid, ws
+
+def _child_pids(pid):
+    p = subprocess.run(["pgrep", "-P", str(pid)], capture_output=True, text=True)
+    return [int(x) for x in (p.stdout or "").split() if x.strip().isdigit()]
 
 def stop_isolated_app(pid, ws):
     """Quit the instance this suite launched and drop its temp workspace."""
+    # Capture helper children (e.g. the dispatcher `peers watch` process) before
+    # the app exits: they are reparented and would otherwise outlive the run.
+    children = []
+    stack = [pid]
+    while stack:
+        for child in _child_pids(stack.pop()):
+            if child not in children and child != pid:
+                children.append(child)
+                stack.append(child)
     try:
         os.kill(pid, 15)
     except OSError:
@@ -234,6 +265,11 @@ def stop_isolated_app(pid, ws):
         except OSError:
             break
         time.sleep(0.2)
+    for child in children:
+        try:
+            os.kill(child, 15)
+        except OSError:
+            pass
     if ws:
         shutil.rmtree(ws, ignore_errors=True)
 
@@ -393,6 +429,15 @@ def main():
     t = tree(pid)
     found = ids(t)
     checks["ax_window"] = any(e.get("role") == "AXWindow" for e in t.get("elements", []))
+    if launched_here:
+        # The isolated workspace has exactly one seeded chat; it must be the
+        # one on screen before any other UI assertion is meaningful.
+        contexts = [e.get("value") or "" for e in t.get("elements", [])
+                    if e.get("identifier") == "appbar.context"]
+        checks["seeded_transcript_loaded"] = any(
+            "UI Probe Session" in c for c in contexts)
+        if not checks["seeded_transcript_loaded"]:
+            warnings.append(f"seeded chat not loaded at start; appbar={contexts}")
     for name in CORE_IDS:
         checks[f"has_{name}"] = name in found
     send_empty = next((e for e in t.get("elements", [])
@@ -584,12 +629,18 @@ def main():
         # so retry with growing pauses before calling it a defect.
         r = (1, {})
         opened = False
-        for pause in (0.7, 1.0, 1.4):
+        for pause in (0.7, 1.0, 1.4, 1.7):
             time.sleep(pause)
             r = key(pid, key_name, cmd=is_cmd, shift=is_shift, option=is_option)
             opened = wait_modal(pid, timeout=3.0) if r[0] == 0 else False
-            if opened:
+            activated = bool(r[0] == 0 and r[1].get("ok")
+                             and r[1].get("activated") is True)
+            if opened and activated:
                 break
+            if opened:
+                # The chord landed, but the helper's activation probe lagged;
+                # dismiss and retry so the assertion sees a clean activation.
+                close_modals(pid)
         checks[f"shortcut_{label}_opens"] = bool(
             r[0] == 0 and r[1].get("ok") and r[1].get("activated") is True
             and opened)
@@ -757,14 +808,48 @@ def main():
             return len([n for n in os.listdir(folder) if n.endswith(".json")])
         except OSError:
             return None
+    def stable_session_count(timeout=4.0):
+        # Session files are written on a background I/O queue; wait until the
+        # count stops changing instead of trusting a fixed sleep.
+        deadline = time.time() + timeout
+        previous = session_count()
+        stable_at = time.time()
+        while time.time() < deadline:
+            time.sleep(0.25)
+            current = session_count()
+            if current != previous:
+                previous = current
+                stable_at = time.time()
+            elif time.time() - stable_at >= 0.6:
+                return current
+        return session_count()
+    def wait_for_session_count(target, timeout=4.0):
+        current = session_count()
+        if target is None:
+            return current
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if current == target:
+                return current
+            time.sleep(0.2)
+            current = session_count()
+        return current
+    def wait_for_window_growth(baseline, timeout=4.0):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if window_count() > baseline:
+                # Let the new window become key and finish its initial save.
+                time.sleep(0.5)
+                return window_count()
+            time.sleep(0.25)
+        return window_count()
     wins_before = window_count()
     # 1. ⇧⌘N opens a second window; the original window keeps the seeded chat.
     r_win = (1, {})
     wins_after_window = wins_before
-    for pause in (1.6, 1.8, 2.0):
+    for _ in range(3):
         r_win = key(pid, "n", cmd=True, shift=True)
-        time.sleep(pause)
-        wins_after_window = window_count()
+        wins_after_window = wait_for_window_growth(wins_before)
         if wins_after_window > wins_before:
             break
     checks["shift_cmd_n_opens_window"] = bool(
@@ -772,48 +857,50 @@ def main():
     checks["new_window_keeps_original_chat"] = seed_visible()
     # 2. ⌘N with the new window active starts a chat only there: the original
     # window must still show the seeded chat, and one session file is added.
-    sessions_after_window = session_count()
+    sessions_after_window = stable_session_count()
     r_new = (1, {})
     sessions_after_chat = sessions_after_window
-    for pause in (0.9, 1.2, 1.5):
+    target = (None if sessions_after_window is None
+              else sessions_after_window + 1)
+    for _ in range(3):
         r_new = key(pid, "n", cmd=True)
-        time.sleep(pause)
-        sessions_after_chat = session_count()
-        if (sessions_after_window is None
-                or sessions_after_chat == sessions_after_window + 1):
+        sessions_after_chat = wait_for_session_count(target, timeout=4.0)
+        if target is None or sessions_after_chat == target:
             break
+        time.sleep(0.5)
     wins_after_chat = window_count()
     checks["cmd_n_new_chat_same_window"] = bool(
         r_new[0] == 0 and r_new[1].get("ok")
         and wins_after_chat == wins_after_window
-        and (sessions_after_window is None
-             or sessions_after_chat == sessions_after_window + 1))
+        and (target is None or sessions_after_chat == target))
     checks["cmd_n_targets_only_key_window"] = seed_visible()
     # 3. Close the extra window(s); the seeded window is still there.
-    for _ in range(3):
+    for _ in range(4):
         if window_count() <= wins_before:
             break
         key(pid, "w", cmd=True)
-        time.sleep(1.2)
+        deadline = time.time() + 3.0
+        while time.time() < deadline and window_count() > wins_before:
+            time.sleep(0.25)
     checks["new_window_closed_cleanly"] = (
         window_count() == wins_before and seed_visible())
     # 4. ⌘N in the remaining window switches it to a fresh empty chat, still
     # in the same single window.
-    sessions_before_single = session_count()
+    sessions_before_single = stable_session_count()
     r_new_single = (1, {})
     sessions_after_single = sessions_before_single
-    for pause in (0.9, 1.2, 1.5):
+    target_single = (None if sessions_before_single is None
+                     else sessions_before_single + 1)
+    for _ in range(3):
         r_new_single = key(pid, "n", cmd=True)
-        time.sleep(pause)
-        sessions_after_single = session_count()
-        if (sessions_before_single is None
-                or sessions_after_single == sessions_before_single + 1):
+        sessions_after_single = wait_for_session_count(target_single, timeout=4.0)
+        if target_single is None or sessions_after_single == target_single:
             break
+        time.sleep(0.5)
     checks["cmd_n_switches_active_chat"] = bool(
         r_new_single[0] == 0 and r_new_single[1].get("ok")
         and window_count() == wins_before and not seed_visible()
-        and (sessions_before_single is None
-             or sessions_after_single == sessions_before_single + 1))
+        and (target_single is None or sessions_after_single == target_single))
 
     checks["app_alive"] = app_pid() == pid
     status = "ok" if all(checks.values()) else "failed"

@@ -164,15 +164,26 @@ func activate(_ pid: pid_t) -> Bool {
 }
 /// Bring the app to the front and wait until it really is frontmost; input
 /// events posted during the activation transition can land in the old app.
-func activateAndWait(_ pid: pid_t, timeout: Double = 3.0) -> Bool {
-    let ok = activate(pid)
+/// A single `activate` request can be refused or dropped while another app is
+/// handing off focus (or right after a sheet closes), so keep re-requesting
+/// until the app is frontmost and stays there for a beat.
+func activateAndWait(_ pid: pid_t, timeout: Double = 5.0) -> Bool {
     let deadline = Date().addingTimeInterval(timeout)
+    var requested = false
     while Date() < deadline {
-        if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid { break }
-        usleep(30_000)
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid {
+            // Confirm focus holds for a beat; a transition can bounce back.
+            usleep(120_000)
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid {
+                return true
+            }
+        }
+        requested = activate(pid) || requested
+        usleep(150_000)
     }
     usleep(80_000)
-    return ok && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+    return requested
+        && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
 }
 func postKey(_ code: CGKeyCode, flags: CGEventFlags = []) {
     let source = CGEventSource(stateID: .hidSystemState)
