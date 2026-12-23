@@ -85,6 +85,34 @@ struct ResearchModelGateway: @unchecked Sendable {
     let model: AppModel
     let baseURL: URL
 
+    /// Upstream free tiers intermittently answer 503 "high demand", 429, or
+    /// close a stream mid-flight. One such hiccup should not fail an entire
+    /// research task (the UI already labels these as retryable). Only retry
+    /// errors that are safe to repeat; auth/policy/404 failures fail fast.
+    nonisolated static func isTransient(_ error: Error) -> Bool {
+        let text = error.localizedDescription.lowercased()
+        for marker in ["503", "high demand", "429", "rate limit", "overloaded",
+                       "timed out", "timeout", "temporarily unavailable",
+                       "connection reset", "empty response"] {
+            if text.contains(marker) { return true }
+        }
+        return false
+    }
+
+    nonisolated static func isEmptyResponse(_ error: Error) -> Bool {
+        let ns = error as NSError
+        return ns.domain == "cowcat.ai" && ns.code == 21
+    }
+
+    /// Per-minute throttles need a full rolling window to clear; retrying
+    /// after a couple of seconds only burns another attempt. Daily exhaustion
+    /// ("Requests exhausted until") is not included and fails immediately.
+    nonisolated static func isRateLimit(_ error: Error) -> Bool {
+        let text = error.localizedDescription.lowercased()
+        guard !text.contains("requests exhausted until") else { return false }
+        return text.contains("rate limit") || text.contains("429")
+    }
+
     func complete(system: String, prompt: String,
                   reasoning: String = "medium",
                   maxOutputTokens: Int? = nil,
@@ -92,29 +120,50 @@ struct ResearchModelGateway: @unchecked Sendable {
         let client = LLMClient(baseURL: baseURL)
         let messages = [ChatMessage(role: "system", content: system),
                         ChatMessage(role: "user", content: prompt)]
-        let stream: AsyncThrowingStream<StreamEvent, Error>
-        switch model.provider {
-        case .lmstudio:
-            stream = client.streamChat(model: model.name, messages: messages,
-                                       tools: nil, reasoning: reasoning,
-                                       maxOutputTokens: maxOutputTokens)
-        case .gemini:
-            stream = client.streamGemini(model: model.name, messages: messages,
-                                         maxOutputTokens: maxOutputTokens,
-                                         approvalTopic: approvalTopic)
+        var lastError: Error?
+        for attempt in 0..<3 {
+            do {
+                let stream: AsyncThrowingStream<StreamEvent, Error>
+                switch model.provider {
+                case .lmstudio:
+                    stream = client.streamChat(model: model.name, messages: messages,
+                                               tools: nil, reasoning: reasoning,
+                                               maxOutputTokens: maxOutputTokens)
+                case .gemini:
+                    stream = client.streamGemini(model: model.name, messages: messages,
+                                                 maxOutputTokens: maxOutputTokens,
+                                                 approvalTopic: approvalTopic)
+                }
+                var output = ""
+                for try await event in stream {
+                    try Task.checkCancellation()
+                    if case .text(let delta) = event { output += delta }
+                }
+                let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else {
+                    throw NSError(domain: "cowcat.ai", code: 21, userInfo: [
+                        NSLocalizedDescriptionKey: "The research model returned an empty response.",
+                    ])
+                }
+                return trimmed
+            } catch {
+                lastError = error
+                if Task.isCancelled { throw CancellationError() }
+                let transient = Self.isEmptyResponse(error)
+                    || Self.isTransient(error)
+                guard transient, attempt < 2 else { throw error }
+                // Per-minute throttles clear on a rolling window (20s then
+                // 45s); ordinary transient spikes get 1.5s then 3s.
+                let seconds: UInt64 = Self.isRateLimit(error)
+                    ? (attempt == 0 ? 20 : 45)
+                    : UInt64(attempt == 0 ? 1.5 : 3.0)
+                try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
+                try Task.checkCancellation()
+            }
         }
-        var output = ""
-        for try await event in stream {
-            try Task.checkCancellation()
-            if case .text(let delta) = event { output += delta }
-        }
-        let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            throw NSError(domain: "cowcat.ai", code: 21, userInfo: [
-                NSLocalizedDescriptionKey: "The research model returned an empty response.",
-            ])
-        }
-        return trimmed
+        throw lastError ?? NSError(domain: "cowcat.ai", code: 21, userInfo: [
+            NSLocalizedDescriptionKey: "The research model returned an empty response.",
+        ])
     }
 }
 

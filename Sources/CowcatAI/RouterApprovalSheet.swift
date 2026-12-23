@@ -35,6 +35,7 @@ struct RouterApprovalSheet: View {
                 TextField("topic", text: $topic)
                     .textFieldStyle(.roundedBorder)
                     .font(AppTheme.Text.body)
+                    .accessibilityIdentifier("approval.topic")
             }
 
             VStack(alignment: .leading, spacing: 4) {
@@ -67,6 +68,7 @@ struct RouterApprovalSheet: View {
 
             HStack(spacing: 10) {
                 Button("Run independent poll") { Task { await runPoll() } }
+                    .accessibilityIdentifier("approval.poll")
                     .disabled(busy || taskSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 if let billingActive {
                     Text(billingActive ? "router billing: active" : "router billing: inactive")
@@ -78,8 +80,10 @@ struct RouterApprovalSheet: View {
                     if let approvedTopic { onUse(approvedTopic) }
                     dismiss()
                 }
+                .accessibilityIdentifier("approval.use")
                 .disabled(approvedTopic == nil)
                 Button("Cancel") { dismiss() }
+                    .accessibilityIdentifier("approval.cancel")
             }
 
             Text(status)
@@ -145,20 +149,28 @@ struct RouterApprovalSheet: View {
             ChatMessage(role: "user", content: prompt),
         ])
         for model in reviewers {
-            do {
-                let reply = try await router.call(model: model, body: body,
-                                                  maxOutputTokens: 48)
-                let first = reply.text
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                    .uppercased()
-                let approved = first.hasPrefix("APPROVE") && !first.hasPrefix("DENY")
-                if approved { approvals += 1 } else { denials += 1 }
-                let oneLine = reply.text.replacingOccurrences(of: "\n", with: " ")
-                details += "\(model): \(approved ? "APPROVE" : "DENY") - "
-                    + String(oneLine.prefix(240)) + "\n"
-            } catch {
-                denials += 1
-                details += "\(model): ERROR - \(error.localizedDescription)\n"
+            for attempt in 0..<2 {
+                do {
+                    // Reviewers are tiny classify calls normally answered in
+                    // ~1s. A 25s cap (plus one retry) keeps an upstream stall
+                    // from holding the sheet on "Polling..." for minutes.
+                    let reply = try await router.call(model: model, body: body,
+                                                      maxOutputTokens: 48,
+                                                      timeout: 25)
+                    let first = reply.text
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                        .uppercased()
+                    let approved = first.hasPrefix("APPROVE") && !first.hasPrefix("DENY")
+                    if approved { approvals += 1 } else { denials += 1 }
+                    let oneLine = reply.text.replacingOccurrences(of: "\n", with: " ")
+                    details += "\(model): \(approved ? "APPROVE" : "DENY") - "
+                        + String(oneLine.prefix(240)) + "\n"
+                    break
+                } catch {
+                    if attempt == 0 { continue }
+                    denials += 1
+                    details += "\(model): ERROR - \(error.localizedDescription)\n"
+                }
             }
         }
         do {

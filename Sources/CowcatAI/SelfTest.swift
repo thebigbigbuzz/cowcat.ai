@@ -2828,6 +2828,36 @@ enum SelfTest {
         let single = ResearchModelSelector.autoAssign(candidates: [local],
                                                      paidAllowed: false)
         checks["selector_single"] = single?.lead == "local" && single?.worker == "local"
+        checks["retired_gemini_filtered"] = ResearchModelDiscovery.isRetiredGemini("gemini-2.5-flash")
+            && ResearchModelDiscovery.isRetiredGemini("models/gemini-2.5-flash-lite")
+            && !ResearchModelDiscovery.isRetiredGemini("gemini-3.1-flash-lite")
+        checks["quota_exhaustion_filtered"] = ResearchModelDiscovery.isFamilyExhausted(
+            "gemini-flash", status: ["gemini-flash": ["requests": 20, "rpd": 20]])
+            && !ResearchModelDiscovery.isFamilyExhausted(
+                "gemini-flash-lite", status: ["gemini-flash-lite": ["requests": 20, "rpd": 500]])
+            && !ResearchModelDiscovery.isFamilyExhausted("lmstudio-local", status: [:])
+        checks["worker_failure_message"] = ResearchError.workersFailed("upstream 503").localizedDescription
+            == "All research workers failed: upstream 503"
+        let transient503 = NSError(domain: "router", code: 1, userInfo: [
+            NSLocalizedDescriptionKey: "router stream (exit 1): HTTP 503 high demand"
+        ])
+        let hard404 = NSError(domain: "router", code: 1, userInfo: [
+            NSLocalizedDescriptionKey: "router stream (exit 1): HTTP 404 model not found"
+        ])
+        checks["gateway_retries_transient"] = ResearchModelGateway.isTransient(transient503)
+            && !ResearchModelGateway.isTransient(hard404)
+            && ResearchModelGateway.isTransient(NSError(
+                domain: "cowcat.ai", code: 21, userInfo: [
+                    NSLocalizedDescriptionKey: "The research model returned an empty response."
+                ]))
+        let rpm = NSError(domain: "router", code: 2, userInfo: [
+            NSLocalizedDescriptionKey: "router quota (exit 2): Rate limit hit; retry shortly"
+        ])
+        let rpd = NSError(domain: "router", code: 2, userInfo: [
+            NSLocalizedDescriptionKey: "router quota (exit 2): Requests exhausted until Dec 23, 12:00 AM PT"
+        ])
+        checks["gateway_rate_limit_window"] = ResearchModelGateway.isRateLimit(rpm)
+            && !ResearchModelGateway.isRateLimit(rpd)
 
         checks["paid_policy_disabled"] = !ResearchPaidPolicy.allows(
             candidate: paid, paidEnabled: false, tokenLimit: 100,

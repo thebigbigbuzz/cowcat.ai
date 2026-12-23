@@ -7,6 +7,7 @@ enum ResearchError: LocalizedError {
     case paidAccessDisabled
     case paidBudgetExhausted
     case noSources
+    case workersFailed(String)
     case cancelled
 
     var errorDescription: String? {
@@ -18,6 +19,8 @@ enum ResearchError: LocalizedError {
         case .paidBudgetExhausted:
             return "The per-project paid token limit has been reached."
         case .noSources: return "No usable sources were found for this research plan."
+        case .workersFailed(let detail):
+            return "All research workers failed: \(detail)"
         case .cancelled: return "Research was cancelled."
         }
     }
@@ -555,6 +558,21 @@ final class ResearchStore: ObservableObject {
                 !$0.findings.isEmpty
             }.map { "### \($0.title)\n\($0.findings)" }.joined(separator: "\n\n")
             if findings.isEmpty {
+                // Sources may have been found while every worker failed on an
+                // upstream model error. Reporting "no usable sources" in that
+                // case hides the real cause and sends the user looking at the
+                // wrong thing.
+                let errors = tasks[i].workers.compactMap { worker -> String? in
+                    guard worker.state == .failed,
+                          let error = worker.error?.trimmingCharacters(in: .whitespacesAndNewlines),
+                          !error.isEmpty else { return nil }
+                    return error
+                }
+                if !errors.isEmpty {
+                    let unique = Array(NSOrderedSet(array: errors)) as? [String] ?? errors
+                    let detail = unique.prefix(2).joined(separator: " | ")
+                    throw ResearchError.workersFailed(String(detail.prefix(400)))
+                }
                 throw ResearchError.noSources
             }
 

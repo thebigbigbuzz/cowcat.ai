@@ -472,12 +472,14 @@ public struct RouterClient: Sendable {
 
     public func call(model: String, body: [String: Any],
               maxOutputTokens: Int? = nil,
-              approvalTopic: String? = nil) async throws -> Reply {
+              approvalTopic: String? = nil,
+              timeout: Int? = nil) async throws -> Reply {
         let bodyFile = try writeBody(body)
         defer { try? FileManager.default.removeItem(at: bodyFile) }
         var args = ["call", "--model", model, "--body-file", bodyFile.path, "--json"]
         if let maxOutputTokens { args += ["--max-output-tokens", String(maxOutputTokens)] }
         if let approvalTopic { args += ["--approval-topic", approvalTopic] }
+        if let timeout { args += ["--timeout", String(max(5, timeout))] }
         let data = try await run(args)
         guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let text = obj["reply"] as? String else {

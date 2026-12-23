@@ -49,7 +49,18 @@ func walk(_ el: AXUIElement, depth: Int, out: inout [[String: Any]]) {
     d["title"] = str(attr(el, kAXTitleAttribute)) ?? ""
     d["description"] = str(attr(el, kAXDescriptionAttribute)) ?? ""
     d["identifier"] = str(attr(el, kAXIdentifierAttribute)) ?? ""
-    d["value"] = str(attr(el, kAXValueAttribute)) ?? ""
+    // Toggles/checkboxes expose AXValue as NSNumber (1/0), not a string;
+    // keeping the numeric state lets the UI gate assert switch positions.
+    let rawValue = attr(el, kAXValueAttribute)
+    if let text = rawValue as? String {
+        d["value"] = text
+    } else if let number = rawValue as? NSNumber {
+        d["value"] = number.stringValue
+    } else if let attributed = rawValue as? NSAttributedString {
+        d["value"] = attributed.string
+    } else {
+        d["value"] = ""
+    }
     d["enabled"] = bool(attr(el, kAXEnabledAttribute)) ?? true
     d["focused"] = bool(attr(el, kAXFocusedAttribute)) ?? false
     // Menu items expose their key equivalent as attribute pairs. Without
@@ -258,6 +269,54 @@ func keyCode(_ name: String) -> CGKeyCode? {
     }
 }
 
+/// Popup buttons and menu-style Pickers expose a value but no useful title;
+/// find them by identifier, description, title or current value.
+func findPopup(_ el: AXUIElement, query: String, depth: Int = 0) -> AXUIElement? {
+    if depth > 12 { return nil }
+    let role = str(attr(el, kAXRoleAttribute)) ?? ""
+    if role == "AXPopUpButton" || role == "AXMenuButton" {
+        let id = str(attr(el, kAXIdentifierAttribute)) ?? ""
+        let title = str(attr(el, kAXTitleAttribute)) ?? ""
+        let desc = str(attr(el, kAXDescriptionAttribute)) ?? ""
+        let value = str(attr(el, kAXValueAttribute)) ?? ""
+        if id == query || title.caseInsensitiveCompare(query) == .orderedSame
+            || desc.caseInsensitiveCompare(query) == .orderedSame
+            || value.caseInsensitiveCompare(query) == .orderedSame {
+            return el
+        }
+    }
+    if let children = attr(el, kAXChildrenAttribute) as? [AXUIElement] {
+        for child in children {
+            if let hit = findPopup(child, query: query, depth: depth + 1) { return hit }
+        }
+    }
+    return nil
+}
+func collectMenuItems(_ el: AXUIElement, depth: Int = 0, out: inout [AXUIElement]) {
+    if depth > 14 || out.count > 4000 { return }
+    if (str(attr(el, kAXRoleAttribute)) ?? "") == "AXMenuItem" { out.append(el) }
+    if let children = attr(el, kAXChildrenAttribute) as? [AXUIElement] {
+        for child in children { collectMenuItems(child, depth: depth + 1, out: &out) }
+    }
+}
+func visibleMenuItem(_ app: AXUIElement, title: String) -> AXUIElement? {
+    var items: [AXUIElement] = []
+    collectMenuItems(app, out: &items)
+    let wanted = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    for item in items {
+        let t = (str(attr(item, kAXTitleAttribute)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.lowercased() != wanted { continue }
+        if !(bool(attr(item, kAXEnabledAttribute)) ?? true) { continue }
+        let s = sizeAttr(attr(item, kAXSizeAttribute))
+        let p = pointAttr(attr(item, kAXPositionAttribute))
+        if (s?.width ?? 0) > 0 && (s?.height ?? 0) > 0
+            && (p?.x ?? 0) > 0 && (p?.y ?? 1440) < 1400 {
+            return item
+        }
+    }
+    return nil
+}
+
 let args = CommandLine.arguments
 let prompt = args.contains("--prompt")
 if args.contains("--trust") {
@@ -290,6 +349,37 @@ if let i = args.firstIndex(of: "--press"), i + 1 < args.count {
     guard let el = find(app, query) else { emit(["ok": false, "error": "not_found", "query": query], code: 1) }
     let err = AXUIElementPerformAction(el, kAXPressAction as CFString)
     emit(["ok": err == .success, "query": query, "error": err.rawValue], code: err == .success ? 0 : 1)
+}
+if let i = args.firstIndex(of: "--select"), i + 2 < args.count {
+    let query = args[i + 1], item = args[i + 2]
+    guard let pop = findPopup(app, query: query) else {
+        emit(["ok": false, "error": "not_found", "query": query], code: 1)
+    }
+    let activated = activateAndWait(pid)
+    _ = AXUIElementSetAttributeValue(pop, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+    usleep(120_000)
+    // AXPress focuses a SwiftUI menu Picker but does not always open it; a
+    // Space on the focused control reliably opens the item list.
+    _ = AXUIElementPerformAction(pop, kAXPressAction as CFString)
+    usleep(300_000)
+    var target = visibleMenuItem(app, title: item)
+    if target == nil {
+        postKey(49)
+        usleep(400_000)
+        target = visibleMenuItem(app, title: item)
+    }
+    guard let target else {
+        postKey(53)
+        emit(["ok": false, "error": "item_not_found", "query": query, "item": item,
+              "activated": activated], code: 1)
+    }
+    let err = AXUIElementPerformAction(target, kAXPressAction as CFString)
+    usleep(300_000)
+    let now = str(attr(pop, kAXValueAttribute)) ?? ""
+    let ok = (err == .success && now.caseInsensitiveCompare(item) == .orderedSame)
+        || now.caseInsensitiveCompare(item) == .orderedSame
+    emit(["ok": ok, "query": query, "item": item, "value": now,
+          "activated": activated, "error": err.rawValue])
 }
 if let i = args.firstIndex(of: "--press-segment"), i + 1 < args.count {
     let query = args[i + 1]

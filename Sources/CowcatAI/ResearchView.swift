@@ -176,6 +176,7 @@ struct ResearchView: View {
                     Text(task.question)
                         .font(AppTheme.Text.title)
                         .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("research.taskTitle")
                     Text("\(task.depth.label) - reasoning \(task.reasoning ?? "high") - \(task.scopes.map(\.label).joined(separator: " + ")) - \(task.engine?.label ?? ResearchEngine.native.label)")
                         .font(AppTheme.Text.micro)
                         .foregroundStyle(AppTheme.textTertiary)
@@ -198,10 +199,14 @@ struct ResearchView: View {
                 if task.phase == .planning || task.phase == .running
                     || task.phase == .synthesizing || task.phase == .auditing {
                     Button("Pause") { store.pause(task.id) }
+                        .accessibilityIdentifier("research.pause")
                     Button("Cancel", role: .destructive) { store.cancel(task.id) }
+                        .accessibilityIdentifier("research.cancel")
                 } else if task.phase == .paused || task.phase == .failed {
                     Button("Resume") { store.resume(task.id) }
+                        .accessibilityIdentifier("research.resume")
                     Button("Cancel", role: .destructive) { store.cancel(task.id) }
+                        .accessibilityIdentifier("research.cancel")
                 }
                 Spacer()
                 Text(verbatim: "\(TechnicalFormat.count(task.sources.count))/\(TechnicalFormat.count(task.budget.maxSources)) sources - "
@@ -228,10 +233,13 @@ struct ResearchView: View {
                     .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip))
                     .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.chip)
                         .stroke(AppTheme.separator, lineWidth: 1))
+                    .accessibilityIdentifier("research.question")
                 HStack(spacing: 18) {
                     Toggle("Workspace files", isOn: $draft.workspaceScope)
+                        .accessibilityIdentifier("research.workspaceScope")
                     Toggle("Web search", isOn: $draft.webScope)
                         .disabled(routerControl.sensitiveMode)
+                        .accessibilityIdentifier("research.webScope")
                     Spacer()
                 }
                 HStack(spacing: 18) {
@@ -242,6 +250,7 @@ struct ResearchView: View {
                     }
                     .pickerStyle(.menu)
                     .frame(width: 150)
+                    .accessibilityIdentifier("research.depth")
                     Picker("Reasoning", selection: $draft.reasoning) {
                         ForEach(["auto", "off", "low", "medium", "high"], id: \.self) {
                             Text($0).tag($0)
@@ -249,8 +258,10 @@ struct ResearchView: View {
                     }
                     .pickerStyle(.menu)
                     .frame(width: 150)
+                    .accessibilityIdentifier("research.reasoning")
                     Stepper("Workers \(draft.workerCount)", value: $draft.workerCount, in: 1...8)
                         .frame(width: 150)
+                        .accessibilityIdentifier("research.workerCount")
                     Spacer()
                 }
                 HStack(spacing: 18) {
@@ -261,8 +272,10 @@ struct ResearchView: View {
                     }
                     .pickerStyle(.menu)
                     .frame(width: 150)
+                    .accessibilityIdentifier("research.priority")
                     Toggle("On-device only", isOn: $draft.privateOnly)
                         .disabled(draft.webScope)
+                        .accessibilityIdentifier("research.privateOnly")
                         .onChange(of: draft.webScope) { _, web in
                             if web && !routerControl.sensitiveMode {
                                 draft.privateOnly = false
@@ -277,6 +290,7 @@ struct ResearchView: View {
                 Divider().overlay(AppTheme.separator)
                 HStack(spacing: 10) {
                     Toggle("Allow paid models", isOn: $paid.allowPaidModels)
+                        .accessibilityIdentifier("research.paid")
                         .onChange(of: paid.allowPaidModels) { _, allowed in
                             if !allowed {
                                 draft.leadModelID = "auto"
@@ -290,12 +304,14 @@ struct ResearchView: View {
                         TextField("Paid token limit (approx.)", text: $draft.paidTokenLimitText)
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 120)
+                            .accessibilityIdentifier("research.paidLimit")
                         Text("tokens for this project")
                             .font(AppTheme.Text.micro)
                             .foregroundStyle(AppTheme.textTertiary)
                         Button(draft.approvalTopic.isEmpty ? "Request approval..." : "Approval set") {
                             showApproval = true
                         }
+                        .accessibilityIdentifier("research.approval")
                         .disabled(draft.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                     Spacer()
@@ -310,6 +326,7 @@ struct ResearchView: View {
                             if value != .native { draft.webScope = true }
                         }
                         .frame(maxWidth: 280)
+                        .accessibilityIdentifier("research.engine")
                     }
                 }
                 HStack(spacing: 8) {
@@ -325,10 +342,12 @@ struct ResearchView: View {
                         }
                     }
                     .disabled(discovery.scanning)
+                    .accessibilityIdentifier("research.rescan")
                 }
                 trustedEndpointsSection
                 Toggle("Dispatcher protocol", isOn: $routerControl.enabled)
                     .font(AppTheme.Text.label)
+                    .accessibilityIdentifier("research.dispatcher")
                     .disabled(discovery.candidates.isEmpty)
                 if routerControl.enabled {
                     Text("Dispatcher policy: \(routerControl.policy)")
@@ -337,10 +356,13 @@ struct ResearchView: View {
                 }
                 rolePicker("Lead", selection: $draft.leadModelID)
                     .disabled(routerControl.enabled)
+                    .accessibilityIdentifier("research.lead")
                 rolePicker("Workers", selection: $draft.workerModelID)
                     .disabled(routerControl.enabled)
+                    .accessibilityIdentifier("research.workers")
                 rolePicker("Verifier", selection: $draft.verifierModelID)
                     .disabled(routerControl.enabled)
+                    .accessibilityIdentifier("research.verifier")
                 if let auto = discovery.autoAssignments(paidAllowed: paid.allowPaidModels) {
                     Text("Fallback assignment: lead \(candidateName(auto.lead)) - "
                          + "workers \(candidateName(auto.worker)) - "
@@ -370,6 +392,7 @@ struct ResearchView: View {
                     Spacer()
                     Button("Create Plan") { Task { await createPlan() } }
                         .keyboardShortcut(.defaultAction)
+                        .accessibilityIdentifier("research.createPlan")
                         .disabled(!canCreate)
                 }
             }
@@ -529,6 +552,7 @@ struct ResearchView: View {
                                     store.updatePlan(taskID: task.id, subquestions: updated)
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityIdentifier("research.plan.remove.\(index)")
                                 .accessibilityLabel("action")
                                 .foregroundStyle(AppTheme.danger.opacity(0.85))
                             }
@@ -536,9 +560,11 @@ struct ResearchView: View {
                         TextField("Research question", text: planBinding(
                             task: task, index: index, question: true))
                             .textFieldStyle(.roundedBorder)
+                            .accessibilityIdentifier("research.plan.question.\(index)")
                         TextField("Queries, comma separated", text: planBinding(
                             task: task, index: index, question: false))
                             .textFieldStyle(.roundedBorder)
+                            .accessibilityIdentifier("research.plan.queries.\(index)")
                     }
                     .padding(10)
                     .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip))
@@ -551,6 +577,7 @@ struct ResearchView: View {
                             queries: []))
                         store.updatePlan(taskID: task.id, subquestions: updated)
                     }
+                    .accessibilityIdentifier("research.plan.addWorker")
                 }
                 if !plan.successCriteria.isEmpty {
                     Text("Success criteria: \(plan.successCriteria.joined(separator: "; "))")
@@ -562,6 +589,7 @@ struct ResearchView: View {
                 Spacer()
                 Button("Approve & Run") { store.approveAndRun(task.id) }
                     .keyboardShortcut(.defaultAction)
+                    .accessibilityIdentifier("research.approveRun")
                     .disabled(task.plan?.subquestions.contains {
                         $0.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     } ?? true)
@@ -714,10 +742,12 @@ struct ResearchView: View {
             HStack(spacing: 8) {
                 TextField("Ask a follow-up...", text: $draft.followUp)
                     .textFieldStyle(.roundedBorder)
+                    .accessibilityIdentifier("research.followUp")
                 Button("Ask") {
                     store.followUp(task.id, question: draft.followUp)
                     draft.followUp = ""
                 }
+                .accessibilityIdentifier("research.ask")
                 .disabled(draft.followUp.trimmingCharacters(in: .whitespaces).isEmpty
                           || store.isActive(task.id))
             }

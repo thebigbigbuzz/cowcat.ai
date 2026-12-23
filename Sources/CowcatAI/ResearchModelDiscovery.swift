@@ -47,13 +47,22 @@ final class ResearchModelDiscovery: ObservableObject {
         let router = RouterClient()
         let routerStatus = try? await router?.status()
         let proDisabled = routerStatus?["gemini_pro_disabled"] as? Bool ?? false
+        let familyStatus = routerStatus?["families"] as? [String: Any] ?? [:]
         // Sensitive mode never contacts WAN providers during discovery.
         let geminiModels = sensitive ? [] :
             await ModelCatalog.geminiCatalog(using: router,
                                              includeBlacklisted: true)
         for model in geminiModels {
+            // Google still lists retired 2.5 aliases in discovery while
+            // generateContent returns 404 for new keys. Never auto-assign
+            // (or show) a model that cannot serve a call.
+            if Self.isRetiredGemini(model.name) { continue }
             let paid = !model.isFree
             if paid && proDisabled { continue }
+            // A family at its daily request limit would only yield a quota
+            // error. Keep it out of auto-assignment so a fresh run picks a
+            // family with headroom (the daily ledger resets at midnight PT).
+            if Self.isFamilyExhausted(model.family, status: familyStatus) { continue }
             found.append(ResearchModelCandidate(
                 id: "gemini:\(model.name)",
                 label: "\(AppModel.geminiDisplayName(model.name)) - Gemini \(paid ? "paid" : "free")",
@@ -102,6 +111,23 @@ final class ResearchModelDiscovery: ObservableObject {
                 return $0.label.localizedStandardCompare($1.label) == .orderedAscending
             }
         status = "\(candidates.count) models across local, LM Link, REST, and LAN"
+    }
+
+    /// Gemini 2.5 aliases are retired for new API keys: the catalogue still
+    /// lists them, but generateContent answers 404. Filtering them here keeps
+    /// discovery and auto-assignment on callable models.
+    nonisolated static func isRetiredGemini(_ name: String) -> Bool {
+        let bare = name.lowercased().replacingOccurrences(of: "models/", with: "")
+        return bare.hasPrefix("gemini-2.5-")
+    }
+
+    /// True when the dispatcher's daily ledger says this family has no
+    /// requests left. Families without an RPD cap are never exhausted.
+    nonisolated static func isFamilyExhausted(_ family: String, status: [String: Any]) -> Bool {
+        guard let info = status[family] as? [String: Any],
+              let rpd = info["rpd"] as? Int, rpd > 0,
+              let requests = info["requests"] as? Int else { return false }
+        return requests >= rpd
     }
 
     /// Sensitive mode admits This Mac models and LAN-only REST endpoints;
