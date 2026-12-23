@@ -43,6 +43,29 @@ final class ResearchStore: ObservableObject {
     private var backend: WorkspaceBackend?
     private let search = ResearchSearchService()
     private var runners: [String: Task<Void, Never>] = [:]
+    /// Identifies the runner currently allowed to own a task. A paused,
+    /// cancelled, or restarted task gets a new token; an older runner that is
+    /// still unwinding its awaits can then neither overwrite the phase nor
+    /// clear the new runner's active bookkeeping.
+    private var runnerTokens: [String: UUID] = [:]
+
+    private func beginRunner(_ taskID: String) -> UUID {
+        let token = UUID()
+        runnerTokens[taskID] = token
+        activeTaskIDs.insert(taskID)
+        return token
+    }
+
+    private func finishRunner(_ taskID: String, token: UUID) {
+        guard runnerTokens[taskID] == token else { return }
+        activeTaskIDs.remove(taskID)
+        runners.removeValue(forKey: taskID)
+        runnerTokens.removeValue(forKey: taskID)
+    }
+
+    private func ownsRunner(_ taskID: String, token: UUID) -> Bool {
+        runnerTokens[taskID] == token
+    }
 
     init(workspaceURL: URL, backend: WorkspaceBackend?) {
         self.workspaceURL = workspaceURL.standardizedFileURL
@@ -175,6 +198,7 @@ final class ResearchStore: ObservableObject {
         guard let index = index(taskID) else { return }
         runners[taskID]?.cancel()
         runners.removeValue(forKey: taskID)
+        runnerTokens.removeValue(forKey: taskID)
         activeTaskIDs.remove(taskID)
         tasks[index].addEvent(.paused, "Research paused by user.")
         let routerID = tasks[index].routerTaskID
@@ -189,6 +213,7 @@ final class ResearchStore: ObservableObject {
         guard let index = index(taskID) else { return }
         runners[taskID]?.cancel()
         runners.removeValue(forKey: taskID)
+        runnerTokens.removeValue(forKey: taskID)
         activeTaskIDs.remove(taskID)
         tasks[index].addEvent(.cancelled, "Research cancelled by user.")
         tasks[index].metrics.finishedAt = Date()
@@ -200,9 +225,10 @@ final class ResearchStore: ObservableObject {
         guard let task = task(id: taskID), !task.report.isEmpty else { return }
         let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        activeTaskIDs.insert(taskID)
+        let token = beginRunner(taskID)
         let runner = Task { @MainActor [weak self] in
             guard let self else { return }
+            defer { self.finishRunner(taskID, token: token) }
             do {
                 let prompt = """
                 Answer this follow-up using the existing research report. Preserve
@@ -221,6 +247,8 @@ final class ResearchStore: ObservableObject {
                     taskID: taskID, role: .lead,
                     system: "You are the lead research agent answering a follow-up.",
                     prompt: prompt, reasoning: "medium")
+                try Task.checkCancellation()
+                guard self.ownsRunner(taskID, token: token) else { return }
                 guard let i = self.index(taskID) else { return }
                 self.tasks[i].followUps.append(ResearchFollowUp(
                     question: trimmed, answer: answer))
@@ -228,10 +256,10 @@ final class ResearchStore: ObservableObject {
                 self.tasks[i].addEvent(.completed, "Follow-up answered.")
                 self.save(self.tasks[i], writeReport: true)
             } catch {
-                if !Task.isCancelled { self.fail(taskID, error.localizedDescription) }
+                if self.ownsRunner(taskID, token: token), !Task.isCancelled {
+                    self.fail(taskID, error.localizedDescription)
+                }
             }
-            self.activeTaskIDs.remove(taskID)
-            self.runners.removeValue(forKey: taskID)
         }
         // Follow-ups require a completed report. If a research run is somehow
         // still in flight, let it finish rather than cancelling it (the follow-Up
@@ -273,9 +301,10 @@ final class ResearchStore: ObservableObject {
         task.metrics.startedAt = Date()
         task.metrics.finishedAt = nil
         update(task)
-        activeTaskIDs.insert(taskID)
+        let token = beginRunner(taskID)
         let runner = Task { @MainActor [weak self] in
             guard let self else { return }
+            defer { self.finishRunner(taskID, token: token) }
             do {
                 let output = try await ManagedResearchService.run(
                     task: task,
@@ -295,6 +324,8 @@ final class ResearchStore: ObservableObject {
                             }
                         }
                     })
+                try Task.checkCancellation()
+                guard self.ownsRunner(taskID, token: token) else { return }
                 guard let i = self.index(taskID) else { return }
                 self.tasks[i].sources = output.sources
                 self.tasks[i].report = output.report
@@ -321,21 +352,21 @@ final class ResearchStore: ObservableObject {
                                        "Managed research report completed.")
                 self.save(self.tasks[i], writeReport: true)
             } catch is CancellationError {
-                if let i = self.index(taskID) {
-                    // A user cancel (`cancel`) already set .cancelled; don't
-                    // reclassify it as paused. Only an interruption of a still-
-                    // running task becomes paused.
-                    if self.tasks[i].phase != .cancelled {
-                        self.tasks[i].addEvent(.paused,
-                                               "Managed research interrupted.")
-                        self.save(self.tasks[i])
-                    }
+                guard self.ownsRunner(taskID, token: token),
+                      let i = self.index(taskID) else { return }
+                // A user cancel (`cancel`) already set .cancelled; don't
+                // reclassify it as paused. Only an interruption of a still-
+                // running task becomes paused.
+                if ![.paused, .cancelled].contains(self.tasks[i].phase) {
+                    self.tasks[i].addEvent(.paused,
+                                           "Managed research interrupted.")
+                    self.save(self.tasks[i])
                 }
             } catch {
-                if !Task.isCancelled { self.fail(taskID, error.localizedDescription) }
+                if self.ownsRunner(taskID, token: token), !Task.isCancelled {
+                    self.fail(taskID, error.localizedDescription)
+                }
             }
-            self.activeTaskIDs.remove(taskID)
-            self.runners.removeValue(forKey: taskID)
         }
         runners[taskID]?.cancel()
         runners[taskID] = runner
@@ -354,24 +385,22 @@ final class ResearchStore: ObservableObject {
             current.metrics.finishedAt = nil
             update(current)
         }
-        activeTaskIDs.insert(taskID)
+        let token = beginRunner(taskID)
         let runner = Task { @MainActor [weak self] in
             guard let self else { return }
-            await self.execute(taskID)
-            self.activeTaskIDs.remove(taskID)
-            self.runners.removeValue(forKey: taskID)
+            defer { self.finishRunner(taskID, token: token) }
+            await self.execute(taskID, token: token)
         }
         runners[taskID]?.cancel()
         runners[taskID] = runner
     }
 
     private func launchPlanning(_ taskID: String) {
-        activeTaskIDs.insert(taskID)
+        let token = beginRunner(taskID)
         let runner = Task { @MainActor [weak self] in
             guard let self else { return }
+            defer { self.finishRunner(taskID, token: token) }
             await self.makePlan(taskID)
-            self.activeTaskIDs.remove(taskID)
-            self.runners.removeValue(forKey: taskID)
         }
         runners[taskID]?.cancel()
         runners[taskID] = runner
@@ -410,6 +439,7 @@ final class ResearchStore: ObservableObject {
                     queries: [task.question]))
             }
             plan.subquestions = Array(plan.subquestions.prefix(wanted))
+            try Task.checkCancellation()
             guard let i = index(taskID) else { return }
             tasks[i].plan = plan
             tasks[i].addEvent(.planReady,
@@ -434,11 +464,15 @@ final class ResearchStore: ObservableObject {
         }
     }
 
-    private func execute(_ taskID: String) async {
+    private func execute(_ taskID: String, token: UUID) async {
         do {
             try Task.checkCancellation()
+            guard ownsRunner(taskID, token: token) else { return }
             guard var task = task(id: taskID), task.plan != nil else {
                 throw ResearchError.invalidModel
+            }
+            if [.paused, .cancelled].contains(task.phase) {
+                throw CancellationError()
             }
             let started = Date()
             task.metrics.startedAt = started
@@ -527,7 +561,7 @@ final class ResearchStore: ObservableObject {
             }
             let dispatcherContext = RouterControlSettings.shared.enabled
                 ? await RouterCapabilityContext.shared.prompt() : ""
-            let outputs = await runWorkers(
+            let outputs = try await runWorkers(
                 inputs, gateway: workerTarget.gateway,
                 maxOutputTokens: perWorkerMax, taskID: taskID,
                 paid: workerTarget.candidate.isPaid,
@@ -535,7 +569,14 @@ final class ResearchStore: ObservableObject {
                 dispatcherContext: dispatcherContext,
                 reservedInput: max(1, estimatedWorkerInput),
                 reservedOutput: batchReservedOutput.map { $0 * inputs.count } ?? 0)
-            guard let i = index(taskID) else { return }
+            // Workers run in child tasks that used to swallow cancellation as
+            // a failed-worker result; the parent then wrote "Worker findings
+            // collected" over a paused/cancelled task. Re-check both the task
+            // flag and the runner token before touching shared state.
+            try Task.checkCancellation()
+            guard ownsRunner(taskID, token: token),
+                  let i = index(taskID),
+                  tasks[i].phase == .running else { throw CancellationError() }
             var workerPaidInput = 0
             var workerPaidOutput = 0
             for output in outputs {
@@ -603,7 +644,12 @@ final class ResearchStore: ObservableObject {
                 if Task.isCancelled { throw CancellationError() }
                 verification = "Verification pass was unavailable: \(error.localizedDescription)"
             }
-            guard let j = index(taskID) else { return }
+            try Task.checkCancellation()
+            guard ownsRunner(taskID, token: token),
+                  let j = index(taskID),
+                  ![.paused, .cancelled].contains(tasks[j].phase) else {
+                throw CancellationError()
+            }
             tasks[j].verification = verification
             tasks[j].addEvent(.synthesizing, "Citation audit and report synthesis started.")
             save(tasks[j])
@@ -633,7 +679,12 @@ final class ResearchStore: ObservableObject {
                 taskID: taskID, role: .lead,
                 system: Self.appendStandingContext("You are a senior research analyst. Cite every factual claim.", standingContextBlock()),
                 prompt: synthesisPrompt, reasoning: tasks[j].reasoning ?? "high")
-            guard let k = index(taskID) else { return }
+            try Task.checkCancellation()
+            guard ownsRunner(taskID, token: token),
+                  let k = index(taskID),
+                  ![.paused, .cancelled].contains(tasks[k].phase) else {
+                throw CancellationError()
+            }
             tasks[k].report = report
             let audit = CitationAuditor.audit(report: report, sources: tasks[k].sources)
             tasks[k].citationAudit = Self.auditDescription(audit)
@@ -648,13 +699,14 @@ final class ResearchStore: ObservableObject {
             save(tasks[k], writeReport: true)
             announceRouterFinish(taskID, event: "finish")
         } catch is CancellationError {
-            if let i = index(taskID),
-               ![.paused, .cancelled].contains(tasks[i].phase) {
-                tasks[i].addEvent(.paused, "Research interrupted.")
-                save(tasks[i])
-            }
+            guard ownsRunner(taskID, token: token),
+                  let i = index(taskID),
+                  ![.paused, .cancelled].contains(tasks[i].phase) else { return }
+            tasks[i].addEvent(.paused, "Research interrupted.")
+            save(tasks[i])
         } catch {
-            if !Task.isCancelled { fail(taskID, error.localizedDescription) }
+            guard ownsRunner(taskID, token: token), !Task.isCancelled else { return }
+            fail(taskID, error.localizedDescription)
         }
     }
 
@@ -681,9 +733,9 @@ final class ResearchStore: ObservableObject {
                             approvalTopic: String?,
                             dispatcherContext: String,
                             reservedInput: Int,
-                            reservedOutput: Int) async -> [WorkerOutput] {
+                            reservedOutput: Int) async throws -> [WorkerOutput] {
         let standingContext = standingContextBlock()
-        let results = await withTaskGroup(of: WorkerOutput.self) { group in
+        let results = try await withThrowingTaskGroup(of: WorkerOutput.self) { group in
             for input in inputs {
                 group.addTask {
                     let sourceText = input.sources.map {
@@ -715,6 +767,13 @@ final class ResearchStore: ObservableObject {
                             inputTokens: TokenEstimator.estimate(prompt),
                             outputTokens: TokenEstimator.estimate(text))
                     } catch {
+                        // Cancellation must propagate to execute(): turning it
+                        // into a failed-worker result let the parent save
+                        // "Worker findings collected" and overwrite the
+                        // paused/cancelled phase the user had just set.
+                        if error is CancellationError || Task.isCancelled {
+                            throw CancellationError()
+                        }
                         return WorkerOutput(
                             index: input.index, text: nil,
                             error: error.localizedDescription,
@@ -724,7 +783,7 @@ final class ResearchStore: ObservableObject {
                 }
             }
             var results: [WorkerOutput] = []
-            for await result in group { results.append(result) }
+            for try await result in group { results.append(result) }
             return results.sorted { $0.index < $1.index }
         }
         // Commit the batch reservation after all workers complete (B4).

@@ -196,6 +196,15 @@ func activateAndWait(_ pid: pid_t, timeout: Double = 5.0) -> Bool {
     return requested
         && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
 }
+/// Retry activation until the target is truly frontmost. Callers must not
+/// post input events when this fails: the events would land in another app.
+func ensureFrontmost(_ pid: pid_t, attempts: Int = 3) -> Bool {
+    for _ in 0..<attempts {
+        if activateAndWait(pid, timeout: 3.0) { return true }
+        usleep(150_000)
+    }
+    return false
+}
 func postKey(_ code: CGKeyCode, flags: CGEventFlags = []) {
     let source = CGEventSource(stateID: .hidSystemState)
     let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true)!
@@ -203,6 +212,9 @@ func postKey(_ code: CGKeyCode, flags: CGEventFlags = []) {
     let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)!
     up.flags = flags
     down.post(tap: .cghidEventTap)
+    // Give the app a beat between keyDown and keyUp: menu key equivalents
+    // (Cmd+A and friends) can be dropped when both arrive in the same tick.
+    usleep(30_000)
     up.post(tap: .cghidEventTap)
 }
 func keyCode(_ name: String) -> CGKeyCode? {
@@ -405,7 +417,9 @@ if let i = args.firstIndex(of: "--click-element"), i + 1 < args.count {
         emit(["ok": false, "error": "no_frame", "query": query], code: 1)
     }
     let point = CGPoint(x: p.x + s.width / 2, y: p.y + s.height / 2)
-    _ = activateAndWait(pid)
+    guard ensureFrontmost(pid) else {
+        emit(["ok": false, "query": query, "error": "not_activated"], code: 1)
+    }
     CGWarpMouseCursorPosition(point)
     let source = CGEventSource(stateID: .hidSystemState)
     CGEvent(mouseEventSource: source, mouseType: .leftMouseDown,
@@ -431,8 +445,13 @@ if let i = args.firstIndex(of: "--key"), i + 1 < args.count {
     if args.contains("--option") || args.contains("--alt") { flags.insert(.maskAlternate) }
     if args.contains("--ctrl") || args.contains("--control") { flags.insert(.maskControl) }
     // Target keyboard events at the requested app, not whichever helper/app
-    // happened to be frontmost when the event was posted.
-    let activated = activateAndWait(pid)
+    // happened to be frontmost when the event was posted. If activation never
+    // succeeds, refuse to post rather than typing into the wrong app.
+    let activated = ensureFrontmost(pid)
+    if !activated {
+        emit(["ok": false, "key": args[i + 1], "activated": false,
+              "error": "not_activated"], code: 1)
+    }
     postKey(code, flags: flags)
     emit(["ok": true, "key": args[i + 1], "activated": activated])
 }
@@ -481,7 +500,9 @@ if args.contains("--activate") {
 // mouse-down, and an AX press cannot stand in for it.
 if let i = args.firstIndex(of: "--click"), i + 2 < args.count {
     let point = CGPoint(x: Double(args[i + 1]) ?? 0, y: Double(args[i + 2]) ?? 0)
-    _ = activateAndWait(pid)
+    guard ensureFrontmost(pid) else {
+        emit(["ok": false, "error": "not_activated"], code: 1)
+    }
     CGWarpMouseCursorPosition(point)
     let source = CGEventSource(stateID: .hidSystemState)
     CGEvent(mouseEventSource: source, mouseType: .leftMouseDown,
@@ -495,7 +516,9 @@ if let i = args.firstIndex(of: "--click"), i + 2 < args.count {
 // this is delivered to modal sheet fields as normal keyDown/keyUp pairs.
 if let i = args.firstIndex(of: "--keys"), i + 1 < args.count {
     let text = args[i + 1]
-    _ = activateAndWait(pid)
+    guard ensureFrontmost(pid) else {
+        emit(["ok": false, "error": "not_activated"], code: 1)
+    }
     let source = CGEventSource(stateID: .hidSystemState)
     var sent = 0
     for ch in text {
@@ -544,7 +567,11 @@ if let i = args.firstIndex(of: "--type"), i + 1 < args.count {
 if let i = args.firstIndex(of: "--scroll"), i + 2 < args.count {
     let dx = Int(args[i + 1]) ?? 0, dy = Int(args[i + 2]) ?? 0
     // Wheel events follow the frontmost window, not the requested pid.
-    let activated = activateAndWait(pid)
+    let activated = ensureFrontmost(pid)
+    if !activated {
+        emit(["ok": false, "dx": dx, "dy": dy, "activated": false,
+              "error": "not_activated"], code: 1)
+    }
     let center: CGPoint
     if let win = windowID(pid: pid),
        let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, win) as? [[String: Any]],

@@ -499,26 +499,35 @@ def main():
                       if e.get("identifier") == "send"), None)
     checks["send_enabled_with_text"] = bool(
         send_text and send_text.get("enabled") is True)
-    # Clear the draft without sending (re-focus and retry up to three times if
-    # a key event was swallowed while the Send button changed state).
+    # Clear the draft without sending (re-focus and retry up to four times if
+    # a key event was swallowed or the window was regaining focus).
     cleared = False
-    for _ in range(3):
+    clear_diag = []
+    for attempt in range(4):
         click_element(pid, "composer")
         time.sleep(0.45)
-        key(pid, "a", cmd=True)
+        sel = key(pid, "a", cmd=True)
         time.sleep(0.4)
-        key(pid, "delete")
+        delete = key(pid, "delete")
         time.sleep(0.6)
         t_clear = tree(pid)
         comp = next((e for e in t_clear.get("elements", [])
                      if e.get("identifier") == "composer"), None)
         send_cleared = next((e for e in t_clear.get("elements", [])
                              if e.get("identifier") == "send"), None)
-        if (comp is not None and (comp.get("value") or "") == ""
-                and send_cleared is not None
-                and send_cleared.get("enabled") is False):
+        value = (comp.get("value") or "") if comp is not None else None
+        enabled = send_cleared.get("enabled") if send_cleared is not None else None
+        if value == "" and enabled is False:
             cleared = True
+            if attempt > 0:
+                warnings.append(f"composer clear needed {attempt + 1} attempts")
             break
+        clear_diag.append(
+            f"try {attempt + 1}: value={value!r} send_enabled={enabled} "
+            f"select={sel[1]} delete={delete[1]}")
+        time.sleep(0.3)
+    if not cleared:
+        warnings.append("composer clear diagnostics: " + "; ".join(clear_diag))
     checks["send_disabled_after_clear"] = cleared
 
     # Text size lives in Settings > Appearance now that the per-pane font menus
@@ -856,51 +865,86 @@ def main():
         r_win[0] == 0 and r_win[1].get("ok") and wins_after_window > wins_before)
     checks["new_window_keeps_original_chat"] = seed_visible()
     # 2. ⌘N with the new window active starts a chat only there: the original
-    # window must still show the seeded chat, and one session file is added.
-    sessions_after_window = stable_session_count()
+    # window must still show the seeded chat, and a session file is added.
+    # Re-read the baseline inside each attempt so an asynchronous save from
+    # the new window cannot make an exact count target race.
     r_new = (1, {})
+    sessions_after_window = stable_session_count()
     sessions_after_chat = sessions_after_window
-    target = (None if sessions_after_window is None
-              else sessions_after_window + 1)
+    session_before = sessions_after_window
     for _ in range(3):
+        session_before = stable_session_count()
         r_new = key(pid, "n", cmd=True)
-        sessions_after_chat = wait_for_session_count(target, timeout=4.0)
-        if target is None or sessions_after_chat == target:
+        sessions_after_chat = wait_for_session_count(
+            None if session_before is None else session_before + 1,
+            timeout=5.0)
+        if (session_before is None or sessions_after_chat is None
+                or sessions_after_chat > session_before):
             break
         time.sleep(0.5)
     wins_after_chat = window_count()
-    checks["cmd_n_new_chat_same_window"] = bool(
+    chat_added = (session_before is None
+                  or (sessions_after_chat is not None
+                      and sessions_after_chat > session_before))
+    same_window_chat = bool(
         r_new[0] == 0 and r_new[1].get("ok")
-        and wins_after_chat == wins_after_window
-        and (target is None or sessions_after_chat == target))
+        and wins_after_chat == wins_after_window and chat_added)
+    checks["cmd_n_new_chat_same_window"] = same_window_chat
+    if not same_window_chat:
+        warnings.append(
+            f"cmd+n new chat: helper={r_new[1]} "
+            f"windows={wins_after_chat}/{wins_after_window} "
+            f"sessions={sessions_after_chat} before={session_before}")
     checks["cmd_n_targets_only_key_window"] = seed_visible()
     # 3. Close the extra window(s); the seeded window is still there.
-    for _ in range(4):
+    close_diag = []
+    for _ in range(5):
         if window_count() <= wins_before:
             break
-        key(pid, "w", cmd=True)
+        r_close = key(pid, "w", cmd=True)
         deadline = time.time() + 3.0
         while time.time() < deadline and window_count() > wins_before:
             time.sleep(0.25)
-    checks["new_window_closed_cleanly"] = (
-        window_count() == wins_before and seed_visible())
+        close_diag.append(
+            f"windows={window_count()} helper={r_close[1]}")
+    closed_cleanly = window_count() == wins_before and seed_visible()
+    checks["new_window_closed_cleanly"] = closed_cleanly
+    if not closed_cleanly:
+        warnings.append(
+            f"new window close: windows={window_count()} "
+            f"baseline={wins_before} seed_visible={seed_visible()} "
+            f"diagnostics={close_diag}")
     # 4. ⌘N in the remaining window switches it to a fresh empty chat, still
     # in the same single window.
-    sessions_before_single = stable_session_count()
     r_new_single = (1, {})
+    sessions_before_single = stable_session_count()
     sessions_after_single = sessions_before_single
-    target_single = (None if sessions_before_single is None
-                     else sessions_before_single + 1)
+    session_before_single = sessions_before_single
     for _ in range(3):
+        session_before_single = stable_session_count()
         r_new_single = key(pid, "n", cmd=True)
-        sessions_after_single = wait_for_session_count(target_single, timeout=4.0)
-        if target_single is None or sessions_after_single == target_single:
+        sessions_after_single = wait_for_session_count(
+            None if session_before_single is None
+            else session_before_single + 1, timeout=5.0)
+        if (session_before_single is None or sessions_after_single is None
+                or sessions_after_single > session_before_single):
             break
         time.sleep(0.5)
-    checks["cmd_n_switches_active_chat"] = bool(
+    switch_added = (session_before_single is None
+                    or (sessions_after_single is not None
+                        and sessions_after_single > session_before_single))
+    switched = bool(
         r_new_single[0] == 0 and r_new_single[1].get("ok")
         and window_count() == wins_before and not seed_visible()
-        and (target_single is None or sessions_after_single == target_single))
+        and switch_added)
+    checks["cmd_n_switches_active_chat"] = switched
+    if not switched:
+        warnings.append(
+            f"cmd+n switch: helper={r_new_single[1]} "
+            f"windows={window_count()} baseline={wins_before} "
+            f"seed_visible={seed_visible()} "
+            f"sessions={sessions_after_single} "
+            f"before={session_before_single}")
 
     checks["app_alive"] = app_pid() == pid
     status = "ok" if all(checks.values()) else "failed"
