@@ -617,12 +617,23 @@ def main():
     # end can produce two identical frames and look like a broken pane.
     subprocess.run(["open", "-a", "Finder"], capture_output=True, timeout=10)
     time.sleep(0.4)
-    park = run(["--pid", str(pid), "--scroll", "0", "100000"], timeout=20)
+    def scroll_when_activated(dy):
+        # Wheel events follow the frontmost app; macOS can briefly refuse the
+        # activation request right after Finder is brought forward.
+        result = (1, {})
+        for _ in range(3):
+            result = run(["--pid", str(pid), "--scroll", "0", str(dy)], timeout=20)
+            if (result[0] == 0 and result[1].get("ok")
+                    and result[1].get("activated") is True):
+                return result
+            time.sleep(0.7)
+        return result
+    park = scroll_when_activated(100000)
     time.sleep(0.4)
     before_png = os.path.join(ROOT, "dist", "ui_before.png")
     after_png = os.path.join(ROOT, "dist", "ui_after.png")
     shot_before = screenshot(pid, before_png)
-    scroll = run(["--pid", str(pid), "--scroll", "0", "-240"], timeout=20)
+    scroll = scroll_when_activated(-240)
     time.sleep(0.6)
     shot_after = screenshot(pid, after_png)
     checks["scroll_posts"] = (park[0] == 0 and bool(park[1].get("ok"))

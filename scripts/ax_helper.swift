@@ -157,11 +157,14 @@ func windowID(pid: pid_t) -> CGWindowID? {
 }
 func activate(_ pid: pid_t) -> Bool {
     guard let running = NSRunningApplication(processIdentifier: pid) else { return false }
-    return running.activate(options: [.activateAllWindows])
+    // activateIgnoringOtherApps matters for tests: after another app (Finder)
+    // is made frontmost, macOS 14 cooperative activation can refuse a plain
+    // activate request, leaving key/wheel events in the wrong app.
+    return running.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
 }
 /// Bring the app to the front and wait until it really is frontmost; input
 /// events posted during the activation transition can land in the old app.
-func activateAndWait(_ pid: pid_t, timeout: Double = 1.5) -> Bool {
+func activateAndWait(_ pid: pid_t, timeout: Double = 3.0) -> Bool {
     let ok = activate(pid)
     let deadline = Date().addingTimeInterval(timeout)
     while Date() < deadline {
