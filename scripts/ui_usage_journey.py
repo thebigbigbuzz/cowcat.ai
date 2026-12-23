@@ -701,14 +701,16 @@ class Journey:
             if not self.transient_error(after):
                 self.check(reply_check, False, after)
                 return False, after, used, "open-network"
-            self.adapt("transient provider error on %s; used %s for the "
-                       "third provider chat" % (net, FALLBACK_MODEL))
+            self.adapt("transient provider error on %s; used a fallback "
+                       "model for the third provider chat" % net)
         else:
-            self.adapt("open-net quota exhausted; used %s for the third "
-                       "provider chat" % FALLBACK_MODEL)
-        # Gemma API fallback models (large daily quota).
+            self.adapt("open-net quota exhausted; used a Gemma API fallback "
+                       "model for the third provider chat")
+        # Gemma API fallback models (large daily quota). Skip any model that
+        # the Gemini chat already used so the third chat exercises a distinct
+        # model whenever one is available.
         for candidate in (FALLBACK_MODEL, FALLBACK_MODEL_2):
-            if candidate == used:
+            if candidate == used or candidate == gem:
                 continue
             if not self.select_model(candidate):
                 continue
