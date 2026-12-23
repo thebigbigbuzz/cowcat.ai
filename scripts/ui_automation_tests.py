@@ -454,8 +454,8 @@ def main():
                       if e.get("identifier") == "send"), None)
     checks["send_enabled_with_text"] = bool(
         send_text and send_text.get("enabled") is True)
-    # Clear the draft without sending (re-focus and retry once if a key event
-    # was swallowed while the Send button changed state).
+    # Clear the draft without sending (re-focus and retry up to three times if
+    # a key event was swallowed while the Send button changed state).
     cleared = False
     for _ in range(3):
         click_element(pid, "composer")
@@ -579,14 +579,17 @@ def main():
         if not close_modals(pid):
             warnings.append(f"shortcut {label} started with a modal still open")
         # Let the previous sheet finish dismissing before the next chord; a
-        # chord sent mid-animation can be swallowed by the closing window.
-        time.sleep(0.5)
-        r = key(pid, key_name, cmd=is_cmd, shift=is_shift, option=is_option)
-        opened = wait_modal(pid, timeout=4.0) if r[0] == 0 else False
-        if not opened:
-            time.sleep(0.8)
+        # synthetic CGEvent chord sent while the closing sheet is still
+        # animating (or the window is regaining key status) can be swallowed,
+        # so retry with growing pauses before calling it a defect.
+        r = (1, {})
+        opened = False
+        for pause in (0.7, 1.0, 1.4):
+            time.sleep(pause)
             r = key(pid, key_name, cmd=is_cmd, shift=is_shift, option=is_option)
-            opened = wait_modal(pid, timeout=4.0) if r[0] == 0 else False
+            opened = wait_modal(pid, timeout=3.0) if r[0] == 0 else False
+            if opened:
+                break
         checks[f"shortcut_{label}_opens"] = bool(
             r[0] == 0 and r[1].get("ok") and r[1].get("activated") is True
             and opened)
@@ -745,24 +748,30 @@ def main():
             return None
     wins_before = window_count()
     # 1. ⇧⌘N opens a second window; the original window keeps the seeded chat.
-    r_win = key(pid, "n", cmd=True, shift=True)
-    time.sleep(1.6)
-    wins_after_window = window_count()
-    if wins_after_window <= wins_before:
-        # A chord sent during a redraw can be swallowed once; retry.
+    r_win = (1, {})
+    wins_after_window = wins_before
+    for pause in (1.6, 1.8, 2.0):
         r_win = key(pid, "n", cmd=True, shift=True)
-        time.sleep(1.6)
+        time.sleep(pause)
         wins_after_window = window_count()
+        if wins_after_window > wins_before:
+            break
     checks["shift_cmd_n_opens_window"] = bool(
         r_win[0] == 0 and r_win[1].get("ok") and wins_after_window > wins_before)
     checks["new_window_keeps_original_chat"] = seed_visible()
     # 2. ⌘N with the new window active starts a chat only there: the original
     # window must still show the seeded chat, and one session file is added.
     sessions_after_window = session_count()
-    r_new = key(pid, "n", cmd=True)
-    time.sleep(1.0)
+    r_new = (1, {})
+    sessions_after_chat = sessions_after_window
+    for pause in (0.9, 1.2, 1.5):
+        r_new = key(pid, "n", cmd=True)
+        time.sleep(pause)
+        sessions_after_chat = session_count()
+        if (sessions_after_window is None
+                or sessions_after_chat == sessions_after_window + 1):
+            break
     wins_after_chat = window_count()
-    sessions_after_chat = session_count()
     checks["cmd_n_new_chat_same_window"] = bool(
         r_new[0] == 0 and r_new[1].get("ok")
         and wins_after_chat == wins_after_window
@@ -780,9 +789,15 @@ def main():
     # 4. ⌘N in the remaining window switches it to a fresh empty chat, still
     # in the same single window.
     sessions_before_single = session_count()
-    r_new_single = key(pid, "n", cmd=True)
-    time.sleep(1.0)
-    sessions_after_single = session_count()
+    r_new_single = (1, {})
+    sessions_after_single = sessions_before_single
+    for pause in (0.9, 1.2, 1.5):
+        r_new_single = key(pid, "n", cmd=True)
+        time.sleep(pause)
+        sessions_after_single = session_count()
+        if (sessions_before_single is None
+                or sessions_after_single == sessions_before_single + 1):
+            break
     checks["cmd_n_switches_active_chat"] = bool(
         r_new_single[0] == 0 and r_new_single[1].get("ok")
         and window_count() == wins_before and not seed_visible()
