@@ -955,10 +955,63 @@ public struct RouterClient: Sendable {
 
     // MARK: - Process plumbing
 
+    /// Tracks the child process of one `run(_:)` call so cancelling the owning
+    /// Swift Task can terminate it. `readDataToEndOfFile()` / `waitUntilExit()`
+    /// block a thread and cannot observe cooperative cancellation; without
+    /// this, pressing Stop on a routed/LAN model left `router.py openai-call`
+    /// running (and talking to the model) until it finished on its own.
+    private final class ProcessCancellation: @unchecked Sendable {
+        private let lock = NSLock()
+        private var process: Process?
+        private var cancelled = false
+
+        var isCancelled: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return cancelled
+        }
+
+        /// Called right after `process.run()` succeeds. Returns true when the
+        /// task was cancelled while the process was launching: the caller must
+        /// terminate the just-started child (it slipped past the pre-launch
+        /// check) so it cannot run uncancelled to completion.
+        func attach(_ process: Process) -> Bool {
+            lock.lock()
+            if cancelled {
+                lock.unlock()
+                return true
+            }
+            self.process = process
+            lock.unlock()
+            return false
+        }
+
+        func cancel() {
+            lock.lock()
+            cancelled = true
+            let running = process
+            lock.unlock()
+            if let running, running.isRunning { running.terminate() }
+        }
+    }
+
     private func run(_ args: [String]) async throws -> Data {
-        try await Task.detached(priority: .userInitiated) {
-            try self.runBlocking(args)
-        }.value
+        let cancellation = ProcessCancellation()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    do {
+                        let data = try self.runBlocking(args,
+                                                        cancellation: cancellation)
+                        continuation.resume(returning: data)
+                    } catch {
+                        continuation.resume(throwing: error)
+                    }
+                }
+            }
+        } onCancel: {
+            cancellation.cancel()
+        }
     }
 
     /// One environment builder for every dispatcher subprocess (final-review
@@ -996,7 +1049,9 @@ public struct RouterClient: Sendable {
         return env
     }
 
-    private func runBlocking(_ args: [String], stdin: String? = nil) throws -> Data {
+    private func runBlocking(_ args: [String], stdin: String? = nil,
+                             cancellation: ProcessCancellation? = nil) throws -> Data {
+        if cancellation?.isCancelled == true { throw CancellationError() }
         let process = Process()
         process.executableURL = pythonURL
         process.arguments = commandArguments(args)
@@ -1016,6 +1071,11 @@ public struct RouterClient: Sendable {
         process.standardError = errPipe
         if stdin != nil { process.standardInput = inPipe }
         try process.run()
+        // If Stop arrived while the process was launching, terminate it now
+        // and let the wait below reap it; cancellation wins over its output.
+        if cancellation?.attach(process) == true, process.isRunning {
+            process.terminate()
+        }
         if let stdin {
             // Throwing variant: a child that exits early yields an error, not
             // an Objective-C exception.
@@ -1034,6 +1094,9 @@ public struct RouterClient: Sendable {
         group.wait()
         process.waitUntilExit()
 
+        // A terminated child exits with SIGTERM's status (15) and no useful
+        // stderr; report the cancellation instead of a fake router failure.
+        if cancellation?.isCancelled == true { throw CancellationError() }
         guard process.terminationStatus == 0 else {
             throw Self.failure(from: stderrData, code: process.terminationStatus)
         }

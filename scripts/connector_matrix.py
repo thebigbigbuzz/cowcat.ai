@@ -4,7 +4,22 @@ import json, os, subprocess, sys, time, urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROUTER = os.path.join(ROOT, "Dispatcher", "router.py")
-HOME = os.path.expanduser("~/Library/Application Support/cowcat.ai/dispatcher")
+# Use the same home the app uses. Hard-coding the legacy Application Support
+# path recreated that folder on every run, and the next app/router start then
+# archived it as another dispatcher.merged-* backup.
+def _real_home():
+    env = (os.environ.get("MODEL_ROUTER_HOME") or "").strip()
+    if env:
+        return os.path.expanduser(env)
+    for candidate in ("~/.cowcat.ai/dispatcher",
+                      "~/Library/Application Support/cowcat.ai/dispatcher"):
+        path = os.path.expanduser(candidate)
+        if os.path.isfile(os.path.join(path, "config.json")):
+            return path
+    return os.path.expanduser("~/.cowcat.ai/dispatcher")
+
+
+HOME = _real_home()
 ENV = dict(os.environ, MODEL_ROUTER_HOME=HOME)
 
 def router(args, timeout=60):

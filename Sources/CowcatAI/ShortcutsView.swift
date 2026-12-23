@@ -5,6 +5,8 @@ struct ShortcutsView: View {
 
     private let groups: [(String, [(String, String)])] = [
         ("Windows & panes", [
+            ("Cmd+N", "New chat"),
+            ("Shift+Cmd+N", "New window"),
             ("Cmd+T", "New window tab"),
             ("Cmd+W", "Close window"),
             ("Cmd+`", "Cycle windows"),
@@ -20,6 +22,7 @@ struct ShortcutsView: View {
         ]),
         ("Chat", [
             ("Cmd+Enter", "Send message"),
+            ("Shift+Cmd+A", "Show or hide the activity panel"),
             ("Esc", "Close a sheet or deny an approval"),
         ]),
     ]

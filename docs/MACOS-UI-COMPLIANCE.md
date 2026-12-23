@@ -454,7 +454,7 @@ the system.
   menu), inspector toggle, More menu, primary `Send` action in the composer.
 - `.navigationTitle(chatTitle)`, `.navigationSubtitle(workspaceName)`.
 - `.inspector(isPresented:)` with `ActivityInspector`.
-- Window tabs remain; `⌘T` opens a tab, `⌘N` opens a new chat window.
+- Window tabs remain; `⌘T` opens a tab, `⌘N` starts a new chat in the active window, `⇧⌘N` opens a new window.
 - Streaming: `ProgressView().controlSize(.small)` in the toolbar or pane header;
   no custom spinner-in-a-capsule.
 

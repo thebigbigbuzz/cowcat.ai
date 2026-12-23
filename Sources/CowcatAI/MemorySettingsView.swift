@@ -89,6 +89,8 @@ struct MemorySettingsView: View {
                     Toggle("Allow this workspace", isOn: $masterAllowed)
                         .toggleStyle(.switch)
                         .font(AppTheme.Text.label)
+                        .accessibilityLabel("Allow this workspace")
+                        .accessibilityIdentifier("settings.memory.allowWorkspace")
                         .onChange(of: masterAllowed) { _, allowed in
                             MemoryAccess.setMasterAllowed(
                                 allowed, for: MemoryAccess.activeWorkspaceURL)

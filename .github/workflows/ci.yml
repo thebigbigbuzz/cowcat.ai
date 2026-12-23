@@ -130,5 +130,8 @@ jobs:
       - name: Verify stream tail delivery
         run: .build/debug/CowcatAI --stream-tail-test
 
+      - name: Verify routed-subprocess cancellation
+        run: .build/debug/CowcatAI --cancel-test
+
       - name: Build (release)
         run: swift build -c release

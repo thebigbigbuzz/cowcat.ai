@@ -2193,6 +2193,12 @@ final class ChatModel: ObservableObject {
             flushThinking()
         } catch {
             guard token == runToken else { return [] }
+            // Cancellation is a Stop, not a provider failure: never surface it
+            // as an error banner or a transcript notice.
+            if Task.isCancelled || error is CancellationError {
+                flushThinking()
+                return []
+            }
             flushThinking()   // keep partial reasoning visible on failure
             // Local and linked-device models ride on the LM Studio server. If
             // it is down, start it once and retry instead of failing the turn.

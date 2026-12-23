@@ -1,8 +1,19 @@
 import SwiftUI
 import AppKit
 
+extension Notification.Name {
+    /// Starts a new chat in the window it names (`object` is that NSWindow).
+    /// Posted by the File > New Chat command (⌘N); with several windows open
+    /// only the one the command came from reacts.
+    static let newChat = Notification.Name("cowcat.ai.NewChat")
+}
+
 @main
 struct CowcatAIApp: App {
+    /// Identifies the main window group so Shift+Cmd+N can ask SwiftUI to
+    /// open another window (the default File > New Window loses its slot to
+    /// New Chat, which is the action a chat app's Cmd+N should perform).
+    static let mainWindowID = "cowcat.main"
     init() {
         DefaultsMigration.run()
         DefaultsMigration.migrateSkillsOnce()
@@ -32,6 +43,9 @@ struct CowcatAIApp: App {
         }
         if args.contains("--stream-tail-test") {
             SelfTest.streamTailTest()
+        }
+        if args.contains("--cancel-test") {
+            SelfTest.cancelTest()
         }
         if args.contains("--model-server-test") {
             SelfTest.modelServerTest()
@@ -190,7 +204,7 @@ struct CowcatAIApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("cowcat.ai") {
+        WindowGroup("cowcat.ai", id: CowcatAIApp.mainWindowID) {
             ContentView()
                 .frame(minWidth: 760, minHeight: 520)
                 // Hard-coded dark surfaces: pin the whole window to dark so
@@ -200,47 +214,73 @@ struct CowcatAIApp: App {
         }
         .defaultSize(width: 960, height: 640)
         .commands {
-            CommandGroup(after: .newItem) {
-                Button("New Tab") {
-                    NSApp.newWindowForTab(nil)
-                }
-                .keyboardShortcut("t", modifiers: .command)
-                Button("Settings...") {
-                    NotificationCenter.default.post(name: .showSettingsSheet, object: nil)
-                }
-                .keyboardShortcut(",", modifiers: .command)
-                Button("Markdown Viewer...") {
-                    NotificationCenter.default.post(name: .showMarkdownViewer, object: nil)
-                }
-                .keyboardShortcut("m", modifiers: [.command, .shift])
-                Button("Skills...") {
-                    NotificationCenter.default.post(name: .showSkillsViewer, object: nil)
-                }
-                .keyboardShortcut("k", modifiers: [.command, .shift])
-                Button("Models: This Mac & LM Link...") {
-                    NotificationCenter.default.post(name: .showModelServer, object: nil)
-                }
-                .keyboardShortcut("l", modifiers: [.command, .shift])
-                Button("Mobile Chat...") {
-                    NotificationCenter.default.post(name: .showMobile, object: nil)
-                }
-                .keyboardShortcut("b", modifiers: [.command, .shift])
-                Button("Data Mining...") {
-                    NotificationCenter.default.post(name: .showResearch, object: nil)
-                }
-                .keyboardShortcut("r", modifiers: [.command, .shift])
-                Button("Dispatcher Dashboard...") {
-                    NotificationCenter.default.post(name: .showRouter, object: nil)
-                }
-                .keyboardShortcut("d", modifiers: [.command, .shift])
-                Button("Keyboard Shortcuts...") {
-                    NotificationCenter.default.post(name: .showShortcuts, object: nil)
-                }
-                // Cmd+? is owned by macOS Help search (_SC_SEARCH_FIELD), so
-                // the menu never sees it. Option+Cmd+/ is unclaimed and opens
-                // the shortcuts sheet reliably.
-                .keyboardShortcut("/", modifiers: [.command, .option])
+            CowcatCommands()
+        }
+    }
+}
+
+/// Menu-bar commands. File's new-item group is replaced so ⌘N starts a new
+/// chat (the standard chat-app meaning) and ⇧⌘N opens a new window. Before
+/// this, SwiftUI's default New Window owned ⌘N and the New chat item hidden
+/// inside the session dropdown had no effect.
+struct CowcatCommands: Commands {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button("New Chat") {
+                // Name the window the command came from; a sheet (Settings,
+                // etc.) is its own NSWindow, so climb to the parent window.
+                let target = NSApp.keyWindow?.sheetParent
+                    ?? NSApp.keyWindow ?? NSApp.mainWindow
+                NotificationCenter.default.post(name: .newChat, object: target)
             }
+            .keyboardShortcut("n", modifiers: .command)
+            Button("New Window") {
+                openWindow(id: CowcatAIApp.mainWindowID)
+            }
+            .keyboardShortcut("n", modifiers: [.command, .shift])
+            Button("New Tab") {
+                NSApp.newWindowForTab(nil)
+            }
+            .keyboardShortcut("t", modifiers: .command)
+        }
+        CommandGroup(after: .newItem) {
+            Button("Settings...") {
+                NotificationCenter.default.post(name: .showSettingsSheet, object: nil)
+            }
+            .keyboardShortcut(",", modifiers: .command)
+            Button("Markdown Viewer...") {
+                NotificationCenter.default.post(name: .showMarkdownViewer, object: nil)
+            }
+            .keyboardShortcut("m", modifiers: [.command, .shift])
+            Button("Skills...") {
+                NotificationCenter.default.post(name: .showSkillsViewer, object: nil)
+            }
+            .keyboardShortcut("k", modifiers: [.command, .shift])
+            Button("Models: This Mac & LM Link...") {
+                NotificationCenter.default.post(name: .showModelServer, object: nil)
+            }
+            .keyboardShortcut("l", modifiers: [.command, .shift])
+            Button("Mobile Chat...") {
+                NotificationCenter.default.post(name: .showMobile, object: nil)
+            }
+            .keyboardShortcut("b", modifiers: [.command, .shift])
+            Button("Data Mining...") {
+                NotificationCenter.default.post(name: .showResearch, object: nil)
+            }
+            .keyboardShortcut("r", modifiers: [.command, .shift])
+            Button("Dispatcher Dashboard...") {
+                NotificationCenter.default.post(name: .showRouter, object: nil)
+            }
+            .keyboardShortcut("d", modifiers: [.command, .shift])
+            Button("Keyboard Shortcuts...") {
+                NotificationCenter.default.post(name: .showShortcuts, object: nil)
+            }
+            // Cmd+? is owned by macOS Help search (_SC_SEARCH_FIELD), so
+            // the menu never sees it. Option+Cmd+/ is unclaimed and opens
+            // the shortcuts sheet reliably.
+            .keyboardShortcut("/", modifiers: [.command, .option])
         }
     }
 }

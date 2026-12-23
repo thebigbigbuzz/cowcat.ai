@@ -520,6 +520,8 @@ Good to know:
 
 | Shortcut | Action |
 | --- | --- |
+| `⌘N` | New chat |
+| `⇧⌘N` | New window |
 | `⌘T` | New tab |
 | `⌘,` | Settings |
 | `⇧⌘M` | Markdown viewer |
@@ -528,10 +530,9 @@ Good to know:
 | `⇧⌘B` | Mobile chat |
 | `⇧⌘R` | Data Mining |
 | `⇧⌘D` | Usage & routing dashboard |
-| `⇧⌘/` | Keyboard shortcuts |
+| `⌥⌘/` | Keyboard shortcuts |
 | `⌘↩` | Send message |
 | `Esc` | Close a window or decline an approval |
-| `⌘N` | New chat |
 | `⇧⌘A` | Show or hide the activity panel |
 
 The bottom strip starts with **Sensitive**, then the **PROVIDERS** tag and one

@@ -65,7 +65,7 @@ selftests() {
     --shelltimeout --mobile-test --web-search-test --agent-context-test
     --ws-switch-test --model-selection-test --dispatch-catalog-test
     --device-policy-test --import-lmstudio-test --import-skills-test --import-skills-cli-test --skills-storage-test --memory-tool-test --memory-approval-test --defaults-migration-test --session-delete-test --always-allow-test
-    --dispatcher-log-test --discovery-test --stream-tail-test
+    --dispatcher-log-test --discovery-test --stream-tail-test --cancel-test
   )
   local f failed=0
   for f in "${flags[@]}"; do

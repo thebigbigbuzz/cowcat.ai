@@ -550,6 +550,9 @@ struct ContentView: View {
     @StateObject private var discovery = DiscoveryStore()
     @ObservedObject private var fontPrefs = FontPreferences.shared
     @State private var setupIssues: [String] = []
+    /// The NSWindow hosting this view, so window-targeted menu commands
+    /// (⌘N New Chat) act on the window they came from, not every open window.
+    @State private var hostWindow: NSWindow?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -559,7 +562,7 @@ struct ContentView: View {
             statusStrip
         }
         .background(AppTheme.surface.ignoresSafeArea())
-        .background(WindowTabbingAccessor())
+        .background(WindowTabbingAccessor { hostWindow = $0 })
         .overlay {
             if !setupIssues.isEmpty { setupOverlay }
         }
@@ -650,6 +653,14 @@ struct ContentView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .showRouter)) { _ in
             ui.showRouter = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .newChat)) { note in
+            // Only the window named by the command starts a new chat; a global
+            // broadcast would reset every open window at once.
+            if let target = note.object as? NSWindow, target !== hostWindow {
+                return
+            }
+            panes.primary.newSession()
         }
         .onAppear {
             NSApplication.shared.setActivationPolicy(.regular)
@@ -1166,8 +1177,10 @@ struct ChatPaneView: View {
                     }
                 }
                 Divider()
+                // ⌘N is owned by the File > New Chat menu command (a
+                // keyboardShortcut inside this dropdown never took effect and
+                // collided with SwiftUI's default New Window).
                 Button("New chat") { chat.newSession() }
-                    .keyboardShortcut("n", modifiers: .command)
                 if chat.sessions.contains(where: { $0.id == chat.currentSessionId }) {
                     Button("Delete this chat…", role: .destructive) {
                         sessionPendingDelete = chat.sessions.first {
@@ -1945,22 +1958,29 @@ private struct SettingsView: View {
                         Toggle("Wake local models before dispatch",
                                isOn: $routerControl.wakeLocalModels)
                             .toggleStyle(.switch)
+                            .accessibilityLabel("Wake local models before dispatch")
                             .accessibilityIdentifier("settings.dispatcher.wakeLocal")
                         SettingsNote("Starts LM Studio's server and JIT-loads local or LM Link models on demand during dispatch.")
                         Toggle("Treat dispatcher calls as mobile",
                                isOn: $routerControl.mobileDispatcher)
                             .toggleStyle(.switch)
+                            .accessibilityLabel("Treat dispatcher calls as mobile")
+                            .accessibilityIdentifier("settings.dispatcher.mobileMode")
                             .padding(.top, 4)
                         SettingsNote("Latency-biased routing, 700-token output cap, terse system prompt. Applies to every dispatcher call from this Mac.")
                         Toggle("Open-network models",
                                isOn: $routerControl.openNetModelsEnabled)
                             .toggleStyle(.switch)
+                            .accessibilityLabel("Open-network models")
+                            .accessibilityIdentifier("settings.dispatcher.openNet")
                             .disabled(routerControl.sensitiveMode)
                             .padding(.top, 4)
                         SettingsNote("Enables open-network endpoints (Hugging Face, OpenRouter, NVIDIA, Groq, …). Off by default; a configured key is also required.")
                         Toggle("Sensitive mode: on-device and LAN-only",
                                isOn: $routerControl.sensitiveMode)
                             .toggleStyle(.switch)
+                            .accessibilityLabel("Sensitive mode")
+                            .accessibilityIdentifier("settings.dispatcher.sensitiveMode")
                             .padding(.top, 4)
                         SettingsNote("Restricts the app and dispatcher to This Mac and fully LAN-only llama-swap servers. Blocks all WAN providers and LM Link; LAN selections are flagged.")
                     }
@@ -2168,6 +2188,7 @@ private struct SettingsView: View {
                 Spacer()
                 Toggle("Show key values", isOn: $showKeyValues)
                     .toggleStyle(.switch)
+                    .accessibilityLabel("Show key values")
                     .accessibilityIdentifier("settings.keys.reveal")
                     .onChange(of: showKeyValues) { _, reveal in
                         Task { await loadKeyList(reveal: reveal) }
@@ -2394,11 +2415,13 @@ private struct PaneSizePicker: View {
 private struct WindowTabbingAccessor: NSViewRepresentable {
     static let minimumSize = NSSize(width: 980, height: 640)
     static let preferredSize = NSSize(width: 1220, height: 810)
+    var onWindow: ((NSWindow) -> Void)? = nil
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
         DispatchQueue.main.async {
             guard let window = view.window else { return }
+            onWindow?(window)
             window.tabbingMode = .preferred
             window.tabbingIdentifier = NSWindow.TabbingIdentifier("cowcat.ai")
             // Pin a usable floor; macOS tiling/state restore can otherwise

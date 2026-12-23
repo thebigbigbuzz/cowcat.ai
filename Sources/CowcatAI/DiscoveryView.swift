@@ -159,6 +159,7 @@ struct DiscoverySection: View {
             Toggle("Run a full scan at launch",
                    isOn: $routerControl.fullScanOnLaunch)
                 .toggleStyle(.switch)
+                .accessibilityLabel("Run a full scan at launch")
                 .accessibilityIdentifier("settings.discovery.fullScanOnLaunch")
             SettingsNote("At launch: validate API keys, refresh local models and LM Link peers, scan This Mac and LAN.")
             if let keys = discovery.keyCheck {

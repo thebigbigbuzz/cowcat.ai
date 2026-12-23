@@ -5183,6 +5183,89 @@ else:
         exit(checks.values.allSatisfy { $0 } ? 0 : 1)
     }
 
+    /// `--cancel-test`: cancelling the Swift Task that awaits a dispatcher
+    /// subprocess must terminate the child process. Pressing Stop on a routed
+    /// or LAN model used to leave `router.py openai-call` running to completion
+    /// because `run(_:)` waited on a detached task with no cancellation path.
+    static func cancelTest() -> Never {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cowcat.ai-cancel-\(UUID().uuidString.prefix(8))")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let script = dir.appendingPathComponent("router.py")
+        let pidFile = dir.appendingPathComponent("child.pid")
+        let source = """
+        import os, sys, time
+        with open(\(String(reflecting: pidFile.path)), "w") as f:
+            f.write(str(os.getpid()))
+            f.flush()
+        time.sleep(60)
+        sys.stdout.write("{}")
+        """
+        try? source.write(to: script, atomically: true, encoding: .utf8)
+        var checks: [String: Bool] = [:]
+        guard let client = RouterClient(scriptURL: script) else {
+            emit(["status": "error", "checks": ["client": false]])
+            exit(1)
+        }
+        final class Box: @unchecked Sendable {
+            var cancelled = false
+            var finished = false
+            var errorText = ""
+        }
+        let box = Box()
+        let sem = DispatchSemaphore(value: 0)
+        let task = Task {
+            do {
+                _ = try await client.http(method: "GET", path: "/cancel-test")
+                box.finished = true
+            } catch is CancellationError {
+                box.cancelled = true
+            } catch {
+                box.finished = true
+                box.errorText = String(describing: error)
+            }
+            sem.signal()
+        }
+        // Wait for the child to prove it started, then cancel the caller.
+        let deadline = Date().addingTimeInterval(10)
+        var childPID: pid_t?
+        while Date() < deadline {
+            if let text = try? String(contentsOf: pidFile, encoding: .utf8),
+               let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                childPID = pid
+                break
+            }
+            usleep(50_000)
+        }
+        checks["child_started"] = childPID != nil
+        task.cancel()
+        checks["task_returned"] = sem.wait(timeout: .now() + 10) == .success
+        checks["reported_cancellation"] = box.cancelled
+        // runBlocking waits for the child before returning, so by the time the
+        // task resumes the process must already be reaped and gone.
+        var alive = false
+        if let pid = childPID {
+            let goneDeadline = Date().addingTimeInterval(5)
+            alive = true
+            while Date() < goneDeadline {
+                if kill(pid, 0) != 0, errno == ESRCH {
+                    alive = false
+                    break
+                }
+                usleep(50_000)
+            }
+        }
+        checks["child_terminated"] = !alive
+        var report: [String: Any] = [
+            "status": checks.values.allSatisfy { $0 } ? "ok" : "error",
+            "checks": checks,
+        ]
+        if !box.errorText.isEmpty { report["error"] = box.errorText }
+        emit(report)
+        exit(checks.values.allSatisfy { $0 } ? 0 : 1)
+    }
+
     /// `--discovery-test`: network model discovery (pure logic).
     static func discoveryTest() -> Never {
         var checks: [String: Bool] = [:]
