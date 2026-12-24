@@ -23,7 +23,7 @@ enum AgentContext {
     - Recall first: memory_search on the task's terms, then memory_read the note. An index line is a pointer, not the fact.
     - Record when done: one durable fact per note, with a description that makes future-you open it. No file contents, no keys, no transcripts.
     - Scope: tools default to this workspace's private store. When this workspace is allowed master memory, reads and searches also see the shared master store (scope=master pins it; scope=workspace pins the private store). Master writes without a grant return \(MemoryAccess.approvalMarker); ask the user once, do not retry.
-    - Placement: project state, drafts and session detail stay in the workspace; general rules, preferences and shared-hardware facts belong in master, moved with memory_promote after a poll.
+    - Placement: project state, drafts and session detail stay in the workspace; general rules, preferences and shared-hardware facts belong in master, moved with memory_promote after a poll. Operational references (machines, network, access) may live in master only when they stay general across workspaces and carry a `review:` date. Master notes mirror to Google Drive, one .md per note.
     - Curate: one fact per note, under \(MasterMemory.noteByteLimit / 1000) KB, split rather than grow it; the index is capped. memory_due lists reviews that have come round; memory_validate before trusting the index.
     """
 
@@ -83,8 +83,10 @@ enum AgentContext {
     /// the tool call that returns the rest instead of saying "read the file"
     /// without a path.
     nonisolated static func masterMemoryBlock(budgetBytes: Int = MasterMemory.softIndexBytes) -> String? {
-        guard let text = MasterMemory.indexText(limit: budgetBytes * 2) else { return nil }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let raw = MasterMemory.indexText(limit: budgetBytes * 2) else { return nil }
+        // The prompt gets the compact view (`slug — description`); the file
+        // keeps its Markdown pointers, preamble and Drive mirror unchanged.
+        let trimmed = compactIndex(raw).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         var header = "Master memory (shared by every workspace on this machine)."
         let due = MasterMemory.dueNotes()
@@ -92,7 +94,7 @@ enum AgentContext {
             header += " \(due.count) note(s) are due for review (memory_due): "
                 + due.prefix(4).map(\.slug).joined(separator: ", ") + "."
         }
-        if let warning = MasterMemory.softCapWarning(for: text) {
+        if let warning = MasterMemory.softCapWarning(for: raw) {
             header += " " + warning
         }
         header += " Read a note with memory_read name=<slug>; search with memory_search."
@@ -100,6 +102,79 @@ enum AgentContext {
             + cutToBudget(trimmed, budget: budgetBytes,
                           notice: "master index truncated at \(budgetBytes) bytes; "
                             + "call memory_index with scope=master for the full index")
+    }
+
+    /// Renders a memory index for the prompt: section headings and one line
+    /// per note (`slug — description`) instead of the on-disk Markdown link.
+    /// The file's title and blockquote preamble are dropped because the block
+    /// header and `memoryGuidance` carry those rules; anything else before the
+    /// first section is kept. A hook title is dropped only when every word in
+    /// it already appears in the slug or description (so a name like
+    /// "Fat Bob" survives); other pointers keep their original line. An index
+    /// with no `## ` sections is returned unchanged.
+    nonisolated static func compactIndex(_ text: String) -> String {
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        guard lines.contains(where: { $0.hasPrefix("## ") }) else { return text }
+        var out: [String] = []
+        var seenSection = false
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("## ") {
+                seenSection = true
+                if !out.isEmpty { out.append("") }
+                out.append(line)
+                continue
+            }
+            if trimmed.isEmpty { continue }
+            if !seenSection, trimmed.hasPrefix("# ") || trimmed.hasPrefix(">") { continue }
+            out.append(compactPointer(line) ?? line)
+        }
+        return out.joined(separator: "\n")
+    }
+
+    /// One pointer line as `slug — description` when its hook adds no word the
+    /// slug and description do not already carry, else the line unchanged.
+    /// nil for anything that is not a well-formed pointer, so the caller can
+    /// pass it through verbatim.
+    nonisolated static func compactPointer(_ line: String) -> String? {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard trimmed.hasPrefix("- ["),
+              let open = trimmed.range(of: "["),
+              let close = trimmed.range(of: "](", range: open.upperBound..<trimmed.endIndex),
+              let closeParen = trimmed.range(of: ")", range: close.upperBound..<trimmed.endIndex)
+        else { return nil }
+        let hook = String(trimmed[open.upperBound..<close.lowerBound])
+        let target = String(trimmed[close.upperBound..<closeParen.lowerBound])
+        guard target.hasSuffix(".md") else { return nil }
+        let slug = String(target.dropLast(3))
+        guard MasterMemory.slugIsValid(slug) else { return nil }
+        var rest = trimmed[closeParen.upperBound...].trimmingCharacters(in: .whitespaces)
+        if rest.hasPrefix("—") || rest.hasPrefix("–") {
+            rest = String(rest.dropFirst()).trimmingCharacters(in: .whitespaces)
+        } else if rest.hasPrefix("-") {
+            rest = String(rest.dropFirst()).trimmingCharacters(in: .whitespaces)
+        } else if !rest.isEmpty {
+            return nil
+        }
+        let description = String(rest)
+        if !hook.isEmpty, hookAddsWords(hook, slug: slug, description: description) {
+            return trimmed
+        }
+        return description.isEmpty ? slug : "\(slug) — \(description)"
+    }
+
+    /// True when the hook carries a word (three letters or more) that neither
+    /// the slug nor the description carries: a cue worth keeping.
+    nonisolated static func hookAddsWords(_ hook: String, slug: String, description: String) -> Bool {
+        let known = Set(indexWords(slug + " " + description))
+        return indexWords(hook).contains { !known.contains($0) }
+    }
+
+    private nonisolated static func indexWords(_ text: String) -> [String] {
+        text.lowercased()
+            .split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+            .map(String.init)
+            .filter { $0.count >= 3 }
     }
 
     /// A compact list of skills the model may invoke. nil when there are none.

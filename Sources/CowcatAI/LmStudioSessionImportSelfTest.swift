@@ -592,8 +592,9 @@ extension SelfTest {
         let block = AgentContext.masterMemoryBlock() ?? ""
         checks["context block carries the index"] = block.contains("Master memory")
             && block.contains("verification-before-trust")
-        let tight = AgentContext.masterMemoryBlock(budgetBytes: 20) ?? ""
-        checks["context block respects its budget"] = tight.utf8.count <= 20 + 400
+        // The seeded index compacts to just under 100 bytes; 80 forces the cut.
+        let tight = AgentContext.masterMemoryBlock(budgetBytes: 80) ?? ""
+        checks["context block respects its budget"] = tight.utf8.count <= 80 + 400
             && tight.contains("memory_index with scope=master")
         checks["tool specs are offered"] = MasterMemoryTools.specs.count == 11
 

@@ -4,6 +4,19 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.35 — 2026-12-24
+### Changed
+- **Master memory index is 30% smaller in the prompt, with the same cues.**
+  The prompt now renders each pointer as `slug — description` instead of the
+  Markdown link and drops the index's title/blockquote preamble, which moves
+  into the injected memory rules (`review:` date and Drive mirror). A hook
+  title is dropped only when every word in it already appears in the slug or
+  description, so names like `"Fat Bob"` survive; malformed lines and hooks
+  that add a cue pass through verbatim. The on-disk `MEMORY.md`, the
+  `memory_index` tool output, the settings page and the Drive mirror are
+  unchanged; budget truncation and its `memory_index scope=master` notice
+  still apply to the rendered text.
+
 ## v0.72.10.34 — 2026-12-24
 ### Fixed
 - **A workspace allowed master (global) memory now actually sees it.** With

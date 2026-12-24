@@ -3997,7 +3997,7 @@ enum SelfTest {
         //    authoring copy lives on the mini) must not turn this into a failure.
         let masterRoot = temp.appendingPathComponent("master", isDirectory: true)
         try? FileManager.default.createDirectory(at: masterRoot, withIntermediateDirectories: true)
-        try? "# Master Memory Index\n\n## feedback\n- [rule](rule.md) — r\n"
+        try? "# Master Memory Index\n\n> PREAMBLE-MARKER shared rules\n\n## feedback\n- [rule](rule.md) — r\n"
             .write(to: masterRoot.appendingPathComponent("MEMORY.md"),
                    atomically: true, encoding: .utf8)
         setenv("COWCAT_AI_MEMORY_ROOT", masterRoot.path, 1)
@@ -4007,6 +4007,47 @@ enum SelfTest {
         unsetenv("COWCAT_AI_MEMORY_ROOT")
         checks["ordering_memory_first"] = position(both, "Master memory") >= 0
             && position(both, "Master memory") < position(both, "Installed skills")
+        checks["prompt drops index preamble"] = !both.contains("PREAMBLE-MARKER")
+        checks["prompt renders compact pointer"] = both.contains("rule — r")
+            && !both.contains("[rule](rule.md)")
+
+        // 6b. Compact index rendering: hooks that repeat the slug/description
+        //     go, hooks that add a name stay, and malformed lines pass through.
+        let sampleIndex = """
+        # Master Memory Index
+
+        > Preamble that belongs in memoryGuidance, not the prompt.
+
+        ## reference
+        - [Dispatcher SSH ceilings](dispatcher-ssh-ceilings.md) — 10 sessions per connection
+        - [Machine 1 — "Fat Bob"](machine-1.md) — runbook
+        - [Broken pointer](not a slug.md) — leave me alone
+        - [Hyphen note](hyphen-note.md) - dash separator
+        """
+        let compacted = AgentContext.compactIndex(sampleIndex)
+        checks["compact drops title and preamble"] = !compacted.contains("Preamble that belongs")
+            && !compacted.contains("# Master Memory Index")
+        checks["compact keeps sections"] = compacted.contains("## reference")
+        checks["compact drops redundant hook"] = compacted.contains(
+            "dispatcher-ssh-ceilings — 10 sessions per connection")
+            && !compacted.contains("[Dispatcher SSH ceilings]")
+        checks["compact keeps distinctive hook"] = compacted.contains("\"Fat Bob\"")
+            && compacted.contains("machine-1.md")
+        checks["compact keeps malformed line"] = compacted.contains("[Broken pointer](not a slug.md)")
+        checks["compact handles hyphen separator"] = compacted.contains(
+            "hyphen-note — dash separator")
+        checks["compact keeps every slug"] = ["dispatcher-ssh-ceilings", "machine-1",
+                                              "hyphen-note"].allSatisfy {
+            compacted.contains($0)
+        }
+        checks["compact is smaller"] = compacted.utf8.count < sampleIndex.utf8.count
+        let bareIndex = "- [Rule](rule.md) — r"
+        checks["compact leaves index without sections"] = {
+            AgentContext.compactIndex(bareIndex) == bareIndex
+        }()
+        checks["guidance carries preamble rules"] =
+            AgentContext.memoryGuidance.contains("`review:` date")
+            && AgentContext.memoryGuidance.contains("Google Drive")
         checks["grant_is_scoped_to_the_workspace"] =
             MemoryAccess.masterAllowed(temp)
             && !MemoryAccess.masterAllowed(temp.appendingPathComponent("elsewhere"))
