@@ -2524,6 +2524,35 @@ enum SelfTest {
             let jsonBlob = String(repeating: "{\"a\":1},", count: 20_000)
             let jsonWindow = PromptWindow.trim([ChatMessage(role: "user", content: jsonBlob)],
                                                budget: 1_000)
+            // A tool-call turn is one unit: an oversized result in the middle
+            // of a parallel batch must be truncated, not dropped, or the
+            // request keeps a call with no output (Copilot answers HTTP 400
+            // "No tool output found for function call ...").
+            let batchCalls = ["a", "b", "c"].map {
+                ToolCall(id: "call_\($0)", name: "run_shell",
+                         arguments: "{\"command\":\"ls\"}")
+            }
+            let batch = [
+                ChatMessage(role: "user", content: "scan the system"),
+                ChatMessage(role: "assistant", content: "working", toolCalls: batchCalls),
+                ChatMessage(role: "tool", content: String(repeating: "small ", count: 500),
+                            toolCallId: "call_a", name: "run_shell"),
+                ChatMessage(role: "tool", content: String(repeating: "huge ", count: 15_000),
+                            toolCallId: "call_b", name: "run_shell"),
+                ChatMessage(role: "tool", content: String(repeating: "tail ", count: 1_000),
+                            toolCallId: "call_c", name: "run_shell"),
+            ]
+            let paired = PromptWindow.trim(batch, budget: 2_000)
+            let pairedResults = paired.messages.filter { $0.role == "tool" }
+            let pairedIDs = Set(pairedResults.compactMap(\.toolCallId))
+            let calledIDs = Set(paired.messages.flatMap { $0.toolCalls ?? [] }.map(\.id))
+            let partial = PromptWindow.trim([
+                ChatMessage(role: "assistant", content: "working",
+                            toolCalls: [ToolCall(id: "kept", name: "run_shell", arguments: "{}"),
+                                        ToolCall(id: "missing", name: "run_shell", arguments: "{}")]),
+                ChatMessage(role: "tool", content: "ok", toolCallId: "kept", name: "run_shell"),
+                ChatMessage(role: "tool", content: "orphan", toolCallId: "nobody", name: "run_shell"),
+            ], budget: 10_000)
             var checks: [String: Bool] = [
                 "selection_applied": model.selectedModel == "lmstudio:test-model",
                 "dispatch_preserved": RouterControlSettings.shared.enabled,
@@ -2533,6 +2562,16 @@ enum SelfTest {
                 "prompt_window_counts_tool_args": toolWindow.messages.count == 1
                     && toolWindow.estimatedTokens <= 1_200,
                 "prompt_window_conservative": jsonWindow.estimatedTokens <= 1_200,
+                "prompt_window_keeps_tool_pairs": calledIDs == ["call_a", "call_b", "call_c"]
+                    && pairedIDs == calledIDs
+                    && pairedResults.contains { $0.content.contains("truncated") }
+                    && paired.messages.count == 5,
+                "prompt_window_repairs_tool_pairs": {
+                    let calls = partial.messages.flatMap { $0.toolCalls ?? [] }.map(\.id)
+                    let results = partial.messages.filter { $0.role == "tool" }
+                        .compactMap(\.toolCallId)
+                    return calls == ["kept"] && results == ["kept"]
+                }(),
             ]
 
             // Sensitive mode: one policy shared by the UI, the primary agent,

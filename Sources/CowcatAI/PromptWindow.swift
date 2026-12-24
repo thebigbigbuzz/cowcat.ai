@@ -61,8 +61,11 @@ enum CloudContextLimit {
 ///
 /// The app keeps the full conversation for display/history, but a request must
 /// never exceed the selected model's window: local models are often 32k–40k.
-/// Older messages are dropped whole; a single oversized newest message (a large
-/// tool output) is head-truncated so the model still sees the intent.
+/// Older turns are dropped whole; a single oversized newest turn (a large
+/// tool output) is head-truncated so the model still sees the intent. An
+/// assistant tool-call turn and the tool results answering it are one turn:
+/// dropping or truncating only half of it produces an invalid request that
+/// strict providers reject ("No tool output found for function call ...").
 enum PromptWindow {
     struct Result {
         let messages: [ChatMessage]
@@ -89,6 +92,65 @@ enum PromptWindow {
         return cost
     }
 
+    /// One indivisible piece of history: an assistant tool-call turn plus the
+    /// tool results answering it, or a single message.
+    private struct Unit {
+        var messages: [ChatMessage]
+    }
+
+    /// Groups history into units and repairs broken tool pairing so every unit
+    /// is a valid request on its own: a call is kept only when its result is
+    /// present, a result only when its call is present, and orphan tool
+    /// messages are left out (strict providers reject them).
+    private static func units(of messages: [ChatMessage]) -> [Unit] {
+        var out: [Unit] = []
+        var index = 0
+        while index < messages.count {
+            let message = messages[index]
+            if message.role == "assistant",
+               let calls = message.toolCalls, !calls.isEmpty {
+                var results: [ChatMessage] = []
+                var next = index + 1
+                while next < messages.count, messages[next].role == "tool" {
+                    results.append(messages[next])
+                    next += 1
+                }
+                let callIDs = Set(calls.map(\.id))
+                let matchedResults = results.filter { result in
+                    guard let id = result.toolCallId else { return false }
+                    return callIDs.contains(id)
+                }
+                let resultIDs = Set(matchedResults.compactMap(\.toolCallId))
+                let matchedCalls = calls.filter { resultIDs.contains($0.id) }
+                if matchedCalls.isEmpty {
+                    // No answers for any call: keep the assistant's text only
+                    // (an empty placeholder carries nothing worth sending).
+                    if !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        var plain = message
+                        plain.toolCalls = nil
+                        out.append(Unit(messages: [plain]))
+                    }
+                } else {
+                    var lead = message
+                    lead.toolCalls = matchedCalls
+                    out.append(Unit(messages: [lead] + matchedResults))
+                }
+                index = next
+            } else if message.role == "tool" {
+                index += 1   // orphan result: cannot be sent without its call
+            } else {
+                out.append(Unit(messages: [message]))
+                index += 1
+            }
+        }
+        return out
+    }
+
+    private static func unitCost(_ unit: Unit,
+                                 estimator: (String) -> Int) -> Int {
+        unit.messages.reduce(0) { $0 + messageCost($1, estimator: estimator) }
+    }
+
     static func trim(_ messages: [ChatMessage],
                      budget: Int,
                      estimator: (String) -> Int = TokenEstimator.estimate) -> Result {
@@ -96,18 +158,22 @@ enum PromptWindow {
             return Result(messages: messages, droppedMessages: 0,
                           truncated: false, estimatedTokens: 0)
         }
-        var keptReversed: [ChatMessage] = []
+        let grouped = units(of: messages)
+        var keptReversed: [Unit] = []
         var total = 0
-        var truncated = false
-        for (index, message) in messages.reversed().enumerated() {
-            var candidate = message
-            var cost = messageCost(candidate, estimator: estimator)
+        var truncated = grouped.count != messages.count
+        for (index, unit) in grouped.reversed().enumerated() {
             let isNewest = index == 0
+            var candidate = unit
+            var cost = unitCost(candidate, estimator: estimator)
             if cost > budget {
-                guard isNewest else { continue }   // drop an oversized old turn
-                candidate = headTruncated(candidate, budget: max(256, budget / 2),
-                                          estimator: estimator)
-                cost = messageCost(candidate, estimator: estimator)
+                // An older oversized turn (and everything before it) is
+                // dropped whole. The newest turn stays; its bodies are
+                // head-truncated with every call/result pair kept.
+                guard isNewest else { break }
+                candidate = shrinkUnit(candidate, budget: max(256, budget / 2),
+                                       estimator: estimator)
+                cost = unitCost(candidate, estimator: estimator)
                 truncated = true
             }
             if !keptReversed.isEmpty && total + cost > budget { break }
@@ -115,32 +181,56 @@ enum PromptWindow {
             total += cost
             if isNewest && cost > budget { break }
         }
-        let kept = Array(keptReversed.reversed())
+        let kept = keptReversed.reversed().flatMap(\.messages)
         return Result(messages: kept,
                       droppedMessages: messages.count - kept.count,
                       truncated: truncated || kept.count < messages.count,
                       estimatedTokens: total)
     }
 
-    private static func headTruncated(_ message: ChatMessage,
-                                      budget: Int,
-                                      estimator: (String) -> Int) -> ChatMessage {
-        // Shrink until the slice actually fits: JSON/code can be ~1 token per
-        // character, so a fixed chars-per-token guess is not safe. Start from
-        // a 3-chars-per-token guess instead of the whole string so a 64 KB
-        // tool output costs one or two tokenizer passes, not a dozen.
+    /// Shrinks the message bodies of one unit to fit `budget`, keeping role,
+    /// tool call ids, tool calls and names intact. Tool calls are never
+    /// dropped from a truncated turn, so its results stay paired.
+    private static func shrinkUnit(_ unit: Unit, budget: Int,
+                                   estimator: (String) -> Int) -> Unit {
+        let messages = unit.messages
+        var fixed = 0
+        for message in messages {
+            fixed += 6
+            for call in message.toolCalls ?? [] {
+                fixed += tokenCost(call.name, estimator: estimator)
+                    + tokenCost(call.arguments, estimator: estimator) + 8
+            }
+        }
+        let available = max(128, budget - fixed)
+        let sizes = messages.map { tokenCost($0.content, estimator: estimator) }
+        let total = max(1, sizes.reduce(0, +))
+        let shrunk = zip(messages, sizes).map { message, size -> ChatMessage in
+            let share = max(64, available * size / total)
+            return truncateContent(message, tokens: share, estimator: estimator)
+        }
+        return Unit(messages: shrunk)
+    }
+
+    /// Head-truncates one message's content to roughly `tokens`, preserving
+    /// the fields that pair a tool call with its result.
+    private static func truncateContent(_ message: ChatMessage, tokens: Int,
+                                        estimator: (String) -> Int) -> ChatMessage {
         let text = message.content
-        var chars = min(text.count, max(256, budget * 3))
+        let marker = "\n\n[...truncated to fit the model context...]"
+        let markerCost = tokenCost(marker, estimator: estimator)
+        guard tokenCost(text, estimator: estimator) > tokens else { return message }
+        var chars = min(text.count, max(1, (tokens - markerCost) * 3))
         var head = String(text.prefix(chars))
-        while chars > 256, tokenCost(head, estimator: estimator) > budget {
+        while chars > 64,
+              tokenCost(head, estimator: estimator) + markerCost > tokens {
             chars /= 2
             head = String(text.prefix(chars))
         }
-        let marker = "\n\n[...truncated to fit the model context...]"
         return ChatMessage(role: message.role,
                            content: head + marker,
                            toolCallId: message.toolCallId,
-                           toolCalls: nil,
+                           toolCalls: message.toolCalls,
                            name: message.name)
     }
 }

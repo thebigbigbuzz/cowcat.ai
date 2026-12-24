@@ -4,6 +4,20 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.37 — 2026-12-24
+### Fixed
+- **`invalid request body` / "No tool output found for function call" on
+  Copilot Auto and other strict providers.** When a model issued parallel tool
+  calls and one output was larger than the remaining prompt budget, prompt
+  trimming dropped that single tool result while keeping its call and sibling
+  results, so the request was rejected with HTTP 400. Trimming now treats an
+  assistant tool-call turn and all of its results as one unit: an oversized
+  newest turn has each body head-truncated with calls and results kept paired,
+  older turns are dropped whole, and already-broken history (missing result or
+  orphan result) is repaired before sending. Verified against the live
+  Copilot Auto model (`mai-code-2-flash`, Responses API): HTTP 200 where it
+  previously returned 400.
+
 ## v0.72.10.36 — 2026-12-24
 ### Fixed
 - **The agent can see the rest of the machine again.** Models were told only
