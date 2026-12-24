@@ -227,17 +227,33 @@ first and its cost is booked.
   other hosted provider models. Only the hardware's own context window, memory
   and throughput bound them. `router.py bounds` prints both tiers as
   **EXEMPT** so the split stays visible.
-- **Hard caps** live in `~/.cowcat.ai/dispatcher/config.json` under `bounds`:
-  `daily_requests` (400), `hourly_requests` (80), `daily_tokens` (400000),
-  `monthly_spend_usd` (2.00), plus optional per-family overrides under
-  `families`. A cap of `0` means zero — it never means unlimited. Any cap is
-  enforced on the attempt, before a request is sent, and there is no switch to
-  disable enforcement.
+- **Layered hard caps** live in `~/.cowcat.ai/dispatcher/config.json` under
+  `bounds`:
+  - **Per-family envelopes:** `daily_requests` (400), `hourly_requests` (80),
+    `requests_per_minute` (30), `daily_tokens` (400000) and
+    `tokens_per_minute` (100000) apply to each provider family's own usage,
+    so one family running hot cannot lock out the others. Optional overrides
+    per family live under `families`.
+  - **Rolling minute windows:** `requests_per_minute` and
+    `tokens_per_minute` brake bursts before they become a daily overrun; the
+    refusal carries `retry_after_s`.
+  - **Shared spend:** `monthly_spend_usd` (2.00) is one wallet cap across all
+    hosted families.
+  - **Duplicate loop guard:** identical requests are allowed
+    `duplicate_limit` (3) times within `duplicate_window_s` (120); the next
+    is refused with `loop_guard` and `retry_after_s`. Requests are compared
+    by an opaque payload hash, never by storing the prompt. Set
+    `duplicate_limit` to `0` to disable this guard — the one documented
+    exception to the rule below.
+  A cap of `0` means zero — it never means unlimited (except
+  `duplicate_limit: 0`, above). Any cap is enforced on the attempt, before a
+  request is sent, and there is no switch to disable enforcement.
 - **What you see when a cap is hit:** the reply fails immediately with the
   dispatcher's own words, e.g. *"Dispatcher refused this call: daily request cap
   reached (12 of 400)"*. Nothing is sent to the model, and no tokens are spent.
 - **Check headroom** with `router.py bounds` (or Settings → Dispatcher
-  dashboard); it prints today's family and global usage against each cap.
+  dashboard); it prints each family's day/hour/minute usage against its caps,
+  plus global bounded totals and monthly spend.
 - **Every call is accounted:** hosted models are executed by the dispatcher;
   LM Studio models are session-managed, so the app asks the dispatcher for a
   short lease first and reports the completion afterwards

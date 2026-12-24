@@ -3,6 +3,22 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## Unreleased
+### Added
+- Layered admission bounds: `daily_requests`, `hourly_requests`,
+  `requests_per_minute`, `daily_tokens` and `tokens_per_minute` now apply to
+  each provider family's own bounded usage (per-family envelopes), so one
+  family's burn cannot lock out the others; `monthly_spend_usd` remains a
+  shared wallet cap.
+- Rolling `requests_per_minute` (30) and `tokens_per_minute` (100000) windows
+  in `bounds_snapshot`, with `retry_after_s` on refusal.
+- Duplicate-request loop guard: `duplicate_limit` (3) identical payloads per
+  `duplicate_window_s` (120) per family, refused as `loop_guard` before any
+  provider I/O. Fingerprints are opaque hashes stored in `usage.json`
+  (`recent_requests`); `duplicate_limit: 0` disables the guard; local/LAN
+  remain exempt.
+- `bounds` reports the new caps and per-family hour/minute usage.
+
 ## v0.14.24 — 2026-12-23
 ### Added
 - `authorize` grants a lease for the hosted `copilot` family without a static

@@ -3029,6 +3029,7 @@ def cmd_call(args):
     if not pre_ok and (pre_retry <= 0 or not args.wait):
         fail(EXIT_QUOTA, "quota", pre_reason, family=fam)
     enforce_bounds(fam, estimated_input)
+    enforce_loop_guard(fam, request_fingerprint(fam, model, body))
     # Atomic admission: reserve under lock before any network I/O.
     rid = None
     for _ in range(5):
@@ -3283,12 +3284,13 @@ def cmd_stream(args):
 
     lim = effective_limits(reg, fam)
     # Admission before reservation (see cmd_call): quota first for its message,
-    # then configured bounds, both read-only.
+    # then configured bounds, both read-only, then the duplicate-loop guard.
     pre_ok, pre_reason, pre_retry = check_quota(
         load_state(), fam, lim, input_tokens=estimated_input)
     if not pre_ok and (pre_retry <= 0 or not args.wait):
         fail(EXIT_QUOTA, "quota", pre_reason, family=fam)
     enforce_bounds(fam, estimated_input)
+    enforce_loop_guard(fam, request_fingerprint(fam, model, body))
     rid = None
     for _ in range(5):
         with state_lock():
@@ -3917,6 +3919,8 @@ def cmd_openai_call(args):
         key = os.environ.get("LMSTUDIO_API_KEY")
         if key:
             headers["Authorization"] = "Bearer " + key
+    enforce_loop_guard(fam, request_fingerprint(fam, api_model, body),
+                       klass=klass)
     t0 = time.time()
     in_tok = out_tok = 0
     reply, reasoning, finish, tool_calls, usage = "", "", None, None, {}
@@ -9122,12 +9126,17 @@ def cmd_interact(args):
 DEFAULT_BOUNDS = {
     "daily_requests": 400,
     "hourly_requests": 80,
+    "requests_per_minute": 30,
     "daily_tokens": 400000,
+    "tokens_per_minute": 100000,
     "monthly_spend_usd": 2.0,
+    "duplicate_limit": 3,
+    "duplicate_window_s": 120,
     "families": {},
 }
-BOUND_KEYS = ("daily_requests", "hourly_requests", "daily_tokens",
-              "monthly_spend_usd")
+BOUND_KEYS = ("daily_requests", "hourly_requests", "requests_per_minute",
+              "daily_tokens", "tokens_per_minute", "monthly_spend_usd",
+              "duplicate_limit", "duplicate_window_s")
 LEASE_PATH = os.path.join(STATE_DIR, "leases.json")
 LEASE_SECONDS = 180
 
@@ -9182,31 +9191,89 @@ LAN_CLASS = "lan"
 EXEMPT_CLASSES = frozenset(LOCAL_CLASSES | {LAN_CLASS})
 
 
-def _nonlocal_totals(fams):
-    """Requests and tokens that belong to a bounded (hosted) tier.
+def _bounded_family_totals(f):
+    """Requests and tokens for ONE family that belong to a bounded tier.
 
-    Local and LAN-only are own-hardware tiers: they are exempt from the shared
-    bounds and must never consume headroom that a bounded tier needs.
-    `by_class` is the precise measure; a bucket written before class accounting
-    existed is counted as bounded, because a bounded tier must never silently
-    gain headroom."""
+    Local and LAN-only are own-hardware tiers: they are exempt from every
+    bound and must never consume headroom that a bounded tier needs. `by_class`
+    is the precise measure; a bucket written before class accounting existed is
+    counted as bounded, because a bounded tier must never silently gain
+    headroom."""
     req = tok = 0
-    for f in fams.values():
-        by_class = f.get("by_class") or {}
-        if by_class:
-            for name, bucket in by_class.items():
-                if name in EXEMPT_CLASSES:
-                    continue
-                req += int(bucket.get("requests") or 0)
-                tok += int(bucket.get("in") or 0) + int(bucket.get("out") or 0)
-        else:
-            req += int(f.get("requests") or 0)
-            tok += int(f.get("input_tokens") or 0) + int(f.get("output_tokens") or 0)
+    by_class = f.get("by_class") or {}
+    if by_class:
+        for name, bucket in by_class.items():
+            if name in EXEMPT_CLASSES:
+                continue
+            req += int(bucket.get("requests") or 0)
+            tok += int(bucket.get("in") or 0) + int(bucket.get("out") or 0)
+    else:
+        req += int(f.get("requests") or 0)
+        tok += int(f.get("input_tokens") or 0) + int(f.get("output_tokens") or 0)
     return req, tok
 
 
+def _nonlocal_totals(fams):
+    """Requests and tokens across all families that belong to bounded tiers."""
+    req = tok = 0
+    for f in fams.values():
+        r, t = _bounded_family_totals(f)
+        req += r
+        tok += t
+    return req, tok
+
+
+def _recent_calls(f, since):
+    """Requests recorded for one family at/after `since` (aware Pacific)."""
+    stamps = 0
+    for ts in f.get("call_times") or []:
+        try:
+            if datetime.fromisoformat(ts) >= since:
+                stamps += 1
+        except (TypeError, ValueError):
+            continue
+    if f.get("by_class"):
+        # Exempt (own-hardware) turns in the same bucket are not counted.
+        bc = f.get("by_class") or {}
+        exempt = sum(int((bc.get(name) or {}).get("requests") or 0)
+                     for name in EXEMPT_CLASSES)
+        stamps = max(0, stamps - exempt)
+    return stamps
+
+
+def _recent_tokens(f, since):
+    """Input tokens recorded for one family at/after `since` (aware Pacific)."""
+    total = 0
+    for entry in f.get("token_times") or []:
+        try:
+            if datetime.fromisoformat(entry["ts"]) >= since:
+                total += int(entry.get("n") or 0)
+        except (TypeError, ValueError, KeyError):
+            continue
+    return total
+
+
+def _rate_retry_after(stamps, now, window_s=60.0):
+    """Seconds until the oldest stamp leaves a rolling window (min 1)."""
+    if not stamps:
+        return 1.0
+    return round(max(1.0, window_s - (now - min(stamps)).total_seconds() + 1.0), 1)
+
+
 def bounds_snapshot(state, family, est_tokens=0, day=None, klass=None):
-    """Headroom for one admission decision. Caller holds state_lock."""
+    """Headroom for one admission decision. Caller holds state_lock.
+
+    Bounds are layered:
+      * per-family envelopes — `daily_requests`, `hourly_requests`,
+        `requests_per_minute`, `daily_tokens` and `tokens_per_minute` apply to
+        the family's own bounded usage, so one provider's burn cannot lock out
+        another provider;
+      * rolling minute windows — `requests_per_minute` / `tokens_per_minute`
+        brake a burst before it becomes a daily overrun;
+      * shared monthly spend — `monthly_spend_usd` stays global (it is a
+        wallet cap, not a provider allowance).
+    The global `requests_today`/`tokens_today` keys stay in `used` so callers
+    and `bounds` output can still see total bounded traffic."""
     day = day or pacific_today()
     bounds = bounds_config()
     caps = _family_caps(bounds, family)
@@ -9225,63 +9292,91 @@ def bounds_snapshot(state, family, est_tokens=0, day=None, klass=None):
             "used": {"requests_today": total_req, "requests_hour": 0,
                      "tokens_today": total_tok,
                      "family_requests": int(fam.get("requests") or 0),
+                     "family_requests_hour": 0,
                      "family_tokens_today": int(fam.get("input_tokens") or 0)
                         + int(fam.get("output_tokens") or 0),
+                     "family_requests_min": 0, "family_tokens_min": 0,
                      "month_spend_usd": month_spend(state, day)},
             "estimated_input_tokens": int(est_tokens or 0),
         }
-    fam_tok = int(fam.get("input_tokens") or 0) + int(fam.get("output_tokens") or 0)
+    fam_req, fam_tok = _bounded_family_totals(fam)
     now = datetime.now(PACIFIC)
     hour_ago = now - timedelta(hours=1)
-    hourly = 0
-    for name, f in fams.items():
-        # Local and LAN turns are not counted against the shared hourly cap.
-        bc = f.get("by_class") or {}
-        exempt_recent = sum(
-            int((bc.get(name) or {}).get("requests") or 0)
-            for name in EXEMPT_CLASSES)
-        stamps = 0
-        for ts in f.get("call_times") or []:
-            try:
-                if datetime.fromisoformat(ts) >= hour_ago:
-                    stamps += 1
-            except ValueError:
-                continue
-        hourly += max(0, stamps - exempt_recent) if f.get("by_class") else stamps
+    minute_ago = now - timedelta(minutes=1)
+    hourly = sum(_recent_calls(f, hour_ago) for f in fams.values())
+    fam_hour = _recent_calls(fam, hour_ago)
+    fam_min_req = _recent_calls(fam, minute_ago)
+    fam_min_tok = _recent_tokens(fam, minute_ago)
     spend = month_spend(state, day)
     snap = {
         "ok": True, "reason": "", "family": family,
         "caps": caps,
         "used": {"requests_today": total_req, "requests_hour": hourly,
                  "tokens_today": total_tok,
-                 "family_requests": int(fam.get("requests") or 0),
+                 "family_requests": fam_req,
+                 "family_requests_hour": fam_hour,
                  "family_tokens_today": fam_tok,
+                 "family_requests_min": fam_min_req,
+                 "family_tokens_min": fam_min_tok,
                  "month_spend_usd": spend},
         "estimated_input_tokens": int(est_tokens or 0),
     }
     snap["enforced"] = True
     checks = (
-        ("daily_requests", total_req, "daily request cap"),
-        ("hourly_requests", hourly, "hourly request cap"),
-        ("daily_tokens", total_tok + int(est_tokens or 0), "daily token cap"),
-        ("monthly_spend_usd", spend, "monthly spend cap"),
+        ("daily_requests", fam_req, "daily request cap"),
+        ("hourly_requests", fam_hour, "hourly request cap"),
+        ("daily_tokens", fam_tok + int(est_tokens or 0), "daily token cap"),
     )
     for key, used, label in checks:
         cap = caps.get(key)
         if cap is None:
-            continue
-        if key == "monthly_spend_usd":
-            if float(cap) <= 0 or float(used) >= float(cap):
-                snap["ok"] = False
-                snap["reason"] = ("%s reached ($%.4f of $%.2f); raise bounds.monthly_spend_usd "
-                                  "to allow more paid calls" % (label, used, cap))
-                return snap
             continue
         # Zero is a hard stop, not "unlimited": a cap you can only honour by
         # never calling is exactly what a strict bound should do.
         if int(cap) <= 0 or int(used) >= int(cap):
             snap["ok"] = False
             snap["reason"] = "%s reached (%d of %d)" % (label, used, cap)
+            return snap
+
+    # Rolling minute windows: brake bursts before they become daily overruns.
+    rpm = caps.get("requests_per_minute")
+    if rpm is not None and (int(rpm) <= 0 or fam_min_req + 1 > int(rpm)):
+        stamps = []
+        for ts in fam.get("call_times") or []:
+            try:
+                dt = datetime.fromisoformat(ts)
+            except (TypeError, ValueError):
+                continue
+            if dt >= minute_ago:
+                stamps.append(dt)
+        snap["ok"] = False
+        snap["retry_after_s"] = _rate_retry_after(stamps, now)
+        snap["reason"] = "request rate limit reached (%d of %d requests/min)" \
+            % (fam_min_req + 1, int(rpm))
+        return snap
+    tpm = caps.get("tokens_per_minute")
+    est = int(est_tokens or 0)
+    if tpm is not None and (int(tpm) <= 0 or fam_min_tok + est > int(tpm)):
+        stamps = []
+        for entry in fam.get("token_times") or []:
+            try:
+                dt = datetime.fromisoformat(entry["ts"])
+            except (TypeError, ValueError, KeyError):
+                continue
+            if dt >= minute_ago:
+                stamps.append(dt)
+        snap["ok"] = False
+        snap["retry_after_s"] = _rate_retry_after(stamps, now)
+        snap["reason"] = "token rate limit reached (%d of %d tokens/min)" \
+            % (fam_min_tok + est, int(tpm))
+        return snap
+
+    monthly = caps.get("monthly_spend_usd")
+    if monthly is not None:
+        if float(monthly) <= 0 or float(spend) >= float(monthly):
+            snap["ok"] = False
+            snap["reason"] = ("monthly spend cap reached ($%.4f of $%.2f); raise bounds.monthly_spend_usd "
+                              "to allow more paid calls" % (spend, monthly))
             return snap
     return snap
 
@@ -9295,8 +9390,105 @@ def enforce_bounds(family, est_tokens=0, klass=None):
     with state_lock():
         snap = bounds_snapshot(load_state(), family, est_tokens, klass=klass)
     if not snap["ok"]:
-        fail(EXIT_QUOTA, "bounds", snap["reason"], family=family, bounds=snap)
+        extra = {"family": family, "bounds": snap}
+        if snap.get("retry_after_s"):
+            extra["retry_after_s"] = snap["retry_after_s"]
+        fail(EXIT_QUOTA, "bounds", snap["reason"], **extra)
     return snap
+
+
+# ---------- duplicate-request loop guard ----------
+#
+# A runaway loop retries the same request over and over. The per-minute rate
+# limits are the general brake; this catches the pathological case (the same
+# payload sent repeatedly within a short window) before it consumes a single
+# provider token. It is keyed on a hash of the request payload, not the
+# prompt alone, so the prompt text never lands in state.
+LOOP_GUARD_MAX_KEYS = 200
+
+
+def request_fingerprint(family, model, payload):
+    """Opaque stable hash of one provider request for loop detection."""
+    blob = json.dumps({"f": family, "m": model, "b": payload},
+                      sort_keys=True, default=str)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def _loop_guard_caps(bounds, family):
+    caps = _family_caps(bounds, family)
+    try:
+        limit = int(caps.get("duplicate_limit"))
+    except (TypeError, ValueError):
+        limit = DEFAULT_BOUNDS["duplicate_limit"]
+    try:
+        window = float(caps.get("duplicate_window_s"))
+    except (TypeError, ValueError):
+        window = DEFAULT_BOUNDS["duplicate_window_s"]
+    if window <= 0:
+        window = float(DEFAULT_BOUNDS["duplicate_window_s"])
+    return limit, window
+
+
+def _loop_guard_bucket(state, family, window_s, now_epoch):
+    """Prune and return one family's fingerprint -> [timestamps] map."""
+    buckets = state.get("recent_requests")
+    if not isinstance(buckets, dict):
+        buckets = {}
+        state["recent_requests"] = buckets
+    bucket = buckets.get(family)
+    if not isinstance(bucket, dict):
+        bucket = {}
+    cutoff = now_epoch - window_s
+    pruned = {}
+    for fp, stamps in bucket.items():
+        keep = []
+        for stamp in stamps or []:
+            try:
+                value = float(stamp)
+            except (TypeError, ValueError):
+                continue
+            if value > cutoff:
+                keep.append(value)
+        if keep:
+            pruned[fp] = keep
+    if len(pruned) > LOOP_GUARD_MAX_KEYS:
+        ordered = sorted(pruned.items(), key=lambda kv: max(kv[1]),
+                         reverse=True)
+        pruned = dict(ordered[:LOOP_GUARD_MAX_KEYS])
+    buckets[family] = pruned
+    return pruned
+
+
+def enforce_loop_guard(family, fingerprint, klass=None):
+    """Refuse an identical request repeated past the loop-guard limit.
+
+    `duplicate_limit` identical payloads are allowed within
+    `duplicate_window_s`; the next is refused (exit 2, kind `loop_guard`) with
+    `retry_after_s`. `duplicate_limit: 0` disables the guard — the one
+    documented exception to the strict-bounds rule that 0 means zero. Own-
+    hardware classes (local/LAN) stay exempt like every other bound."""
+    if klass in EXEMPT_CLASSES:
+        return
+    bounds = bounds_config()
+    limit, window_s = _loop_guard_caps(bounds, family)
+    if limit <= 0:
+        return
+    now_epoch = time.time()
+    with state_lock():
+        st = load_state()
+        bucket = _loop_guard_bucket(st, family, window_s, now_epoch)
+        seen = list(bucket.get(fingerprint) or [])
+        if len(seen) >= limit:
+            retry = max(1.0, window_s - (now_epoch - min(seen)) + 1.0)
+            fail(EXIT_QUOTA, "loop_guard",
+                 "duplicate request loop guard tripped (%d identical requests "
+                 "in %.0fs; limit %d)" % (len(seen), window_s, limit),
+                 family=family, retry_after_s=round(retry, 1),
+                 duplicate_count=len(seen), duplicate_limit=limit,
+                 window_s=window_s)
+        seen.append(now_epoch)
+        bucket[fingerprint] = seen
+        save_json(STATE_PATH, st)
 
 
 def load_leases():
@@ -9353,11 +9545,13 @@ def cmd_bounds(args):
               % (label, used["requests"], used["tokens"]))
     for fam, snap in report["families"].items():
         caps, used = snap["caps"], snap["used"]
-        print("  %-16s family %d/%s req  %d/%s tok   | global day %d/%s  hour %d/%s  spend $%.4f/$%s"
+        print("  %-16s family day %d/%s req  %d/%s tok  hour %d/%s  min %d/%s req  %d/%s tok   | global day %d req  %d tok  spend $%.4f/$%s"
               % (fam, used["family_requests"], caps.get("daily_requests"),
                  used["family_tokens_today"], caps.get("daily_tokens"),
-                 used["requests_today"], caps.get("daily_requests"),
-                 used["requests_hour"], caps.get("hourly_requests"),
+                 used.get("family_requests_hour", 0), caps.get("hourly_requests"),
+                 used.get("family_requests_min", 0), caps.get("requests_per_minute"),
+                 used.get("family_tokens_min", 0), caps.get("tokens_per_minute"),
+                 used["requests_today"], used["tokens_today"],
                  used["month_spend_usd"], caps.get("monthly_spend_usd")))
     return 0
 
