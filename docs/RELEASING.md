@@ -38,10 +38,27 @@ Run these steps in order. The release gate enforces most of them automatically.
 7. **Build the installer and publish it (every version change):**
 
    ```sh
-   ./scripts/make_dist.sh        # dist/cowcat.ai-<version>.{pkg,sha256,txt}
+   ./scripts/make_dist.sh        # dist/cowcat.ai-<version>-<arch>.{pkg,sha256,txt}
    COWCAT_AI_NOTARIZE=1 ./scripts/make_dist.sh   # + Developer ID sign + notarize + staple
    ./scripts/sign_notarize.sh cowcat.ai.app      # standalone: sign + notarize + staple a built app
    ```
+
+   Artifact names carry the architecture (`arm64`, `x86_64`, or `universal`)
+   read from the built binary, so both architectures can publish from one
+   `VERSION`. Intel (x86_64) artifacts are cross-built on Apple silicon:
+
+   ```sh
+   COWCAT_ARCH=x86_64 COWCAT_APP=cowcat.ai-x86_64.app ./scripts/make_app.sh
+   COWCAT_APP=cowcat.ai-x86_64.app ./scripts/make_dmg.sh
+   COWCAT_APP=cowcat.ai-x86_64.app COWCAT_AI_NOTARIZE=1 ./scripts/make_dist.sh
+   ```
+
+   Without Rosetta 2 the cross-built binary cannot run on the build host: the
+   icon export falls back to the existing bundle's `AppIcon.icns` and the
+   in-app LM Studio import test is skipped with a warning. Run the selftests on
+   real Intel hardware before shipping an Intel build; LM Studio does not
+   support Intel Macs, so the release notes point Intel users at Ollama /
+   llama.cpp / LM Link peers / Gemini.
 
    Developer ID signing is opt-in: set `COWCAT_AI_NOTARIZE=1` (and, if your
    notarytool profile isn't named `cowcat.ai-Notary`, `NOTARY_PROFILE=<name>`). It
@@ -58,7 +75,7 @@ Run these steps in order. The release gate enforces most of them automatically.
    A GitHub release (with the installer attached) is published **only on the
    user's direct order** — never automatically as part of this flow. When
    ordered: `gh release create v<version>
-   dist/cowcat.ai-<version>.{pkg,sha256,txt} --title "cowcat.ai v<version>"
+   dist/cowcat.ai-<version>-<arch>.{pkg,sha256,txt} --title "cowcat.ai v<version>"
    --notes-file <the CHANGELOG entry>`. GitHub marks *Latest* by publish
    time, so when backfilling several versions publish oldest first.
 9. **Confirm CI:** the Actions run for the pushed commit must be green.

@@ -51,6 +51,14 @@ shipping a desktop web stack. Large local models still need enough unified
 memory; the app shows model memory and its own footprint so you can see what is
 using resources.
 
+**Intel Macs (x86_64):** an Intel build is available from the `intel` branch —
+the same sources cross-compiled for x86_64 (`COWCAT_ARCH=x86_64
+./scripts/make_app.sh`). LM Studio does not support Intel Macs, so on Intel
+"This Mac" models are unavailable; point the app at an OpenAI-compatible
+server on the Mac or LAN (Ollama, llama.cpp, vLLM), an LM Link peer, or Gemini
+cloud models. The renderer compiles its Metal shaders for whatever GPU the
+Mac has.
+
 No account, telemetry, or cloud provider is required for local-model use.
 
 ## A closer look

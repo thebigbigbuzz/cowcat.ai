@@ -8,16 +8,18 @@ and [README.md](../README.md); release steps in
 
 ## Requirements
 
-- Apple silicon Mac on macOS 14+ (the transcript renderer is Metal;
-  Intel is not supported).
+- A Mac on macOS 14+ (Apple silicon, or an Intel Mac for the `intel` branch
+  build). The transcript renderer is Metal; it compiles its shader source at
+  runtime, so it works on Intel GPUs too.
 - Xcode 15+ with the Swift 5.10 toolchain. SwiftUI macros need the full Xcode
   installation — CommandLineTools alone fails with "SwiftUIMacros plugin not
   found".
 - [LM Studio](https://lmstudio.ai) for manual testing. The model-server panel
   drives the installed `lms` CLI.
 - Python 3.9+ only when running the dispatcher from a checkout. Shipped builds
-  bundle CPython 3.12 (`scripts/fetch_python.sh` caches it under
-  `.build/python-runtime`); dispatcher code is standard library only.
+  bundle CPython 3.12 (`scripts/fetch_python.sh` caches it per architecture
+  under `.build/python-runtime-<arch>`); dispatcher code is standard library
+  only.
 
 ## Layout
 
@@ -52,9 +54,26 @@ swift build -c release
 open cowcat.ai.app
 ```
 
+Intel (x86_64) build from the `intel` branch — cross-compiles on Apple silicon
+and embeds the matching x86_64 CPython; artifacts are named with the arch so
+both builds can ship from the same `VERSION`:
+
+```sh
+COWCAT_ARCH=x86_64 COWCAT_APP=cowcat.ai-x86_64.app ./scripts/make_app.sh
+COWCAT_APP=cowcat.ai-x86_64.app ./scripts/make_dmg.sh
+COWCAT_APP=cowcat.ai-x86_64.app ./scripts/make_dist.sh
+```
+
+Generating the app icon and the in-app LM Studio import test both execute the
+built binary; on a host without Rosetta for the other arch they are skipped
+(icon falls back to the existing bundle's `AppIcon.icns`, the make_dist test is
+skipped with a warning). Run the selftests on real Intel hardware before
+shipping an Intel build.
+
 Packaging helpers: `make_dmg.sh` (drag-to-Applications DMG), `make_dist.sh`
 (pkg + sha256 + manifest for distribution), `bump_version.sh`,
-`fetch_python.sh` (bundled runtime), `build_metallib.sh`.
+`fetch_python.sh` (bundled runtime), `build_metallib.sh`,
+`verify_intel_build.sh` (CI cross-compile check).
 `scripts/sync_dispatcher_skill.sh` installs the canonical `Dispatcher/` snapshot
 (router, registry, SKILL, docs, VERSION) as the global LmStudio skill
 `~/.lmstudio/skills/dispatcher` and writes a `bundle.json` of content hashes.

@@ -22,7 +22,10 @@ and smart model routing on top. This guide explains how to use it.
 
 ## What you need
 
-- A Mac with Apple silicon, running macOS 14 or later.
+- A Mac with Apple silicon, or an Intel Mac using the `intel` branch build (see
+  [README](README.md#made-for-apple-silicon)), running macOS 14 or later.
+  LM Studio does not support Intel Macs: on Intel, local models need Ollama,
+  llama.cpp, an LM Link / LAN peer, or Gemini.
 - Models somewhere reachable: [LM Studio](https://lmstudio.ai) on this Mac, an
   OpenAI-compatible server on your network (Ollama, llama.cpp, vLLM, and
   others), or an LM Link peer (requires llmster). LM Studio is optional.
