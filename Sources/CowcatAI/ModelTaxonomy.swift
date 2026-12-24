@@ -176,12 +176,31 @@ enum ModelTaxonomy {
                  origin: model.origin)
     }
 
-    /// The three questions every user actually asks, in one line.
+    /// The three questions every user actually asks, in one line, plus the
+    /// context window and exact provider id so a descriptive leaf never hides
+    /// what will actually be called.
     static func facts(for model: AppModel) -> String {
         let cls = classify(model)
-        return "\(cls.title): \(cls.subtitle) · \(cls.cost) · "
-            + "\(cls.offlineCapable ? "works offline" : "needs internet") · "
-            + "\(cls.keyCustody) · \(cls.trust)"
+        var parts = [
+            "\(cls.title): \(cls.subtitle)", cls.cost,
+            cls.offlineCapable ? "works offline" : "needs internet",
+            cls.keyCustody, cls.trust,
+        ]
+        if let context = model.contextLength, context > 0 {
+            parts.append(contextLabel(context))
+        }
+        parts.append("id: \(taxonomyName(model))")
+        return parts.joined(separator: " · ")
+    }
+
+    static func contextLabel(_ tokens: Int) -> String {
+        if tokens >= 1_048_576, tokens % 1_048_576 == 0 {
+            return "\(tokens / 1_048_576)M context"
+        }
+        if tokens >= 1024 {
+            return "\(Int((Double(tokens) / 1024.0).rounded()))K context"
+        }
+        return "\(tokens) context"
     }
 
     /// The machine a local/LAN row belongs to. Hosted providers are already
@@ -203,18 +222,48 @@ enum ModelTaxonomy {
         }
     }
 
-    /// Leaf text: the model alone. Context lives in the section, so no row needs
-    /// a "machine - vendor - model" prefix or the ragged edges that come with it.
+    /// Leaf text: a descriptive model name that keeps every distinguishing
+    /// token (version, Lite/Pro/Next, size, quant, date, `:free`/`:batch`), so
+    /// two rows never collapse into the same short label. Context and exact id
+    /// live in the hover tooltip.
     static func menuTitle(for model: AppModel) -> String {
         let openName = taxonomyName(model)
         if openName.hasPrefix("open:") {
             let parts = openName.split(separator: ":", maxSplits: 2)
-            if parts.count == 3 { return ModelName.display(String(parts[2])) }
+            if parts.count == 3 {
+                return ModelName.descriptive(String(parts[2]), includeOwner: true)
+            }
         }
         if model.name.hasPrefix("cloud:") {
-            return ModelName.display(String(model.name.dropFirst("cloud:".count)))
+            return ModelName.descriptive(String(model.name.dropFirst("cloud:".count)))
         }
-        return ModelName.display(model.name)
+        return ModelName.descriptive(model.name)
+    }
+
+    /// Menu leaf titles for one sibling list, guaranteed unique. Two rows with
+    /// the same descriptive name (for example the same model at two context
+    /// windows) get a context or raw-id qualifier, with a numbered suffix as
+    /// the final backstop.
+    static func menuTitles(for models: [AppModel]) -> [String: String] {
+        let rows: [(id: String, title: String, hint: String)] = models.map { model in
+            let hint: String
+            if let context = model.contextLength, context > 0 {
+                hint = contextLabel(context)
+            } else {
+                hint = rawMenuName(model)
+            }
+            return (model.id, menuTitle(for: model), hint)
+        }
+        return ModelName.uniqueTitles(rows)
+    }
+
+    private static func rawMenuName(_ model: AppModel) -> String {
+        let openName = taxonomyName(model)
+        if openName.hasPrefix("open:") {
+            let parts = openName.split(separator: ":", maxSplits: 2)
+            if parts.count == 3 { return String(parts[2]) }
+        }
+        return model.name
     }
 
     /// Class grouping plus the origins inside it, for a two-level menu.

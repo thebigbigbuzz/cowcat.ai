@@ -1346,7 +1346,7 @@ final class ChatModel: ObservableObject {
                 }
             }
         }
-        models = catalog
+        models = Self.dedupeModels(catalog)
         // Reviewer pool for the Model-check policy: same-endpoint, non-cloud
         // chat models with inventory sizes where the workspace has them. Open
         // models are excluded (they are external, not candidate reviewers).
@@ -1408,6 +1408,14 @@ final class ChatModel: ObservableObject {
                 ?? catalog.first(where: { $0.id.hasPrefix("lmstudio:qwen3-14b") })?.id
                 ?? onMachine ?? ""
         }
+    }
+
+    /// One picker row per model id. The catalog merges live listings,
+    /// `lms ls` inventory and the dispatcher overlay; the same id can arrive
+    /// from two sources, which used to render as two identical dropdown rows.
+    nonisolated static func dedupeModels(_ models: [AppModel]) -> [AppModel] {
+        var seen = Set<String>()
+        return models.filter { seen.insert($0.id).inserted }
     }
 
     /// A linked-device workspace exposes only that device's own models, so

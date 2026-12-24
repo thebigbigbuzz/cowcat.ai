@@ -42,8 +42,8 @@ struct AppModel: Identifiable, Hashable {
         // names the origin, so a per-row marker character would be unneeded
         // text. `origin.label` alone ("This Mac", "LM Link - <device>", …) is
         // enough to tell rows apart inside the mixed local section. The model
-        // name itself is cleaned (no paths, dashes or quant noise).
-        let label = "\(origin.label) - \(ModelName.display(name))"
+        // name itself is cleaned but keeps its quant/variant detail.
+        let label = "\(origin.label) - \(ModelName.descriptive(name))"
         return AppModel(id: qualify(provider: .lmstudio, name: name),
                         provider: .lmstudio, name: name, label: label,
                         origin: origin, contextLength: contextLength)
@@ -59,7 +59,7 @@ struct AppModel: Identifiable, Hashable {
         let provider = endpoint.lowercased() == "huggingface"
             ? "Hugging Face" : ModelClass.named(endpoint).title
         return AppModel(id: id, provider: .lmstudio, name: name,
-                        label: "\(provider) · \(ModelName.display(name))",
+                        label: "\(provider) · \(ModelName.descriptive(name, includeOwner: true))",
                         origin: .remoteEndpoint(name: endpoint))
     }
 
@@ -71,7 +71,7 @@ struct AppModel: Identifiable, Hashable {
     static func routed(id: String, displayName: String, origin: ModelOrigin,
                        contextLength: Int? = nil,
                        apiModel: String? = nil) -> AppModel {
-        let label = "\(origin.label) - \(ModelName.display(displayName))"
+        let label = "\(origin.label) - \(ModelName.descriptive(displayName))"
         return AppModel(id: id, provider: .lmstudio, name: displayName,
                         label: label, origin: origin, contextLength: contextLength,
                         apiModel: apiModel)
@@ -115,10 +115,7 @@ struct AppModel: Identifiable, Hashable {
     /// "Gemini" heading, so the repeated prefix (and any "models/" path
     /// decoration) is unneeded text. Non-`gemini-` names are returned intact.
     static func geminiDisplayName(_ raw: String) -> String {
-        let base = raw.replacingOccurrences(of: "models/", with: "")
-        let family = base.hasPrefix("gemini-")
-            ? String(base.dropFirst("gemini-".count)) : base
-        return ModelName.display(family)
+        ModelName.descriptive(raw.replacingOccurrences(of: "models/", with: ""))
     }
 
     static func parse(_ id: String) -> (Provider, String) {
@@ -133,9 +130,10 @@ struct AppModel: Identifiable, Hashable {
     }
 }
 
-/// Display names for models: no file paths, no dashes, no quantization noise,
-/// and the same 20-character budget as chat titles. The raw id is never
-/// changed — only what the picker, menu and capsule show.
+/// Short display names for models: no file paths, no dashes, no quantization
+/// noise, and the same 20-character budget as chat titles. The raw id is never
+/// changed — this is for the capsule and compact status rows; dropdown rows use
+/// `descriptive` so nothing that distinguishes two models is dropped.
 enum ModelName {
     static let limit = ChatTitle.limit
 
@@ -328,6 +326,257 @@ enum ModelName {
     private static func join(_ pieces: [String]) -> String {
         pieces.filter { !$0.isEmpty }.joined(separator: " ")
     }
+
+    // MARK: - Descriptive names (dropdown rows, capsules, tooltips)
+
+    /// Long-form display name for a model id. Unlike `display`, nothing that
+    /// distinguishes two rows is dropped: version, variant (Lite/Pro/Next),
+    /// size, quantization, dates and `:free`/`:batch`/`:tee` tags all survive,
+    /// and an open-network publisher is kept unless the model name already
+    /// carries it. Long names are never squeezed to the 20-character chat-title
+    /// budget; menus can grow to fit them.
+    static func descriptive(_ raw: String, includeOwner: Bool = false) -> String {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return "Model" }
+        if text.hasPrefix("cloud:") { text = String(text.dropFirst("cloud:".count)) }
+        if text.hasPrefix("models/") { text = String(text.dropFirst("models/".count)) }
+        text = text.replacingOccurrences(of: "models/", with: "")
+
+        // Routing variants (`:free`, `:batch`, `:tee`) stay visible.
+        var tag = ""
+        if let colon = text.lastIndex(of: ":") {
+            let suffix = String(text[text.index(after: colon)...])
+            let head = String(text[..<colon])
+            if !head.isEmpty, !suffix.isEmpty, suffix.count <= 12,
+               suffix.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }) {
+                tag = suffix
+                text = head
+            }
+        }
+
+        let segments = text.split(separator: "/").map(String.init).filter { !$0.isEmpty }
+        var model = segments.last ?? text
+        let owner = segments.count >= 2 ? segments[segments.count - 2] : ""
+        let lowerModel = model.lowercased()
+        for ext in [".gguf", ".safetensors", ".bin"] where lowerModel.hasSuffix(ext) {
+            model = String(model.dropLast(ext.count))
+            break
+        }
+        if let shard = model.range(of: #"-\d{5}-of-\d{5}$"#, options: .regularExpression) {
+            model.removeSubrange(shard)
+        }
+        if model.isEmpty { model = text }
+
+        let ownerText = includeOwner ? ownerDisplay(owner) : ""
+        let ownerTokens = Set(
+            (ownerText + " " + owner)
+                .lowercased()
+                .split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+                .map(String.init)
+                .filter { $0.count >= 3 })
+
+        var tokens: [String] = []
+        for part in model.split(whereSeparator: { "-/ ".contains($0) }) {
+            let token = String(part)
+            if token.isEmpty { continue }
+            if isQuantToken(token) {
+                tokens.append(token)
+            } else {
+                tokens.append(contentsOf: token.split(separator: "_").map(String.init))
+            }
+        }
+        var normalized: [String] = []
+        for token in tokens {
+            let lower = token.lowercased()
+            if lower == "of" { continue }
+            let word = descriptiveToken(token, ownerTokens: ownerTokens)
+            // Collapse a repeated brand ("DeepSeek DeepSeek", "MiMo MiMo").
+            if let last = normalized.last {
+                let a = last.split(separator: " ").first.map(String.init)?.lowercased() ?? ""
+                let b = word.split(separator: " ").first.map(String.init)?.lowercased() ?? ""
+                if !a.isEmpty, a == b { continue }
+            }
+            normalized.append(word)
+        }
+        var modelName = normalized.joined(separator: " ")
+        if modelName.isEmpty { modelName = titleCasePreserving(model) }
+
+        var prefix = ""
+        if includeOwner, !owner.isEmpty, !ownerText.isEmpty {
+            let ownerAlnum = String(ownerText + owner).lowercased()
+                .filter { $0.isLetter || $0.isNumber }
+            let modelAlnum = modelName.lowercased()
+                .filter { $0.isLetter || $0.isNumber }
+            let firstToken = normalized.first?
+                .split(separator: " ").first.map(String.init)?.lowercased()
+                .filter { $0.isLetter || $0.isNumber } ?? ""
+            let sharedWord = ownerTokens.contains { word in
+                (word.count >= 4 && modelAlnum.contains(word))
+                    || (!firstToken.isEmpty
+                        && (firstToken.hasPrefix(word) || word.hasPrefix(firstToken)))
+            }
+            let firstInsideOwner = !firstToken.isEmpty && firstToken.count >= 3
+                && ownerAlnum.contains(firstToken)
+            if !sharedWord && !firstInsideOwner { prefix = ownerText }
+        }
+        var name = prefix.isEmpty ? modelName : prefix + " " + modelName
+        if !tag.isEmpty { name += " (\(titleCase(tag)))" }
+        if name.count > 80 {
+            name = String(name.prefix(79)).trimmingCharacters(in: .whitespaces) + "…"
+        }
+        return name
+    }
+
+    /// Make titles unique within one dropdown. Exact duplicates get a hint
+    /// (context length, raw id), and a numbered suffix is the final guarantee
+    /// so two rows can never read identically.
+    static func uniqueTitles(_ rows: [(id: String, title: String, hint: String)])
+        -> [String: String] {
+        var groups: [String: [Int]] = [:]
+        for (index, row) in rows.enumerated() {
+            groups[row.title, default: []].append(index)
+        }
+        var assigned = rows.map(\.title)
+        for (title, indexes) in groups where indexes.count > 1 {
+            let hints = indexes.map {
+                rows[$0].hint.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            let hintsUnique = hints.allSatisfy { !$0.isEmpty }
+                && Set(hints).count == hints.count
+            for (position, index) in indexes.enumerated() where hintsUnique || position > 0 {
+                assigned[index] = hintsUnique
+                    ? "\(title) · \(hints[position])"
+                    : "\(title) (\(position + 1))"
+            }
+        }
+        var used = Set<String>()
+        var out: [String: String] = [:]
+        for (index, row) in rows.enumerated() {
+            var title = assigned[index]
+            var suffix = 2
+            while used.contains(title) {
+                title = "\(assigned[index]) (\(suffix))"
+                suffix += 1
+            }
+            used.insert(title)
+            out[row.id] = title
+        }
+        return out
+    }
+
+    private static let ownerNames: [String: String] = [
+        "openai": "OpenAI", "meta": "Meta", "meta-llama": "Meta",
+        "deepseek": "DeepSeek", "deepseek-ai": "DeepSeek",
+        "qwen": "Qwen", "nvidia": "NVIDIA", "amazon": "Amazon",
+        "mistral": "Mistral", "mistralai": "Mistral AI",
+        "cohere": "Cohere", "coherelabs": "Cohere",
+        "aion-labs": "Aion Labs", "prime-intellect": "Prime Intellect",
+        "thinkingmachines": "Thinking Machines", "xiaomimimo": "Xiaomi MiMo",
+        "minimax": "MiniMax", "minimaxai": "MiniMax",
+        "morph": "Morph", "relace": "Relace", "google": "Google",
+        "anthropic": "Anthropic", "moonshotai": "Moonshot AI",
+        "liquidai": "Liquid AI", "microsoft": "Microsoft",
+        "facebook": "Meta", "lmstudio-community": "LM Studio",
+    ]
+
+    private static let descriptiveWords: [String: String] = [
+        "oss": "OSS", "vl": "VL", "vlm": "VLM", "ai": "AI",
+        "moe": "MoE", "mlx": "MLX", "it": "IT", "rp": "RP",
+        "c4ai": "C4AI", "pii": "PII", "mxfp4": "MXFP4", "fp8": "FP8",
+        "fp16": "FP16", "bf16": "BF16", "f16": "F16", "f32": "F32",
+        "int4": "INT4", "int8": "INT8", "gpt": "GPT", "glm": "GLM",
+        "solar": "SOLAR", "smollm": "SmolLM", "minimax": "MiniMax",
+        "deepseek": "DeepSeek", "qwen": "Qwen", "gemma": "Gemma",
+        "llama": "Llama", "claude": "Claude", "gemini": "Gemini",
+        "nemotron": "Nemotron", "kimi": "Kimi", "mimo": "MiMo",
+        "coder": "Coder", "code": "Code", "chat": "Chat",
+        "reasoning": "Reasoning", "vision": "Vision", "lite": "Lite",
+        "pro": "Pro", "mini": "Mini", "max": "Max", "ultra": "Ultra",
+        "turbo": "Turbo", "nano": "Nano", "flash": "Flash", "fast": "Fast",
+        "small": "Small", "large": "Large", "medium": "Medium",
+        "base": "Base", "instruct": "Instruct", "preview": "Preview",
+        "latest": "Latest", "next": "Next", "free": "Free",
+        "batch": "Batch", "tee": "Tee", "thinking": "Thinking",
+        "think": "Think", "abliterated": "Abliterated",
+        "multilingual": "Multilingual", "embedding": "Embedding",
+        "embed": "Embed", "text": "Text", "nomic": "Nomic",
+        "search": "Search", "decision": "Decision",
+        "decisions": "Decisions", "lightning": "Lightning",
+        "scout": "Scout", "maverick": "Maverick", "glimmer": "Glimmer",
+        "inkling": "Inkling", "intellect": "Intellect", "ergo": "Ergo",
+        "aion": "Aion", "morph": "Morph", "relace": "Relace",
+        "codestral": "Codestral", "nova": "Nova", "micro": "Micro",
+        "arctic": "Arctic", "dolphin": "Dolphin", "hermes": "Hermes",
+        "granite": "Granite", "phi": "Phi", "mistral": "Mistral",
+        "command": "Command", "plus": "Plus", "v": "V",
+    ]
+
+    private static func ownerDisplay(_ owner: String) -> String {
+        let clean = owner.trimmingCharacters(in: CharacterSet(charactersIn: "~"))
+        let lower = clean.lowercased()
+        if let known = ownerNames[lower] { return known }
+        return clean.split(whereSeparator: { "-_ ".contains($0) })
+            .map { part -> String in
+                let low = part.lowercased()
+                if let word = descriptiveWords[low] { return word }
+                return titleCasePreserving(String(part))
+            }
+            .joined(separator: " ")
+    }
+
+    private static func descriptiveToken(_ token: String,
+                                         ownerTokens: Set<String>) -> String {
+        let lower = token.lowercased()
+        if let word = descriptiveWords[lower] { return word }
+        if ownerTokens.contains(lower) {
+            return descriptiveWords[lower] ?? titleCasePreserving(lower)
+        }
+        for item in brandList where lower.hasPrefix(item.key) {
+            let rest = String(lower.dropFirst(item.key.count))
+            guard !rest.isEmpty, rest.contains(where: { $0.isNumber }),
+                  versionToken(rest) != nil else { continue }
+            return item.display + " " + rest
+        }
+        if isQuantToken(token) { return token.uppercased() }
+        if isSizeToken(token) { return token.uppercased() }
+        if lower.hasPrefix("v"), versionToken(String(lower.dropFirst())) != nil {
+            return "V" + token.dropFirst()
+        }
+        // Keep deliberate internal capitals (DeepSeek, MiniMax, MiMo, LiquidAI).
+        if token.dropFirst().contains(where: { $0.isUppercase }) { return token }
+        return titleCase(lower)
+    }
+
+    private static func titleCasePreserving(_ token: String) -> String {
+        guard let first = token.first else { return token }
+        return String(first).uppercased() + token.dropFirst()
+    }
+
+    private static func isQuantToken(_ token: String) -> Bool {
+        let lower = token.lowercased()
+        if ["f16", "fp16", "bf16", "f32", "fp8", "mxfp4", "int4", "int8"]
+            .contains(lower) { return true }
+        if lower.hasSuffix("bit") {
+            let number = String(lower.dropLast(3))
+            return !number.isEmpty && number.allSatisfy { $0.isNumber }
+        }
+        var rest = lower
+        if rest.hasPrefix("iq") { rest.removeFirst(2) }
+        else if rest.hasPrefix("q") { rest.removeFirst() }
+        else { return false }
+        guard let first = rest.first, first.isNumber else { return false }
+        return rest.allSatisfy { $0.isNumber || $0.isLetter || $0 == "_" }
+    }
+
+    private static func isSizeToken(_ token: String) -> Bool {
+        let lower = token.lowercased()
+        guard let last = lower.last, "bmk".contains(last) else { return false }
+        var body = String(lower.dropLast())
+        if body.hasPrefix("a") || body.hasPrefix("e") { body.removeFirst() }
+        guard !body.isEmpty, body.contains(where: { $0.isNumber }),
+              body.allSatisfy({ $0.isNumber || $0 == "." }) else { return false }
+        return true
+    }
 }
 
 /// Merges dispatcher catalog entries for Local/LAN into the app's model list.
@@ -484,7 +733,7 @@ enum ModelCatalog {
             let context = limits?["max_context_window_tokens"] as? Int
             out.append(AppModel(id: AppModel.qualify(provider: .copilot, name: id),
                                 provider: .copilot, name: id,
-                                label: ModelName.display(id),
+                                label: ModelName.descriptive(id),
                                 contextLength: context))
         }
         if autoOnlyPlan {

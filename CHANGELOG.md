@@ -4,6 +4,24 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.32 — 2026-12-24
+### Fixed
+- **No more identical rows in model dropdowns.** Dropdown rows now use a
+  descriptive name instead of the 20-character capsule label: Gemini 3.5
+  Flash and 3.5 Flash Lite no longer both read "3.5 Flash"; OpenRouter and
+  Hugging Face rows keep their publisher, version, variant, dates and
+  `:free`/`:batch`/`:tee` tags (no more five rows called "DeepSeek
+  Deepseek"); local rows keep quant and mode (`Qwen 3 Coder 30B A3B Instruct
+  Q4_K_M`, `Qwen 3 14B MLX`). Any remaining collision within a menu is
+  qualified by context or raw id, then numbered as a backstop, so two rows
+  can never read the same.
+- **Descriptive model names in the research role pickers** (Lead / Workers /
+  Verifier), with duplicate candidates disambiguated by raw model id. The
+  main model capsule and hover tooltips also show the richer name, and
+  tooltips now include the context window and exact provider id.
+- **One row per model id.** The catalog merge (live `/v1/models`, `lms ls`
+  inventory and the dispatcher overlay) dedupes ids before the picker renders.
+
 ## v0.72.10.31 — 2026-12-24
 ### Fixed
 - **Copilot Auto drops a rejected selection immediately.** A 401/403 from the

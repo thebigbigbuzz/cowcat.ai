@@ -1245,6 +1245,77 @@ enum SelfTest {
         checks["model_name_capped"] = ModelName.display(
             "a-very-long-model-family-name-that-cannot-fit").count <= ModelName.limit
 
+        // Dropdown rows use descriptive names: version, Lite/Pro/Next, size,
+        // quantization, dates and :free/:batch/:tee tags survive, so two
+        // models never collapse to the same short label.
+        checks["model_name_descriptive_gemini"] =
+            ModelName.descriptive("models/gemini-3.5-flash")
+                == "Gemini 3.5 Flash"
+            && ModelName.descriptive("models/gemini-3.5-flash-lite")
+                == "Gemini 3.5 Flash Lite"
+            && ModelName.descriptive("models/gemini-3.1-flash-lite-preview")
+                == "Gemini 3.1 Flash Lite Preview"
+        checks["model_name_descriptive_local"] =
+            ModelName.descriptive("Qwen3-Coder-30B-A3B-Instruct-Q4_K_M")
+                == "Qwen 3 Coder 30B A3B Instruct Q4_K_M"
+            && ModelName.descriptive("qwen3-14b-mlx") == "Qwen 3 14B MLX"
+            && ModelName.descriptive("gemma-4-26b-vision")
+                == "Gemma 4 26B Vision"
+            && ModelName.descriptive("qwen3.8-flash-next-abliterated")
+                == "Qwen 3.8 Flash Next Abliterated"
+        checks["model_name_descriptive_open"] =
+            ModelName.descriptive("deepseek/deepseek-v4-flash-0731",
+                                  includeOwner: true)
+                == "DeepSeek V4 Flash 0731"
+            && ModelName.descriptive("deepseek/deepseek-chat", includeOwner: true)
+                == "DeepSeek Chat"
+            && ModelName.descriptive("amazon/ergo-1.0:batch", includeOwner: true)
+                == "Amazon Ergo 1.0 (Batch)"
+            && ModelName.descriptive("openai/gpt-oss-120b", includeOwner: true)
+                == "OpenAI GPT OSS 120B"
+            && ModelName.descriptive("qwen/qwen3-coder-next", includeOwner: true)
+                == "Qwen 3 Coder Next"
+        checks["model_menu_titles_gemini_distinct"] = {
+            let flash = AppModel(id: "gemini:flash", provider: .gemini,
+                                 name: "models/gemini-3.5-flash", label: "x")
+            let lite = AppModel(id: "gemini:lite", provider: .gemini,
+                                name: "models/gemini-3.5-flash-lite", label: "x")
+            let titles = ModelTaxonomy.menuTitles(for: [flash, lite])
+            return titles[flash.id] == "Gemini 3.5 Flash"
+                && titles[lite.id] == "Gemini 3.5 Flash Lite"
+        }()
+        checks["model_menu_titles_unique_context"] = {
+            let a = AppModel(id: "lmstudio:a", provider: .lmstudio,
+                             name: "qwen3-14b", label: "x", origin: .local,
+                             contextLength: 32_768)
+            let b = AppModel(id: "lmstudio:b", provider: .lmstudio,
+                             name: "qwen3-14b", label: "x", origin: .local,
+                             contextLength: 131_072)
+            let titles = ModelTaxonomy.menuTitles(for: [a, b])
+            return Set(titles.values).count == 2
+                && titles[a.id] == "Qwen 3 14B · 32K context"
+                && titles[b.id] == "Qwen 3 14B · 128K context"
+        }()
+        checks["model_menu_titles_unique_fallback"] = {
+            let a = AppModel(id: "lmstudio:a", provider: .lmstudio,
+                             name: "qwen3-14b", label: "x", origin: .local)
+            let b = AppModel(id: "lmstudio:b", provider: .lmstudio,
+                             name: "qwen3-14b", label: "x", origin: .local)
+            let titles = ModelTaxonomy.menuTitles(for: [a, b])
+            return titles[a.id] == "Qwen 3 14B"
+                && titles[b.id] == "Qwen 3 14B (2)"
+        }()
+        checks["catalog_dedupe_models"] = {
+            let a = AppModel(id: "lmstudio:qwen", provider: .lmstudio,
+                             name: "qwen", label: "x")
+            let b = AppModel(id: "lmstudio:qwen", provider: .lmstudio,
+                             name: "qwen", label: "y")
+            let c = AppModel(id: "lmstudio:gemma", provider: .lmstudio,
+                             name: "gemma", label: "z")
+            return ChatModel.dedupeModels([a, b, c]).map(\.id)
+                == ["lmstudio:qwen", "lmstudio:gemma"]
+        }()
+
         // Agent loop safety: the tool-round cap is visible, not a silent stop.
         checks["tool_round_limit_reached"] =
             ChatModel.AgentTuning.reachedToolRoundLimit(
@@ -2022,7 +2093,7 @@ enum SelfTest {
             && ModelTaxonomy.menuTitle(for: hfModel) == "Foo Bar"
         checks["open_net_provider_class"] = ModelTaxonomy.classify(orModel) == .openRouter
             && ModelTaxonomy.originGroup(for: orModel) == "OpenRouter"
-            && ModelTaxonomy.menuTitle(for: orModel) == "Llama"
+            && ModelTaxonomy.menuTitle(for: orModel) == "Meta Llama"
         checks["gemini_class"] = ModelTaxonomy.classify(
             provider: .gemini, name: "gemini-3.5-flash", origin: nil) == .gemini
         checks["cloud_class"] = ModelTaxonomy.classify(

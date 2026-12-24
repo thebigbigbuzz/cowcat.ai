@@ -34,9 +34,10 @@ final class ResearchModelDiscovery: ObservableObject {
                 case .unknown:
                     source = .lmLink
                 }
+                let name = ModelName.descriptive(model.modelKey)
                 found.append(ResearchModelCandidate(
                     id: "lmstudio:\(source.rawValue):\(model.deviceIdentifier ?? "local"):\(model.modelKey)",
-                    label: "\(model.title) - \(origin.label)",
+                    label: origin == .local ? name : "\(name) - \(origin.label)",
                     provider: .lmstudio, modelName: model.modelKey,
                     baseURL: localBase, source: source, isPaid: false,
                     contextLength: model.maxContextLength,
@@ -65,7 +66,7 @@ final class ResearchModelDiscovery: ObservableObject {
             if Self.isFamilyExhausted(model.family, status: familyStatus) { continue }
             found.append(ResearchModelCandidate(
                 id: "gemini:\(model.name)",
-                label: "\(AppModel.geminiDisplayName(model.name)) - Gemini \(paid ? "paid" : "free")",
+                label: AppModel.geminiDisplayName(model.name),
                 provider: .gemini, modelName: model.name, baseURL: localBase,
                 source: paid ? .geminiPaid : .geminiFree, isPaid: paid,
                 contextLength: 1_048_576, toolUse: false, vision: true))
@@ -97,7 +98,8 @@ final class ResearchModelDiscovery: ObservableObject {
                 let likelyTools = lower.contains("qwen") || lower.contains("llama")
                     || lower.contains("deepseek") || lower.contains("mistral")
                 found.append(ResearchModelCandidate(
-                    id: "rest:\(base)#\(id)", label: "\(id) - LAN \(base)",
+                    id: "rest:\(base)#\(id)",
+                    label: "\(ModelName.descriptive(id)) - \(base)",
                     provider: .lmstudio, modelName: id,
                     baseURL: base, source: .lanREST, isPaid: false,
                     contextLength: 32_768, toolUse: likelyTools, vision: false))

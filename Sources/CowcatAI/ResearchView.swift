@@ -469,14 +469,26 @@ struct ResearchView: View {
                 .frame(width: 62, alignment: .leading)
             Picker(title, selection: selection) {
                 Text("Auto").tag("auto")
-                ForEach(discovery.allowedCandidates(paidAllowed: paid.allowPaidModels)) { candidate in
-                    Text("\(candidate.label) - \(candidate.sourceLabel)")
-                        .tag(candidate.id)
-                }
+                rolePickerRows(discovery.allowedCandidates(paidAllowed: paid.allowPaidModels))
             }
             .labelsHidden()
             .frame(maxWidth: 520, alignment: .leading)
             Spacer()
+        }
+    }
+
+    /// One row per candidate, with duplicate descriptive names qualified by
+    /// the raw model id so no two rows read identically.
+    @ViewBuilder
+    private func rolePickerRows(_ candidates: [ResearchModelCandidate]) -> some View {
+        let titles = ModelName.uniqueTitles(candidates.map { candidate in
+            (id: candidate.id,
+             title: "\(candidate.label) - \(candidate.sourceLabel)",
+             hint: candidate.modelName)
+        })
+        ForEach(candidates) { candidate in
+            Text(titles[candidate.id] ?? "\(candidate.label) - \(candidate.sourceLabel)")
+                .tag(candidate.id)
         }
     }
 

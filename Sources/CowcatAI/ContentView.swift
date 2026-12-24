@@ -1360,15 +1360,11 @@ struct ChatPaneView: View {
                     if group.origins.count > 1 {
                         ForEach(group.origins, id: \.name) { origin in
                             Menu(origin.name) {
-                                ForEach(origin.models) { model in
-                                    modelChoiceRow(model)
-                                }
+                                modelChoiceRows(origin.models)
                             }
                         }
                     } else if let origin = group.origins.first {
-                        ForEach(origin.models) { model in
-                            modelChoiceRow(model)
-                        }
+                        modelChoiceRows(origin.models)
                     }
                 } label: {
                     Text(group.cls.title)
@@ -1385,7 +1381,7 @@ struct ChatPaneView: View {
             .foregroundStyle(AppTheme.textPrimary)
         }
         .menuStyle(.borderlessButton)
-        .frame(width: compact ? 150 : 200, alignment: .leading)
+        .frame(width: compact ? 160 : 230, alignment: .leading)
         .capsuleChrome()
         .help("Model that answers in this pane")
         .accessibilityLabel("Model")
@@ -1393,9 +1389,20 @@ struct ChatPaneView: View {
         .accessibilityIdentifier("pane.model")
     }
 
-    private func modelChoiceRow(_ model: AppModel) -> some View {
-        let title = (model.id == chat.selectedModel ? "✓ " : "")
-            + ModelTaxonomy.menuTitle(for: model)
+    /// Rows for one sibling list get unique descriptive titles: the same
+    /// model on two context windows or with an ambiguous name is qualified
+    /// rather than shown twice with the same text.
+    @ViewBuilder
+    private func modelChoiceRows(_ models: [AppModel]) -> some View {
+        let titles = ModelTaxonomy.menuTitles(for: models)
+        ForEach(models) { model in
+            modelChoiceRow(model,
+                           title: titles[model.id] ?? ModelTaxonomy.menuTitle(for: model))
+        }
+    }
+
+    private func modelChoiceRow(_ model: AppModel, title rowTitle: String) -> some View {
+        let title = (model.id == chat.selectedModel ? "✓ " : "") + rowTitle
         return Button {
             chat.selectModel(model.id)
         } label: {
