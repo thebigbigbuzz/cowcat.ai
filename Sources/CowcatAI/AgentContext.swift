@@ -35,8 +35,17 @@ enum AgentContext {
     /// `masterMemoryBlock`); there is no cross-block budget to pass in.
     nonisolated static func build(workspaceURL: URL,
                                   skills: [SkillInfo]? = nil,
-                                  skillLimit: Int = defaultSkillLimit) -> String {
+                                  skillLimit: Int = defaultSkillLimit,
+                                  toolsEnabled: Bool = false,
+                                  remoteWorkspaceRoot: String? = nil) -> String {
         var blocks: [String] = []
+        // Where the tools run travels with the request whenever tools are
+        // offered: an empty workspace folder plus a sandbox-only description
+        // made models report the whole machine as inaccessible.
+        if toolsEnabled {
+            blocks.append(workspaceBlock(workspacePath: workspaceURL.path,
+                                         remoteRoot: remoteWorkspaceRoot))
+        }
         // Workspaces are isolated by default: their own store first, and the
         // shared master store only when the user has allowed it for this one.
         // The rules ride along with whichever stores are visible, and stay out
@@ -58,6 +67,30 @@ enum AgentContext {
             blocks.append(index)
         }
         return blocks.joined(separator: "\n\n")
+    }
+
+    /// Where the agent's tools run. File tools stay inside the workspace
+    /// folder; `run_shell` is a normal shell on the machine that owns the
+    /// workspace (this Mac, or the SSH host) and reaches the rest of the
+    /// system. Without this a model sees an empty workspace (`list_dir` skips
+    /// dotfiles) and tells the user the machine cannot be seen, even though
+    /// the shell can inspect it.
+    nonisolated static func workspaceBlock(workspacePath: String,
+                                           remoteRoot: String? = nil) -> String {
+        if let remoteRoot {
+            return "Workspace: \(remoteRoot) on the SSH host.\n"
+                + "list_dir, read_file and write_file stay inside that folder. "
+                + "run_shell runs a normal shell on the SSH host as your user and is "
+                + "not confined to the folder: use it to inspect paths outside the workspace."
+        }
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return "Workspace folder: \(workspacePath) on this Mac (home \(home); "
+            + "external drives mount under /Volumes).\n"
+            + "list_dir, read_file and write_file are confined to that folder. "
+            + "run_shell runs a normal shell on this Mac as your user, starting in the folder, "
+            + "and is not confined to the workspace: use it to inspect anything else on the "
+            + "system (the home folder, /Applications, /Volumes) when a task needs a path "
+            + "outside the workspace."
     }
 
     /// This workspace's own memory index (empty when it has no store yet).

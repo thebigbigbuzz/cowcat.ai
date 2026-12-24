@@ -2041,7 +2041,14 @@ final class ChatModel: ObservableObject {
             if let cached = runContextCache, cached.token == token {
                 context = cached.text
             } else {
-                context = AgentContext.build(workspaceURL: workspaceURL)
+                // An SSH workspace's shell and file tools run on the host at
+                // its configured root, not in the local memory folder.
+                let remoteRoot: String? = activeWorkspace.kind == .ssh
+                    ? (activeWorkspace.sshConfig?.root ?? "~")
+                    : nil
+                context = AgentContext.build(workspaceURL: workspaceURL,
+                                             toolsEnabled: toolsEnabled,
+                                             remoteWorkspaceRoot: remoteRoot)
                 runContextCache = (token, context)
             }
             if !context.isEmpty { prefixes.append(context) }

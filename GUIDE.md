@@ -321,9 +321,14 @@ each call and its result. Approvals always appear, whatever the switch says.
 
 Safety rules:
 
-- The agent can only touch files inside your workspace folder.
-- It cannot read or write outside the workspace, and shortcuts that would escape
-  it are blocked.
+- `list_dir`, `read_file` and `write_file` only touch files inside your
+  workspace folder; paths outside it, and shortcuts that would escape it, are
+  blocked. The agent is told the workspace path so it can name the boundary.
+- `run_shell` is a normal user shell on this Mac (or the SSH host), starting in
+  the workspace folder and **not** confined to it — that is how the agent can
+  inspect the rest of your system, including external drives under `/Volumes`,
+  when a task needs a path outside the workspace. Approve shell commands with
+  that in mind.
 - Approval is default-deny: **Esc** declines, and there is deliberately no
   keyboard shortcut for Approve, so a stray Return cannot approve a call.
 - Never approve a command you don't trust.

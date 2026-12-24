@@ -4067,6 +4067,33 @@ enum SelfTest {
         checks["workflow_tools_present"] = ["list_dir", "read_file", "write_file",
                                             "run_shell", "web_search"]
             .allSatisfy { names.contains($0) }
+
+        // 8b. The model is told where the tools run: file tools are jailed to
+        //     the workspace, run_shell can inspect the rest of the machine.
+        //     Without this an empty workspace reads as "nothing is accessible".
+        let localBlock = AgentContext.workspaceBlock(workspacePath: "/tmp/ws")
+        checks["workspace_block_names_path"] = localBlock.contains("/tmp/ws")
+        checks["workspace_block_explains_shell"] = localBlock.contains("not confined to the workspace")
+            && localBlock.contains("/Volumes")
+        checks["workspace_block_keeps_file_tools_jailed"] =
+            localBlock.contains("list_dir, read_file and write_file are confined")
+        let remoteBlock = AgentContext.workspaceBlock(workspacePath: "/tmp/ws",
+                                                      remoteRoot: "/srv/project")
+        checks["remote_workspace_block_names_host"] = remoteBlock.contains("/srv/project")
+            && remoteBlock.contains("SSH host")
+            && !remoteBlock.contains("this Mac")
+        checks["workspace_block_only_with_tools"] = {
+            let without = AgentContext.build(workspaceURL: temp, skills: [])
+            let with = AgentContext.build(workspaceURL: temp, skills: [], toolsEnabled: true)
+            return !without.contains("Workspace folder:")
+                && with.contains("Workspace folder: \(temp.path)")
+        }()
+        let specText = ToolRegistry.specs(includeWorkspace: true, includeDispatcher: false)
+            .compactMap { ($0["function"] as? [String: Any])?["description"] as? String }
+            .joined(separator: " ")
+        checks["specs_point_outside_paths_to_shell"] =
+            specText.contains("For paths outside the workspace use run_shell")
+            && specText.contains("not confined to the workspace")
         // The specs are serialized into every request; the prompt budget now
         // charges them, and this guards against silent schema bloat.
         let specTokens = ToolRegistry.estimatedSpecTokens(

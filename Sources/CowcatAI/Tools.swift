@@ -55,27 +55,27 @@ final class ToolRegistry: @unchecked Sendable {
         let workspaceTools: [[String: Any]] = [
             ["type": "function", "function": [
                 "name": "list_dir",
-                "description": "List a directory inside the workspace. Returns entries; directories end with /.",
+                "description": "List a directory inside the workspace (hidden entries are skipped). Returns entries; directories end with /. File tools stay inside the workspace; use run_shell for paths outside it.",
                 "parameters": ["type": "object",
                                "properties": ["path": ["type": "string",
                                                       "description": "relative path, default ."]],
                                "required": [] as [String]]]],
             ["type": "function", "function": [
                 "name": "read_file",
-                "description": "Read a UTF-8 text file inside the workspace (max 64 KB).",
+                "description": "Read a UTF-8 text file inside the workspace (max 64 KB). For paths outside the workspace use run_shell.",
                 "parameters": ["type": "object",
                                "properties": ["path": ["type": "string"]],
                                "required": ["path"]]]],
             ["type": "function", "function": [
                 "name": "write_file",
-                "description": "Create or overwrite a text file inside the workspace. May require approval based on tool policy.",
+                "description": "Create or overwrite a text file inside the workspace. For paths outside the workspace use run_shell. May require approval based on tool policy.",
                 "parameters": ["type": "object",
                                "properties": ["path": ["type": "string"],
                                               "content": ["type": "string"]],
                                "required": ["path", "content"]]]],
             ["type": "function", "function": [
                 "name": "run_shell",
-                "description": "Run a shell command in the workspace (30 s timeout). May require approval based on tool policy.",
+                "description": "Run a shell command on the machine that owns the workspace (this Mac, or the SSH host), starting in the workspace folder. The shell is a normal user shell and is not confined to the workspace, so it can inspect the rest of the system (30 s timeout, 64 KB output cap). May require approval based on tool policy.",
                 "parameters": ["type": "object",
                                "properties": ["command": ["type": "string"]],
                                "required": ["command"]]]],

@@ -4,6 +4,19 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.36 — 2026-12-24
+### Fixed
+- **The agent can see the rest of the machine again.** Models were told only
+  that the file tools work "inside the workspace", so with an empty default
+  workspace a Copilot (or any) model ran `list_dir .`, saw `(empty)`, and told
+  the user the system/Ext 1TB was inaccessible even though `run_shell` is a
+  normal shell on this Mac. The prompt now carries the workspace folder path
+  and the real boundary: `list_dir`/`read_file`/`write_file` stay inside the
+  folder, while `run_shell` starts there as the user and is not confined to
+  it (external drives mount under `/Volumes`). Tool descriptions say the same,
+  and an SSH workspace names its host root instead of "this Mac".
+  GUIDE's safety rules now state the shell boundary accurately.
+
 ## v0.72.10.35 — 2026-12-24
 ### Changed
 - **Master memory index is 30% smaller in the prompt, with the same cues.**
