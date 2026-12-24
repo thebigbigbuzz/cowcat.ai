@@ -221,6 +221,27 @@ enum ClientError: Error, LocalizedError {
 
     /// No SSE data for this long means the stream is dead, not slow.
     static let stallSeconds: TimeInterval = 120
+    /// LAN/local model servers (This Mac LM Studio, LM Link, llama-swap on a
+    /// private address) can spend minutes processing a large prompt before the
+    /// first token and pause while thinking; the watchdog must not kill a
+    /// healthy LAN session at the hosted threshold.
+    static let lanStallSeconds: TimeInterval = 900
+    /// Request timeout for hosted providers.
+    static let defaultRequestTimeout: TimeInterval = 600
+    /// Request timeout for LAN/local model servers: a long local generation
+    /// may run far longer than a hosted request.
+    static let lanRequestTimeout: TimeInterval = 3600
+
+    /// True when this client talks to a LAN/local model server.
+    var isLANEndpoint: Bool { SensitiveModePolicy.isLANOnly(baseURL) }
+    /// Stall watchdog threshold for this endpoint.
+    var stallTimeout: TimeInterval {
+        isLANEndpoint ? Self.lanStallSeconds : Self.stallSeconds
+    }
+    /// URLRequest timeout for this endpoint.
+    var requestTimeoutInterval: TimeInterval {
+        isLANEndpoint ? Self.lanRequestTimeout : Self.defaultRequestTimeout
+    }
 
     /// Reads at most `limit` characters of an error response so failures are
     /// legible without buffering an unbounded body.
@@ -266,6 +287,8 @@ enum ClientError: Error, LocalizedError {
             // leave the app spinning. Cancelling the task interrupts
             // AsyncBytes, and the catch below reports a clear error.
             let activity = StreamActivityClock()
+            let stall = stallTimeout
+            let requestLimit = requestTimeoutInterval
             let task = Task {
                 do {
                     // Sensitive mode is a hard boundary: only This Mac or a
@@ -296,7 +319,7 @@ enum ClientError: Error, LocalizedError {
                     var req = URLRequest(
                         url: baseURL.appendingPathComponent("chat/completions"))
                     req.httpMethod = "POST"
-                    req.timeoutInterval = 600
+                    req.timeoutInterval = requestLimit
                     req.setValue("application/json", forHTTPHeaderField: "Content-Type")
                     req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
                     if let bearerToken {
@@ -402,9 +425,9 @@ enum ClientError: Error, LocalizedError {
                 } catch {
                     // Cancelling the URLSession task surfaces as URLError.cancelled
                     // (not CancellationError), so classify by the idle clock.
-                    if activity.age > Self.stallSeconds {
+                    if activity.age > stall {
                         continuation.finish(throwing: ClientError.provider(
-                            "stream stalled: no data for \(Int(Self.stallSeconds))s - "
+                            "stream stalled: no data for \(Int(stall))s - "
                             + "the model or its linked device stopped responding"))
                     } else {
                         continuation.finish(throwing: error)
@@ -415,7 +438,7 @@ enum ClientError: Error, LocalizedError {
                 while !Task.isCancelled {
                     try? await Task.sleep(nanoseconds: 5_000_000_000)
                     if Task.isCancelled { break }
-                    if activity.age > Self.stallSeconds {
+                    if activity.age > stall {
                         task.cancel()
                         break
                     }
@@ -540,6 +563,8 @@ enum ClientError: Error, LocalizedError {
                          usageFamily: String = "copilot") -> AsyncThrowingStream<StreamEvent, Error> {
         return AsyncThrowingStream { continuation in
             let activity = StreamActivityClock()
+            let stall = stallTimeout
+            let requestLimit = requestTimeoutInterval
             let task = Task {
                 do {
                     if RouterControlSettings.sensitiveModeEnabled() {
@@ -560,7 +585,7 @@ enum ClientError: Error, LocalizedError {
                         family: leaseFamily)
                     var req = URLRequest(url: baseURL.appendingPathComponent("responses"))
                     req.httpMethod = "POST"
-                    req.timeoutInterval = 600
+                    req.timeoutInterval = requestLimit
                     req.setValue("application/json", forHTTPHeaderField: "Content-Type")
                     req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
                     if let bearerToken {
@@ -637,9 +662,9 @@ enum ClientError: Error, LocalizedError {
                     }
                     continuation.finish()
                 } catch {
-                    if activity.age > Self.stallSeconds {
+                    if activity.age > stall {
                         continuation.finish(throwing: ClientError.provider(
-                            "stream stalled: no data for \(Int(Self.stallSeconds))s - "
+                            "stream stalled: no data for \(Int(stall))s - "
                             + "the model or its linked device stopped responding"))
                     } else {
                         continuation.finish(throwing: error)
@@ -650,7 +675,7 @@ enum ClientError: Error, LocalizedError {
                 while !Task.isCancelled {
                     try? await Task.sleep(nanoseconds: 5_000_000_000)
                     if Task.isCancelled { break }
-                    if activity.age > Self.stallSeconds {
+                    if activity.age > stall {
                         task.cancel()
                         break
                     }

@@ -4,6 +4,23 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.41 — 2026-12-24
+### Fixed
+- **LAN/local sessions get a much longer default timeout.** Model calls
+  defaulted to 600 s everywhere, so a LAN coder processing a large prompt or
+  generating a long reply was killed at 10 minutes. Per-attempt timeouts are
+  now location-aware: **3600 s for LAN/local models** (This Mac or linked
+  LM Studio, LM Link, llama-swap; `local:`/`llamaswap:`), 600 s for hosted
+  providers. Applies to `openai-call`, `interact`, `queue submit`, `queue
+  batch` and the queue worker; an explicit `--timeout` always wins.
+- **The app's stream watchdog no longer kills healthy LAN sessions.** Direct
+  streaming to LAN/loopback model servers now allows 900 s of silence (was
+  120 s) and a 3600 s request timeout (was 600 s); hosted providers keep the
+  old thresholds. This covers long prompt processing and reasoning pauses on
+  slow local models.
+- **Dispatcher 0.14.29** ships the location-aware default timeout.
+
+
 ## v0.72.10.40 — 2026-12-24
 ### Added
 - **"Unlimited tool rounds" toggle.** The agent's per-message tool-round cap

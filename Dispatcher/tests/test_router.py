@@ -3667,6 +3667,40 @@ class QueueMobileFlagTest(_Harness):
         self.assertTrue(job["mobile"])
 
 
+class LanTimeoutDefaultTest(_Harness):
+    """LAN/local models get a much longer default timeout than hosted ones.
+    An explicit --timeout always wins."""
+    LOCAL = "local:lmstudio-community/Qwen3-14B-MLX-4bit"
+    HOSTED = "models/gemini-flash-latest"
+
+    def _submit(self, model, *extra):
+        p = self.run_router("queue", "submit", "--model", model,
+                            "--prompt", "hi", "--no-start", "--json", *extra)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout)
+
+    def test_lan_model_default_is_long(self):
+        job = self._submit(self.LOCAL)
+        self.assertEqual(job["timeout"], 3600)
+
+    def test_hosted_model_default_stays_600(self):
+        job = self._submit(self.HOSTED)
+        self.assertEqual(job["timeout"], 600)
+
+    def test_explicit_timeout_wins_for_lan(self):
+        job = self._submit(self.LOCAL, "--timeout", "42")
+        self.assertEqual(job["timeout"], 42)
+
+    def test_interact_lan_job_inherits_long_default(self):
+        p = self.run_router("interact", "--task", "t", "--model", self.LOCAL,
+                            "--prompt", "hi", "--no-start", "--json")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        jid = json.loads(p.stdout)["job_id"]
+        g = self.run_router("queue", "get", "--id", jid, "--json")
+        self.assertEqual(g.returncode, 0, g.stderr)
+        self.assertEqual(json.loads(g.stdout)["timeout"], 3600)
+
+
 class QueueIdValidationTest(_Harness):
     """Queue ids are filenames joined into state/queue/jobs; a traversal id must
     never read or write a JSON file outside that folder."""

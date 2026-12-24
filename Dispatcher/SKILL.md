@@ -156,7 +156,7 @@ router.py endpoint-key --url URL [--json]
                  # resolve the configured Bearer key for a remote workspace
 router.py queue submit --model M [--prompt P|--prompt-file F|--body-file B]
                   [--fallback-models M1,M2] [--priority normal|high] [--mobile]
-                  [--max-attempts 3] [--timeout 600] [--retry-backoff S]
+                  [--max-attempts 3] [--timeout S] [--retry-backoff S]
                   [--idempotency-key K] [--schedule run_now|run_later|at:<ISO>] [--run-after <ISO>]
                   [--delivery notify|inject|push] [--controller ID]
                   [--workspace W] [--no-start] [--json]
@@ -379,6 +379,12 @@ The queue is a file-backed, multi-worker request broker under `state/queue/`:
 - `queue get` returns the full job/result; `queue wait` waits for completion;
   `queue list/status` show counts and recent jobs; `queue retry` requeues
   failed/cancelled jobs; `queue purge` removes old terminal jobs.
+- **Timeouts are location-aware.** A per-attempt `--timeout` defaults to
+  600 s for hosted providers but 3600 s for LAN/local models (`local:`,
+  `llamaswap:`, LM Studio local/LM Link, llama-swap servers), which can spend
+  many minutes on prompt processing and long replies. Applies to `openai-call`,
+  `interact`, `queue submit` and `queue batch`; an explicit `--timeout` always
+  wins.
 - **Submission returns ids, never results.** `queue submit`, `queue batch` and
   `interact` print the job ids and exit immediately; they do not block. Collect
   with `queue wait --id JOB --timeout S` (blocks, polls internally at 0.5 s,

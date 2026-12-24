@@ -264,6 +264,21 @@ enum SelfTest {
                 for: "cloud:lmstudio/model") == 4096
             && LLMClient.defaultOpenNetworkMaxTokens(
                 for: "open:huggingface:Qwen/Qwen3", mobile: true) == nil
+        // LAN/local sessions get a much longer default timeout than hosted
+        // providers: a slow local model must not be killed at the hosted
+        // stall/request thresholds.
+        let hostedClient = LLMClient(baseURL: URL(string: "https://api.githubcopilot.com")!)
+        let lanClient = LLMClient(baseURL: URL(string: "http://192.168.1.20:1234/v1")!)
+        let localClient = LLMClient(baseURL: URL(string: "http://127.0.0.1:1234/v1")!)
+        let lanTimeoutOK = localClient.isLANEndpoint && lanClient.isLANEndpoint
+            && !hostedClient.isLANEndpoint
+            && lanClient.stallTimeout == LLMClient.lanStallSeconds
+            && localClient.stallTimeout == LLMClient.lanStallSeconds
+            && lanClient.stallTimeout >= LLMClient.stallSeconds * 5
+            && lanClient.requestTimeoutInterval == LLMClient.lanRequestTimeout
+            && lanClient.requestTimeoutInterval >= LLMClient.defaultRequestTimeout * 5
+            && hostedClient.stallTimeout == LLMClient.stallSeconds
+            && hostedClient.requestTimeoutInterval == LLMClient.defaultRequestTimeout
         // OpenAI-compatible servers (llama.cpp) accept only one system message,
         // at index 0. Three injected context prefixes must fold into one.
         let folded = LLMClient.normalizedOpenAIMessages([
@@ -829,7 +844,7 @@ enum SelfTest {
                     && shellOK && shellPipeOK && symlinkBlocked && geminiOK
                     && geminiToolParseOK && geminiToolBodyOK && toolCallsParseOK
                     && gemSchemaAnyOfOK && geminiSignatureFallbackOK
-                    && reasoningEffortOK && openNetworkCapOK
+                    && reasoningEffortOK && openNetworkCapOK && lanTimeoutOK
                     && openAIMessageNormalizeOK && copilotOK && copilotResponsesOK
                     && workspacesOK && urlOK && tokenOK && windowingOK && tokenizerOK
                     && charBudgetOK && sseEventOK && boundedReadOK
@@ -861,6 +876,7 @@ enum SelfTest {
                                   "gemini_schema_anyof": gemSchemaAnyOfOK,
                                   "reasoning_effort": reasoningEffortOK,
                                   "open_network_output_cap": openNetworkCapOK,
+                                  "lan_timeout_longer": lanTimeoutOK,
                                   "openai_message_normalize": openAIMessageNormalizeOK,
                                   "transcript_text": transcriptTextOK,
                                   "transcript_render": transcriptRenderOK,

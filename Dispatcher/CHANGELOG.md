@@ -3,6 +3,19 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.14.29 — 2026-12-24
+### Fixed
+- **LAN/local models get a much longer default timeout.** A model call's
+  per-attempt `--timeout` defaulted to 600 s for everyone, so a LAN model
+  (LM Studio on This Mac or an LM Link device, llama-swap on a private host)
+  generating a long reply or processing a large prompt could be killed at
+  10 minutes. The default is now location-aware: 600 s for hosted providers
+  and 3600 s for LAN/local models (`local:`, `llamaswap:`, families
+  `lmstudio-local`/`llamaswap`). Applies to `openai-call`, `interact`,
+  `queue submit`, `queue batch` and the queue worker fallback; an explicit
+  `--timeout` always wins. `interact` and `queue batch` no longer forward
+  the old 600 s/900 s parser defaults when the caller did not ask for one.
+
 ## v0.14.28 — 2026-12-24
 ### Fixed
 - Queue job ids are validated before they are joined into the queue directory.

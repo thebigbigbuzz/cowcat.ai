@@ -276,6 +276,38 @@ API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 RES_STALE_SECONDS = 900  # pending reservations older than this become "unknown"
 IDEM_PENDING_SECONDS = 900
 
+# Default per-attempt timeout for a model call. Hosted providers answer or
+# fail in seconds; a LAN/local model (LM Studio on This Mac or an LM Link
+# device, llama-swap on a private host) can spend many minutes processing a
+# large prompt and generating a long reply before returning. Its default is
+# therefore much longer. An explicit --timeout always wins.
+DEFAULT_TIMEOUT_HOSTED = 600
+DEFAULT_TIMEOUT_LAN = 3600
+LAN_PROVIDERS = ("lmstudio-local", "llamaswap")
+LAN_MODEL_PREFIXES = ("local:", "llamaswap:")
+
+
+def is_lan_model(model=None, provider=None, family=None):
+    """True when a call is served by a LAN/local model, not a WAN provider."""
+    for value in (provider, family):
+        if isinstance(value, str) and value in LAN_PROVIDERS:
+            return True
+    return isinstance(model, str) and model.startswith(LAN_MODEL_PREFIXES)
+
+
+def default_model_timeout(model=None, provider=None, family=None):
+    """Default timeout in seconds for the model's serving location."""
+    return (DEFAULT_TIMEOUT_LAN if is_lan_model(model, provider, family)
+            else DEFAULT_TIMEOUT_HOSTED)
+
+
+def resolve_model_timeout(explicit, model=None, provider=None, family=None):
+    """Explicit --timeout wins (clamped to >=10 s); otherwise use the
+    location-aware default."""
+    if explicit is not None:
+        return max(10, int(explicit))
+    return default_model_timeout(model, provider, family)
+
 EXIT_OK = 0
 EXIT_FAIL = 1
 EXIT_QUOTA = 2
@@ -3839,6 +3871,10 @@ def cmd_openai_call(args):
     if provider in ("lmstudio-cloud", "lmstudio-local"):
         wake_local()  # the OpenAI adapter needs the server up; JIT loads
     fam = entry.get("family") or provider
+    # LAN/local models get a much longer default than hosted providers; an
+    # explicit --timeout still wins.
+    args.timeout = resolve_model_timeout(getattr(args, "timeout", None),
+                                         args.model, provider, fam)
     api_model = entry.get("api_model") or args.model.split(":", 1)[-1]
     # Paid gate for every provider. `billing_active` and approval polls are
     # Gemini-tier controls (they describe the Gemini free/paid split), so they
@@ -7934,7 +7970,10 @@ def _queue_run_job(job):
     _register_worker(proc)
     _queue_update(job_id, pid=proc.pid, heartbeat=now_iso())
     started = time.time()
-    timeout = max(10, int(job.get("timeout", 600)))
+    timeout = max(10, int(job.get("timeout")
+                          or default_model_timeout(job.get("model"),
+                                                   job.get("provider"),
+                                                   job.get("family"))))
     timed_out = False
     while proc.poll() is None:
         time.sleep(1.0)
@@ -8361,7 +8400,8 @@ def cmd_queue_submit(args):
                "mobile": mobile_mode(args),
                "approval_topic": args.approval_topic, "priority": args.priority,
                "attempts": 0, "max_attempts": max(1, getattr(args, "max_attempts", 3)),
-               "timeout": max(10, getattr(args, "timeout", 600)),
+               "timeout": resolve_model_timeout(getattr(args, "timeout", None),
+                                                args.model, provider, fam),
                "retry_backoff": max(0.1, float(getattr(args, "retry_backoff", 10))),
                "idempotency_key": getattr(args, "idempotency_key", None),
                "run_after": run_after,
@@ -8429,8 +8469,9 @@ def cmd_queue_batch(args):
                    "--prompt-file", path, "--json",
                    "--priority", args.priority,
                    "--max-attempts", str(args.max_attempts),
-                   "--timeout", str(args.timeout),
                    "--retry-backoff", str(args.retry_backoff)]
+            if args.timeout is not None:
+                cmd += ["--timeout", str(args.timeout)]
             if args.max_output_tokens is not None:
                 cmd += ["--max-output-tokens", str(args.max_output_tokens)]
             if getattr(args, "privacy", None):
@@ -9143,7 +9184,6 @@ def cmd_interact(args):
         qargs += ["--schedule", args.schedule]
     qargs += ["--priority", args.priority,
               "--max-attempts", str(args.max_attempts),
-              "--timeout", str(args.timeout),
               "--retry-backoff", str(args.retry_backoff),
               # Autoswitch context: the queue re-dispatches the same payload
               # with these when a model fails.
@@ -9157,6 +9197,10 @@ def cmd_interact(args):
         qargs += ["--privacy", args.privacy]
     if getattr(args, "private_only", False):
         qargs.append("--private-only")
+    # Only forward an explicit timeout: otherwise `queue submit` resolves the
+    # default from the model's location (much longer for LAN/local models).
+    if getattr(args, "timeout", None) is not None:
+        qargs += ["--timeout", str(args.timeout)]
     if mobile:
         # Keep the phone marker on the job so the hosted-only default cap is
         # resolved at execution time, after any autoswitch/fallback. An
@@ -11106,7 +11150,9 @@ def main():
     sp.add_argument("--thinking-budget", type=int)
     sp.add_argument("--no-thinking", action="store_true",
                     help="skip the reasoning phase (same as --thinking-budget 0)")
-    sp.add_argument("--timeout", type=int, default=600)
+    sp.add_argument("--timeout", type=int, default=None,
+                    help="seconds (default: %d hosted, %d LAN/local)"
+                         % (DEFAULT_TIMEOUT_HOSTED, DEFAULT_TIMEOUT_LAN))
     sp.add_argument("--approval-topic")
     sp.add_argument("--allow-self-approval", action="store_true")
     sp.add_argument("--workspace")
@@ -11376,7 +11422,9 @@ def main():
     sp.add_argument("--private-only", action="store_true")
     sp.add_argument("--risk", default="normal", choices=["low", "normal", "high"])
     sp.add_argument("--max-attempts", type=int, default=3)
-    sp.add_argument("--timeout", type=int, default=600)
+    sp.add_argument("--timeout", type=int, default=None,
+                    help="seconds per attempt (default: %d hosted, %d LAN/local)"
+                         % (DEFAULT_TIMEOUT_HOSTED, DEFAULT_TIMEOUT_LAN))
     sp.add_argument("--retry-backoff", type=float, default=10)
     sp.add_argument("--idempotency-key")
     sp.add_argument("--workspace")
@@ -11408,7 +11456,9 @@ def main():
     qp.add_argument("--priority", choices=["normal", "high"], default="normal")
     qp.add_argument("--workspace")
     qp.add_argument("--max-attempts", type=int, default=3)
-    qp.add_argument("--timeout", type=int, default=600)
+    qp.add_argument("--timeout", type=int, default=None,
+                    help="seconds per attempt (default: %d hosted, %d LAN/local)"
+                         % (DEFAULT_TIMEOUT_HOSTED, DEFAULT_TIMEOUT_LAN))
     qp.add_argument("--retry-backoff", type=float, default=10)
     qp.add_argument("--idempotency-key")
     qp.add_argument("--schedule",
@@ -11458,7 +11508,9 @@ def main():
     qp.add_argument("--max-output-tokens", type=int)
     qp.add_argument("--priority", choices=["normal", "high"], default="normal")
     qp.add_argument("--max-attempts", type=int, default=3)
-    qp.add_argument("--timeout", type=int, default=900)
+    qp.add_argument("--timeout", type=int, default=None,
+                    help="seconds per attempt (default: %d hosted, %d LAN/local)"
+                         % (DEFAULT_TIMEOUT_HOSTED, DEFAULT_TIMEOUT_LAN))
     qp.add_argument("--retry-backoff", type=float, default=10)
     qp.add_argument("--privacy", choices=list(_PRIVACY_DOMAINS))
     qp.add_argument("--private-only", action="store_true")
