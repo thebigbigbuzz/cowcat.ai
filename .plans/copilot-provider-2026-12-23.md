@@ -1,6 +1,6 @@
 # GitHub Copilot provider — 2026-12-23
 
-Branch: `bionic/copilot` (based on `main` @ 76597d8, v0.72.10.26)
+Branch: `copilot` (based on `main` @ 76597d8, v0.72.10.26)
 
 ## Why this route
 
