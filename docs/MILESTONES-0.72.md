@@ -3,7 +3,8 @@
 **Status: approved 2026-12-18; revised 2026-12-23** to fold in the operational
 review findings. M5 is implemented and green; M6.0 (taint gate) is next, before
 M6. M8 now states its text-only/tool-enabled worker boundary; M9 records the
-always-on operation and self-maintenance gap as post-0.74.
+always-on operation and self-maintenance gap as post-0.74. M10 records
+chat-window command queueing as post-0.74.
 
 Supersedes the ordering in `docs/ROADMAP.md` where they disagree. Inputs: the
 0.71.0 audit, `docs/migration-assessment.md`, and the two connector research
@@ -155,6 +156,42 @@ auto-update loop.
 or login; the same agent can build/install/relaunch cowcat.ai with only the
 documented privileged/TCC steps left to the user; every unattended run is
 logged and cancellable.
+
+## M10 — Chat-window command queueing (post-0.74) · unscheduled
+
+**Problem:** a chat pane can only run one turn at a time and `ChatModel.send()`
+is a no-op while `isStreaming`, so a follow-up typed during a long agent,
+tool, or research turn is silently dropped. The only alternative is Stop,
+which cancels the in-flight work. Users have to sit idle and retype each
+message one at a time.
+
+- Per-pane FIFO queue in `ChatModel`: a send while a turn is streaming
+  enqueues the command instead of dropping it, and the next queued command
+  starts automatically when the current turn finishes or errors.
+- Queue is visible and editable above the composer: one chip per pending
+  command with edit, reorder, and remove; a count badge appears on the send
+  control when entries are waiting.
+- **Stop stays explicit:** Stop cancels only the current turn and leaves the
+  queue paused, with a clear "resume queue" action and a separate "clear
+  queue"; nothing drains without the user seeing it.
+- A failed turn pauses the queue and surfaces the error instead of
+  replaying the rest of the queue blindly. Tool-approval prompts hold the
+  queue until resolved; queueing never pre-approves a tool or shell command.
+- Routing and safety checks run again at dequeue time, not enqueue time:
+  the model, workspace, taint state, and sensitive-mode policy in force
+  when a command actually starts are what apply.
+- Queue entries are text commands only and are not dispatcher jobs: this
+  does not add dispatcher lease/quota paths or a second scheduler; it only
+  serializes turns within one pane.
+- Switching panes or workspaces must not lose queued commands; a closed
+  session discards its queue with a confirmation.
+
+**Exit:** queue five or more commands during a long streaming turn and see
+all of them run in order without retyping; Stop pauses without draining,
+approvals are never skipped, errors pause visibly, and a pane switch keeps
+the queue intact. Selftest/ui-test coverage for enqueue-while-streaming,
+ordering, drain, stop/clear, error pause, approval hold, and re-validation
+at dequeue, added to `scripts/pre_release_test.sh`.
 
 ## Folded-in quick wins (ride with whichever milestone touches the file)
 
