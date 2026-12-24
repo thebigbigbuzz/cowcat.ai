@@ -65,13 +65,15 @@ passing `--mobile`.
   first, a few short lines, plain ASCII, no markdown or preamble, one command
   over several. Local/LAN routes (`lmstudio-local`, `llamaswap`) are never
   given that default cap; an explicit `--max-output-tokens` still applies.
-- `interact` applies the instruction to the payload and marks the queued job
-  mobile. The 700-token default is resolved when the job runs against its
-  current provider, so a hosted primary is capped while an autoswitch or
-  fallback to a local/LAN model runs uncapped.
+- `interact` marks the queued job mobile. The worker receives `--mobile`, so
+  the terse instruction is added exactly once at execution time. The
+  700-token default is resolved when the job runs against its current
+  provider, so a hosted primary is capped while an autoswitch or fallback to a
+  local/LAN model runs uncapped.
 - `stream` gets the same hosted-only cap and instruction as `call`.
 - `queue submit --mobile` (or `COWCAT_AI_MOBILE_MODE=1`) records the marker so
-  runtime cap resolution works for jobs submitted outside `interact`.
+  both runtime cap resolution and the terse instruction reach jobs submitted
+  outside `interact`.
 
 Do not enable mobile mode for desktop work - terseness there reads as a worse
 answer, not a faster one. Mobile mode never changes what is asked, only how

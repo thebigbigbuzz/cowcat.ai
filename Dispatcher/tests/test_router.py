@@ -421,6 +421,26 @@ class RouterTest(unittest.TestCase):
         self.assertEqual(p.returncode, 6, p.stderr)
         self.assertEqual(json.loads(p.stderr)["error"], "unknown_model")
 
+    def test_stream_rejects_non_gemini_models_clearly(self):
+        p = self.run_router("stream", "--model", "cloud:test/fixture-model",
+                            "--prompt", "hi")
+        self.assertEqual(p.returncode, 6, p.stderr)
+        self.assertEqual(json.loads(p.stderr)["error"], "session_managed_model")
+        p = self.run_router("stream", "--model",
+                            "open:huggingface:Qwen/Qwen3", "--prompt", "hi")
+        self.assertEqual(p.returncode, 6, p.stderr)
+        self.assertEqual(json.loads(p.stderr)["error"], "wrong_verb")
+
+    def test_corrupt_idempotency_state_fails_closed_for_stream(self):
+        os.makedirs(os.path.join(self.tmp, "state"), exist_ok=True)
+        with open(os.path.join(self.tmp, "state", "idempotency.json"), "w") as f:
+            f.write("not json")
+        p = self.run_router("stream", "--model",
+                            "models/gemini-flash-lite-latest",
+                            "--prompt", "hi")
+        self.assertEqual(p.returncode, 6, p.stderr)
+        self.assertEqual(json.loads(p.stderr)["error"], "state_corrupt")
+
     def test_corrupt_state_fails_closed(self):
         os.makedirs(os.path.join(self.tmp, "state"), exist_ok=True)
         with open(os.path.join(self.tmp, "state", "usage.json"), "w") as f:
@@ -913,21 +933,42 @@ class RouterTest(unittest.TestCase):
             self.assertEqual(payload["reply"], "openai-ok")
             self.assertEqual(payload["reasoning"], "step one\nstep two")
 
-    def test_openai_truncated_reasoning_recovers_with_larger_budget(self):
-        """A reasoning model that truncates before emitting content should be
-        retried once with a wider token budget instead of failing outright."""
+    def test_openai_truncated_reasoning_recovers_when_uncapped(self):
+        """A reasoning model that truncates before emitting content is retried
+        with a wider budget when the caller did not request a cap."""
+        with StubServer(mode="openai_truncated_then_ok") as server:
+            env = {"LMSTUDIO_BASE_URL": "http://127.0.0.1:%d/v1" % server.port}
+            p = self.run_router("openai-call", "--model",
+                                "cloud:test/fixture-model",
+                                "--prompt", "hi", "--json", env=env)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            payload = json.loads(p.stdout)
+            self.assertEqual(payload["reply"], "retried-ok")
+            self.assertEqual(server.max_tokens_seen, [None, 512])
+
+    def test_openai_truncated_reasoning_respects_explicit_cap(self):
+        """An explicit --max-output-tokens budget must never be doubled."""
         with StubServer(mode="openai_truncated_then_ok") as server:
             env = {"LMSTUDIO_BASE_URL": "http://127.0.0.1:%d/v1" % server.port}
             p = self.run_router("openai-call", "--model",
                                 "cloud:test/fixture-model",
                                 "--prompt", "hi", "--max-output-tokens", "40",
                                 "--json", env=env)
-            self.assertEqual(p.returncode, 0, p.stderr)
-            payload = json.loads(p.stdout)
-            self.assertEqual(payload["reply"], "retried-ok")
-            self.assertEqual(len(server.max_tokens_seen), 2)
-            self.assertGreater(server.max_tokens_seen[1],
-                               server.max_tokens_seen[0])
+            self.assertEqual(p.returncode, 1, p.stderr)
+            self.assertEqual(json.loads(p.stderr)["error"], "truncated")
+            self.assertEqual(server.max_tokens_seen, [40])
+
+    def test_openai_truncated_reasoning_respects_mobile_default_cap(self):
+        """The mobile hosted default cap is a budget too; do not widen it."""
+        with StubServer(mode="openai_truncated_then_ok") as server:
+            env = {"LMSTUDIO_BASE_URL": "http://127.0.0.1:%d/v1" % server.port}
+            p = self.run_router("openai-call", "--model",
+                                "cloud:test/fixture-model",
+                                "--prompt", "hi", "--mobile", "--json",
+                                env=env)
+            self.assertEqual(p.returncode, 1, p.stderr)
+            self.assertEqual(json.loads(p.stderr)["error"], "truncated")
+            self.assertEqual(server.max_tokens_seen, [700])
 
     def test_openai_empty_content_fails_retryably(self):
         """Zero-length content must not be reported as a successful call."""
@@ -3919,7 +3960,7 @@ class InteractLargePayloadTest(_Harness):
         self.assertEqual(captured.get("prompt"), text,
                          "stdin payload was written to the prompt file")
 
-    def test_mobile_stdin_keeps_mobile_instruction(self):
+    def test_mobile_stdin_defers_instruction_to_worker(self):
         tmp = tempfile.mkdtemp(prefix="router-ip-")
         self.addCleanup(shutil.rmtree, tmp, True)
         mod = self._load_router(tmp)
@@ -3932,8 +3973,9 @@ class InteractLargePayloadTest(_Harness):
         finally:
             sys.stdin = old_stdin
         self.assertIn(text, captured.get("prompt", ""))
-        self.assertIn(mod.MOBILE_INSTRUCTION, captured.get("prompt", ""),
-                      "mobile instruction survives the stdin payload")
+        self.assertNotIn(mod.MOBILE_INSTRUCTION, captured.get("prompt", ""),
+                         "the worker adds the instruction once via --mobile")
+        self.assertIn("--mobile", captured["qargs"])
         self.assertNotIn("--prompt", captured["qargs"])
 
     def test_mobile_interact_does_not_cap_lan_primary(self):
@@ -3964,6 +4006,7 @@ class InteractLargePayloadTest(_Harness):
         self.assertEqual(mod._queue_output_cap(hosted),
                          mod.MOBILE_OUTPUT_TOKENS)
         cmd = mod._queue_job_command(hosted)
+        self.assertIn("--mobile", cmd)
         i = cmd.index("--max-output-tokens")
         self.assertEqual(cmd[i + 1], str(mod.MOBILE_OUTPUT_TOKENS))
 
@@ -3978,11 +4021,13 @@ class InteractLargePayloadTest(_Harness):
             job = {"provider": provider, "model": model,
                    "mobile": True, "max_output_tokens": None}
             self.assertIsNone(mod._queue_output_cap(job))
-            self.assertNotIn("--max-output-tokens",
-                             mod._queue_job_command(job))
+            cmd = mod._queue_job_command(job)
+            self.assertIn("--mobile", cmd)
+            self.assertNotIn("--max-output-tokens", cmd)
             explicit = dict(job, max_output_tokens=1234)
             self.assertEqual(mod._queue_output_cap(explicit), 1234)
             cmd = mod._queue_job_command(explicit)
+            self.assertIn("--mobile", cmd)
             i = cmd.index("--max-output-tokens")
             self.assertEqual(cmd[i + 1], "1234")
 
@@ -3996,7 +4041,7 @@ class InteractLargePayloadTest(_Harness):
             types.SimpleNamespace(mobile=False),
             {"COWCAT_AI_MOBILE_MODE": "1"}), True)
 
-    def test_mobile_prompt_file_keeps_mobile_instruction(self):
+    def test_mobile_prompt_file_defers_instruction_to_worker(self):
         tmp = tempfile.mkdtemp(prefix="router-ip-")
         self.addCleanup(shutil.rmtree, tmp, True)
         mod = self._load_router(tmp)
@@ -4007,8 +4052,9 @@ class InteractLargePayloadTest(_Harness):
         captured = self._capture(mod)
         mod.cmd_interact(self._ns(prompt_file=prompt_path, mobile=True))
         self.assertIn(body, captured.get("prompt", ""))
-        self.assertIn(mod.MOBILE_INSTRUCTION, captured.get("prompt", ""),
-                      "mobile instruction survives a prompt-file payload")
+        self.assertNotIn(mod.MOBILE_INSTRUCTION, captured.get("prompt", ""),
+                         "the worker adds the instruction once via --mobile")
+        self.assertIn("--mobile", captured["qargs"])
         self.assertNotIn("--prompt", captured["qargs"])
         with open(prompt_path, encoding="utf-8") as f:
             self.assertEqual(f.read(), body,

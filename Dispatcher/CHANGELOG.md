@@ -9,6 +9,17 @@ Versioning: SemVer, maintained independently from the cowcat.ai app.
   time instead of materializing it at `interact` time. A hosted-to-LAN
   autoswitch or fallback (`lmstudio-local`, `llamaswap`) therefore runs
   uncapped; an explicit `--max-output-tokens` still wins on every provider.
+- Queue workers receive `--mobile` for mobile jobs, so the terse instruction is
+  added exactly once at execution time for both `interact` and direct
+  `queue submit --mobile` jobs.
+- The Swift open-network client no longer injects the desktop 4096-token
+  default while mobile mode is enabled; the dispatcher applies its hosted-only
+  700-token cap and leaves LAN/local routes uncapped.
+- `openai-call` no longer widens a caller-specified, body-file, or
+  mobile-default `max_tokens` during the empty-reply reasoning retry.
+- `stream` reports `cloud:`/`local:` session-managed models and `open:` models
+  with the same clear errors as `call`, and includes `idempotency.json` in its
+  corrupt-state fail-closed check.
 - `_auto_review_slot` reads a slot's holder pid with a context manager so the
   file descriptor is closed on every attempt.
 

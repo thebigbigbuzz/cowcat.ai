@@ -3218,6 +3218,15 @@ def cmd_stream(args):
             entry = m
             break
     if entry is None:
+        if model.startswith("open:"):
+            fail(EXIT_POLICY, "wrong_verb",
+                 "model '%s' is an open-net model; stream only runs gemini models"
+                 % model, model=model)
+        if model.startswith("cloud:") or model.startswith("local:"):
+            fail(EXIT_POLICY, "session_managed_model",
+                 "model '%s' is session-managed; router.py stream cannot execute it. "
+                 "Use a LmStudio session, then record usage with log --session/--tokens"
+                 % model, model=model)
         fail(EXIT_POLICY, "unknown_model",
              "model '%s' is not in the registry (gemini)" % model, model=model)
     fam = entry.get("family") or family_of(model)
@@ -3255,8 +3264,10 @@ def cmd_stream(args):
 
     gate_state = load_state()
     load_reservations()
+    load_idem()
     bad = [os.path.basename(p) for p in CORRUPT_PATHS
-           if os.path.basename(p) in ("usage.json", "reservations.json")]
+           if os.path.basename(p) in ("usage.json", "reservations.json",
+                                      "idempotency.json")]
     if bad and not args.allow_corrupt_reset:
         fail(EXIT_POLICY, "state_corrupt",
              "quota state was corrupt and has been quarantined; refusing admission",
@@ -3812,14 +3823,19 @@ def cmd_openai_call(args):
     body["model"] = api_model
     body["stream"] = False
     apply_thinking_control(body, getattr(args, "thinking_budget", None))
+    # An explicit CLI or body-file max_tokens is a caller budget: the
+    # empty-reply retry below must not silently widen it.
+    cap_locked = args.max_output_tokens is not None or "max_tokens" in body
     if args.max_output_tokens is not None:
         body["max_tokens"] = args.max_output_tokens
     if mobile_mode(args):
         # Mobile mode's terse default cap applies to hosted providers only.
         # A LAN/LM Link model must never be silently truncated by the phone
         # transport; an explicit --max-output-tokens still sets a budget.
-        if not is_local_or_lan_provider(provider, entry):
-            body.setdefault("max_tokens", MOBILE_OUTPUT_TOKENS)
+        if not is_local_or_lan_provider(provider, entry) \
+                and "max_tokens" not in body:
+            body["max_tokens"] = MOBILE_OUTPUT_TOKENS
+            cap_locked = True
         msgs = body.setdefault("messages", [])
         if msgs and msgs[0].get("role") == "system":
             msgs[0]["content"] = (str(msgs[0].get("content") or "") + "\n\n"
@@ -3945,7 +3961,8 @@ def cmd_openai_call(args):
             break
         cap = int(body.get("max_tokens") or 0)
         bumped = min(max(cap * 2, 512), 8192)
-        if finish != "length" or bumped <= cap:
+        # Never widen a caller-specified or mobile-default budget.
+        if finish != "length" or bumped <= cap or cap_locked:
             break
         body["max_tokens"] = bumped
     # Empty content is not success: an issuing model cannot distinguish a silent
@@ -7482,6 +7499,10 @@ def _queue_job_command(job):
         cmd += ["--body-file", job["body_file"]]
     elif job.get("prompt_file"):
         cmd += ["--prompt-file", job["prompt_file"]]
+    if job.get("mobile"):
+        # The worker adds the terse instruction exactly once, for both
+        # `interact` and direct `queue submit --mobile` jobs.
+        cmd.append("--mobile")
     cap = _queue_output_cap(job)
     if cap is not None:
         cmd += ["--max-output-tokens", str(cap)]
@@ -8996,29 +9017,19 @@ def cmd_interact(args):
         qargs.append("--attach-runner")
     if fallbacks:
         qargs += ["--fallback-models", ",".join(fallbacks)]
+    # The mobile instruction is added by the worker (`--mobile`) rather than
+    # baked into the payload, so every queued mobile job — interact or direct
+    # queue submit — receives it exactly once.
     _tmp_prompt = None
     if args.body_file:
         qargs += ["--body-file", args.body_file]
     elif args.prompt_file:
-        if mobile:
-            # Prompt files carry large prompts from the app; mobile routing
-            # still needs the terse instruction appended, just like --prompt
-            # and --prompt-stdin.
-            prompt_text = (_read_text_file(args.prompt_file, "prompt_file")
-                           .rstrip() + "\n\n" + MOBILE_INSTRUCTION)
-            fd, _tmp_prompt = tempfile.mkstemp(prefix="interact_", suffix=".prompt")
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(prompt_text)
-            qargs += ["--prompt-file", _tmp_prompt]
-        else:
-            qargs += ["--prompt-file", args.prompt_file]
+        qargs += ["--prompt-file", args.prompt_file]
     else:
         # Large payloads (or --prompt-stdin) travel by file, never by argv, so
         # a multi-hundred-KB prompt cannot hit ARG_MAX on the submit hop.
         prompt_text = (sys.stdin.read() if getattr(args, "prompt_stdin", False)
                        else "") or args.prompt or args.task
-        if mobile:
-            prompt_text = prompt_text.rstrip() + "\n\n" + MOBILE_INSTRUCTION
         if getattr(args, "prompt_stdin", False) \
                 or len(prompt_text) > _INTERACT_ARGV_LIMIT:
             fd, _tmp_prompt = tempfile.mkstemp(prefix="interact_", suffix=".prompt")

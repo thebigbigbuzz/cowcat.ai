@@ -469,7 +469,9 @@ enum ClientError: Error, LocalizedError {
             // the server's own context/stop limits govern the reply.
             if let maxOutputTokens {
                 body["max_tokens"] = maxOutputTokens
-            } else if let cap = Self.defaultOpenNetworkMaxTokens(for: routerModel) {
+            } else if let cap = Self.defaultOpenNetworkMaxTokens(
+                for: routerModel,
+                mobile: RouterControlSettings.mobileDispatcherEnabled()) {
                 body["max_tokens"] = cap
             }
             if let tools, !tools.isEmpty {
@@ -525,7 +527,13 @@ extension LLMClient {
     /// Default reply cap for dispatcher-routed open-network calls. Hosted
     /// routes stay bounded; local/LAN routes (including LM Link devices) are
     /// uncapped so a long answer is never truncated by the transport.
-    static func defaultOpenNetworkMaxTokens(for routerModel: String) -> Int? {
+    ///
+    /// In mobile mode the Swift client omits the desktop 4096-token default so
+    /// the dispatcher can apply its hosted-only 700-token cap (and leave LAN
+    /// routes uncapped) at execution time.
+    static func defaultOpenNetworkMaxTokens(for routerModel: String,
+                                            mobile: Bool = false) -> Int? {
+        if mobile { return nil }
         if routerModel.hasPrefix("local:")
             || routerModel.hasPrefix("llamaswap:") {
             return nil

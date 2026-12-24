@@ -143,6 +143,8 @@ enum SelfTest {
                 for: "open:huggingface:Qwen/Qwen3") == 4096
             && LLMClient.defaultOpenNetworkMaxTokens(
                 for: "cloud:lmstudio/model") == 4096
+            && LLMClient.defaultOpenNetworkMaxTokens(
+                for: "open:huggingface:Qwen/Qwen3", mobile: true) == nil
         // OpenAI-compatible servers (llama.cpp) accept only one system message,
         // at index 0. Three injected context prefixes must fold into one.
         let folded = LLMClient.normalizedOpenAIMessages([
