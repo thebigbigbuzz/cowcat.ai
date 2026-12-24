@@ -487,6 +487,13 @@ enum ModelCatalog {
                                 label: ModelName.display(id),
                                 contextLength: context))
         }
+        if autoOnlyPlan {
+            // Free/Student plans are auto-only: the official path is Copilot's
+            // server-side router, which picks a model per session.
+            out.append(AppModel(id: AppModel.qualify(provider: .copilot, name: "auto"),
+                                provider: .copilot, name: "auto",
+                                label: "Auto (Copilot chooses)"))
+        }
         return out.sorted { $0.name.lowercased() < $1.name.lowercased() }
     }
 

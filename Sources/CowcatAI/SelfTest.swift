@@ -91,7 +91,8 @@ enum SelfTest {
             fromUserJSON: Data("{\"access_type_sku\":\"free_limited_copilot\"}".utf8))
         let planPaid = CopilotAuth.autoOnlyPlan(
             fromUserJSON: Data("{\"access_type_sku\":\"copilot_individual\"}".utf8))
-        let copilotFreeOK = copilotFreeRows.map(\.name) == ["copilot-search-a", "gpt-4.1", "gpt-4o"]
+        let copilotFreeOK = copilotFreeRows.map(\.name) == ["auto", "copilot-search-a", "gpt-4.1", "gpt-4o"]
+            && copilotFreeRows.first?.label == "Auto (Copilot chooses)"
             && planFree && !planPaid
         let copilotRows = ModelCatalog.parseCopilotModels(Data(copilotFixture.utf8))
         let copilotOK = AppModel.parse("copilot:gpt-4.1").0 == .copilot
@@ -104,6 +105,68 @@ enum SelfTest {
             && CopilotAuth.token(environment: ["GH_TOKEN": "gho_selftest"]) == "gho_selftest"
             && ModelTaxonomy.classify(provider: .copilot, name: "gpt-4.1",
                                       origin: nil).id == "copilot"
+
+        // Copilot Auto + Responses API: request translation, SSE event decoding
+        // and Auto selection parsing.
+        let responsesBody = CopilotResponses.requestBody(
+            model: "mai-code-2-flash",
+            messages: [
+                ChatMessage(role: "system", content: "Be terse."),
+                ChatMessage(role: "user", content: "read note.txt"),
+                ChatMessage(role: "assistant", content: "[tool] read_file",
+                            toolCalls: [ToolCall(id: "call_1", name: "read_file",
+                                                 arguments: "{\"path\":\"note.txt\"}")]),
+                ChatMessage(role: "tool", content: "banana",
+                            toolCallId: "call_1", name: "read_file"),
+            ],
+            tools: [["type": "function", "function": [
+                "name": "read_file", "description": "Read a file",
+                "parameters": ["type": "object",
+                               "properties": ["path": ["type": "string"]]]]]],
+            maxOutputTokens: 200)
+        let responsesInput = responsesBody["input"] as? [[String: Any]] ?? []
+        let responsesTools = responsesBody["tools"] as? [[String: Any]] ?? []
+        let responsesBodyOK = responsesBody["instructions"] as? String == "Be terse."
+            && responsesBody["max_output_tokens"] as? Int == 200
+            && responsesBody["stream"] as? Bool == true
+            && responsesInput.count == 3
+            && responsesInput[1]["type"] as? String == "function_call"
+            && responsesInput[1]["call_id"] as? String == "call_1"
+            && responsesInput[2]["type"] as? String == "function_call_output"
+            && responsesInput[2]["call_id"] as? String == "call_1"
+            && responsesTools.first?["name"] as? String == "read_file"
+            && responsesTools.first?["parameters"] != nil
+        let cpTextEvent = CopilotResponses.event(
+            from: "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hi\"}")
+        let cpReasoningEvent = CopilotResponses.event(
+            from: "data: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"think\"}")
+        let cpCallEvent = CopilotResponses.event(
+            from: "data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"function_call\",\"call_id\":\"call_9\",\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\\\"a.txt\\\"}\"}}")
+        let cpDoneEvent = CopilotResponses.event(
+            from: "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{\"input_tokens\":11,\"output_tokens\":5},\"output\":[]}}")
+        let cpFailEvent = CopilotResponses.event(
+            from: "data: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"error\":{\"message\":\"nope\"}}}")
+        let responsesEventOK = cpTextEvent?.text == "Hi"
+            && cpReasoningEvent?.reasoning == "think"
+            && cpCallEvent?.functionCall?.id == "call_9"
+            && cpCallEvent?.functionCall?.name == "read_file"
+            && cpCallEvent?.functionCall?.arguments == "{\"path\":\"a.txt\"}"
+            && cpDoneEvent?.done == true
+            && cpDoneEvent?.usage?.input == 11
+            && cpDoneEvent?.usage?.output == 5
+            && cpFailEvent?.error == "nope"
+        let autoSel = CopilotAuto.parseSelection(Data("""
+        {"session_token":"tok","expires_at":1798171011,
+         "selected_model":{"id":"mai-code-2-flash","supported_endpoints":["/responses"],
+           "capabilities":{"limits":{"max_context_window_tokens":1050000}}}}
+        """.utf8))
+        let autoSelOK = autoSel?.modelID == "mai-code-2-flash"
+            && autoSel?.sessionToken == "tok"
+            && autoSel?.usesResponses == true
+            && autoSel?.usesChatCompletions == false
+            && autoSel?.contextLength == 1050000
+            && autoSel?.expiresAt.timeIntervalSince1970 == 1798171011
+        let copilotResponsesOK = responsesBodyOK && responsesEventOK && autoSelOK
 
         // Gemini tool calling: functionCall parts parse into tool fragments and
         // the request body carries functionDeclarations, functionCall and
@@ -740,7 +803,7 @@ enum SelfTest {
                     && geminiToolParseOK && geminiToolBodyOK && toolCallsParseOK
                     && gemSchemaAnyOfOK && geminiSignatureFallbackOK
                     && reasoningEffortOK && openNetworkCapOK
-                    && openAIMessageNormalizeOK && copilotOK
+                    && openAIMessageNormalizeOK && copilotOK && copilotResponsesOK
                     && workspacesOK && urlOK && tokenOK && windowingOK && tokenizerOK
                     && charBudgetOK && sseEventOK && boundedReadOK
                     && markdownViewerOK && memoryOK && schemeOK && normOK && hintOK
@@ -763,6 +826,7 @@ enum SelfTest {
                                   "models_parse": modelsOK,
                                   "gemini_parse": geminiOK,
                                   "copilot_parse": copilotOK,
+                                  "copilot_responses": copilotResponsesOK,
                                   "gemini_tool_parse": geminiToolParseOK,
                                   "gemini_tool_body": geminiToolBodyOK,
                                   "gemini_signature_fallback": geminiSignatureFallbackOK,

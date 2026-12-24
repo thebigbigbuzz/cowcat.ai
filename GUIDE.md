@@ -28,10 +28,12 @@ and smart model routing on top. This guide explains how to use it.
   others), an LM Link peer (requires llmster), Gemini with your own API key, or
   GitHub Copilot models when the `gh` CLI is logged in (`gh auth login`) or
   `GH_TOKEN` / `GITHUB_TOKEN` is set. LM Studio is optional. Copilot is a cloud
-  provider: it is blocked while Sensitive mode is on, and only models served by
-  its `/chat/completions` endpoint appear (GPT-5/6 `/responses`-only models do
-  not). On Copilot Free/Student auto-only plans, the list also hides metered
-  and paid-plan models so every row shown can actually be called.
+  provider: it is blocked while Sensitive mode is on. Only models cowcat.ai can
+  call appear: `/chat/completions` models directly, plus the server-side
+  **Auto** router on Copilot Free/Student auto-only plans (Auto picks a model
+  per session and cowcat.ai speaks both `/chat/completions` and `/responses`).
+  Metered and paid-plan models are hidden on those plans so every row shown
+  can actually be called.
 
 ## Install
 

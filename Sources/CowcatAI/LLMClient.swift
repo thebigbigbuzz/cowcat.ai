@@ -433,11 +433,193 @@ enum ClientError: Error, LocalizedError {
                     "GitHub Copilot: no token. Run `gh auth login` or set GH_TOKEN."))
             }
         }
+        if model.trimmingCharacters(in: .whitespacesAndNewlines)
+            .caseInsensitiveCompare("auto") == .orderedSame {
+            return streamCopilotAuto(token: token, messages: messages, tools: tools,
+                                     maxOutputTokens: maxOutputTokens)
+        }
         var copilot = LLMClient(baseURL: CopilotAuth.baseURL, bearerToken: token)
         copilot.extraHeaders = CopilotAuth.chatHeaders
         return copilot.streamChat(model: model, messages: messages, tools: tools,
                                   maxOutputTokens: maxOutputTokens,
                                   leaseFamily: "copilot", usageFamily: "copilot")
+    }
+
+    /// Copilot's Auto model: ask the server-side router which model should
+    /// answer this turn, then stream that model on its own endpoint with the
+    /// scoped `Copilot-Session-Token`. The selection is cached by
+    /// `CopilotAuto`, so a multi-step tool loop stays on one model.
+    private func streamCopilotAuto(token: String,
+                                   messages: [ChatMessage],
+                                   tools: [[String: Any]]? = nil,
+                                   maxOutputTokens: Int? = nil) -> AsyncThrowingStream<StreamEvent, Error> {
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    let prompt = messages.last(where: { $0.role == "user" })?.content
+                        ?? messages.last?.content ?? ""
+                    let selection = try await CopilotAuto.select(token: token, prompt: prompt)
+                    var copilot = LLMClient(baseURL: CopilotAuth.baseURL, bearerToken: token)
+                    var headers = CopilotAuth.chatHeaders
+                    headers["Copilot-Session-Token"] = selection.sessionToken
+                    copilot.extraHeaders = headers
+                    let upstream: AsyncThrowingStream<StreamEvent, Error>
+                    if selection.usesChatCompletions {
+                        upstream = copilot.streamChat(model: selection.modelID,
+                                                      messages: messages,
+                                                      tools: tools,
+                                                      maxOutputTokens: maxOutputTokens,
+                                                      leaseFamily: "copilot",
+                                                      usageFamily: "copilot")
+                    } else if selection.usesResponses {
+                        upstream = copilot.streamResponses(model: selection.modelID,
+                                                           messages: messages,
+                                                           tools: tools,
+                                                           maxOutputTokens: maxOutputTokens,
+                                                           leaseFamily: "copilot",
+                                                           usageFamily: "copilot")
+                    } else {
+                        throw ClientError.provider(
+                            "GitHub Copilot Auto picked \(selection.modelID), which uses an endpoint cowcat.ai does not support yet"
+                            + (selection.endpoints.isEmpty ? "." : " (\(selection.endpoints.joined(separator: ", ")))."))
+                    }
+                    for try await event in upstream {
+                        if Task.isCancelled { break }
+                        continuation.yield(event)
+                    }
+                    continuation.finish()
+                } catch {
+                    if Task.isCancelled { return }
+                    if case ClientError.http(let code, _) = error, code == 401 || code == 403 {
+                        CopilotAuto.invalidate()
+                    }
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    /// Streams a Copilot Responses API model (`/responses`). Auto can pick
+    /// models that are served only by the Responses API (e.g. mai-code-2-flash
+    /// on a Free plan); the request shape and SSE event translation live in
+    /// `CopilotResponses` so they stay unit-testable.
+    func streamResponses(model: String,
+                         messages: [ChatMessage],
+                         tools: [[String: Any]]? = nil,
+                         maxOutputTokens: Int? = nil,
+                         leaseFamily: String = "copilot",
+                         usageFamily: String = "copilot") -> AsyncThrowingStream<StreamEvent, Error> {
+        return AsyncThrowingStream { continuation in
+            let activity = StreamActivityClock()
+            let task = Task {
+                do {
+                    if RouterControlSettings.sensitiveModeEnabled() {
+                        guard SensitiveModePolicy.isLANOnly(baseURL) else {
+                            throw ClientError.provider(
+                                "Sensitive mode is on - WAN servers are blocked; use This Mac or a LAN-only server.")
+                        }
+                        guard !model.hasPrefix("cloud:"), !model.hasPrefix("open:") else {
+                            throw ClientError.provider(
+                                "Sensitive mode is on - cloud and open-network models are blocked.")
+                        }
+                    }
+                    try await DispatcherGate.requireLease(
+                        model: model,
+                        estimatedTokens: messages.reduce(0) { $0 + $1.content.count / 4 },
+                        force: DispatcherGate.requiresLeaseAlways(for: model,
+                                                                  baseURL: baseURL),
+                        family: leaseFamily)
+                    var req = URLRequest(url: baseURL.appendingPathComponent("responses"))
+                    req.httpMethod = "POST"
+                    req.timeoutInterval = 600
+                    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                    req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+                    if let bearerToken {
+                        req.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
+                    }
+                    for (name, value) in extraHeaders {
+                        req.setValue(value, forHTTPHeaderField: name)
+                    }
+                    let body = CopilotResponses.requestBody(model: model, messages: messages,
+                                                            tools: tools,
+                                                            maxOutputTokens: maxOutputTokens)
+                    guard JSONSerialization.isValidJSONObject(body) else {
+                        throw ClientError.badRequestBody
+                    }
+                    req.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+                    let (bytes, resp) = try await URLSession.shared.bytes(for: req)
+                    guard let http = resp as? HTTPURLResponse else {
+                        throw ClientError.badResponse
+                    }
+                    guard http.statusCode == 200 else {
+                        let detail = await Self.boundedBody(bytes, limit: 2_000)
+                        throw ClientError.http(http.statusCode, detail)
+                    }
+
+                    let started = Date()
+                    var usage: (input: Int, output: Int)?
+                    var calls: [ToolCall] = []
+                    var yieldedText = false
+                    for try await line in bytes.lines {
+                        if Task.isCancelled { break }
+                        activity.touch()
+                        guard let event = CopilotResponses.event(from: line) else { continue }
+                        if let error = event.error { throw ClientError.provider(error) }
+                        if let r = event.reasoning, !r.isEmpty {
+                            continuation.yield(.reasoning(r))
+                        }
+                        if let t = event.text, !t.isEmpty {
+                            yieldedText = true
+                            continuation.yield(.text(t))
+                        }
+                        if let call = event.functionCall { calls.append(call) }
+                        if let u = event.usage { usage = u }
+                        if event.done {
+                            if !yieldedText, let t = event.completedText, !t.isEmpty {
+                                continuation.yield(.text(t))
+                            }
+                            if calls.isEmpty, !event.completedCalls.isEmpty {
+                                calls = event.completedCalls
+                            }
+                            break
+                        }
+                    }
+                    if !calls.isEmpty { continuation.yield(.toolCalls(calls)) }
+                    if let usage, let router = RouterClient() {
+                        router.logUsageSync(model: model, tokensIn: usage.input,
+                                            tokensOut: usage.output,
+                                            duration: Date().timeIntervalSince(started),
+                                            family: usageFamily,
+                                            countRequest: false)
+                    }
+                    continuation.finish()
+                } catch {
+                    if activity.age > Self.stallSeconds {
+                        continuation.finish(throwing: ClientError.provider(
+                            "stream stalled: no data for \(Int(Self.stallSeconds))s - "
+                            + "the model or its linked device stopped responding"))
+                    } else {
+                        continuation.finish(throwing: error)
+                    }
+                }
+            }
+            let watchdog = Task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 5_000_000_000)
+                    if Task.isCancelled { break }
+                    if activity.age > Self.stallSeconds {
+                        task.cancel()
+                        break
+                    }
+                }
+            }
+            continuation.onTermination = { _ in
+                task.cancel()
+                watchdog.cancel()
+            }
+        }
     }
 
     /// Streams Gemini through the model-router skill. The router owns the key,

@@ -4,6 +4,18 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.30 — 2026-12-23
+### Added
+- **Copilot Auto and a Responses API client.** Copilot Free/Student (auto-only)
+  plans now offer **Auto (Copilot chooses)** in the Copilot section. cowcat.ai
+  asks Copilot's server-side Auto router (`POST /auto`) which model should
+  answer, keeps the scoped session token briefly so a tool-call loop stays on
+  one model, and streams the pick on the endpoint it supports: the new
+  `/responses` client (text and reasoning deltas, function calls and outputs,
+  usage booked to the `copilot` family) or the existing `/chat/completions`
+  path. Expired or rejected selections are re-picked on the next turn. The
+  unmetered direct chat models remain available alongside Auto.
+
 ## v0.72.10.29 — 2026-12-23
 ### Fixed
 - **Copilot no longer lists models your plan cannot call.** The Copilot
