@@ -25,9 +25,23 @@ workspaces (folders, LM Link devices, SSH, remote HTTP), skills, model server
 management for linked devices, dispatcher routing with quota and cost tracking,
 a dispatcher-owned 0600 Gemini key (no Keychain prompts), automatic server
 recovery, and the mobile chat pane (⇧⌘B) that serves one workspace to a phone
-over SSH. LM Link and linked-device model management are legacy and are removed
-at T4. The visible shell is still the custom dark/amber UI; the native
-macOS redesign is tracked as U0–U5 below.
+over SSH/screen. The mobile chat runs in a detached `screen` session (it
+survives quitting the app) and exposes a scripted one-shot mode
+(`Mobile/wsk.py --once`), which is the current external cron/launchd workaround.
+LM Link and linked-device model management are legacy and are removed at T4.
+The visible shell is still the custom dark/amber UI; the native macOS redesign
+is tracked as U0–U5 below.
+
+**Operational boundary (2026-12-23).** The main agent runs only while the GUI
+app is open: there is no launch-at-login, background agent daemon, recurring
+scheduler, automation UI, or file-change trigger. Mobile chat's detached
+`screen` session is the exception, but it needs a reachable LM Studio server
+and does not wake the main chat. The desktop agent can edit the repo and run
+shell commands, but `run_shell` defaults to a 30 s timeout (the local release
+build currently takes ~50 s), file tools are workspace-sandboxed while
+`run_shell` is a normal user shell behind approval, and there is no built-in
+auto-update or self-relaunch. Installing into a privileged location, granting
+Accessibility/TCC permissions, and System Settings changes remain user actions.
 
 ## Requested by users in public discussion
 
@@ -38,8 +52,8 @@ does not have yet.
 | Request | State | Notes |
 | --- | --- | --- |
 | Telegram / Discord bridge | Planned | "If they add telegram it will become my main harness" - remote control of a running session |
-| Phone companion (Android / iPhone) | Partially covered | 0.49.0 serves one workspace to a phone over SSH/screen (⇧⌘B); a native app or LAN chat is still open; LAN-first |
-| Scheduled jobs (cron) | Partial | Dispatcher 0.8.x has a schedule/hold verb (`--schedule at:<ISO>` / `--run-after`) for held dispatch; a cron-style recurring trigger is still open |
+| Phone companion (Android / iPhone) | Partially covered | 0.49.0 serves one workspace to a phone over SSH/screen (⇧⌘B); the detached `screen` session survives quitting the app, and `Mobile/wsk.py --once` supports scripted runs. A native app or LAN chat is still open; LAN-first |
+| Scheduled jobs (cron) | Partial | Dispatcher has a one-shot schedule/hold verb (`--schedule at:<ISO>` / `--run-after`) for held model calls; there is no in-app recurring scheduler, automation UI, or file-change trigger. External launchd/cron can drive `Mobile/wsk.py --once` as a workaround |
 | Model load progress percentage | Nice to have | Loads report start/finish today; a percentage needs the CLI's TTY stream |
 | Multi-user auth | Not planned | Deliberately single-user; LAN-first with optional ACL-restricted Tailscale; conflicting goals |
 
@@ -59,13 +73,20 @@ cowcat.ai. Milestones run in order; each has its own exit criteria.
 | M0 | Verification pass | CLI part done; GUI waits for U2 | Every requirement below has recorded evidence; gaps confirmed or corrected |
 | M1 | Memory & skills continuity | **Shipped in 0.50.0** (`--agent-context-test`, 12 checks) | The agent applies the standing rules without being told where memory lives |
 | M2 | Import fidelity | **In progress (lmstudio/m2-import-fidelity)** | An imported session round-trips visibly identical, tool calls included; this is the gate for moving the workflow in, so it supersedes U/UI work. **Hard constraint (2026-12-18): LM Studio endpoints are allowed, but NO LM Studio or LM Link code or resources may ever be used — not on the import path, not anywhere.** Import now preserves reasoning/hidden/order/tool-execution state + skill import (newer-or-absent); spec `docs/superpowers/specs/2026-12-18-m2-import-fidelity-design.md`, plan `docs/superpowers/plans/2026-12-18-m2-import-fidelity.md`. |
-| M3 | Release-workflow parity | Proposed | Build → dist → publish stays inside cowcat.ai on the U2 command/settings surface; publishing still gated on order |
-| M4 | Cutover & rollback | Not started | Two consecutive real tasks completed in cowcat.ai end to end; includes a rollback path so the move is not one-way |
+| M3 | Release-workflow parity | Proposed | Build → dist → publish stays inside cowcat.ai on the U2 command/settings surface, including local install/relaunch and update steps; publishing still gated on order. Prerequisites: raise the agent shell timeout above the local build time (30 s default vs ~50 s build), document the privilege/TCC boundary (no sudo or System Settings changes by the agent), and require no silent self-update |
+| M4 | Cutover & rollback | Not started | Two consecutive real tasks completed in cowcat.ai end to end, including one build → test → install → relaunch cycle of cowcat.ai itself; includes a rollback path and an explicit statement of what remains interactive versus always-on |
 
 Verification steps V1–V6 and the gap register live with the milestone plan.
 The first three are already true today: any folder opens as a workspace, file
 and shell tools run inside it behind a sandbox, and LmStudio sessions import
 (`--import-lmstudio`).
+
+**Self-maintenance gaps folded into M3/M4 (2026-12-23).** M3's release parity
+must cover the local maintenance loop as well as distribution: longer shell
+timeouts for release builds, a safe replace/relaunch step for the running app,
+and explicit user hand-offs for root-owned installs and TCC/Accessibility
+grants. M4's cutover evidence must include one self-hosted build/install cycle;
+full-time unattended operation is tracked separately below rather than assumed.
 
 M1 landed on 2026-12-16: `AgentContext` injects the workspace's standing rules
 (the app's master memory store, injected as a bounded index) plus a bounded skill index as a
@@ -153,7 +174,9 @@ strict host-key checking; no LAN bind; `tailscale serve` not required.
 | Sensitive button GitHub page | Note to generate | Publish [`docs/SENSITIVE.md`](SENSITIVE.md) as a dedicated GitHub page (Pages/wiki) and swap the README's planned-page note for the live link. The page is the canonical statement of what Sensitive mode can and cannot do from a security standpoint. |
 | Notarized distribution | Deferred | Ad-hoc signing; first launch needs right-click Open. Developer ID + notarytool when ready |
 | Peer workspace access | Not started | Read-only browse and chat between cowcat.ai instances over the LAN; design and plan written |
-| Agent-orchestrated workers and research | Future milestone | Primary agents can set up and determine workers with the help of the dispatcher, and initiate deep research jobs directly from the main window |
+| Agent-orchestrated workers and research | Future milestone | Primary agents can set up and determine workers with the help of the dispatcher, and initiate deep research jobs directly from the main window. Dispatched jobs are text-only today; tool-enabled workers require the ToolRegistry/ToolPolicy and taint-gate path (see M8) |
+| Always-on / full-time operation | Not started | Launch at login/background agent service, recurring timers and file-change triggers, and headless wake; currently the GUI must stay open, while detached mobile chat plus `Mobile/wsk.py --once` (external cron/launchd) is the only long-running option. Tracked as M9 in `docs/MILESTONES-0.72.md` |
+| Self-update / local install loop | Partially covered by M3 | Build script produces the app locally, but there is no in-app auto-update or self-relaunch; replacing a root-owned bundle, granting Accessibility/TCC permissions, and System Settings changes remain user actions. The desktop shell timeout is 30 s by default, below the current ~50 s release build |
 | Native macOS UI | Spec + plan written; U0 ready | U0–U5 replace the custom shell with a native toolbar/sidebar/inspector, Settings window, tool windows, and accessible content; plan `docs/superpowers/plans/2026-12-18-macos-native-gui.md` |
 | Tailscale + SSH model fabric | Design written | Replaces LM Link with tailnet topology + SSH-forwarded loopback `/v1` endpoints; spec `docs/superpowers/specs/2026-12-18-tailnet-ssh-design.md` |
 | CI coverage for new selftests | **Enforced** | Release gate `scripts/release_check.sh` (a CI step) fails any release whose registered selftests are not run by CI |

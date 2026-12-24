@@ -1,7 +1,9 @@
 # Milestones after 0.71.0 — adapted plan
 
-**Status: approved 2026-12-18.** M5 is implemented and green; M6.0 (taint gate)
-is next, before M6.
+**Status: approved 2026-12-18; revised 2026-12-23** to fold in the operational
+review findings. M5 is implemented and green; M6.0 (taint gate) is next, before
+M6. M8 now states its text-only/tool-enabled worker boundary; M9 records the
+always-on operation and self-maintenance gap as post-0.74.
 
 Supersedes the ordering in `docs/ROADMAP.md` where they disagree. Inputs: the
 0.71.0 audit, `docs/migration-assessment.md`, and the two connector research
@@ -117,10 +119,42 @@ gate proven by test; disconnect revokes.
   collected per pane; local models preferred, bounds respected.
 - Each subagent is a bounded task with its own token ceiling; the parent never
   silently spends the whole budget.
+- Current dispatcher jobs are text-only and never call tools. M8 must state the
+  worker capability explicitly: review/research workers stay text-only; any
+  worker that reads/edits the workspace or runs commands goes through the
+  existing `ToolRegistry`/`ToolPolicy` path and the taint gate.
 - UI: one row per worker with state, model, tokens, cancel.
 
 **Exit:** N workers on one task; cancellation reclaims capacity; ledger shows the
-split; no increase in unaccounted calls.
+split; no increase in unaccounted calls; worker capability is explicit in
+records and UI.
+
+## M9 — Always-on operation & self-maintenance (post-0.74) · unscheduled
+
+**Problem:** cowcat.ai can be left open all day and used interactively, but it
+is not a full-time unattended service. The main agent runs only while the GUI is
+open; there is no launch-at-login/background service, recurring scheduler,
+automation UI, or file-change trigger. Mobile chat's detached `screen` session
+survives quitting the app, but needs a reachable LM Studio server and does not
+wake the main chat. `Mobile/wsk.py --once` plus external cron/launchd is the
+current workaround. There is also no built-in self-build/install/relaunch or
+auto-update loop.
+
+- Launch at login / optional background agent service, or an explicit headless
+  entry point that can be driven by launchd without a GUI session.
+- Recurring timers and event triggers (file change, queue completion, time)
+  that wake an agent turn, distinct from one-shot dispatcher held jobs.
+- Self-maintenance path for this repo: configurable shell timeout above the
+  release-build time (currently 30 s default vs ~50 s build), a build → test →
+  install → relaunch helper, and clear user hand-offs for root-owned installs,
+  Accessibility/TCC grants, and System Settings.
+- Conservative default tool policy for unattended runs, with per-trigger opt-in
+  and an audit trail; no silent auto-update.
+
+**Exit:** a scheduled trigger completes a workspace task unattended on a reboot
+or login; the same agent can build/install/relaunch cowcat.ai with only the
+documented privileged/TCC steps left to the user; every unattended run is
+logged and cancellable.
 
 ## Folded-in quick wins (ride with whichever milestone touches the file)
 
@@ -139,6 +173,9 @@ split; no increase in unaccounted calls.
   Dropbox, i.e. reviews; also the biggest prompt-injection surface).
 - Gmail read (restricted scope + CASA) — send-only stays the option.
 - Native UI rewrite (U0–U5) — parallel track, unchanged.
+- Launch-at-login/background agent daemon and recurring agent automation — M9,
+  post-0.74 (dispatcher one-shot held jobs and external `wsk.py --once` remain
+  the interim options).
 - Windows/Intel targets.
 
 ## Risk register
@@ -150,6 +187,7 @@ split; no increase in unaccounted calls.
 | Taint gate bypassed by a tool that forgets the flag | default-deny: tools must declare `sensitive: false` explicitly to be trusted |
 | Provider review delays (Drive/Box) | none of M5–M7 needs a review |
 | Subagents multiply cost | per-worker ceilings + bounds already enforced |
+| Unattended M9 runs execute shell commands without a user watching | conservative default policy, per-trigger opt-in, audit log, and cancellation |
 
 ## Gate changes required by this plan
 
