@@ -3706,20 +3706,41 @@ enum SelfTest {
         exit(ok ? 0 : 1)
     }
 
-    /// `--shelltimeout`: verifies a timed-out shell command (and its
-    /// grandchildren) do not survive.
+    /// `--shelltimeout`: verifies the timeout contract (120 s default, 600 s
+    /// cap, per-call timeout_seconds wins, env override for tests) and that a
+    /// timed-out command and its grandchildren do not survive.
     static func shellTimeout() -> Never {
-        setenv("BIONIC_METAL_SHELL_TIMEOUT", "1", 1)
+        unsetenv("COWCAT_AI_SHELL_TIMEOUT")
+        unsetenv("BIONIC_METAL_SHELL_TIMEOUT")
+        unsetenv("METAL_BIONIC_SHELL_TIMEOUT")
+        let defaultOK = ShellLimits.timeout(requested: nil) == ShellLimits.defaultTimeout
+            && ShellLimits.defaultTimeout >= 120
+        let explicitOK = ShellLimits.timeout(requested: 30) == 30
+            && ShellLimits.timeout(requested: 9_999) == ShellLimits.maxTimeout
+            && ShellLimits.timeout(requested: 0.1) == 1
+        setenv("COWCAT_AI_SHELL_TIMEOUT", "1", 1)
+        let envOK = ShellLimits.timeout(requested: nil) == 1
+            && ShellLimits.timeout(requested: 45) == 45
         let sandbox = FileManager.default.temporaryDirectory
             .appendingPathComponent("mb-shell-\(UUID().uuidString.prefix(6))")
         try? FileManager.default.createDirectory(at: sandbox,
                                                  withIntermediateDirectories: true)
         let tools = ToolRegistry(workspace: sandbox)
+        // An explicit per-call timeout beats the 1 s env override.
+        let explicit = tools.execute(
+            name: "run_shell",
+            argumentsJSON: "{\"command\":\"echo explicit-timeout\",\"timeout_seconds\":30}")
+        var explicitWins = false
+        if case .ok(let text) = explicit { explicitWins = text.contains("explicit-timeout") }
         let result = tools.execute(
             name: "run_shell",
             argumentsJSON: "{\"command\":\"sleep 60.123 & sleep 60.123\"}")
         var timedOut = false
-        if case .error(let message) = result { timedOut = message.contains("timed out") }
+        var hintOK = false
+        if case .error(let message) = result {
+            timedOut = message.contains("timed out")
+            hintOK = message.contains("timeout_seconds")
+        }
 
         // Any surviving `sleep 60.123` grandchild would match this pattern.
         let pgrep = Process()
@@ -3736,9 +3757,12 @@ enum SelfTest {
                 .split(whereSeparator: \.isNewline).count
         }
         try? FileManager.default.removeItem(at: sandbox)
-        let ok = timedOut && survivors == 0
+        let ok = timedOut && survivors == 0 && defaultOK && explicitOK && envOK
+            && explicitWins && hintOK
         emit(["status": ok ? "ok" : "error",
-              "timed_out": timedOut, "survivors": survivors])
+              "timed_out": timedOut, "survivors": survivors,
+              "default_120": defaultOK, "explicit_clamped": explicitOK,
+              "env_override": envOK, "explicit_wins": explicitWins, "hint": hintOK])
         exit(ok ? 0 : 1)
     }
 

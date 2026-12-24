@@ -4,6 +4,17 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.38 — 2026-12-24
+### Changed
+- **`run_shell` no longer times out a normal build or test run.** The default
+  timeout is now 120 s (was 30 s, below even a release build), and the tool
+  takes an optional `timeout_seconds` (1–600, default 120) so the agent can
+  ask for longer on builds or full test suites — local and SSH workspaces
+  alike. A timeout now tells the model the elapsed limit and how to retry
+  with a larger `timeout_seconds` instead of a bare "timed out". The env
+  override used by tests still wins when no per-call value is given.
+  GUIDE and the roadmap's M3 self-maintenance prerequisites updated.
+
 ## v0.72.10.37 — 2026-12-24
 ### Fixed
 - **`invalid request body` / "No tool output found for function call" on

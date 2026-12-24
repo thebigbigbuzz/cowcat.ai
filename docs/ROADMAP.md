@@ -37,8 +37,8 @@ app is open: there is no launch-at-login, background agent daemon, recurring
 scheduler, automation UI, or file-change trigger. Mobile chat's detached
 `screen` session is the exception, but it needs a reachable LM Studio server
 and does not wake the main chat. The desktop agent can edit the repo and run
-shell commands, but `run_shell` defaults to a 30 s timeout (the local release
-build currently takes ~50 s), file tools are workspace-sandboxed while
+shell commands, but `run_shell` defaults to a 120 s timeout (the local release
+build takes ~50 s; a call can ask for up to 600 s via `timeout_seconds`), file tools are workspace-sandboxed while
 `run_shell` is a normal user shell behind approval, and there is no built-in
 auto-update or self-relaunch. Installing into a privileged location, granting
 Accessibility/TCC permissions, and System Settings changes remain user actions.
@@ -73,7 +73,7 @@ cowcat.ai. Milestones run in order; each has its own exit criteria.
 | M0 | Verification pass | CLI part done; GUI waits for U2 | Every requirement below has recorded evidence; gaps confirmed or corrected |
 | M1 | Memory & skills continuity | **Shipped in 0.50.0** (`--agent-context-test`, 12 checks) | The agent applies the standing rules without being told where memory lives |
 | M2 | Import fidelity | **In progress (lmstudio/m2-import-fidelity)** | An imported session round-trips visibly identical, tool calls included; this is the gate for moving the workflow in, so it supersedes U/UI work. **Hard constraint (2026-12-18): LM Studio endpoints are allowed, but NO LM Studio or LM Link code or resources may ever be used — not on the import path, not anywhere.** Import now preserves reasoning/hidden/order/tool-execution state + skill import (newer-or-absent); spec `docs/superpowers/specs/2026-12-18-m2-import-fidelity-design.md`, plan `docs/superpowers/plans/2026-12-18-m2-import-fidelity.md`. |
-| M3 | Release-workflow parity | Proposed | Build → dist → publish stays inside cowcat.ai on the U2 command/settings surface, including local install/relaunch and update steps; publishing still gated on order. Prerequisites: raise the agent shell timeout above the local build time (30 s default vs ~50 s build), document the privilege/TCC boundary (no sudo or System Settings changes by the agent), and require no silent self-update |
+| M3 | Release-workflow parity | Proposed | Build → dist → publish stays inside cowcat.ai on the U2 command/settings surface, including local install/relaunch and update steps; publishing still gated on order. Prerequisites: raise the agent shell timeout above the local build time (done 2026-12-24: 120 s default, 600 s max per call via `timeout_seconds`; the build is ~50 s), document the privilege/TCC boundary (no sudo or System Settings changes by the agent), and require no silent self-update |
 | M4 | Cutover & rollback | Not started | Two consecutive real tasks completed in cowcat.ai end to end, including one build → test → install → relaunch cycle of cowcat.ai itself; includes a rollback path and an explicit statement of what remains interactive versus always-on |
 
 Verification steps V1–V6 and the gap register live with the milestone plan.
@@ -176,7 +176,7 @@ strict host-key checking; no LAN bind; `tailscale serve` not required.
 | Peer workspace access | Not started | Read-only browse and chat between cowcat.ai instances over the LAN; design and plan written |
 | Agent-orchestrated workers and research | Future milestone | Primary agents can set up and determine workers with the help of the dispatcher, and initiate deep research jobs directly from the main window. Dispatched jobs are text-only today; tool-enabled workers require the ToolRegistry/ToolPolicy and taint-gate path (see M8) |
 | Always-on / full-time operation | Not started | Launch at login/background agent service, recurring timers and file-change triggers, and headless wake; currently the GUI must stay open, while detached mobile chat plus `Mobile/wsk.py --once` (external cron/launchd) is the only long-running option. Tracked as M9 in `docs/MILESTONES-0.72.md` |
-| Self-update / local install loop | Partially covered by M3 | Build script produces the app locally, but there is no in-app auto-update or self-relaunch; replacing a root-owned bundle, granting Accessibility/TCC permissions, and System Settings changes remain user actions. The desktop shell timeout is 30 s by default, below the current ~50 s release build |
+| Self-update / local install loop | Partially covered by M3 | Build script produces the app locally, but there is no in-app auto-update or self-relaunch; replacing a root-owned bundle, granting Accessibility/TCC permissions, and System Settings changes remain user actions. The desktop shell timeout is 120 s by default, with up to 600 s per call via `timeout_seconds` |
 | Native macOS UI | Spec + plan written; U0 ready | U0–U5 replace the custom shell with a native toolbar/sidebar/inspector, Settings window, tool windows, and accessible content; plan `docs/superpowers/plans/2026-12-18-macos-native-gui.md` |
 | Tailscale + SSH model fabric | Design written | Replaces LM Link with tailnet topology + SSH-forwarded loopback `/v1` endpoints; spec `docs/superpowers/specs/2026-12-18-tailnet-ssh-design.md` |
 | CI coverage for new selftests | **Enforced** | Release gate `scripts/release_check.sh` (a CI step) fails any release whose registered selftests are not run by CI |

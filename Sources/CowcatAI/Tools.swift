@@ -75,9 +75,13 @@ final class ToolRegistry: @unchecked Sendable {
                                "required": ["path", "content"]]]],
             ["type": "function", "function": [
                 "name": "run_shell",
-                "description": "Run a shell command on the machine that owns the workspace (this Mac, or the SSH host), starting in the workspace folder. The shell is a normal user shell and is not confined to the workspace, so it can inspect the rest of the system (30 s timeout, 64 KB output cap). May require approval based on tool policy.",
+                "description": "Run a shell command on the machine that owns the workspace (this Mac, or the SSH host), starting in the workspace folder. The shell is a normal user shell and is not confined to the workspace, so it can inspect the rest of the system (64 KB output cap). Runs up to 120 s by default; pass timeout_seconds (up to 600) for builds or full test suites. May require approval based on tool policy.",
                 "parameters": ["type": "object",
-                               "properties": ["command": ["type": "string"]],
+                               "properties": [
+                                   "command": ["type": "string"],
+                                   "timeout_seconds": [
+                                       "type": "integer",
+                                       "description": "seconds before the command is terminated (1-600, default 120)"]],
                                "required": ["command"]]]],
         ]
         let webTools: [[String: Any]] = [
@@ -155,7 +159,9 @@ final class ToolRegistry: @unchecked Sendable {
             return backend.write(path: path, content: content)
         case "run_shell":
             guard let command = args["command"] as? String else { return .error("missing command") }
-            return backend.run(command: command)
+            let requested = (args["timeout_seconds"] as? NSNumber)?.doubleValue
+                ?? (args["timeout_seconds"] as? String).flatMap(Double.init)
+            return backend.run(command: command, timeout: requested)
         default:
             return .error("unknown tool: \(name)")
         }

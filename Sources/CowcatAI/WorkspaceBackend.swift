@@ -5,7 +5,33 @@ protocol WorkspaceBackend: Sendable {
     func list(path: String) -> ToolResult
     func read(path: String) -> ToolResult
     func write(path: String, content: String) -> ToolResult
-    func run(command: String) -> ToolResult
+    func run(command: String, timeout: TimeInterval?) -> ToolResult
+}
+
+/// Bounds for the agent's `run_shell` tool. The old 30 s default killed a
+/// normal release build (~50 s) and any real test suite; long commands can
+/// still ask for more time explicitly with `timeout_seconds`.
+enum ShellLimits {
+    static let defaultTimeout: TimeInterval = 120
+    static let maxTimeout: TimeInterval = 600
+    static let outputBytes = 64 * 1024
+
+    /// An explicit per-call timeout wins (clamped to 1...max); otherwise the
+    /// environment override used by tests and advanced setups; otherwise the
+    /// default.
+    static func timeout(requested: TimeInterval?) -> TimeInterval {
+        if let requested, requested > 0 {
+            return min(max(requested, 1), maxTimeout)
+        }
+        let env = ProcessInfo.processInfo.environment
+        let setting = env["COWCAT_AI_SHELL_TIMEOUT"]
+            ?? env["BIONIC_METAL_SHELL_TIMEOUT"]
+            ?? env["METAL_BIONIC_SHELL_TIMEOUT"]
+        if let value = Double(setting ?? ""), value > 0 {
+            return min(value, maxTimeout)
+        }
+        return defaultTimeout
+    }
 }
 
 // MARK: - Local (sandboxed) backend
@@ -148,7 +174,7 @@ final class LocalBackend: WorkspaceBackend, @unchecked Sendable {
         return all
     }
 
-    func run(command: String) -> ToolResult {
+    func run(command: String, timeout: TimeInterval? = nil) -> ToolResult {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/zsh")
         process.arguments = ["-lc", command]
@@ -180,10 +206,7 @@ final class LocalBackend: WorkspaceBackend, @unchecked Sendable {
             _ = buffer.group.wait(timeout: .now() + 2)
             return .error("failed to launch shell: \(error.localizedDescription)")
         }
-        let timeoutSetting = ProcessInfo.processInfo.environment["COWCAT_AI_SHELL_TIMEOUT"]
-            ?? ProcessInfo.processInfo.environment["BIONIC_METAL_SHELL_TIMEOUT"]
-            ?? ProcessInfo.processInfo.environment["METAL_BIONIC_SHELL_TIMEOUT"]
-        let limit = Double(timeoutSetting ?? "") ?? 30
+        let limit = ShellLimits.timeout(requested: timeout)
         let deadline = Date().addingTimeInterval(limit)
         while process.isRunning, Date() < deadline { usleep(50_000) }
         if process.isRunning {
@@ -195,7 +218,9 @@ final class LocalBackend: WorkspaceBackend, @unchecked Sendable {
             if process.isRunning { kill(process.processIdentifier, SIGKILL) }
             process.waitUntilExit()
             _ = buffer.group.wait(timeout: .now() + 2)
-            return .error("command timed out after \(Int(limit))s and was terminated")
+            return .error("command timed out after \(Int(limit))s and was terminated. "
+                + "Re-run with a larger timeout_seconds (up to \(Int(ShellLimits.maxTimeout))s) "
+                + "or split the work into a narrower command.")
         }
         process.waitUntilExit()
         // Reap stragglers and force pipe EOF so a background grandchild holding
@@ -239,9 +264,10 @@ final class SSHBackend: WorkspaceBackend, @unchecked Sendable {
         } catch { return .error(error.localizedDescription) }
     }
 
-    func run(command: String) -> ToolResult {
+    func run(command: String, timeout: TimeInterval? = nil) -> ToolResult {
         do {
-            let (status, output) = try client.runCommand(command)
+            let limit = ShellLimits.timeout(requested: timeout)
+            let (status, output) = try client.runCommand(command, timeout: limit)
             return .ok("exit \(status)\n" + output)
         } catch { return .error(error.localizedDescription) }
     }

@@ -328,7 +328,8 @@ Safety rules:
   the workspace folder and **not** confined to it — that is how the agent can
   inspect the rest of your system, including external drives under `/Volumes`,
   when a task needs a path outside the workspace. Approve shell commands with
-  that in mind.
+  that in mind. Commands run up to 120 s by default; the agent can pass
+  `timeout_seconds` (up to 600) for builds or full test suites.
 - Approval is default-deny: **Esc** declines, and there is deliberately no
   keyboard shortcut for Approve, so a stray Return cannot approve a call.
 - Never approve a command you don't trust.
