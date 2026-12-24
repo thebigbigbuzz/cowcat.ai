@@ -3,6 +3,17 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.14.26 — 2026-12-24
+### Fixed
+- Rolling minute/hour windows on a family that mixes exempt and bounded
+  classes (`lmstudio-local`: on-device models plus LM Link peers) now use
+  per-class call/token timestamps. Previously the exempt class's *daily*
+  request count was subtracted from the windowed family stamps, which could
+  cancel a bounded LM Link peer's recent calls (undercounting the rate limit),
+  while exempt tokens still counted toward the family's token window.
+- `record_call` and `prune_call_times` maintain the per-class timestamps;
+  legacy buckets without them keep the old fallback.
+
 ## v0.14.25 — 2026-12-23
 ### Added
 - Layered admission bounds: `daily_requests`, `hourly_requests`,

@@ -4,6 +4,18 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.31 — 2026-12-24
+### Fixed
+- **Copilot Auto drops a rejected selection immediately.** A 401/403 from the
+  Auto router now clears the cached selection as well as the token cache, so a
+  concurrent turn cannot reuse an expired session token. (Found in the
+  LAN-coder code review of 0.72.10.27–30.)
+- **Mixed-family rolling windows count only bounded traffic.** In a family that
+  holds both exempt and bounded classes (`lmstudio-local` serves on-device
+  models and LM Link peers), per-class timestamps now drive the minute/hour
+  request and token windows, so on-device traffic neither cancels nor consumes
+  an LM Link peer's caps. Dispatcher 0.14.26.
+
 ## v0.72.10.30 — 2026-12-23
 ### Added
 - **Copilot Auto and a Responses API client.** Copilot Free/Student (auto-only)

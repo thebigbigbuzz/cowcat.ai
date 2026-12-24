@@ -1622,10 +1622,27 @@ def today_family(state, family):
 
 def prune_call_times(fe, max_entries=400):
     fam_now = datetime.now(PACIFIC)
-    fe["call_times"] = [t for t in fe.get("call_times", [])
-                        if fam_now - datetime.fromisoformat(t) < timedelta(minutes=5)][-max_entries:]
-    fe["token_times"] = [t for t in fe.get("token_times", [])
-                         if fam_now - datetime.fromisoformat(t["ts"]) < timedelta(minutes=5)][-max_entries:]
+
+    def _recent(items, key):
+        out = []
+        for item in items or []:
+            try:
+                stamp = item[key] if key else item
+                if fam_now - datetime.fromisoformat(stamp) < timedelta(minutes=5):
+                    out.append(item)
+            except (TypeError, ValueError, KeyError):
+                continue
+        return out[-max_entries:]
+
+    fe["call_times"] = _recent(fe.get("call_times", []), None)
+    fe["token_times"] = _recent(fe.get("token_times", []), "ts")
+    for bucket in (fe.get("by_class") or {}).values():
+        if not isinstance(bucket, dict):
+            continue
+        if bucket.get("call_times"):
+            bucket["call_times"] = _recent(bucket["call_times"], None)
+        if bucket.get("token_times"):
+            bucket["token_times"] = _recent(bucket["token_times"], "ts")
 
 
 def _quota_reset_text():
@@ -1730,6 +1747,15 @@ def record_call(state, family, in_tokens=0, out_tokens=0, duration_s=None,
     fe["call_times"].extend([ts] * n)
     if in_tokens:
         fe.setdefault("token_times", []).append({"ts": ts, "n": int(in_tokens)})
+    if klass:
+        # Per-class timestamps let a mixed family (on-device local + LM Link
+        # peers share `lmstudio-local`) keep its rolling windows apart.
+        cb = fe.setdefault("by_class", {}).setdefault(
+            klass, {"requests": 0, "in": 0, "out": 0, "cost_usd": 0.0})
+        cb.setdefault("call_times", []).extend([ts] * n)
+        if in_tokens:
+            cb.setdefault("token_times", []).append(
+                {"ts": ts, "n": int(in_tokens)})
     prune_call_times(fe)
 
 
@@ -9223,34 +9249,62 @@ def _nonlocal_totals(fams):
     return req, tok
 
 
+def _iso_in_window(ts, since):
+    try:
+        return datetime.fromisoformat(ts) >= since
+    except (TypeError, ValueError):
+        return False
+
+
 def _recent_calls(f, since):
-    """Requests recorded for one family at/after `since` (aware Pacific)."""
-    stamps = 0
-    for ts in f.get("call_times") or []:
-        try:
-            if datetime.fromisoformat(ts) >= since:
-                stamps += 1
-        except (TypeError, ValueError):
-            continue
-    if f.get("by_class"):
-        # Exempt (own-hardware) turns in the same bucket are not counted.
-        bc = f.get("by_class") or {}
+    """Requests recorded for one family at/after `since` (aware Pacific).
+
+    A bucket can mix exempt (own-hardware) and bounded classes: LM Link peers
+    are classed `lmstudio-cloud` but share `lmstudio-local` with on-device
+    models. Prefer per-class timestamps so an exempt class never cancels or
+    consumes a bounded class's rolling window; legacy buckets without class
+    timestamps fall back to the family list minus the exempt day count."""
+    bc = f.get("by_class")
+    if isinstance(bc, dict) and bc:
+        bounded = [b for name, b in bc.items()
+                   if name not in EXEMPT_CLASSES and isinstance(b, dict)]
+        if bounded and any("call_times" in b for b in bounded):
+            return sum(1 for b in bounded
+                       for ts in (b.get("call_times") or [])
+                       if _iso_in_window(ts, since))
+        stamps = sum(1 for ts in (f.get("call_times") or [])
+                     if _iso_in_window(ts, since))
         exempt = sum(int((bc.get(name) or {}).get("requests") or 0)
                      for name in EXEMPT_CLASSES)
-        stamps = max(0, stamps - exempt)
-    return stamps
+        return max(0, stamps - exempt)
+    return sum(1 for ts in (f.get("call_times") or [])
+               if _iso_in_window(ts, since))
 
 
 def _recent_tokens(f, since):
-    """Input tokens recorded for one family at/after `since` (aware Pacific)."""
-    total = 0
-    for entry in f.get("token_times") or []:
-        try:
-            if datetime.fromisoformat(entry["ts"]) >= since:
-                total += int(entry.get("n") or 0)
-        except (TypeError, ValueError, KeyError):
-            continue
-    return total
+    """Input tokens recorded for one family at/after `since` (aware Pacific).
+
+    Mixed buckets use bounded-class token timestamps when present, matching
+    `_recent_calls`."""
+    def _sum(entries):
+        total = 0
+        for entry in entries or []:
+            try:
+                if datetime.fromisoformat(entry["ts"]) >= since:
+                    total += int(entry.get("n") or 0)
+            except (TypeError, ValueError, KeyError):
+                continue
+        return total
+
+    bc = f.get("by_class")
+    if isinstance(bc, dict) and bc:
+        bounded = [b for name, b in bc.items()
+                   if name not in EXEMPT_CLASSES and isinstance(b, dict)]
+        if not bounded:
+            return 0
+        if any("token_times" in b for b in bounded):
+            return sum(_sum(b.get("token_times")) for b in bounded)
+    return _sum(f.get("token_times"))
 
 
 def _rate_retry_after(stamps, now, window_s=60.0):

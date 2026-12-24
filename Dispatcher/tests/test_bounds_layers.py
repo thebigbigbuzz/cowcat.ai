@@ -279,6 +279,86 @@ class LoopGuardTest(_TempHome):
                                           {"model": "m", "messages": [{"content": "y"}]}))
 
 
+class MixedClassWindowTest(_TempHome):
+    """lmstudio-local mixes exempt on-device models with bounded LM Link peers.
+
+    An exempt class's day count must not cancel (or add to) a bounded class's
+    rolling minute/hour window."""
+
+    def test_exempt_day_count_does_not_cancel_bounded_recent_calls(self):
+        cfg = dict(GENEROUS)
+        cfg["requests_per_minute"] = 2
+        self.write_config(cfg)
+        now = datetime.now(router.PACIFIC)
+        recent = [(now - timedelta(seconds=s)).isoformat() for s in (12, 4)]
+        old = [(now - timedelta(hours=2)).isoformat()] * 50
+        day = router.pacific_today()
+        st = {"days": {day: {"families": {
+            "lmstudio-local": {
+                "requests": 52, "input_tokens": 600, "output_tokens": 0,
+                "call_times": old + recent,
+                "token_times": [{"ts": t, "n": 50} for t in old]
+                    + [{"ts": t, "n": 100} for t in recent],
+                "by_class": {
+                    "local": {"requests": 50, "in": 0, "out": 0,
+                              "call_times": old},
+                    "lmstudio-cloud": {"requests": 2, "in": 200, "out": 0,
+                                       "call_times": recent,
+                                       "token_times": [{"ts": t, "n": 100}
+                                                        for t in recent]},
+                },
+            },
+        }}}}
+        snap = router.bounds_snapshot(st, "lmstudio-local",
+                                      klass="lmstudio-cloud")
+        self.assertFalse(snap["ok"], snap["reason"])
+        self.assertIn("request rate limit reached (3 of 2 requests/min)",
+                      snap["reason"])
+        self.assertEqual(snap["used"]["family_requests_min"], 2)
+
+    def test_exempt_recent_tokens_do_not_block_bounded_tokens(self):
+        cfg = dict(GENEROUS)
+        cfg["tokens_per_minute"] = 1000
+        self.write_config(cfg)
+        now = datetime.now(router.PACIFIC)
+        recent = [(now - timedelta(seconds=s)).isoformat() for s in (20, 10, 5)]
+        day = router.pacific_today()
+        st = {"days": {day: {"families": {
+            "lmstudio-local": {
+                "requests": 3, "input_tokens": 5300, "output_tokens": 0,
+                "call_times": recent,
+                "token_times": [{"ts": t, "n": 5000} for t in recent]
+                    + [{"ts": recent[0], "n": 300}],
+                "by_class": {
+                    "local": {"requests": 1, "in": 5000, "out": 0,
+                              "call_times": recent[:1],
+                              "token_times": [{"ts": t, "n": 5000}
+                                              for t in recent]},
+                    "lmstudio-cloud": {"requests": 1, "in": 300, "out": 0,
+                                       "call_times": recent[:1],
+                                       "token_times": [{"ts": recent[0],
+                                                        "n": 300}]},
+                },
+            },
+        }}}}
+        snap = router.bounds_snapshot(st, "lmstudio-local", est_tokens=200,
+                                      klass="lmstudio-cloud")
+        self.assertTrue(snap["ok"], snap["reason"])
+        self.assertEqual(snap["used"]["family_tokens_min"], 300)
+
+    def test_record_call_tracks_per_class_windows(self):
+        self.write_config(GENEROUS)
+        st = {"days": {}}
+        router.record_call(st, "lmstudio-local", 10, 2, klass="local")
+        fe = st["days"][router.pacific_today()]["families"]["lmstudio-local"]
+        bucket = fe["by_class"]["local"]
+        self.assertEqual(len(bucket["call_times"]), 1)
+        self.assertEqual(bucket["token_times"][0]["n"], 10)
+        since = datetime.now(router.PACIFIC) - timedelta(minutes=1)
+        self.assertEqual(router._recent_calls(fe, since), 0)
+        self.assertEqual(router._recent_tokens(fe, since), 0)
+
+
 class LoopGuardCallTest(_Harness):
     """End-to-end: the guard trips before the fourth identical provider call."""
 

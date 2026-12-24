@@ -101,6 +101,9 @@ enum CopilotAuto {
         }
         if http.statusCode == 401 || http.statusCode == 403 {
             CopilotAuth.invalidate()
+            // The rejected bearer may also have left a dead selection cached;
+            // clear it here so a concurrent caller cannot reuse it.
+            invalidate()
         }
         guard http.statusCode == 200 else {
             throw LLMClient.ClientError.http(
