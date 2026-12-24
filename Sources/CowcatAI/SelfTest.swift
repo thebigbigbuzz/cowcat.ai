@@ -133,6 +133,16 @@ enum SelfTest {
         let reasoningEffortOK = LLMClient.reasoningEffortValue("auto") == nil
             && LLMClient.reasoningEffortValue("off") == "none"
             && LLMClient.reasoningEffortValue("high") == "high"
+        // Routed LAN/LM Link models (local: and llamaswap:) must not receive
+        // the default 4096-token transport cap; hosted open-network routes do.
+        let openNetworkCapOK = LLMClient.defaultOpenNetworkMaxTokens(
+                for: "local:device:qwen") == nil
+            && LLMClient.defaultOpenNetworkMaxTokens(
+                for: "llamaswap:box:qwen") == nil
+            && LLMClient.defaultOpenNetworkMaxTokens(
+                for: "open:huggingface:Qwen/Qwen3") == 4096
+            && LLMClient.defaultOpenNetworkMaxTokens(
+                for: "cloud:lmstudio/model") == 4096
         // OpenAI-compatible servers (llama.cpp) accept only one system message,
         // at index 0. Three injected context prefixes must fold into one.
         let folded = LLMClient.normalizedOpenAIMessages([
@@ -679,7 +689,8 @@ enum SelfTest {
                     && shellOK && shellPipeOK && symlinkBlocked && geminiOK
                     && geminiToolParseOK && geminiToolBodyOK && toolCallsParseOK
                     && gemSchemaAnyOfOK && geminiSignatureFallbackOK
-                    && reasoningEffortOK && openAIMessageNormalizeOK
+                    && reasoningEffortOK && openNetworkCapOK
+                    && openAIMessageNormalizeOK
                     && workspacesOK && urlOK && tokenOK && windowingOK && tokenizerOK
                     && charBudgetOK && sseEventOK && boundedReadOK
                     && markdownViewerOK && memoryOK && schemeOK && normOK && hintOK
@@ -707,6 +718,7 @@ enum SelfTest {
                                   "tool_calls_parse": toolCallsParseOK,
                                   "gemini_schema_anyof": gemSchemaAnyOfOK,
                                   "reasoning_effort": reasoningEffortOK,
+                                  "open_network_output_cap": openNetworkCapOK,
                                   "openai_message_normalize": openAIMessageNormalizeOK,
                                   "transcript_text": transcriptTextOK,
                                   "transcript_render": transcriptRenderOK,

@@ -2855,6 +2855,16 @@ def _apply_mobile_gemini(body):
     return body
 
 
+def is_local_or_lan_provider(provider, entry=None):
+    """True for own-hardware routes: This Mac, LM Link, and llama-swap.
+
+    These models have no default output-token cap: their server/context and
+    stop conditions govern the reply. Hosted providers keep bounded defaults.
+    """
+    provider = (entry or {}).get("provider") or provider
+    return provider in ("lmstudio-local", "llamaswap")
+
+
 def mobile_mode(args=None, environment=None):
     """True when the caller is a phone session.
 
@@ -3805,7 +3815,11 @@ def cmd_openai_call(args):
     if args.max_output_tokens is not None:
         body["max_tokens"] = args.max_output_tokens
     if mobile_mode(args):
-        body.setdefault("max_tokens", MOBILE_OUTPUT_TOKENS)
+        # Mobile mode's terse default cap applies to hosted providers only.
+        # A LAN/LM Link model must never be silently truncated by the phone
+        # transport; an explicit --max-output-tokens still sets a budget.
+        if not is_local_or_lan_provider(provider, entry):
+            body.setdefault("max_tokens", MOBILE_OUTPUT_TOKENS)
         msgs = body.setdefault("messages", [])
         if msgs and msgs[0].get("role") == "system":
             msgs[0]["content"] = (str(msgs[0].get("content") or "") + "\n\n"
@@ -8885,8 +8899,6 @@ def cmd_interact(args):
     local_wake = wake_local()
     mobile = mobile_mode(args)
     sensitive = sensitive_mode()
-    if mobile and args.max_output_tokens is None:
-        args.max_output_tokens = MOBILE_OUTPUT_TOKENS
     privacy_domain = getattr(args, "privacy", None) or "wan-allowed"
     # Sensitive mode clamps to trusted-LAN (on-device + fully LAN-only); an
     # explicit this-device stays stricter, and WAN is never admitted.
@@ -8950,6 +8962,13 @@ def cmd_interact(args):
             _forward_child_failure(proc, "interact_dispatch")
         dispatch = json.loads(proc.stdout)
     primary = dispatch["primary"]["model"]
+    # The phone mode default output cap is for hosted providers. Local/LAN
+    # models keep their own uncapped generation limits.
+    if mobile and args.max_output_tokens is None:
+        _prov, _entry = _registry_model(
+            registry_with_llamaswap(load_registry_strict()), primary)
+        if not is_local_or_lan_provider(_prov, _entry):
+            args.max_output_tokens = MOBILE_OUTPUT_TOKENS
     fallbacks = [f["model"] for f in dispatch.get("fallbacks", [])][:3]
     why = ((dispatch.get("primary") or {}).get("rationale")
            or "explicit model requested")

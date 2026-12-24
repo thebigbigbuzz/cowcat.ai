@@ -462,8 +462,16 @@ enum ClientError: Error, LocalizedError {
                 "messages": LLMClient.normalizedOpenAIMessages(messages)
                     .map { $0.jsonObject() },
                 "stream": false,
-                "max_tokens": maxOutputTokens ?? 4096,
             ]
+            // A LAN/LM Link model must not be silently cut off at a default
+            // token cap. Callers that need a budget (title scan, research)
+            // still pass maxOutputTokens explicitly; normal chat omits it so
+            // the server's own context/stop limits govern the reply.
+            if let maxOutputTokens {
+                body["max_tokens"] = maxOutputTokens
+            } else if let cap = Self.defaultOpenNetworkMaxTokens(for: routerModel) {
+                body["max_tokens"] = cap
+            }
             if let tools, !tools.isEmpty {
                 body["tools"] = tools
                 body["tool_choice"] = "auto"
@@ -512,6 +520,17 @@ extension LLMClient {
                                  content: system.map(\.content).joined(separator: "\n\n"))
         rest.insert(merged, at: 0)
         return rest
+    }
+
+    /// Default reply cap for dispatcher-routed open-network calls. Hosted
+    /// routes stay bounded; local/LAN routes (including LM Link devices) are
+    /// uncapped so a long answer is never truncated by the transport.
+    static func defaultOpenNetworkMaxTokens(for routerModel: String) -> Int? {
+        if routerModel.hasPrefix("local:")
+            || routerModel.hasPrefix("llamaswap:") {
+            return nil
+        }
+        return 4096
     }
 
     /// Builds a Gemini generateContent body from chat messages, including

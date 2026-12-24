@@ -308,6 +308,50 @@ class RouterTest(unittest.TestCase):
             self.assertIsNone(body.get("max_tokens"))
             self.assertEqual([m["role"] for m in body["messages"]], ["user"])
 
+    def test_mobile_mode_does_not_cap_lan_or_llamaswap(self):
+        """A LAN/LM Link model keeps its own output limit in phone mode."""
+        with StubServer(mode="openai") as server:
+            env = {"LMSTUDIO_BASE_URL":
+                   "http://127.0.0.1:%d/v1" % server.port,
+                   "COWCAT_AI_WAKE_LOCAL_MODELS": "0"}
+            # LM Link / local model through the local OpenAI adapter.
+            p = self.run_router(
+                "openai-call", "--model",
+                "local:lmstudio-community/Qwen3-14B-MLX-4bit",
+                "--prompt", "hi", "--mobile", "--json", env=env)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            body = json.loads(server.last_body)
+            self.assertNotIn("max_tokens", body,
+                             "a LAN/LM Link model must not get a default cap")
+            self.assertIn("Mobile mode",
+                          body["messages"][0]["content"])
+            # llama-swap LAN route.
+            with open(os.path.join(self.tmp, "config.json"), "w") as f:
+                json.dump({"api_key": "dummy", "paid_enabled": True,
+                           "llamaswap": {"servers": [{
+                               "id": "lanbox",
+                               "base_url":
+                                   "http://127.0.0.1:%d" % server.port,
+                               "key_env": "LLAMASWAP_TEST_KEY"}]},
+                           "llamaswap_keys": {"lanbox": "test-key"}}, f)
+            with open(self.registry) as f:
+                reg = json.load(f)
+            reg["llamaswap"] = {"models": [{
+                "id": "llamaswap:lanbox:qwen-test",
+                "name": "llamaswap:lanbox:qwen-test",
+                "api_model": "qwen-test", "server": "lanbox",
+                "family": "llamaswap", "tier": "free",
+                "capability_class": "strong", "privacy": "lan",
+                "max_concurrency": 1}]}
+            with open(self.registry, "w") as f:
+                json.dump(reg, f)
+            p = self.run_router(
+                "openai-call", "--model", "llamaswap:lanbox:qwen-test",
+                "--prompt", "hi", "--mobile", "--json", env=env)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertNotIn("max_tokens", json.loads(server.last_body),
+                             "a llama-swap LAN model must not get a default cap")
+
     def test_dispatch_in_mobile_mode_is_latency_sensitive(self):
         p = self.run_router("dispatch", "--task", "rename a variable", "--json",
                             "--mobile", env={"COWCAT_AI_WAKE_LOCAL_MODELS": "0"})
@@ -3864,6 +3908,29 @@ class InteractLargePayloadTest(_Harness):
         self.assertIn(mod.MOBILE_INSTRUCTION, captured.get("prompt", ""),
                       "mobile instruction survives the stdin payload")
         self.assertNotIn("--prompt", captured["qargs"])
+
+    def test_mobile_interact_does_not_cap_lan_primary(self):
+        tmp = tempfile.mkdtemp(prefix="router-ip-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        mod = self._load_router(tmp)
+        captured = self._capture(mod)
+        mod.cmd_interact(self._ns(
+            model="local:lmstudio-community/Qwen3-14B-MLX-4bit",
+            task="summarize locally", mobile=True))
+        self.assertNotIn("--max-output-tokens", captured["qargs"],
+                         "mobile default must not cap a LAN model")
+
+    def test_mobile_interact_keeps_cap_for_hosted_primary(self):
+        tmp = tempfile.mkdtemp(prefix="router-ip-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        mod = self._load_router(tmp)
+        captured = self._capture(mod)
+        mod.cmd_interact(self._ns(
+            model="models/gemini-flash-latest", task="summarize", mobile=True))
+        q = captured["qargs"]
+        self.assertIn("--max-output-tokens", q)
+        i = q.index("--max-output-tokens")
+        self.assertEqual(q[i + 1], str(mod.MOBILE_OUTPUT_TOKENS))
 
     def test_mobile_prompt_file_keeps_mobile_instruction(self):
         tmp = tempfile.mkdtemp(prefix="router-ip-")
