@@ -65,7 +65,10 @@ enum DispatcherTools {
                  the prompt text is all they see. Never tell a worker to open a \
                  path. Prefer path/ref over pasting text: the dispatcher reads \
                  the file and sends its contents, so its bytes never enter this \
-                 conversation.
+                 conversation. timeout_seconds extends slow local/LAN jobs \
+                 (default 1 h for LAN/local; max 7 days). Code work runs with \
+                 thinking off by default; set thinking_budget > 0 to allow \
+                 reasoning, or 0 to disable thinking for any task.
                  """,
                  ["tasks": ["type": "array",
                             "description": "Up to 8 self-contained tasks in one call; returns one id line per item. An item is a string, or an object with exactly one of prompt (inline text), path (a file in this workspace, its memory store, or dispatcher state), or ref (memory:<slug>). Path/ref content is read by the dispatcher and never enters this conversation: prefer it for anything longer than a couple of paragraphs. Keep an inline prompt within max_prompt_chars (default 6000); split larger input.",
@@ -78,6 +81,7 @@ enum DispatcherTools {
                                      "ref": ["type": "string", "description": "memory:<slug> for this workspace's store, memory:master:<slug> for the shared store."],
                                      "instruction": ["type": "string", "description": "What to do with the referenced file; becomes the first line of the prompt."],
                                      "delivery": ["type": "string", "enum": ["push", "inject", "notify"]],
+                                     "thinking_budget": ["type": "integer", "description": "Per-item override: 0 disables thinking; > 0 allows reasoning (overrides the code default)."],
                                  ],
                                  "required": []]]]],
                   "max_prompt_chars": ["type": "integer",
@@ -99,8 +103,12 @@ enum DispatcherTools {
                   "private_only": ["type": "boolean",
                                    "description": "Restrict to on-device models (nothing leaves the machine)."],
                   "max_output_tokens": ["type": "integer"],
+                  "thinking_budget": ["type": "integer",
+                                      "description": "0 disables thinking; > 0 allows reasoning. Omit for the default: off for code tasks, model default otherwise. Inherited by tasks[] items that omit it."],
                   "max_attempts": ["type": "integer",
                                    "description": "Retries with fallback models on failure. Default 3."],
+                  "timeout_seconds": ["type": "integer",
+                                      "description": "Per-job timeout in seconds (10-604800). Omit for the default: 600 s hosted, 3600 s LAN/local or the app's LAN/local timeout setting. Raise it for very slow local servers."],
                   "delivery": ["type": "string", "enum": ["push", "inject", "notify"],
                                "description": "push (default): a DISPATCHER notice is added to this conversation and wakes the primary when idle; inject: the notice waits for the next turn; notify: collect with dispatcher_result yourself."]],
                  ["task"]),
@@ -239,8 +247,9 @@ enum DispatcherTools {
                     let text = await DispatcherTools.runDispatcherBatch(
                         tasks, maxOutputTokens: int(args["max_output_tokens"]),
                         promptCap: batchCap,
-                        workspace: context) {
-                        prompt, promptFile, delivery, maxOut in
+                        workspace: context,
+                        thinkingBudget: routing.thinkingBudget) {
+                        prompt, promptFile, delivery, maxOut, thinkingBudget in
                         try await router.interact(
                             task: String(prompt.prefix(200)),
                             prompt: promptFile == nil ? prompt : nil,
@@ -251,7 +260,9 @@ enum DispatcherTools {
                             privateOnly: routing.privateOnly,
                             priority: routing.priority,
                             maxOutputTokens: maxOut,
+                            thinkingBudget: thinkingBudget,
                             maxAttempts: routing.maxAttempts,
+                            timeout: routing.timeoutSeconds,
                             delivery: delivery,
                             controller: RouterController.identity)
                     }
@@ -302,7 +313,11 @@ enum DispatcherTools {
                     privateOnly: bool(args["private_only"]) ?? false,
                     priority: nonEmpty(args["priority"]) ?? "normal",
                     maxOutputTokens: int(args["max_output_tokens"]),
+                    thinkingBudget: DispatcherTools.clampedThinkingBudget(
+                        int(args["thinking_budget"])),
                     maxAttempts: int(args["max_attempts"]),
+                    timeout: DispatcherTools.clampedTimeoutSeconds(
+                        int(args["timeout_seconds"])),
                     delivery: nonEmpty(args["delivery"]) ?? "push",
                     controller: RouterController.identity)
                 // Token-lean single submit: the full interact payload carries
@@ -310,6 +325,9 @@ enum DispatcherTools {
                 var compact: [String: Any] = [:]
                 for key in ["interaction_id", "job_id", "status", "model", "why"] {
                     if let value = payload[key] { compact[key] = value }
+                }
+                if let budget = payload["thinking_budget"] {
+                    compact["thinking_budget"] = budget
                 }
                 if let warnings = payload["warnings"] as? [String],
                    !warnings.isEmpty { compact["warnings"] = warnings }
@@ -452,14 +470,32 @@ enum DispatcherTools {
     /// submission, not just the single form.
     static func batchRoutingOptions(_ args: [String: Any]) -> (
         model: String?, policy: String, complexity: String, priority: String,
-        needs: String?, privateOnly: Bool, maxAttempts: Int?) {
+        needs: String?, privateOnly: Bool, maxAttempts: Int?,
+        timeoutSeconds: Int?, thinkingBudget: Int?) {
         (model: nonEmpty(args["model"]),
          policy: nonEmpty(args["policy"]) ?? "balanced",
          complexity: nonEmpty(args["complexity"]) ?? "medium",
          priority: nonEmpty(args["priority"]) ?? "normal",
          needs: nonEmpty(args["needs"]),
          privateOnly: bool(args["private_only"]) ?? false,
-         maxAttempts: int(args["max_attempts"]))
+         maxAttempts: int(args["max_attempts"]),
+         timeoutSeconds: clampedTimeoutSeconds(int(args["timeout_seconds"])),
+         thinkingBudget: clampedThinkingBudget(int(args["thinking_budget"])))
+    }
+
+    /// Per-dispatch thinking budget for dispatcher_interact: nil keeps the
+    /// dispatcher default (off for code tasks, model default otherwise); 0
+    /// disables thinking; > 0 allows reasoning. Clamped to 0 ... 100000.
+    static func clampedThinkingBudget(_ value: Int?) -> Int? {
+        guard let value else { return nil }
+        return min(max(value, 0), 100_000)
+    }
+
+    /// Per-job timeout in seconds for dispatcher_interact: nil/0 keeps the
+    /// location-aware default; otherwise clamped to 10 s ... 7 days.
+    static func clampedTimeoutSeconds(_ value: Int?) -> Int? {
+        guard let value, value > 0 else { return nil }
+        return min(max(value, 10), 604_800)
     }
 
     /// Pure partition of inbox rows by pre-resolved claim outcomes. Rows are
@@ -649,7 +685,8 @@ enum DispatcherTools {
     report ids -> end turn. Never poll; a DISPATCHER notice carries each \
     completion, and dispatcher_result accepts and reads it. Workers have no \
     tools or filesystem: for files pass a {path, instruction} task \
-    (inside this workspace; raise max_prompt_chars).
+    (inside this workspace; raise max_prompt_chars). Code tasks run with \
+    thinking off (thinking_budget > 0 allows it).
     """
 
     // MARK: - Job-type planning
@@ -868,6 +905,7 @@ enum DispatcherTools {
         let prompt: String
         let delivery: String
         let file: URL?
+        let thinkingBudget: Int?
     }
 
     /// Decode one `tasks[]` item: a plain string or an object with "prompt"
@@ -876,6 +914,7 @@ enum DispatcherTools {
     static func decodeBatchItem(_ item: Any) -> BatchItem? {
         let prompt: String
         var delivery = "push"
+        var thinkingBudget: Int? = nil
         if let s = item as? String {
             prompt = s.trimmingCharacters(in: .whitespacesAndNewlines)
         } else if let obj = item as? [String: Any] {
@@ -889,11 +928,16 @@ enum DispatcherTools {
                 }
                 delivery = d
             }
+            if obj["thinking_budget"] != nil {
+                guard let b = int(obj["thinking_budget"]) else { return nil }
+                thinkingBudget = clampedThinkingBudget(b)
+            }
         } else {
             return nil
         }
         guard !prompt.isEmpty else { return nil }
-        return BatchItem(prompt: prompt, delivery: delivery, file: nil)
+        return BatchItem(prompt: prompt, delivery: delivery, file: nil,
+                         thinkingBudget: thinkingBudget)
     }
 
     /// A path/ref object that arrived as a JSON string inside `tasks[]` is
@@ -908,7 +952,8 @@ enum DispatcherTools {
                 as? [String: Any],
               obj["path"] != nil || obj["ref"] != nil,
               obj.keys.allSatisfy({
-                  ["path", "ref", "instruction", "delivery", "prompt"].contains($0)
+                  ["path", "ref", "instruction", "delivery", "prompt",
+                   "thinking_budget"].contains($0)
               }) else { return item }
         return obj
     }
@@ -937,13 +982,19 @@ enum DispatcherTools {
             guard let d = raw as? String, batchDeliveries.contains(d) else { return nil }
             delivery = d
         }
+        var thinkingBudget: Int? = nil
+        if obj["thinking_budget"] != nil {
+            guard let b = int(obj["thinking_budget"]) else { return nil }
+            thinkingBudget = clampedThinkingBudget(b)
+        }
         let instruction = (obj["instruction"] as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let body = [instruction, reference.text].filter { !$0.isEmpty }
             .joined(separator: "\n\n")
         guard let file = try? writePromptFile(body) else { return nil }
         return BatchItem(prompt: instruction.isEmpty ? "Review the referenced file." : instruction,
-                         delivery: delivery, file: file)
+                         delivery: delivery, file: file,
+                         thinkingBudget: thinkingBudget)
     }
 
     /// Why one batch item could not be decoded: a stable kind plus a one-line
@@ -1028,10 +1079,11 @@ enum DispatcherTools {
     /// selftest exercises the real pipeline.
     static func runDispatcherBatch(
         _ items: [Any], maxOutputTokens: Int?, promptCap: Int = 6_000,
-        workspace: URL? = nil,
+        workspace: URL? = nil, thinkingBudget: Int? = nil,
         submit: @escaping @Sendable (_ prompt: String, _ promptFile: String?,
                                      _ delivery: String,
-                                     _ maxOutputTokens: Int?) async throws -> [String: Any]
+                                     _ maxOutputTokens: Int?,
+                                     _ thinkingBudget: Int?) async throws -> [String: Any]
     ) async -> String {
         var lines: [String] = []
         for (index, item) in items.enumerated() {
@@ -1058,7 +1110,8 @@ enum DispatcherTools {
                     : raw
                 let payload = try await submit(clipped,
                                                decoded.file?.path,
-                                               decoded.delivery, maxOutputTokens)
+                                               decoded.delivery, maxOutputTokens,
+                                               decoded.thinkingBudget ?? thinkingBudget)
                 let id = payload["interaction_id"] as? String
                     ?? payload["job_id"] as? String
                     ?? payload["id"] as? String ?? "?"
@@ -1114,7 +1167,11 @@ enum DispatcherTools {
             if let result = job["result"] as? [String: Any],
                let reply = result["reply"] as? String {
                 lines.append("\(entry.id):\(state): " + String(reply.prefix(cap)))
-            } else if let error = job["error"] as? String {
+            } else if let error = job["error"] as? String,
+                      isTerminalState(state) {
+                // Only a terminal job has a current error. A queued/running job
+                // can still carry the previous autoswitched attempt's failure;
+                // printing it made healthy retries look dead.
                 lines.append("\(entry.id):\(state): \(error.prefix(160))")
             } else {
                 lines.append("\(entry.id):\(state)")
@@ -1278,10 +1335,18 @@ enum DispatcherTools {
 
     private static func condense(_ job: [String: Any]) -> [String: Any] {
         var out: [String: Any] = [:]
-        for key in ["id", "status", "model", "provider", "error"] {
+        for key in ["id", "status", "model", "provider"] {
             if let value = job[key], !(value is NSNull) { out[key] = value }
         }
-        out["status"] = job["status"] ?? job["state"] ?? "unknown"
+        let state = (job["status"] as? String)
+            ?? (job["state"] as? String) ?? "unknown"
+        out["status"] = state
+        // Only a terminal job has a current error: after an autoswitch the
+        // previous attempt's failure lingers in `error` while the replacement
+        // runs, and showing it made healthy retries look dead.
+        if isTerminalState(state), let error = job["error"], !(error is NSNull) {
+            out["error"] = error
+        }
         if let events = job["events"] as? [[String: Any]], events.count > 0,
            job["include_events"] as? Bool == true {
             out["events"] = events.suffix(8).map { event in

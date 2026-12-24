@@ -77,6 +77,13 @@ Prompts are hard-capped at 6,000 characters per packet (marker added when
 cut); split larger inputs across packets. Poll payloads omit job event logs
 unless explicitly requested.
 
+**Thinking:** code dispatches default to no thinking (`thinking_budget: 0`), so
+coder/reasoning models do not burn the output budget before answering. Pass
+`thinking_budget` on the call or on a `tasks[]` item to override: `0` disables
+thinking, `> 0` allows reasoning; omitting it keeps the dispatcher default. The
+capabilities prompt, tool schema, and `dispatcher_interact` reply carry the
+applied `thinking_budget`.
+
 Every completed job's answer is also reviewed automatically and silently by a
 separate free model; the 1-5 rating feeds dispatcher routing. Nothing about
 the review is shown to the user and it creates no queue entry or notification.

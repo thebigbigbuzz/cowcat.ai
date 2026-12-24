@@ -47,7 +47,8 @@ class StubServer:
                         json.loads(raw).get("max_tokens"))
                 except ValueError:
                     outer.max_tokens_seen.append(None)
-                if outer.mode == "fail_once" and outer.count == 1:
+                if outer.mode in ("fail_once", "openai_fail_once") \
+                        and outer.count == 1:
                     body = b'{"error":{"message":"temporary failure"}}'
                     self.send_response(500)
                     self.send_header("Content-Type", "application/json")
@@ -55,7 +56,7 @@ class StubServer:
                     self.end_headers()
                     self.wfile.write(body)
                     return
-                if outer.mode == "openai":
+                if outer.mode in ("openai", "openai_fail_once"):
                     body = json.dumps({
                         "model": "stub-openai",
                         "choices": [{"message": {"role": "assistant",
@@ -197,6 +198,33 @@ class StubServer:
         self.httpd.server_close()
 
 
+def seed_local_inventory(tmp):
+    """Declare the test machine's local model inventory explicitly.
+
+    Dispatch trusts a verified-empty `lms ls` snapshot (no chat model loaded),
+    so a test that expects local models to be routable must declare them
+    instead of depending on what happens to be installed on this Mac.
+    Pair with COWCAT_AI_LOCAL_INVENTORY_FIXTURE=1 so dispatch's automatic sync
+    does not overwrite the fixture."""
+    try:
+        with open(os.path.join(tmp, "registry.json")) as f:
+            registry = json.load(f)
+    except (OSError, ValueError):
+        return
+    entries = [{"id": m.get("id"), "api_model": m.get("api_model"),
+                "family": "lmstudio-local", "tier": "free"}
+               for m in (registry.get("lmstudio-local") or {}).get("models", [])
+               if m.get("api_model")]
+    if not entries:
+        return
+    os.makedirs(os.path.join(tmp, "state"), exist_ok=True)
+    with open(os.path.join(tmp, "state", "local_inventory.json"), "w") as f:
+        json.dump({"schema": 1,
+                   "generated": datetime.now(timezone.utc)
+                   .astimezone().isoformat(),
+                   "hash": "fixture", "entries": entries}, f)
+
+
 class RouterTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="router-test-")
@@ -223,6 +251,7 @@ class RouterTest(unittest.TestCase):
         # shared paid toggle (default off) is enabled in their sandbox only.
         with open(os.path.join(self.tmp, "config.json"), "w") as f:
             json.dump({"api_key": "dummy", "paid_enabled": True}, f)
+        seed_local_inventory(self.tmp)
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -245,6 +274,7 @@ class RouterTest(unittest.TestCase):
 
     def run_router(self, *args, timeout=30, env=None):
         run_env = clean_env()
+        run_env.setdefault("COWCAT_AI_LOCAL_INVENTORY_FIXTURE", "1")
         if env:
             run_env.update(env)
         return subprocess.run(
@@ -400,13 +430,15 @@ class RouterTest(unittest.TestCase):
                     "elif sys.argv[1:4] == ['link', 'status', '--json']:\n"
                     "    print(json.dumps(%r))\n" % (rows, link))
         os.chmod(fake, 0o755)
-        p = self.run_router("sync-local", "--force", "--json",
-                            env={"LMS_BIN": fake})
+        # This test exercises the real sync path, so opt out of the default
+        # fixture inventory declared by run_router.
+        env = {"LMS_BIN": fake, "COWCAT_AI_LOCAL_INVENTORY_FIXTURE": ""}
+        p = self.run_router("sync-local", "--force", "--json", env=env)
         self.assertEqual(p.returncode, 0, p.stderr)
         result = json.loads(p.stdout)
         self.assertEqual(result["count"], 1)
         listed = json.loads(self.run_router(
-            "list", "--json", env={"LMS_BIN": fake}).stdout)
+            "list", "--json", env=env).stdout)
         ids = [row["model"].get("id") for row in listed]
         self.assertIn("local:dev-1:mini-4b", ids)
 
@@ -1144,6 +1176,7 @@ class RouterTest(unittest.TestCase):
                  "private local analysis", "--policy", "private", "--json"],
                 cwd=self.tmp, capture_output=True, text=True, timeout=60,
                 env=dict(os.environ,
+                         COWCAT_AI_LOCAL_INVENTORY_FIXTURE="1",
                          LMSTUDIO_BASE_URL="http://127.0.0.1:%d/v1" % lms.port))
         self.assertEqual(p.returncode, 0, p.stderr)
         payload = json.loads(p.stdout)
@@ -1445,6 +1478,7 @@ class TokenBudgetTest(unittest.TestCase):
                     os.path.join(self.tmp, "registry.json"))
         with open(os.path.join(self.tmp, "config.json"), "w") as f:
             json.dump({"api_key": "dummy"}, f)
+        seed_local_inventory(self.tmp)
         spec = importlib.util.spec_from_file_location(
             "router_budget_under_test", self.router)
         self.mod = importlib.util.module_from_spec(spec)
@@ -1485,7 +1519,8 @@ class TokenBudgetTest(unittest.TestCase):
     def test_dispatch_skips_exhausted_family(self):
         self.exhaust()
         with _GetServer() as lms:  # local models must look reachable
-            env = {"LMSTUDIO_BASE_URL": "http://127.0.0.1:%d/v1" % lms.port}
+            env = {"LMSTUDIO_BASE_URL": "http://127.0.0.1:%d/v1" % lms.port,
+                   "COWCAT_AI_LOCAL_INVENTORY_FIXTURE": "1"}
             p = subprocess.run(
                 [sys.executable, self.router, "dispatch", "--task",
                  "summarize this paragraph", "--complexity", "low", "--json"],
@@ -1514,9 +1549,11 @@ class PaidToggleTest(unittest.TestCase):
         shutil.copy(os.path.join(ROOT, "registry.json"), self.registry)
         with open(self.config, "w") as f:
             json.dump({"api_key": "dummy"}, f)  # no paid_enabled -> default off
+        seed_local_inventory(self.tmp)
 
     def run_router(self, *args, env=None):
         full_env = dict(os.environ)
+        full_env.setdefault("COWCAT_AI_LOCAL_INVENTORY_FIXTURE", "1")
         if env:
             full_env.update(env)
         return subprocess.run([sys.executable, self.router] + list(args),
@@ -3630,6 +3667,7 @@ class _Harness(unittest.TestCase):
         self.models_stub = _ModelsStub()
         self.models_stub.__enter__()
         self.addCleanup(self.models_stub.__exit__, None, None, None)
+        seed_local_inventory(self.tmp)
 
     def set_registry(self, **changes):
         with open(self.registry) as f:
@@ -3638,8 +3676,18 @@ class _Harness(unittest.TestCase):
         with open(self.registry, "w") as f:
             json.dump(data, f, indent=2)
 
+    def set_api_base(self, port):
+        with open(self.router) as f:
+            text = f.read()
+        text = text.replace(
+            'API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"',
+            'API_BASE = "http://127.0.0.1:%d/v1beta/models"' % port)
+        with open(self.router, "w") as f:
+            f.write(text)
+
     def run_router(self, *args, timeout=30, env=None):
         run_env = clean_env()
+        run_env.setdefault("COWCAT_AI_LOCAL_INVENTORY_FIXTURE", "1")
         run_env.setdefault(
             "LMSTUDIO_BASE_URL",
             "http://127.0.0.1:%d/v1" % self.models_stub.port)
@@ -3683,23 +3731,27 @@ class LanTimeoutDefaultTest(_Harness):
     LOCAL = "local:lmstudio-community/Qwen3-14B-MLX-4bit"
     HOSTED = "models/gemini-flash-latest"
 
-    def _submit(self, model, *extra):
+    def _submit(self, model, *extra, env=None):
         p = self.run_router("queue", "submit", "--model", model,
-                            "--prompt", "hi", "--no-start", "--json", *extra)
+                            "--prompt", "hi", "--no-start", "--json",
+                            *extra, env=env)
         self.assertEqual(p.returncode, 0, p.stderr)
         return json.loads(p.stdout)
 
     def test_lan_model_default_is_long(self):
         job = self._submit(self.LOCAL)
         self.assertEqual(job["timeout"], 3600)
+        self.assertFalse(job["timeout_explicit"])
 
     def test_hosted_model_default_stays_600(self):
         job = self._submit(self.HOSTED)
         self.assertEqual(job["timeout"], 600)
+        self.assertFalse(job["timeout_explicit"])
 
     def test_explicit_timeout_wins_for_lan(self):
         job = self._submit(self.LOCAL, "--timeout", "42")
         self.assertEqual(job["timeout"], 42)
+        self.assertTrue(job["timeout_explicit"])
 
     def test_interact_lan_job_inherits_long_default(self):
         p = self.run_router("interact", "--task", "t", "--model", self.LOCAL,
@@ -3709,6 +3761,405 @@ class LanTimeoutDefaultTest(_Harness):
         g = self.run_router("queue", "get", "--id", jid, "--json")
         self.assertEqual(g.returncode, 0, g.stderr)
         self.assertEqual(json.loads(g.stdout)["timeout"], 3600)
+
+    def test_claim_recomputes_default_timeout_from_current_env(self):
+        job = self._submit(self.LOCAL)
+        mod = load_router_module(self.tmp, "router_claim_lan_%d" % id(self))
+        old = os.environ.get("COWCAT_AI_LAN_TIMEOUT")
+        os.environ["COWCAT_AI_LAN_TIMEOUT"] = "86400"
+        try:
+            claimed = mod._queue_claim()
+            self.assertIsNotNone(claimed)
+            self.assertEqual(claimed["id"], job["id"])
+            self.assertEqual(claimed["timeout"], 86400)
+        finally:
+            if old is None:
+                os.environ.pop("COWCAT_AI_LAN_TIMEOUT", None)
+            else:
+                os.environ["COWCAT_AI_LAN_TIMEOUT"] = old
+        explicit = self._submit(self.HOSTED, "--timeout", "42")
+        os.environ["COWCAT_AI_LAN_TIMEOUT"] = "86400"
+        try:
+            second = mod._queue_claim()
+            self.assertIsNotNone(second)
+            self.assertEqual(second["id"], explicit["id"])
+            self.assertEqual(second["timeout"], 42)
+        finally:
+            if old is None:
+                os.environ.pop("COWCAT_AI_LAN_TIMEOUT", None)
+            else:
+                os.environ["COWCAT_AI_LAN_TIMEOUT"] = old
+
+    def test_env_raises_lan_default_without_touching_hosted(self):
+        env = {"COWCAT_AI_LAN_TIMEOUT": "86400"}
+        self.assertEqual(self._submit(self.LOCAL, env=env)["timeout"], 86400)
+        self.assertEqual(self._submit(self.HOSTED, env=env)["timeout"], 600)
+
+    def test_env_value_is_clamped_to_supported_range(self):
+        high = self._submit(self.LOCAL,
+                            env={"COWCAT_AI_LAN_TIMEOUT": "99999999"})
+        self.assertEqual(high["timeout"], 604800)
+        low = self._submit(self.LOCAL, env={"COWCAT_AI_LAN_TIMEOUT": "5"})
+        self.assertEqual(low["timeout"], 60)
+
+    def test_explicit_timeout_is_clamped_to_max(self):
+        job = self._submit(self.LOCAL, "--timeout", "9999999")
+        self.assertEqual(job["timeout"], 604800)
+        self.assertTrue(job["timeout_explicit"])
+
+    def test_autoswitch_to_lan_recomputes_default_timeout(self):
+        """A hosted job that autoswitches onto a LAN model must get the LAN
+        default, not stay capped at the hosted 600 s. An explicit timeout is
+        never overwritten."""
+        with StubServer(mode="openai_fail_once") as server:
+            self.set_api_base(server.port)
+            env = {"LMSTUDIO_BASE_URL": "http://127.0.0.1:%d/v1" % server.port,
+                   "COWCAT_AI_LAN_TIMEOUT": "86400"}
+            p = self.run_router(
+                "queue", "submit", "--model", self.HOSTED,
+                "--prompt", "autoswitch timeout",
+                "--dispatch-task", "autoswitch timeout",
+                "--fallback-models", self.LOCAL,
+                "--no-start", "--retry-backoff", "30",
+                "--max-attempts", "2", "--json", env=env)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            job_id = json.loads(p.stdout)["id"]
+            run = self.run_router("queue", "run", "--workers", "1",
+                                  "--idle-timeout", "2", timeout=240,
+                                  env=env)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            payload = json.loads(self.run_router(
+                "queue", "get", "--id", job_id, "--json").stdout)
+            self.assertEqual(payload["status"], "succeeded",
+                             payload.get("error"))
+            self.assertEqual(payload["model"], self.LOCAL)
+            self.assertEqual(payload["timeout"], 86400)
+            self.assertFalse(payload.get("timeout_explicit"))
+
+    def test_autoswitch_preserves_explicit_timeout(self):
+        with StubServer(mode="openai_fail_once") as server:
+            self.set_api_base(server.port)
+            env = {"LMSTUDIO_BASE_URL": "http://127.0.0.1:%d/v1" % server.port,
+                   "COWCAT_AI_LAN_TIMEOUT": "86400"}
+            p = self.run_router(
+                "queue", "submit", "--model", self.HOSTED,
+                "--prompt", "autoswitch explicit",
+                "--dispatch-task", "autoswitch explicit",
+                "--fallback-models", self.LOCAL,
+                "--no-start", "--retry-backoff", "30",
+                "--max-attempts", "2", "--timeout", "42",
+                "--json", env=env)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            job_id = json.loads(p.stdout)["id"]
+            run = self.run_router("queue", "run", "--workers", "1",
+                                  "--idle-timeout", "2", timeout=240,
+                                  env=env)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            payload = json.loads(self.run_router(
+                "queue", "get", "--id", job_id, "--json").stdout)
+            self.assertEqual(payload["status"], "succeeded",
+                             payload.get("error"))
+            self.assertEqual(payload["model"], self.LOCAL)
+            self.assertEqual(payload["timeout"], 42)
+            self.assertTrue(payload.get("timeout_explicit"))
+
+
+class LocalLivePolicyTest(_Harness):
+    """A verified-empty local inventory means LM Studio has no chat model.
+    Dispatch and call must say so instead of routing a guaranteed 400."""
+    LOCAL = "local:lmstudio-community/Qwen3-14B-MLX-4bit"
+
+    def _inventory(self, entries, verified=True):
+        state = os.path.join(self.tmp, "state")
+        os.makedirs(state, exist_ok=True)
+        inv = {"generated": datetime.now().astimezone().isoformat(),
+               "entries": entries}
+        if verified:
+            inv["verified"] = True
+        with open(os.path.join(state, "local_inventory.json"), "w") as f:
+            json.dump(inv, f)
+
+    def test_verified_empty_inventory_blocks_local_call(self):
+        self._inventory([])
+        p = self.run_router("openai-call", "--model", self.LOCAL,
+                            "--prompt", "hi", "--json")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("no local chat model", p.stdout + p.stderr)
+
+    def test_dispatch_rejects_local_models_as_not_loaded(self):
+        self._inventory([])
+        p = self.run_router("dispatch", "--task",
+                            "write a small python function", "--privacy",
+                            "this-device", "--json")
+        payload = json.loads(p.stdout or p.stderr)
+        rejected = payload.get("rejected") or {}
+        self.assertEqual(rejected.get(self.LOCAL),
+                         "no local chat model loaded")
+
+    def test_verified_empty_inventory_is_empty_live_set(self):
+        self._inventory([])
+        mod = load_router_module(
+            self.tmp, "router_live_verified_%d" % id(self))
+        self.assertEqual(mod._live_local_models(), set())
+
+    def test_unverified_empty_inventory_keeps_fail_open(self):
+        """Hand-written fixtures without `verified` keep the old fail-open."""
+        self._inventory([], verified=False)
+        mod = load_router_module(
+            self.tmp, "router_live_unverified_%d" % id(self))
+        self.assertIsNone(mod._live_local_models())
+
+
+class StaleErrorDisplayTest(_Harness):
+    """A running/queued job has no current error: the previous attempt's
+    failure is kept as last_error, and human output never prints it as if it
+    were happening now."""
+    MODEL = "models/gemini-flash-lite-latest"
+
+    def _write_job(self, job):
+        jobs_dir = os.path.join(self.tmp, "state", "queue", "jobs")
+        os.makedirs(jobs_dir, exist_ok=True)
+        with open(os.path.join(jobs_dir, job["id"] + ".json"), "w") as f:
+            json.dump(job, f)
+
+    def _job(self, status, error="http_400: stale first-hop failure"):
+        return {"id": "qstale1", "status": status,
+                "created": "2026-12-24T10:00:00-08:00",
+                "updated": "2026-12-24T10:01:00-08:00",
+                "model": self.MODEL, "provider": "gemini",
+                "error": error, "result": None, "events": []}
+
+    def test_queue_get_hides_error_while_running(self):
+        self._write_job(self._job("running"))
+        p = self.run_router("queue", "get", "--id", "qstale1")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertNotIn("stale first-hop failure", p.stdout)
+
+    def test_queue_get_shows_error_when_failed(self):
+        self._write_job(self._job("failed"))
+        p = self.run_router("queue", "get", "--id", "qstale1")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("stale first-hop failure", p.stdout)
+
+    def test_queue_status_hides_error_while_running(self):
+        self._write_job(self._job("running"))
+        p = self.run_router("queue", "status")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertNotIn("stale first-hop failure", p.stdout)
+
+    def test_queue_status_shows_error_when_failed(self):
+        self._write_job(self._job("failed"))
+        p = self.run_router("queue", "status")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("stale first-hop failure", p.stdout)
+
+    def test_claim_moves_stale_error_to_last_error(self):
+        job = {"id": "qstale2", "status": "queued",
+               "created": "2026-12-24T10:00:00-08:00",
+               "updated": "2026-12-24T10:00:00-08:00",
+               "model": self.MODEL, "provider": "gemini", "family": "gemini",
+               "attempts": 1, "max_attempts": 3,
+               "model_chain": [self.MODEL], "model_index": 0,
+               "error": "http_400: stale first-hop failure", "events": []}
+        self._write_job(job)
+        spec = importlib.util.spec_from_file_location(
+            "router_stale_mod", self.router)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        claimed = mod._queue_claim()
+        self.assertIsNotNone(claimed)
+        self.assertIsNone(claimed["error"])
+        self.assertEqual(claimed["last_error"],
+                         "http_400: stale first-hop failure")
+        with open(os.path.join(self.tmp, "state", "queue", "jobs",
+                               "qstale2.json")) as f:
+            stored = json.load(f)
+        self.assertIsNone(stored["error"])
+        self.assertEqual(stored["last_error"],
+                         "http_400: stale first-hop failure")
+
+
+class CodeThinkingDefaultTest(_Harness):
+    """Master dispatcher rule: code dispatches default to no thinking.
+    Explicit --thinking-budget / --no-thinking always wins."""
+    CODE_PROMPT = "Review this swift function for bugs and return findings"
+    CHAT_PROMPT = "Summarize this paragraph in two sentences"
+    LOCAL = "local:lmstudio-community/Qwen3-14B-MLX-4bit"
+
+    def _submit(self, *args):
+        p = self.run_router("queue", "submit", "--no-start", "--json", *args)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout)
+
+    def test_queue_code_task_defaults_to_no_thinking(self):
+        job = self._submit("--model", "models/gemini-3.5-flash",
+                           "--prompt", self.CODE_PROMPT)
+        self.assertEqual(job["task_class"], "code")
+        self.assertEqual(job["thinking_budget"], 0)
+        self.assertFalse(job["thinking_explicit"])
+
+    def test_queue_chat_task_keeps_model_default(self):
+        job = self._submit("--model", "models/gemini-3.5-flash",
+                           "--prompt", self.CHAT_PROMPT)
+        self.assertIsNone(job["thinking_budget"])
+        self.assertFalse(job["thinking_explicit"])
+
+    def test_explicit_thinking_budget_overrides_code_default(self):
+        job = self._submit("--model", "models/gemini-3.5-flash",
+                           "--prompt", self.CODE_PROMPT,
+                           "--thinking-budget", "512")
+        self.assertEqual(job["thinking_budget"], 512)
+        self.assertTrue(job["thinking_explicit"])
+
+    def test_no_thinking_flag_forces_off_for_chat(self):
+        job = self._submit("--model", "models/gemini-3.5-flash",
+                           "--prompt", self.CHAT_PROMPT, "--no-thinking")
+        self.assertEqual(job["thinking_budget"], 0)
+        self.assertTrue(job["thinking_explicit"])
+
+    def test_prompt_file_code_is_classified_even_with_generic_task(self):
+        path = os.path.join(self.tmp, "packet.md")
+        with open(path, "w") as f:
+            f.write(self.CODE_PROMPT)
+        job = self._submit("--model", "models/gemini-3.5-flash",
+                           "--prompt-file", path,
+                           "--dispatch-task", "chunk 1/5")
+        self.assertEqual(job["task_class"], "code")
+        self.assertEqual(job["thinking_budget"], 0)
+
+    def test_prompt_file_job_records_dispatch_task_fallback(self):
+        path = os.path.join(self.tmp, "packet-nodispatch.md")
+        with open(path, "w") as f:
+            f.write(self.CODE_PROMPT)
+        job = self._submit("--model", "models/gemini-3.5-flash",
+                           "--prompt-file", path)
+        self.assertTrue(job["dispatch_task"].startswith("Review this swift"))
+        self.assertEqual(job["thinking_budget"], 0)
+
+    def test_batch_code_payloads_default_to_no_thinking(self):
+        payload_dir = os.path.join(self.tmp, "packets")
+        os.makedirs(payload_dir, exist_ok=True)
+        with open(os.path.join(payload_dir, "1.md"), "w") as f:
+            f.write(self.CODE_PROMPT)
+        p = self.run_router("queue", "batch", "--payload-dir", payload_dir,
+                            "--model", "models/gemini-3.5-flash",
+                            "--no-start", "--json")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        out = json.loads(p.stdout)
+        self.assertEqual(out["jobs"][0]["thinking_budget"], 0)
+        self.assertTrue(out["jobs"][0]["thinking_default"])
+
+    def test_batch_explicit_budget_overrides_code_default(self):
+        payload_dir = os.path.join(self.tmp, "packets2")
+        os.makedirs(payload_dir, exist_ok=True)
+        with open(os.path.join(payload_dir, "1.md"), "w") as f:
+            f.write(self.CODE_PROMPT)
+        p = self.run_router("queue", "batch", "--payload-dir", payload_dir,
+                            "--model", "models/gemini-3.5-flash",
+                            "--thinking-budget", "256",
+                            "--no-start", "--json")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        out = json.loads(p.stdout)
+        self.assertEqual(out["jobs"][0]["thinking_budget"], 256)
+        self.assertFalse(out["jobs"][0]["thinking_default"])
+
+    def test_worker_command_passes_the_job_thinking_budget(self):
+        job = self._submit("--model", "models/gemini-3.5-flash",
+                           "--prompt", self.CODE_PROMPT)
+        with open(os.path.join(self.tmp, "state", "queue", "jobs",
+                               job["id"] + ".json")) as f:
+            stored = json.load(f)
+        mod = load_router_module(self.tmp,
+                                 "router_think_cmd_%d" % id(self))
+        cmd = mod._queue_job_command(stored)
+        self.assertIn("--thinking-budget", cmd)
+        self.assertEqual(cmd[cmd.index("--thinking-budget") + 1], "0")
+        self.assertIn("--timeout", cmd)
+        self.assertEqual(cmd[cmd.index("--timeout") + 1], "600")
+        chat = self._submit("--model", "models/gemini-3.5-flash",
+                            "--prompt", self.CHAT_PROMPT)
+        with open(os.path.join(self.tmp, "state", "queue", "jobs",
+                               chat["id"] + ".json")) as f:
+            stored_chat = json.load(f)
+        self.assertNotIn("--thinking-budget",
+                         mod._queue_job_command(stored_chat))
+
+    def test_claim_backfills_thinking_default_for_legacy_jobs(self):
+        jobs_dir = os.path.join(self.tmp, "state", "queue", "jobs")
+        os.makedirs(jobs_dir, exist_ok=True)
+        legacy = {"id": "qlegacy1", "status": "queued",
+                  "created": "2026-12-24T10:00:00-08:00",
+                  "updated": "2026-12-24T10:00:00-08:00",
+                  "model": "models/gemini-3.5-flash", "provider": "gemini",
+                  "family": "gemini", "attempts": 0, "max_attempts": 3,
+                  "model_chain": ["models/gemini-3.5-flash"], "model_index": 0,
+                  "dispatch_task": "Review this swift function", "events": []}
+        with open(os.path.join(jobs_dir, "qlegacy1.json"), "w") as f:
+            json.dump(legacy, f)
+        mod = load_router_module(self.tmp, "router_legacy_think_%d" % id(self))
+        claimed = mod._queue_claim()
+        self.assertIsNotNone(claimed)
+        self.assertEqual(claimed["task_class"], "code")
+        self.assertEqual(claimed["thinking_budget"], 0)
+        self.assertFalse(claimed["thinking_explicit"])
+
+    def test_interact_reports_code_thinking_default(self):
+        p = self.run_router("interact", "--task", "review swift code",
+                            "--model", "models/gemini-3.5-flash",
+                            "--prompt", "hi", "--no-start", "--json")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        payload = json.loads(p.stdout)
+        self.assertEqual(payload["task_class"], "code")
+        self.assertEqual(payload["thinking_budget"], 0)
+        self.assertFalse(payload["thinking_explicit"])
+
+    def test_dispatch_reports_thinking_recommendation(self):
+        p = self.run_router("dispatch", "--task", self.CODE_PROMPT, "--json")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        payload = json.loads(p.stdout)
+        self.assertEqual(payload["thinking_budget"], 0)
+        self.assertTrue(payload["thinking_default"])
+        q = self.run_router("dispatch", "--task", self.CHAT_PROMPT, "--json")
+        self.assertEqual(q.returncode, 0, q.stderr)
+        payload2 = json.loads(q.stdout)
+        self.assertIsNone(payload2["thinking_budget"])
+        self.assertFalse(payload2["thinking_default"])
+
+    def test_openai_call_code_prompt_disables_thinking(self):
+        with StubServer(mode="openai") as server:
+            env = {"LMSTUDIO_BASE_URL": "http://127.0.0.1:%d/v1" % server.port,
+                   "COWCAT_AI_WAKE_LOCAL_MODELS": "0"}
+            p = self.run_router("openai-call", "--model", self.LOCAL,
+                                "--prompt", self.CODE_PROMPT,
+                                "--json", env=env)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            body = json.loads(server.last_body)
+            self.assertEqual(body.get("chat_template_kwargs"),
+                             {"enable_thinking": False})
+            self.assertEqual(json.loads(p.stdout)["thinking_budget"], 0)
+            q = self.run_router("openai-call", "--model", self.LOCAL,
+                                "--prompt", self.CHAT_PROMPT,
+                                "--json", env=env)
+            self.assertEqual(q.returncode, 0, q.stderr)
+            self.assertNotIn("chat_template_kwargs",
+                             json.loads(server.last_body))
+            self.assertIsNone(json.loads(q.stdout)["thinking_budget"])
+
+    def test_gemini_code_default_and_flash_lite_guard(self):
+        with StubServer() as server:
+            self.set_api_base(server.port)
+            p = self.run_router("call", "--model", "models/gemini-3.5-flash",
+                                "--prompt", self.CODE_PROMPT, "--json")
+            self.assertEqual(p.returncode, 0, p.stderr)
+            gc = json.loads(server.last_body).get("generationConfig") or {}
+            self.assertEqual(gc.get("thinkingConfig"), {"thinkingBudget": 0})
+            q = self.run_router("call", "--model",
+                                "models/gemini-flash-lite-latest",
+                                "--prompt", self.CODE_PROMPT, "--json")
+            self.assertEqual(q.returncode, 0, q.stderr)
+            gc2 = json.loads(server.last_body).get("generationConfig") or {}
+            self.assertNotIn("thinkingConfig", gc2,
+                             "flash-lite rejects thinkingBudget 0")
 
 
 class QueueIdValidationTest(_Harness):
@@ -3852,14 +4303,24 @@ class PrivacyDomainTest(_Harness):
         with open(self.registry) as f:
             reg = json.load(f)
         reg["lmstudio-local"] = {"models": [
-            {"id": "local:clean", "name": "local:clean", "privacy": "local",
+            {"id": "local:clean", "name": "local:clean", "api_model": "clean",
+             "privacy": "local",
              "tier": "free", "family": "lmstudio-local",
              "capability_class": "standard"},
             {"id": "local:remotetest", "name": "local:remotetest",
+             "api_model": "remotetest",
              "privacy": "remote", "tier": "free", "family": "lmstudio-local",
              "capability_class": "standard"}]}
         with open(self.registry, "w") as f:
             json.dump(reg, f)
+        with open(os.path.join(self.tmp, "state", "local_inventory.json"),
+                  "w") as f:
+            json.dump({"generated": datetime.now(timezone.utc)
+                       .astimezone().isoformat(),
+                       "entries": [{"id": "local:clean",
+                                    "api_model": "clean"},
+                                   {"id": "local:remotetest",
+                                    "api_model": "remotetest"}]}, f)
         r = self._dispatch("--privacy", "this-device")
         self.assertIn("local:remotetest", r["rejected"],
                       "an off-device (remote) local model is not on-device")

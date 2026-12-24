@@ -3,6 +3,60 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.14.33 — 2026-12-24
+### Added
+- **Master rule: code dispatches default to no thinking.** `resolve_thinking_budget`
+  sets `thinking_budget: 0` when the classified task is `code` (interact, queue
+  submit, queue batch, dispatch, direct `call`/`openai-call` prompts) unless
+  `--thinking-budget` / `--no-thinking` is explicit. Jobs record `task_class`,
+  `thinking_budget` and `thinking_explicit`; `_queue_job_command` forwards the
+  budget to `call`/`openai-call` and passes the job `--timeout` to the worker.
+- **Batch/interact thinking controls.** `queue submit`, `queue batch` and
+  `interact` accept `--thinking-budget N` and `--no-thinking`; batch output
+  includes the applied budget.
+- **Dispatch reports the thinking policy** (`thinking_budget`,
+  `thinking_default`) and the capability prompt tells agents code tasks default
+  to no thinking and how to override it.
+
+### Fixed
+- **`call --no-thinking` was ignored** (flag accepted, budget not applied);
+  `explicit_thinking_budget` now handles both thinking verbs.
+- **Gemini flash-lite / Gemma zero-budget guard.** They reject
+  `thinkingBudget: 0` with HTTP 400, so the config is omitted instead of
+  failing; the automatic OpenAI-compatible default is only sent to LM Studio
+  and llama-swap providers.
+
+### Changed
+- **Task class recorded and prompt-file aware.** `job_task_class` prefers the
+  stored class and classifies from `dispatch_task` plus the prompt-file head;
+  file-only submissions get a `dispatch_task` fallback for autoswitch. Legacy
+  queued jobs without a `thinking_budget` field are backfilled on claim.
+- **Claim-time timeout recompute:** queued jobs with no explicit timeout take
+  the runner's current LAN/local timeout default when claimed.
+
+## v0.14.32 — 2026-12-24
+### Added
+- **Configurable LAN/local default timeout.** `COWCAT_AI_LAN_TIMEOUT` (clamped
+  60..604800 s) raises the default per-job timeout for local/LAN models from
+  1 h to as much as 7 days; the app exports it from its Settings picker (up to
+  24 h). Explicit `--timeout` values are clamped to 10 s..604800 s. Queue
+  workers inherit the variable.
+- **`timeout_explicit` on queue jobs.** When autoswitch moves a job to another
+  location class, its timeout is recomputed from the new class's default unless
+  the caller set an explicit timeout, which is preserved.
+
+### Fixed
+- **Stale error cleared on claim.** `_queue_claim` now moves a prior attempt's
+  `error` to `last_error` and clears `error`, so running/queued jobs no longer
+  report an obsolete first-hop failure. `queue get` and `queue status` print
+  `error` only for `failed`/`cancelled` jobs.
+- **Verified-empty local inventory fails closed.** `sync_local_inventory` marks
+  its snapshot `verified: true` when `lms ls` answered. A fresh verified
+  inventory with no chat entries is trusted as an empty live set, so dispatch
+  rejects local models with `no local chat model loaded` (instead of
+  `device disconnected` / failing open) and `openai-call` reports the same
+  detail. Unverified fixtures keep the historical fail-open.
+
 ## v0.14.31 — 2026-12-24
 ### Changed
 - **Capability prompt explains that workers have no tools.** The built-in

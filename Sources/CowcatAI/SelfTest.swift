@@ -5167,7 +5167,7 @@ extension SelfTest {
         let batchSem = DispatchSemaphore(value: 0)
         Task {
             batchBox.text = await DispatcherTools.runDispatcherBatch(
-                mixed, maxOutputTokens: nil) { prompt, _, _, _ in
+                mixed, maxOutputTokens: nil) { prompt, _, _, _, _ in
                 ["job_id": "q:" + prompt, "status": "queued"]
             }
             batchSem.signal()
@@ -5182,7 +5182,7 @@ extension SelfTest {
         let fallbackSem = DispatchSemaphore(value: 0)
         Task {
             fallbackBox.text = await DispatcherTools.runDispatcherBatch(
-                ["x"], maxOutputTokens: nil) { _, _, _, _ in
+                ["x"], maxOutputTokens: nil) { _, _, _, _, _ in
                 ["job_id": "q9", "status": "queued",
                  "handoff": ["requested_delivery": "push",
                              "events": [["kind": "fallback"]]]]
@@ -5206,6 +5206,37 @@ extension SelfTest {
                 == ["q2:running", "q3:unknown"]
         checks["batch_lines_include_done"] =
             DispatcherTools.batchResultLines(entries, includeDone: true, cap: 400).count == 3
+        // A queued/running job can still carry the previous autoswitched
+        // attempt's failure in `error`; only terminal jobs show an error.
+        let staleEntries: [(id: String, job: [String: Any]?)] = [
+            ("q1", ["status": "running", "error": "old http_400"]),
+            ("q2", ["status": "queued", "error": "old http_400"]),
+            ("q3", ["status": "failed", "error": "real failure"]),
+        ]
+        checks["batch_lines_hide_nonterminal_error"] =
+            DispatcherTools.batchResultLines(staleEntries, includeDone: true, cap: 400)
+                == ["q1:running", "q2:queued", "q3:failed: real failure"]
+        checks["batch_lines_skip_terminal_without_done"] =
+            DispatcherTools.batchResultLines(staleEntries, includeDone: false, cap: 400)
+                == ["q1:running", "q2:queued"]
+        checks["interact_timeout_clamped"] =
+            DispatcherTools.clampedTimeoutSeconds(nil) == nil
+            && DispatcherTools.clampedTimeoutSeconds(0) == nil
+            && DispatcherTools.clampedTimeoutSeconds(5) == 10
+            && DispatcherTools.clampedTimeoutSeconds(7200) == 7200
+            && DispatcherTools.clampedTimeoutSeconds(9_999_999) == 604_800
+        checks["interact_thinking_budget_clamped"] =
+            DispatcherTools.clampedThinkingBudget(nil) == nil
+            && DispatcherTools.clampedThinkingBudget(0) == 0
+            && DispatcherTools.clampedThinkingBudget(256) == 256
+            && DispatcherTools.clampedThinkingBudget(-5) == 0
+            && DispatcherTools.clampedThinkingBudget(9_999_999) == 100_000
+        checks["batch_item_thinking_budget"] =
+            DispatcherTools.decodeBatchItem(["prompt": "p", "thinking_budget": 0])?
+                .thinkingBudget == 0
+            && DispatcherTools.decodeBatchItem(["prompt": "p", "thinking_budget": 256])?
+                .thinkingBudget == 256
+            && DispatcherTools.decodeBatchItem(["prompt": "p", "thinking_budget": "x"]) == nil
 
         // Non-token channels: a file is read here and handed to the router as a
         // prompt file, so its bytes never enter the conversation; anything
@@ -5299,7 +5330,7 @@ extension SelfTest {
         Task {
             batchErrBox.text = await DispatcherTools.runDispatcherBatch(
                 [["path": "/etc/hosts"]], maxOutputTokens: nil,
-                workspace: channelRoot) { _, _, _, _ in
+                workspace: channelRoot) { _, _, _, _, _ in
                 ["job_id": "q", "status": "queued"]
             }
             batchErrSem.signal()
@@ -5338,6 +5369,20 @@ extension SelfTest {
         checks["inline_keeps_text"] =
             DispatcherTools.renderResult(id: "q7", job: longJob, mode: "inline", cap: 400)
                 .contains("\"reply\"")
+        // Digest/handle must hide a stale error while the job is still running.
+        let staleRunningJob: [String: Any] = [
+            "status": "running", "model": "llamaswap:fatbob:x",
+            "error": "old first-hop http_400",
+        ]
+        checks["digest_hides_stale_error"] =
+            !DispatcherTools.renderResult(id: "q8", job: staleRunningJob,
+                                          mode: "digest", cap: 400)
+                .contains("old first-hop")
+        let failedJob: [String: Any] = ["status": "failed", "error": "real failure"]
+        checks["digest_shows_terminal_error"] =
+            DispatcherTools.renderResult(id: "q9", job: failedJob,
+                                         mode: "digest", cap: 400)
+                .contains("real failure")
 
         // dispatcher_jobs line format (Task 7): delivery state for handoffs only.
         checks["job_line_plain"] =
@@ -5402,7 +5447,7 @@ extension SelfTest {
         Task {
             _ = await DispatcherTools.runDispatcherBatch(
                 [String(repeating: "x", count: 50)], maxOutputTokens: nil,
-                promptCap: 10) { prompt, _, _, _ in
+                promptCap: 10) { prompt, _, _, _, _ in
                 capBox.seen = prompt
                 return ["job_id": "c1", "status": "queued"]
             }
@@ -5500,6 +5545,12 @@ extension SelfTest {
             primaryModel: nil, wakeLocalValue: "0", mobileMode: false)
         checks["primary_absent_when_nil"] =
             envWithout["MODEL_ROUTER_PRIMARY_MODEL"] == nil
+        let envLanTimeout = RouterClient.subprocessEnvironment(
+            primaryModel: nil, wakeLocalValue: "0", mobileMode: false,
+            lanTimeoutSeconds: 86400)
+        checks["lan_timeout_env_exported"] =
+            envLanTimeout["COWCAT_AI_LAN_TIMEOUT"] == "86400"
+            && envWithout["COWCAT_AI_LAN_TIMEOUT"] == "3600"
 
         // C1: a failed durable record write must exclude the claim from acking.
         let badDir = FileManager.default.temporaryDirectory
@@ -5562,9 +5613,11 @@ else:
 
         // I5: batch items inherit top-level routing incl. the privacy flag.
         let opts = DispatcherTools.batchRoutingOptions(
-            ["private_only": true, "policy": "cheapest", "max_attempts": 2])
+            ["private_only": true, "policy": "cheapest", "max_attempts": 2,
+             "thinking_budget": 0])
         checks["batch_routing_inherits"] =
             opts.privateOnly && opts.policy == "cheapest" && opts.maxAttempts == 2
+            && opts.thinkingBudget == 0
         let dfltOpts = DispatcherTools.batchRoutingOptions([:])
         checks["batch_routing_defaults"] = !dfltOpts.privateOnly
             && dfltOpts.policy == "balanced" && dfltOpts.complexity == "medium"
@@ -5580,7 +5633,7 @@ else:
         let nineSem = DispatchSemaphore(value: 0)
         Task {
             nineBox.text = await DispatcherTools.runDispatcherBatch(
-                nine, maxOutputTokens: nil) { prompt, _, _, _ in
+                nine, maxOutputTokens: nil) { prompt, _, _, _, _ in
                 ["job_id": "q:" + prompt, "status": "queued"]
             }
             nineSem.signal()
@@ -5605,6 +5658,15 @@ else:
                 enumValues == ["push", "inject", "notify"]
         } else {
             checks["schema_delivery_enum_modes"] = false
+        }
+        if let spec = DispatcherTools.specs.first(where: {
+            ($0["function"] as? [String: Any])?["name"] as? String
+                == "dispatcher_interact"
+        }), let params = ((spec["function"] as? [String: Any])?["parameters"]
+            as? [String: Any]), let props = params["properties"] as? [String: Any] {
+            checks["schema_thinking_budget"] = props["thinking_budget"] != nil
+        } else {
+            checks["schema_thinking_budget"] = false
         }
 
         // Job-type planning (job types -> available models -> packets).
@@ -5954,6 +6016,16 @@ else:
             RouterControlSettings.fullScanOnLaunchEnabled(defaults: wakeSuite)
         checks["wake_env_maps_on"] = RouterClient.wakeLocalEnvironmentValue(true) == "1"
         checks["wake_env_maps_off"] = RouterClient.wakeLocalEnvironmentValue(false) == "0"
+        let lanSuite = VolatileDefaults()
+        checks["lan_timeout_default_3600"] =
+            RouterControlSettings.lanTimeoutValue(defaults: lanSuite) == 3600
+        lanSuite.set(14400, forKey: RouterControlSettings.lanTimeoutKey)
+        checks["lan_timeout_setting_persists"] =
+            RouterControlSettings.lanTimeoutValue(defaults: lanSuite) == 14400
+        lanSuite.set(9_999_999, forKey: RouterControlSettings.lanTimeoutKey)
+        checks["lan_timeout_clamped_to_max"] =
+            RouterControlSettings.lanTimeoutValue(defaults: lanSuite)
+                == RouterControlSettings.lanTimeoutMax
         let dispatcherSpecs = ToolRegistry.specs(includeWorkspace: false,
                                                  includeDispatcher: true)
         let specNames = dispatcherSpecs.compactMap {

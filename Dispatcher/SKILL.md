@@ -22,7 +22,12 @@ app share one key, quota ledger and queue. `MODEL_ROUTER_HOME` overrides.
 LM Link models appear in `list`/`dispatch`/`openai-call` without editing the
 (signed, bundle-resident) registry. `sync-local` refreshes it on demand;
 `list` and `dispatch` refresh it automatically (30 s throttle). Removed models
-are recorded under `retired`. Device-policy exclusions apply. LM Link peers are
+are recorded under `retired`. The inventory carries `verified: true` only when
+`lms ls` actually answered; a fresh verified inventory with no chat entries
+means LM Studio has no chat LLM loaded (e.g. only embedding models), so local
+models are rejected with `no local chat model loaded` instead of failing open
+onto a guaranteed `http_400`. Hand-written fixtures without `verified` keep the
+old fail-open. Device-policy exclusions apply. LM Link peers are
 elucidated at start, refreshed on a 60 s TTL (and by the queue runner while
 idle), and the active-client set is cleared at close; models on a peer that is
 not connected are skipped. `router.py link [--json]` shows the client set and
@@ -96,7 +101,9 @@ router.py stream --model M [--prompt P|--prompt-file F|--body-file B] [--system 
                  [--approval-topic T] [--allow-self-approval] [--allow-corrupt-reset]
                  # Gemini SSE to stdout; key/quota/gate stay in Python
 router.py openai-call --model M [--prompt P|--prompt-file F|--body-file B]
+                 [--max-output-tokens N] [--thinking-budget N|--no-thinking] [--timeout S]
 router.py interact --task "DESC" [--model M] [--prompt P|--prompt-stdin|--prompt-file F|--body-file B]
+                  [--thinking-budget N|--no-thinking]
                   [--policy ...] [--needs ...] [--complexity ...]
                   [--priority normal|high] [--privacy this-device|trusted-LAN|wan-allowed]
                   [--private-only] [--schedule run_now|run_later|at:<ISO>]
@@ -155,13 +162,15 @@ router.py probe-endpoint --url URL [--timeout S] [--json]
 router.py endpoint-key --url URL [--json]
                  # resolve the configured Bearer key for a remote workspace
 router.py queue submit --model M [--prompt P|--prompt-file F|--body-file B]
+                  [--thinking-budget N|--no-thinking]
                   [--fallback-models M1,M2] [--priority normal|high] [--mobile]
                   [--max-attempts 3] [--timeout S] [--retry-backoff S]
                   [--idempotency-key K] [--schedule run_now|run_later|at:<ISO>] [--run-after <ISO>]
                   [--delivery notify|inject|push] [--controller ID]
                   [--workspace W] [--no-start] [--json]
 router.py queue batch --payload-dir DIR [--pattern GLOB] --model M [--model M2 ...]
-                  [--max-output-tokens N] [--priority normal|high] [--max-attempts N]
+                  [--max-output-tokens N] [--thinking-budget N|--no-thinking]
+                  [--priority normal|high] [--max-attempts N]
                   [--timeout S] [--privacy this-device|trusted-LAN|wan-allowed]
                   [--private-only] [--no-autoswitch] [--workers N] [--workspace W]
                   [--attach-runner] [--json]
@@ -391,7 +400,31 @@ The queue is a file-backed, multi-worker request broker under `state/queue/`:
   `llamaswap:`, LM Studio local/LM Link, llama-swap servers), which can spend
   many minutes on prompt processing and long replies. Applies to `openai-call`,
   `interact`, `queue submit` and `queue batch`; an explicit `--timeout` always
-  wins.
+  wins (clamped to 10 s..604800 s, 7 days). For very slow local servers, the
+  LAN/local default can be raised with `COWCAT_AI_LAN_TIMEOUT=<seconds>`
+  (clamped to 60..604800) — the app exports it from **Settings → Dispatcher →
+  LAN/local timeout** (up to 24 h) — or per call/job with `timeout_seconds` /
+  `--timeout`. When a job autoswitches to a model in another location class,
+  its timeout is recomputed from the new class's default unless the timeout was
+  explicit (`timeout_explicit`). A queued job with no explicit timeout is
+  recomputed again when claimed, so changing the LAN/local timeout applies to
+  jobs that are still waiting.
+- **Master rule: code dispatches default to no thinking.** Any dispatch whose
+  task class is `code` (classified from the task text plus the prompt/file head)
+  gets `thinking_budget: 0` unless the caller passed an explicit
+  `thinking_budget` / `--thinking-budget N` / `--no-thinking`. This covers
+  `interact`, `queue submit`, `queue batch`, `dispatch`, and direct `call` /
+  `openai-call` code prompts. `0` disables thinking: OpenAI-compatible
+  LM Studio / llama-swap requests get `chat_template_kwargs.enable_thinking:
+  false`; Gemini requests get `thinkingBudget: 0`, except flash-lite / Gemma
+  models which reject 0 (the config is omitted for them instead of failing).
+  The automatic default is not sent to generic open-network endpoints (they
+  may reject unknown fields); pass an explicit budget there if needed. Jobs
+  record `task_class`, `thinking_budget` and `thinking_explicit`; pass
+  `thinking_budget > 0` to allow reasoning for a code task. `dispatch` reports
+  the recommended `thinking_budget` / `thinking_default`; `interact` and
+  `queue submit` report the applied fields. The capabilities prompt and app
+  tool specs tell agents the same rule.
 - **Submission returns ids, never results.** `queue submit`, `queue batch` and
   `interact` print the job ids and exit immediately; they do not block. Collect
   with `queue wait --id JOB --timeout S` (blocks, polls internally at 0.5 s,
@@ -427,12 +460,17 @@ A job is only `succeeded` when the provider returned content. Empty completions
 fail loudly with `empty_reply` or `truncated` (a reasoning model that hit
 `max_tokens` before answering) so you never receive a silent empty "success";
 the adapter first retries with a wider token budget, then rotates to a fallback
-model. Read the job's `error` field to see why.
+model. Read the job's `error` field to see why — but only for terminal
+(`failed`/`cancelled`) jobs: a `running` or `queued` job has no current error
+(`error: null`); the previous attempt's failure is kept in `last_error` for
+diagnostics, and `queue get`/`queue status` print it only when the job failed
+or was cancelled.
 
-`queue batch` has no per-job thinking switch, so a reasoning model spends
-`--max-output-tokens` on its reasoning before it answers at all. Size the cap for
-that (a 35B reviewer can spend ~11k tokens reasoning about one 400-line slice)
-or the job ends as `truncated`.
+Code jobs (including `queue batch` payloads) now default to no thinking, so a
+reasoning model no longer spends `--max-output-tokens` reasoning before it
+answers. If you explicitly allow reasoning (`thinking_budget > 0`) or run a
+non-code task on a thinking model, size the cap for it (a 35B reviewer can spend
+~11k tokens reasoning about one 400-line slice) or the job ends as `truncated`.
 
 ## Handoffs & delivery (controller v1)
 
@@ -622,4 +660,4 @@ Behaviour:
 - **Device exclusions:** machine-local configuration. The dispatcher merges `registry.policy.excluded_devices` (keep empty) with the shared cowcat.ai device policy file at `~/Library/Application Support/cowcat.ai/device-policy.json`; `list`, `dispatch`, and `capabilities` honor both. Exclusion rules carry an `identifier` (matched against local model IDs, which embed their source-device segment) and a case-insensitive `name_pattern`. Nothing deployment-specific is hardcoded in this repo.
 - API keys: `GEMINI_API_KEY`/provider `key_env` env vars, else the dispatcher's `config.json` (mode 0600) under `api_key`, `open_net_keys.<id>`, and `llamaswap_keys.<id>`. Store Gemini with `router.py key set` (reads stdin), inspect with `key status`, and list every provider with `key list --json` (values are omitted unless `--reveal` is passed). Only Python reads the config; Swift calls `stream`/`call`.
 - Re-run `refresh` weekly; re-scan LM Studio via `sync-local` and update `registry.json` when the catalog changes.
-- Thinking caveat: `--thinking-budget 0` is rejected by flash-lite models (HTTP 400); fine on flash.
+- Thinking: code dispatches default to no thinking (override with `thinking_budget` / `--thinking-budget`; `--no-thinking` forces it off). Gemini flash-lite and Gemma reject `thinkingBudget: 0` (HTTP 400); the router omits the thinking config for them instead of failing, while flash/pro accept 0.

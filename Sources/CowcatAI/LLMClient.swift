@@ -234,13 +234,20 @@ enum ClientError: Error, LocalizedError {
 
     /// True when this client talks to a LAN/local model server.
     var isLANEndpoint: Bool { SensitiveModePolicy.isLANOnly(baseURL) }
-    /// Stall watchdog threshold for this endpoint.
+    /// Stall watchdog threshold for this endpoint. Raising the LAN/local
+    /// timeout in Settings also extends the stall allowance so a slow prefill
+    /// on a huge prompt is not killed while it is still working.
     var stallTimeout: TimeInterval {
-        isLANEndpoint ? Self.lanStallSeconds : Self.stallSeconds
+        guard isLANEndpoint else { return Self.stallSeconds }
+        return max(Self.lanStallSeconds, requestTimeoutInterval / 4)
     }
-    /// URLRequest timeout for this endpoint.
+    /// URLRequest timeout for this endpoint: hosted stays at the fixed
+    /// default; LAN/local honours Settings -> Dispatcher -> LAN/local timeout
+    /// (never below the built-in 3600 s default).
     var requestTimeoutInterval: TimeInterval {
-        isLANEndpoint ? Self.lanRequestTimeout : Self.defaultRequestTimeout
+        guard isLANEndpoint else { return Self.defaultRequestTimeout }
+        return max(Self.lanRequestTimeout,
+                   TimeInterval(RouterControlSettings.lanTimeoutValue()))
     }
 
     /// Reads at most `limit` characters of an error response so failures are

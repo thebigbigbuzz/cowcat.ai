@@ -283,6 +283,10 @@ IDEM_PENDING_SECONDS = 900
 # therefore much longer. An explicit --timeout always wins.
 DEFAULT_TIMEOUT_HOSTED = 600
 DEFAULT_TIMEOUT_LAN = 3600
+# Upper bound for a per-job timeout (7 days). The app's Settings offer up to
+# 24 h for slow local servers; the CLI accepts any explicit value up to this.
+MAX_TIMEOUT_SECONDS = 604800
+LAN_TIMEOUT_ENV = "COWCAT_AI_LAN_TIMEOUT"
 LAN_PROVIDERS = ("lmstudio-local", "llamaswap")
 LAN_MODEL_PREFIXES = ("local:", "llamaswap:")
 
@@ -295,17 +299,37 @@ def is_lan_model(model=None, provider=None, family=None):
     return isinstance(model, str) and model.startswith(LAN_MODEL_PREFIXES)
 
 
+def lan_timeout_override(environment=None):
+    """Configured LAN/local default timeout in seconds, or None.
+
+    The app exports COWCAT_AI_LAN_TIMEOUT from Settings -> Dispatcher ->
+    LAN/local timeout so very slow local servers (big models on llama-swap)
+    are not cut off at the 1 h default. Clamped to [60, MAX_TIMEOUT_SECONDS]."""
+    env = os.environ if environment is None else environment
+    raw = str(env.get(LAN_TIMEOUT_ENV) or "").strip()
+    if not raw:
+        return None
+    try:
+        value = int(float(raw))
+    except ValueError:
+        return None
+    if value <= 0:
+        return None
+    return max(60, min(MAX_TIMEOUT_SECONDS, value))
+
+
 def default_model_timeout(model=None, provider=None, family=None):
     """Default timeout in seconds for the model's serving location."""
-    return (DEFAULT_TIMEOUT_LAN if is_lan_model(model, provider, family)
-            else DEFAULT_TIMEOUT_HOSTED)
+    if is_lan_model(model, provider, family):
+        return lan_timeout_override() or DEFAULT_TIMEOUT_LAN
+    return DEFAULT_TIMEOUT_HOSTED
 
 
 def resolve_model_timeout(explicit, model=None, provider=None, family=None):
-    """Explicit --timeout wins (clamped to >=10 s); otherwise use the
-    location-aware default."""
+    """Explicit --timeout wins (clamped to 10 s .. MAX_TIMEOUT_SECONDS);
+    otherwise use the location-aware default."""
     if explicit is not None:
-        return max(10, int(explicit))
+        return max(10, min(MAX_TIMEOUT_SECONDS, int(explicit)))
     return default_model_timeout(model, provider, family)
 
 EXIT_OK = 0
@@ -687,7 +711,7 @@ def sync_local_inventory(force=False, environment=None):
     # unchanged inventory as stale after ten minutes.
     save_json(LOCAL_INVENTORY_PATH, {
         "schema": 1, "generated": now_iso(), "hash": new_hash,
-        "entries": entries, "retired": retired,
+        "entries": entries, "retired": retired, "verified": True,
     })
     return {"changed": bool(changed), "count": len(entries), "retired": retired}
 
@@ -2615,7 +2639,13 @@ def _live_local_models(reg=None):
     entries = [e for e in (inv.get("entries") or []) if e.get("api_model")]
     names = {str(e.get("api_model")).strip() for e in entries}
     if not names:
-        return None
+        # A sync writes `verified` only after `lms ls` answered: an empty entry
+        # list then means LM Studio has no chat LLM installed/loaded (e.g. only
+        # embedding models). Trust the empty set instead of failing open onto
+        # registry models that are not there — that made every job waste a
+        # guaranteed http_400 attempt before autoswitch. Hand-written fixtures
+        # (no `verified`) keep the historical fail-open.
+        return set() if inv.get("verified") else None
     if reg is not None:
         registry_names = {str(m.get("api_model") or "").strip()
                           for m in (reg.get("lmstudio-local") or {}).get("models", [])}
@@ -2760,16 +2790,17 @@ def _manifest_prompt(manifest, selected_model=None):
     limits = manifest["limits"]
     lines = [
         "## cowcat.ai dispatcher protocol",
-        "The dispatcher picks models and runs work on its queue; you own the plan.",
+        "Dispatcher picks models and queues work; you own the plan.",
         "- Match verbosity to the task: brief for simple questions; while working ",
         "say in a line what you are doing, what came back and what is next so the ",
         "user can follow along.",
-        "- Hand off: dispatcher_interact {\"tasks\":[...]} (<=8, returns ids).",
+        "- Hand off: dispatcher_interact {\"tasks\":[...]} (<=8, returns ids). "
+        "Code tasks default to no thinking; thinking_budget > 0 allows it.",
         "- Workers see only the prompt: no tools, shell or filesystem. Never tell ",
         "a worker to open a path. For files use "
         "{\"path\":\"<file inside this workspace folder>\",\"instruction\":\"...\"} "
         "(<=256KB; raise max_prompt_chars, default 6000, max 100000) or "
-        "{\"ref\":\"memory:<slug>\"}: the dispatcher embeds the contents.",
+        "{\"ref\":\"memory:<slug>\"}: dispatcher embeds it.",
         "- Collect: dispatcher_result {\"ids\":[...]}, dispatcher_inbox, "
         "dispatcher_jobs; dispatcher_cancel stops one.",
         "- Name the model that got delegated work; never discuss routing or models ",
@@ -3003,6 +3034,8 @@ def cmd_call(args):
     fam = entry.get("family") or family_of(model)
     tier = entry.get("tier", "free")
     ws = args.workspace or workspace_label()
+    explicit_budget, _ = explicit_thinking_budget(args)
+    args.thinking_budget = explicit_budget
 
     # Build the request BEFORE admission (validation cannot leak quota).
     if getattr(args, "body_file", None):
@@ -3019,13 +3052,19 @@ def cmd_call(args):
             prompt = _read_text_file(args.prompt_file, "prompt_file")
         if not prompt:
             fail(EXIT_FAIL, "prompt", "Provide --prompt or --prompt-file.")
+        # Master rule: a code prompt defaults to no thinking; an explicit
+        # --thinking-budget/--no-thinking wins (flash-lite/Gemma cannot take 0).
+        args.thinking_budget, _ = resolve_thinking_budget(
+            explicit_budget, classify_task(prompt[:2000]))
         body = {"contents": [{"parts": [{"text": prompt}]}]}
         if args.system:
             body["systemInstruction"] = {"parts": [{"text": args.system}]}
         gc = {}
         if args.max_output_tokens is not None:
             gc["maxOutputTokens"] = args.max_output_tokens
-        if args.thinking_budget is not None:
+        if args.thinking_budget is not None and not (
+                args.thinking_budget <= 0
+                and not gemini_allows_zero_thinking(model)):
             gc["thinkingConfig"] = {"thinkingBudget": args.thinking_budget}
         if gc:
             body["generationConfig"] = gc
@@ -3271,6 +3310,7 @@ def cmd_call(args):
                           "requested_family": fam,
                           "reconciled": actual_family != fam,
                           "reply": reply, "usage": usage,
+                          "thinking_budget": args.thinking_budget,
                           "finish_reason": finish, "duration_s": duration,
                           "tokens_in": usage.get("promptTokenCount"),
                           "tokens_out": usage.get("candidatesTokenCount"),
@@ -3338,7 +3378,9 @@ def cmd_stream(args):
         gc = {}
         if args.max_output_tokens is not None:
             gc["maxOutputTokens"] = args.max_output_tokens
-        if args.thinking_budget is not None:
+        if args.thinking_budget is not None and not (
+                args.thinking_budget <= 0
+                and not gemini_allows_zero_thinking(model)):
             gc["thinkingConfig"] = {"thinkingBudget": args.thinking_budget}
         if gc:
             body["generationConfig"] = gc
@@ -3850,8 +3892,8 @@ def apply_thinking_control(body, thinking_budget):
 
 
 def cmd_openai_call(args):
-    if getattr(args, "no_thinking", False) and args.thinking_budget is None:
-        args.thinking_budget = 0
+    explicit_budget, _ = explicit_thinking_budget(args)
+    args.thinking_budget = explicit_budget
     reg = load_registry_strict()
     # The llamaswap overlay is what `list` and `dispatch` see; without merging it
     # here, the router could route to a llama-swap model this command then calls
@@ -3892,11 +3934,18 @@ def cmd_openai_call(args):
                         _llamaswap_server_by_id(entry.get("server"))
                         if provider == "llamaswap" else None)
     enforce_bounds(fam, klass=klass)
-    if provider == "lmstudio-local" and not _local_model_live(entry, _live_local_models(reg)):
-        fail(EXIT_POLICY, "device_disconnected",
-             "model '%s' belongs to an LM Link peer that is not connected; "
-             "reconnect the device or pick a model this Mac can serve"
-             % api_model, model=args.model, api_model=api_model)
+    if provider == "lmstudio-local":
+        live = _live_local_models(reg)
+        if not _local_model_live(entry, live):
+            detail = ("no local chat model is loaded in LM Studio on This Mac; "
+                      "load a model or pick another one"
+                      if live == set() else
+                      "model '%s' belongs to an LM Link peer that is not connected; "
+                      "reconnect the device or pick a model this Mac can serve"
+                      % api_model)
+            fail(EXIT_POLICY, "device_disconnected", detail,
+                 model=args.model, api_model=api_model)
+    prompt = ""
     if args.body_file:
         try:
             with open(args.body_file, encoding="utf-8") as f:
@@ -3912,7 +3961,17 @@ def cmd_openai_call(args):
         body = {"messages": [{"role": "user", "content": prompt}]}
     body["model"] = api_model
     body["stream"] = False
-    apply_thinking_control(body, getattr(args, "thinking_budget", None))
+    if args.body_file:
+        effective_budget, defaulted = explicit_budget, False
+    else:
+        effective_budget, defaulted = resolve_thinking_budget(
+            explicit_budget, classify_task(prompt[:2000]))
+    args.thinking_budget = effective_budget
+    if effective_budget is not None:
+        # The automatic code default is only sent to servers that accept
+        # chat_template_kwargs; explicit budgets are always forwarded.
+        if not defaulted or thinking_kwargs_supported(provider):
+            apply_thinking_control(body, effective_budget)
     # An explicit CLI or body-file max_tokens is a caller budget: the
     # empty-reply retry below must not silently widen it.
     cap_locked = args.max_output_tokens is not None or "max_tokens" in body
@@ -4097,6 +4156,7 @@ def cmd_openai_call(args):
         print(json.dumps({"model": data.get("model") or api_model,
                           "family": fam, "provider": provider, "reply": reply,
                           "reasoning": reasoning,
+                          "thinking_budget": args.thinking_budget,
                           "finish_reason": finish,
                           "tool_calls": tool_calls or [],
                           "truncated": truncated, "warnings": warnings,
@@ -4519,6 +4579,71 @@ def classify_task(text):
     return best if scores[best] > 0 else "chat"
 
 
+# Master dispatcher rule: code dispatches default to no thinking. A coder or
+# reasoning model that spends its output budget thinking can return an empty or
+# truncated reply and makes every review job many times slower. Callers
+# override per dispatch: thinking_budget > 0 allows reasoning, 0 forces it off
+# for any task class.
+CODE_THINKING_BUDGET = 0
+THINKING_BUDGET_MAX = 100_000
+
+
+def peek_text(path, limit=2000):
+    """First `limit` characters of a text file, or "" when unreadable."""
+    if not path:
+        return ""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read(limit)
+    except OSError:
+        return ""
+
+
+def classification_text(dispatch_task="", prompt="", prompt_file=None):
+    """Text used to decide task class (and thinking default) for a dispatch."""
+    parts = [str(dispatch_task or "")]
+    if prompt:
+        parts.append(str(prompt)[:2000])
+    if prompt_file:
+        parts.append(peek_text(prompt_file))
+    return "\n".join(p for p in parts if p)
+
+
+def explicit_thinking_budget(args):
+    """(budget, is_explicit) from CLI args; --no-thinking means budget 0."""
+    budget = getattr(args, "thinking_budget", None)
+    if getattr(args, "no_thinking", False) and budget is None:
+        return 0, True
+    if budget is None:
+        return None, False
+    return max(-1, min(THINKING_BUDGET_MAX, int(budget))), True
+
+
+def resolve_thinking_budget(explicit, task_class):
+    """Per-dispatch thinking budget: explicit wins; code defaults to 0."""
+    if explicit is not None:
+        return max(-1, min(THINKING_BUDGET_MAX, int(explicit))), True
+    if task_class == "code":
+        return CODE_THINKING_BUDGET, False
+    return None, False
+
+
+def gemini_allows_zero_thinking(model):
+    """Gemini flash-lite and Gemma reject thinkingBudget 0 with HTTP 400."""
+    low = str(model or "").lower()
+    return not ("flash-lite" in low or "gemma" in low)
+
+
+def thinking_kwargs_supported(provider):
+    """Providers whose OpenAI-compatible server understands chat_template_kwargs.
+
+    llama-swap (llama.cpp) and LM Studio local/cloud map enable_thinking to the
+    chat template. Generic open-network endpoints may reject unknown body
+    fields, so the automatic default is not sent to them (an explicit
+    --thinking-budget still is, because the caller asked for it)."""
+    return provider in ("lmstudio-local", "lmstudio-cloud", "llamaswap")
+
+
 def quality_stats(entries, task_class=None):
     scoped = [e for e in entries
               if task_class and e.get("task_class") == task_class]
@@ -4653,18 +4778,16 @@ def _fitness_stats_entry(model, entry, task_class=None, min_weight=0.05):
 
 
 def job_task_class(job):
-    """Task class for a job, derived from its prompt text — the queue records
-    outcomes against the kind of work that produced them."""
-    text = ""
-    path = job.get("prompt_file")
-    if path:
-        try:
-            with open(path, encoding="utf-8") as f:
-                text = f.read(2000)
-        except OSError:
-            text = ""
-    if not text:
-        text = (job.get("model") or "") and ""
+    """Task class for a job, derived from its recorded class or its text —
+    the queue records outcomes against the kind of work that produced them."""
+    stored = job.get("task_class")
+    if stored in ("chat", "code", "vision", "extraction", "summarization",
+                  "research"):
+        return stored
+    text = classification_text(
+        dispatch_task=job.get("dispatch_task") or "",
+        prompt_file=job.get("prompt_file"),
+    )
     return classify_task(text)
 
 
@@ -4979,6 +5102,7 @@ def cmd_dispatch(args):
         "quality": 1.0, "success": 1.0, "latency": 0.6,
         "cost": 1.0, "privacy": 0.4, "diversity": 0.5}
     task_class = classify_task(args.task)
+    thinking_budget, thinking_explicit = resolve_thinking_budget(None, task_class)
     needs = {n.strip().lower() for n in (getattr(args, "needs", "") or "").split(",")
              if n.strip()}
     if task_class == "vision":
@@ -5057,7 +5181,9 @@ def cmd_dispatch(args):
             # A peer that is not connected cannot serve the model: never rank it,
             # or dispatch hands back an id the server answers with 400.
             if provider == "lmstudio-local" and not _local_model_live(m, live_local):
-                rejected[ident] = "device disconnected"
+                rejected[ident] = ("no local chat model loaded"
+                                   if live_local == set()
+                                   else "device disconnected")
                 continue
             fam = m.get("family") or family_of(ident)
             tier = m.get("tier", "free")
@@ -5335,6 +5461,9 @@ def cmd_dispatch(args):
               "policy": policy_name, "profile": profile,
               "mobile": mobile, "sensitive": sensitive, "warnings": warnings,
               "primary": primary, "fallbacks": fallbacks,
+              "thinking_budget": thinking_budget,
+              "thinking_default": bool(thinking_budget is not None
+                                       and not thinking_explicit),
               "candidates_considered": len(cands),
               "circuit_open": circuit_skipped,
               "rejected": rejected,
@@ -5354,6 +5483,10 @@ def cmd_dispatch(args):
         print("POLICY  : %s · task=%s · chars=%d · needs=%s"
               % (policy_name, task_class, estimated_tokens,
                  ",".join(sorted(needs)) or "-"))
+        if thinking_budget is not None:
+            print("THINKING: off (code task default; pass thinking_budget > 0 to override)")
+        else:
+            print("THINKING: model default")
         print("PRIMARY : %s [%s/%s/%s] score=%.1f — %s"
               % (p["model"], p["provider"], p["tier"], p["capability_class"],
                  p["score"], p["rationale"]))
@@ -7605,6 +7738,29 @@ def _queue_claim():
         job["started"] = now_iso()
         job["heartbeat"] = now_iso()
         job["attempts"] = int(job.get("attempts", 0)) + 1
+        if not job.get("timeout_explicit"):
+            # A job submitted before the LAN/local timeout setting changed (or
+            # under an older value) honors the runner's current default when it
+            # is finally claimed.
+            job["timeout"] = default_model_timeout(job.get("model"),
+                                                   job.get("provider"),
+                                                   job.get("family"))
+        if "thinking_budget" not in job:
+            # Legacy job submitted before the code-thinking rule: apply the
+            # current default so queued code work also stops burning its
+            # budget thinking.
+            legacy_class = job_task_class(job)
+            legacy_budget, legacy_explicit = resolve_thinking_budget(
+                None, legacy_class)
+            job["task_class"] = legacy_class
+            job["thinking_budget"] = legacy_budget
+            job["thinking_explicit"] = legacy_explicit
+        if job.get("error"):
+            # Remember the last failure for diagnostics, but a running job has
+            # no current error: keeping it here made polls report a stale
+            # first-hop failure while the replacement attempt was healthy.
+            job["last_error"] = job["error"]
+            job["error"] = None
         job["updated"] = now_iso()
         job.setdefault("events", []).append({
             "ts": job["updated"], "state": "running",
@@ -7706,6 +7862,13 @@ def _queue_job_command(job):
     cap = _queue_output_cap(job)
     if cap is not None:
         cmd += ["--max-output-tokens", str(cap)]
+    if job.get("thinking_budget") is not None:
+        cmd += ["--thinking-budget", str(int(job["thinking_budget"]))]
+    if job.get("timeout"):
+        # Align the worker's own HTTP timeout with the job timeout: an explicit
+        # --timeout above the environment default must not fail inside the
+        # worker before the runner's deadline.
+        cmd += ["--timeout", str(int(job["timeout"]))]
     if job.get("approval_topic"):
         cmd += ["--approval-topic", job["approval_topic"]]
     return cmd
@@ -7826,7 +7989,7 @@ _WORKER_ENV_KEYS = (
     "LMSTUDIO_BASE_URL", "LMSTUDIO_API_KEY",
     "BIONIC_PROJECTS_DIR", "BIONICMETAL_DEVICE_POLICY",
     "COWCAT_AI_DEVICE_POLICY", "COWCAT_AI_WORKSPACE",
-    "COWCAT_AI_ENABLE_OPEN_NET",
+    "COWCAT_AI_ENABLE_OPEN_NET", "COWCAT_AI_LAN_TIMEOUT",
 )
 
 
@@ -8150,13 +8313,21 @@ def _queue_run_job(job):
             chain = list(job.get("model_chain") or [job.get("model")])
             if next_model not in chain:
                 chain.append(next_model)
-            _queue_update(
-                job_id, expected_pid=proc.pid, status="queued", error=detail,
-                model=next_model, provider=next_provider,
-                family=(next_entry.get("family") or next_provider),
+            next_family = next_entry.get("family") or next_provider
+            fields = dict(
+                status="queued", error=detail,
+                model=next_model, provider=next_provider, family=next_family,
                 model_chain=chain, model_index=chain.index(next_model),
                 tried_models=tried, autoswitches=switches,
-                run_after=now_iso(), pid=None, heartbeat=None,
+                run_after=now_iso(), pid=None, heartbeat=None)
+            if not job.get("timeout_explicit"):
+                # Moving to a model in another location class gets that
+                # class's default: a job that started on a hosted model must
+                # not stay capped at 600 s once it lands on a LAN server.
+                fields["timeout"] = default_model_timeout(
+                    next_model, next_provider, next_family)
+            _queue_update(
+                job_id, expected_pid=proc.pid, **fields,
                 event=("autoswitch %d: %s failed (%s); redispatching to %s"
                        % (switches, job.get("model"), (detail or "")[:120],
                           next_model)))
@@ -8175,6 +8346,10 @@ def _queue_run_job(job):
         if next_entry:
             fields["provider"] = next_provider
             fields["family"] = next_entry.get("family") or next_provider
+        if not job.get("timeout_explicit"):
+            fields["timeout"] = default_model_timeout(
+                next_model, next_provider,
+                (next_entry or {}).get("family") or next_provider)
         _queue_update(job_id, expected_pid=proc.pid, **fields)
         return
     _queue_update(job_id, status="failed", error=detail,
@@ -8501,6 +8676,19 @@ def cmd_queue_submit(args):
     dispatch_task = (getattr(args, "dispatch_task", None) or "").strip()
     if not dispatch_task and args.prompt:
         dispatch_task = args.prompt.strip()[:300]
+    if not dispatch_task and args.prompt_file:
+        # Keep a task descriptor for autoswitch re-ranking when the payload
+        # arrived as a file and the caller supplied no --dispatch-task.
+        dispatch_task = peek_text(args.prompt_file, 300).strip()
+    # Master rule: code dispatches default to no thinking; an explicit
+    # --thinking-budget/--no-thinking always wins. The payload head is read for
+    # file-based jobs so a code review submitted as a file is still code.
+    task_class = classify_task(classification_text(
+        dispatch_task=dispatch_task, prompt=args.prompt or "",
+        prompt_file=None if args.body_file else args.prompt_file))
+    explicit_budget, _ = explicit_thinking_budget(args)
+    thinking_budget, thinking_explicit = resolve_thinking_budget(
+        explicit_budget, task_class)
     # The UI-selected primary conversation model never takes dispatch work —
     # a subtask would bounce back to the model already waiting on it.
     primary = _primary_model_ident()
@@ -8564,6 +8752,9 @@ def cmd_queue_submit(args):
                "needs": getattr(args, "needs", None),
                "risk": getattr(args, "risk", "normal"),
                "dispatch_task": dispatch_task,
+               "task_class": task_class,
+               "thinking_budget": thinking_budget,
+               "thinking_explicit": thinking_explicit,
                "autoswitch": not getattr(args, "no_autoswitch", False),
                "autoswitches": 0,
                "model_chain": [args.model] + fallback_models,
@@ -8575,6 +8766,7 @@ def cmd_queue_submit(args):
                "attempts": 0, "max_attempts": max(1, getattr(args, "max_attempts", 3)),
                "timeout": resolve_model_timeout(getattr(args, "timeout", None),
                                                 args.model, provider, fam),
+               "timeout_explicit": getattr(args, "timeout", None) is not None,
                "retry_backoff": max(0.1, float(getattr(args, "retry_backoff", 10))),
                "idempotency_key": getattr(args, "idempotency_key", None),
                "run_after": run_after,
@@ -8601,6 +8793,9 @@ def cmd_queue_submit(args):
                 or "explicit model chosen by the caller"),
         "fallbacks": fallback_models,
         "provider": provider,
+        "thinking_budget": thinking_budget,
+        "thinking_default": bool(thinking_budget is not None
+                                 and not thinking_explicit),
     }
     if args.json:
         print(json.dumps({**job, "runner_started": started,
@@ -8652,6 +8847,10 @@ def cmd_queue_batch(args):
                 cmd += ["--timeout", str(args.timeout)]
             if args.max_output_tokens is not None:
                 cmd += ["--max-output-tokens", str(args.max_output_tokens)]
+            if getattr(args, "thinking_budget", None) is not None:
+                cmd += ["--thinking-budget", str(args.thinking_budget)]
+            if getattr(args, "no_thinking", False):
+                cmd.append("--no-thinking")
             if getattr(args, "privacy", None):
                 cmd += ["--privacy", args.privacy]
             if getattr(args, "private_only", False):
@@ -8673,9 +8872,14 @@ def cmd_queue_batch(args):
                 fail(EXIT_FAIL, "batch_submit",
                      "%s: %s" % (os.path.basename(path),
                                  (proc.stderr or proc.stdout).strip()[:300]))
+            out = json.loads(proc.stdout)
             created.append({"model": model,
                             "payload": os.path.basename(path),
-                            "id": json.loads(proc.stdout)["id"]})
+                            "id": out["id"],
+                            "thinking_budget": out.get("thinking_budget"),
+                            "thinking_default": bool(
+                                out.get("thinking_budget") is not None
+                                and not out.get("thinking_explicit"))})
     print(json.dumps({"schema": 1, "count": len(created),
                       "payloads": len(files), "models": models,
                       "jobs": created}, indent=2))
@@ -8710,7 +8914,7 @@ def cmd_queue_get(args):
                             job.get("model")))
         if job.get("result"):
             print(json.dumps(job["result"], indent=2)[:8000])
-        if job.get("error"):
+        if job.get("error") and job.get("status") in ("failed", "cancelled"):
             print(job["error"])
     return 0
 
@@ -9145,9 +9349,11 @@ def cmd_queue_status(args):
                                  ("queued", "running", "succeeded", "failed",
                                   "cancelled", "total")))
     for job in recent:
+        detail = ((job.get("error") or "")
+                  if job.get("status") in ("failed", "cancelled") else "")
         print("  %-14s %-9s %-38s %s" %
               (job["id"], job.get("status", "?"), job.get("model", "?"),
-               job.get("error") or ""))
+               detail))
     return 0
 
 
@@ -9421,6 +9627,10 @@ def cmd_interact(args):
         qargs.append("--mobile")
     if args.max_output_tokens is not None:
         qargs += ["--max-output-tokens", str(args.max_output_tokens)]
+    if getattr(args, "thinking_budget", None) is not None:
+        qargs += ["--thinking-budget", str(args.thinking_budget)]
+    if getattr(args, "no_thinking", False):
+        qargs.append("--no-thinking")
     if args.idempotency_key:
         qargs += ["--idempotency-key", args.idempotency_key]
     if args.workspace:
@@ -9453,6 +9663,9 @@ def cmd_interact(args):
         "local_wake": local_wake,
         "policy": dispatch.get("policy", args.policy),
         "profile": dispatch.get("profile", {}),
+        "task_class": qjob.get("task_class"),
+        "thinking_budget": qjob.get("thinking_budget"),
+        "thinking_explicit": bool(qjob.get("thinking_explicit", False)),
         "mobile": mobile,
         "warnings": dispatch.get("warnings", []),
         # The envelope lets clients surface an honored fallback (the
@@ -11622,6 +11835,10 @@ def main():
     sp.add_argument("--prompt-file")
     sp.add_argument("--body-file")
     sp.add_argument("--max-output-tokens", type=int)
+    sp.add_argument("--thinking-budget", type=int,
+                    help="thinking budget: 0 disables; code tasks default to 0")
+    sp.add_argument("--no-thinking", action="store_true",
+                    help="disable thinking (same as --thinking-budget 0)")
     sp.add_argument("--complexity", default="medium", choices=["low", "medium", "high"])
     sp.add_argument("--priority", default="normal", choices=["normal", "high"])
     sp.add_argument("--policy", default="balanced",
@@ -11636,8 +11853,8 @@ def main():
     sp.add_argument("--risk", default="normal", choices=["low", "normal", "high"])
     sp.add_argument("--max-attempts", type=int, default=3)
     sp.add_argument("--timeout", type=int, default=None,
-                    help="seconds per attempt (default: %d hosted, %d LAN/local)"
-                         % (DEFAULT_TIMEOUT_HOSTED, DEFAULT_TIMEOUT_LAN))
+                    help="seconds per attempt, max %d (default: %d hosted, %d LAN/local or COWCAT_AI_LAN_TIMEOUT)"
+                         % (MAX_TIMEOUT_SECONDS, DEFAULT_TIMEOUT_HOSTED, DEFAULT_TIMEOUT_LAN))
     sp.add_argument("--retry-backoff", type=float, default=10)
     sp.add_argument("--idempotency-key")
     sp.add_argument("--workspace")
@@ -11665,13 +11882,17 @@ def main():
     qp.add_argument("--prompt-file")
     qp.add_argument("--body-file")
     qp.add_argument("--max-output-tokens", type=int)
+    qp.add_argument("--thinking-budget", type=int,
+                    help="thinking budget: 0 disables; code tasks default to 0")
+    qp.add_argument("--no-thinking", action="store_true",
+                    help="disable thinking (same as --thinking-budget 0)")
     qp.add_argument("--approval-topic")
     qp.add_argument("--priority", choices=["normal", "high"], default="normal")
     qp.add_argument("--workspace")
     qp.add_argument("--max-attempts", type=int, default=3)
     qp.add_argument("--timeout", type=int, default=None,
-                    help="seconds per attempt (default: %d hosted, %d LAN/local)"
-                         % (DEFAULT_TIMEOUT_HOSTED, DEFAULT_TIMEOUT_LAN))
+                    help="seconds per attempt, max %d (default: %d hosted, %d LAN/local or COWCAT_AI_LAN_TIMEOUT)"
+                         % (MAX_TIMEOUT_SECONDS, DEFAULT_TIMEOUT_HOSTED, DEFAULT_TIMEOUT_LAN))
     qp.add_argument("--retry-backoff", type=float, default=10)
     qp.add_argument("--idempotency-key")
     qp.add_argument("--schedule",
@@ -11719,11 +11940,15 @@ def main():
     qp.add_argument("--model", action="append", required=True,
                     help="model id; repeat for each model that should review every payload")
     qp.add_argument("--max-output-tokens", type=int)
+    qp.add_argument("--thinking-budget", type=int,
+                    help="thinking budget for every job (0 disables; code payloads default to 0)")
+    qp.add_argument("--no-thinking", action="store_true",
+                    help="disable thinking for every job (same as --thinking-budget 0)")
     qp.add_argument("--priority", choices=["normal", "high"], default="normal")
     qp.add_argument("--max-attempts", type=int, default=3)
     qp.add_argument("--timeout", type=int, default=None,
-                    help="seconds per attempt (default: %d hosted, %d LAN/local)"
-                         % (DEFAULT_TIMEOUT_HOSTED, DEFAULT_TIMEOUT_LAN))
+                    help="seconds per attempt, max %d (default: %d hosted, %d LAN/local or COWCAT_AI_LAN_TIMEOUT)"
+                         % (MAX_TIMEOUT_SECONDS, DEFAULT_TIMEOUT_HOSTED, DEFAULT_TIMEOUT_LAN))
     qp.add_argument("--retry-backoff", type=float, default=10)
     qp.add_argument("--privacy", choices=list(_PRIVACY_DOMAINS))
     qp.add_argument("--private-only", action="store_true")

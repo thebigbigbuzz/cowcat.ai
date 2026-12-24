@@ -4,7 +4,7 @@ import Foundation
 /// the repository `VERSION` file by `scripts/bump_version.sh` and is surfaced
 /// in the cowcat.ai status strip.
 public enum DispatcherCoreInfo {
-    public static let version = "0.14.31"
+    public static let version = "0.14.33"
 }
 
 /// Thin Swift bridge to the dispatcher (`Dispatcher/router.py`).
@@ -550,7 +550,8 @@ public struct RouterClient: Sendable {
                     RouterControlSettings.wakeLocalModelsEnabled()),
                 mobileMode: RouterControlSettings.mobileDispatcherEnabled(),
                 openNetEnabled: RouterControlSettings.openNetModelsEnabled(),
-                sensitiveMode: RouterControlSettings.sensitiveModeEnabled())
+                sensitiveMode: RouterControlSettings.sensitiveModeEnabled(),
+                lanTimeoutSeconds: RouterControlSettings.lanTimeoutValue())
             process.environment = env
 
             let outPipe = Pipe()
@@ -740,7 +741,8 @@ public struct RouterClient: Sendable {
                          needs: String? = nil, privateOnly: Bool = false,
                          priority: String = "normal",
                          risk: String? = nil,
-                         maxOutputTokens: Int? = nil, maxAttempts: Int? = nil,
+                         maxOutputTokens: Int? = nil,
+                         thinkingBudget: Int? = nil, maxAttempts: Int? = nil,
                          timeout: Int? = nil,
                          workspace: String? = nil,
                          noStart: Bool = false,
@@ -760,6 +762,7 @@ public struct RouterClient: Sendable {
         }
         if let risk { args += ["--risk", risk] }
         if let maxOutputTokens { args += ["--max-output-tokens", String(maxOutputTokens)] }
+        if let thinkingBudget { args += ["--thinking-budget", String(thinkingBudget)] }
         if let maxAttempts { args += ["--max-attempts", String(maxAttempts)] }
         if let timeout { args += ["--timeout", String(timeout)] }
         if let workspace { args += ["--workspace", workspace] }
@@ -1047,7 +1050,8 @@ public struct RouterClient: Sendable {
                                       openNetEnabled: Bool = true,
                                       sensitiveMode: Bool = false,
                                       injectDelivery: Bool = true,
-                                      pushWatch: Bool = true) -> [String: String] {
+                                      pushWatch: Bool = true,
+                                      lanTimeoutSeconds: Int = 3600) -> [String: String] {
         var env = ProcessInfo.processInfo.environment
         env["MODEL_ROUTER_WORKSPACE"] = workspaceID
         env["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -1060,6 +1064,9 @@ public struct RouterClient: Sendable {
         }
         env["COWCAT_AI_WAKE_LOCAL_MODELS"] = wakeLocalValue
         env["COWCAT_AI_MOBILE_MODE"] = mobileMode ? "1" : "0"
+        // Default per-job timeout for local/LAN models: Settings -> Dispatcher
+        // -> LAN/local timeout, for very slow local servers (default 1 h).
+        env["COWCAT_AI_LAN_TIMEOUT"] = String(max(60, min(604_800, lanTimeoutSeconds)))
         // Open LLM models are hidden behind the Settings toggle; the router
         // hides the open-net family unless this is 1.
         env["COWCAT_AI_ENABLE_OPEN_NET"] = openNetEnabled ? "1" : "0"
@@ -1085,7 +1092,8 @@ public struct RouterClient: Sendable {
                 RouterControlSettings.wakeLocalModelsEnabled()),
             mobileMode: RouterControlSettings.mobileDispatcherEnabled(),
             openNetEnabled: RouterControlSettings.openNetModelsEnabled(),
-            sensitiveMode: RouterControlSettings.sensitiveModeEnabled())
+            sensitiveMode: RouterControlSettings.sensitiveModeEnabled(),
+            lanTimeoutSeconds: RouterControlSettings.lanTimeoutValue())
         process.environment = env
 
         let outPipe = Pipe()

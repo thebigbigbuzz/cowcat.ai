@@ -71,6 +71,36 @@ class ThinkingControlTest(unittest.TestCase):
     def test_stream_does_not_advertise_a_flag_it_ignores(self):
         self.assertNotIn("--no-thinking", help_for("stream"))
 
+    def test_dispatch_verbs_accept_thinking_controls(self):
+        for verb in ("interact", "queue submit", "queue batch"):
+            if " " in verb:
+                text = subprocess.run(
+                    [sys.executable, ROUTER] + verb.split() + ["--help"],
+                    capture_output=True, text=True).stdout
+            else:
+                text = help_for(verb)
+            self.assertIn("--thinking-budget", text, verb)
+            self.assertIn("--no-thinking", text, verb)
+
+    def test_code_default_and_provider_guards(self):
+        mod, tmp = load_router()
+        try:
+            self.assertEqual(mod.resolve_thinking_budget(None, "code"), (0, False))
+            self.assertEqual(mod.resolve_thinking_budget(None, "chat"), (None, False))
+            self.assertEqual(mod.resolve_thinking_budget(256, "code"), (256, True))
+            self.assertEqual(mod.resolve_thinking_budget(0, "chat"), (0, True))
+            self.assertTrue(mod.gemini_allows_zero_thinking(
+                "models/gemini-3.5-flash"))
+            self.assertFalse(mod.gemini_allows_zero_thinking(
+                "models/gemini-flash-lite-latest"))
+            self.assertFalse(mod.gemini_allows_zero_thinking(
+                "models/gemma-4-31b-it"))
+            self.assertTrue(mod.thinking_kwargs_supported("llamaswap"))
+            self.assertTrue(mod.thinking_kwargs_supported("lmstudio-local"))
+            self.assertFalse(mod.thinking_kwargs_supported("open-net"))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
 
 if __name__ == "__main__":
     unittest.main()

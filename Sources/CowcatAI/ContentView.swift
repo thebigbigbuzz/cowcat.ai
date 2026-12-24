@@ -2014,6 +2014,21 @@ private struct SettingsView: View {
                             .accessibilityIdentifier("settings.dispatcher.mobileMode")
                             .padding(.top, 4)
                         SettingsNote("Latency-biased routing, 700-token output cap, terse system prompt. Applies to every dispatcher call from this Mac.")
+                        HStack(spacing: 8) {
+                            Text("LAN/local timeout")
+                            Spacer(minLength: 8)
+                            Picker("", selection: $routerControl.lanTimeoutSeconds) {
+                                ForEach(RouterControlSettings.lanTimeoutChoices) { choice in
+                                    Text(choice.label).tag(choice.seconds)
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(width: 170)
+                            .accessibilityLabel("LAN/local timeout")
+                            .accessibilityIdentifier("settings.dispatcher.lanTimeout")
+                        }
+                        .padding(.top, 4)
+                        SettingsNote("Default per-job timeout for local and LAN models (dispatcher jobs and direct LAN requests). Raise it for very slow local servers such as a large llama-swap model; an explicit per-job timeout still wins.")
                         Toggle("Open-network models",
                                isOn: $routerControl.openNetModelsEnabled)
                             .toggleStyle(.switch)

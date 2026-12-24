@@ -4,6 +4,76 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.45 — 2026-12-24
+### Added
+- **Code dispatches default to no thinking.** The dispatcher now classifies every
+  dispatch (`interact`, `queue submit`, `queue batch`, `dispatch`, direct
+  `call` / `openai-call` prompts) and sets `thinking_budget: 0` for code tasks
+  unless the caller passes an explicit budget. `dispatcher_interact` gained
+  `thinking_budget` (top-level and per `tasks[]` item; 0 disables, >0 allows
+  reasoning, inherited by items), plus a compact `thinking_budget` line in
+  single-submit replies.
+- **Agents are told the rule.** The capabilities prompt, `dispatcher_interact`
+  tool description/schema, and usage hint state that code work runs with
+  thinking off and how to override it. `dispatch` reports `thinking_budget` and
+  `thinking_default`; `interact`/`queue submit` report the applied fields and
+  `task_class`.
+- **Thinking flags everywhere.** `interact`, `queue submit` and `queue batch`
+  accept `--thinking-budget` / `--no-thinking` and forward the budget to queue
+  workers (`--thinking-budget`); `queue batch` reports each job's
+  `thinking_budget` / `thinking_default`.
+
+### Fixed
+- **`call --no-thinking` was advertised but ignored** on the Gemini verb; it
+  now maps to thinking budget 0 like `openai-call`.
+- **Gemini flash-lite/Gemma no longer get a zero thinking budget.** Those
+  models reject `thinkingBudget: 0` with HTTP 400; the router omits the
+  thinking config for them (and the automatic default is not sent to generic
+  open-network endpoints that may reject unknown fields).
+- **Queue workers honor the job timeout in their own HTTP request.** The
+  worker command now passes `--timeout` from the job, so an explicit timeout
+  above the environment default no longer fails inside the worker first.
+
+### Changed
+- **Task class is recorded on queue jobs** from the task, prompt and prompt-file
+  head (a code review submitted as a file is now classified code), and
+  `job_task_class` prefers the recorded class. File-only submissions also get a
+  `dispatch_task` fallback so autoswitch re-ranking has a descriptor. Legacy
+  queued jobs are backfilled with the code-thinking default when claimed, so
+  already-queued review work also stops burning its budget thinking.
+- **Queued LAN/local jobs recompute their default timeout when claimed**, so a
+  changed LAN/local timeout setting applies to jobs still waiting in the queue
+  (explicit timeouts are preserved).
+
+## v0.72.10.44 — 2026-12-24
+### Added
+- **LAN/local timeout option for very slow servers.** Settings → Dispatcher →
+  **LAN/local timeout** (1 h default, 2 h, 4 h, 8 h, 24 h) sets the default
+  per-job timeout for local/LAN models such as llama-swap hosts. It is exported
+  as `COWCAT_AI_LAN_TIMEOUT` to every dispatcher subprocess; the router clamps it
+  to 60 s..7 days. `dispatcher_interact` gained a `timeout_seconds` argument
+  (10..604800; explicit wins over the location default), and the Swift LAN
+  client's request and stall timeouts scale with the setting.
+- **Autoswitch recomputes the timeout for the new location class.** A hosted
+  job that autoswitches onto a LAN/local model now gets the LAN default instead
+  of staying capped at the hosted 600 s. A job's explicit timeout is never
+  overwritten (tracked as `timeout_explicit`).
+
+### Fixed
+- **Stale `error` no longer shown for running/queued jobs.** A job that failed
+  its first hop (e.g. a local model with nothing loaded) kept that `error` when
+  the queue claimed it for retry/autoswitch, so dashboard/tool output showed
+  `running` jobs with an `http_400` error that no longer applied. `_queue_claim`
+  moves the prior failure to `last_error` and clears `error`; the app and
+  `queue get`/`queue status` only show `error` for terminal (`failed`/
+  `cancelled`) jobs.
+- **Local models fail closed when LM Studio has no chat model.** A fresh
+  `lms ls` inventory with zero chat entries (e.g. only embedding models) now
+  yields an empty live set instead of failing open, so dispatch/call report
+  `no local chat model loaded` (`device_disconnected`) rather than routing a
+  guaranteed `http_400` and wasting a hop on every job. Hand-written fixtures
+  without `verified: true` keep the old fail-open behavior.
+
 ## v0.72.10.43 — 2026-12-24
 ### Fixed
 - **Dispatcher push wake actually wakes the agent — and survives restarts.**

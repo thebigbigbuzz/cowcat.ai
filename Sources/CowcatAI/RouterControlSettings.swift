@@ -13,9 +13,28 @@ final class RouterControlSettings: ObservableObject {
     nonisolated static let openNetModelsKey = "CowcatAIOpenNetModelsEnabled"
     nonisolated static let fullScanOnLaunchKey = "CowcatAIFullScanOnLaunch"
     nonisolated static let sensitiveModeKey = "CowcatAISensitiveMode"
+    nonisolated static let lanTimeoutKey = "CowcatAILanTimeoutSeconds"
 
     static let policies = ["balanced", "fastest", "cheapest",
                            "best_quality", "private", "high_stakes"]
+
+    /// LAN/local per-job timeout choices. Very slow local servers (a 30B model
+    /// on llama-swap) can spend far longer than the 1 h default on a single
+    /// large packet; 24 h is the maximum offered here.
+    struct LanTimeoutChoice: Identifiable {
+        let seconds: Int
+        let label: String
+        var id: Int { seconds }
+    }
+    static let lanTimeoutChoices: [LanTimeoutChoice] = [
+        LanTimeoutChoice(seconds: 3600, label: "1 hour (default)"),
+        LanTimeoutChoice(seconds: 7200, label: "2 hours"),
+        LanTimeoutChoice(seconds: 14400, label: "4 hours"),
+        LanTimeoutChoice(seconds: 28800, label: "8 hours"),
+        LanTimeoutChoice(seconds: 86400, label: "24 hours (max)"),
+    ]
+    nonisolated static let lanTimeoutDefault = 3600
+    nonisolated static let lanTimeoutMax = 604_800
 
     @Published var enabled: Bool {
         didSet { UserDefaults.standard.set(enabled, forKey: Self.key) }
@@ -126,6 +145,25 @@ final class RouterControlSettings: ObservableObject {
         return defaults.bool(forKey: sensitiveModeKey)
     }
 
+    /// Default per-job timeout for local/LAN models, in seconds. Exported to
+    /// the dispatcher as COWCAT_AI_LAN_TIMEOUT and used by the direct LAN
+    /// client; an explicit per-job timeout still wins.
+    nonisolated static func lanTimeoutValue(
+        defaults: UserDefaults = .standard
+    ) -> Int {
+        let stored = defaults.integer(forKey: lanTimeoutKey)
+        guard stored > 0 else { return lanTimeoutDefault }
+        return min(max(stored, 60), lanTimeoutMax)
+    }
+
+    /// LAN/local timeout currently selected in Settings (seconds).
+    @Published var lanTimeoutSeconds: Int {
+        didSet {
+            UserDefaults.standard.set(lanTimeoutSeconds,
+                                      forKey: Self.lanTimeoutKey)
+        }
+    }
+
     private init(defaults: UserDefaults = .standard) {
         enabled = defaults.bool(forKey: Self.key)
         let stored = defaults.string(forKey: Self.policyKey) ?? "balanced"
@@ -135,5 +173,6 @@ final class RouterControlSettings: ObservableObject {
         openNetModelsEnabled = Self.openNetModelsEnabled(defaults: defaults)
         fullScanOnLaunch = Self.fullScanOnLaunchEnabled(defaults: defaults)
         sensitiveMode = Self.sensitiveModeEnabled(defaults: defaults)
+        lanTimeoutSeconds = Self.lanTimeoutValue(defaults: defaults)
     }
 }
