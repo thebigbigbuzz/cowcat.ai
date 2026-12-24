@@ -139,6 +139,7 @@ final class ToolPreferences: ObservableObject {
     private static let policyKey = "CowcatAIToolExecutionPolicy"
     private static let showCallsKey = "CowcatAIShowToolCalls"
     private static let alwaysAllowKey = "CowcatAIAlwaysAllowedTools"
+    private static let unlimitedRoundsKey = "CowcatAIUnlimitedToolRounds"
 
     @Published var executionPolicy: ToolExecutionPolicy {
         didSet {
@@ -150,6 +151,18 @@ final class ToolPreferences: ObservableObject {
     @Published var showToolCalls: Bool {
         didSet {
             UserDefaults.standard.set(showToolCalls, forKey: Self.showCallsKey)
+        }
+    }
+
+    /// Removes the per-turn tool-round cap (`AgentTuning.maxToolRounds`). Off by
+    /// default: the cap guards against a loop that keeps asking for tools
+    /// forever, but long multi-file tasks legitimately need more than 8 rounds,
+    /// so the user can lift it. Stop and workspace/session switches still end
+    /// the turn.
+    @Published var unlimitedToolRounds: Bool {
+        didSet {
+            UserDefaults.standard.set(unlimitedToolRounds,
+                                      forKey: Self.unlimitedRoundsKey)
         }
     }
 
@@ -185,5 +198,6 @@ final class ToolPreferences: ObservableObject {
         } else {
             showToolCalls = defaults.bool(forKey: Self.showCallsKey)
         }
+        unlimitedToolRounds = defaults.bool(forKey: Self.unlimitedRoundsKey)
     }
 }

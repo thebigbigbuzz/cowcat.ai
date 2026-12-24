@@ -1526,6 +1526,26 @@ struct ChatPaneView: View {
             } header: {
                 Text("TOOL CALLS: transcript visibility")
             }
+
+            Divider()
+
+            Section {
+                Toggle(isOn: $toolPrefs.unlimitedToolRounds) {
+                    Label {
+                        Text("Unlimited tool rounds")
+                    } icon: {
+                        Image(nsImage: CatGlyph.menuImage(effort: toolPrefs.unlimitedToolRounds ? .low : .off,
+                                                              size: 16))
+                    }
+                }
+            } header: {
+                Text("AGENT LOOP: tool-round cap")
+            }
+
+            Label(toolPrefs.unlimitedToolRounds
+                  ? "No round cap: the agent keeps working until it answers. Stop still ends the turn."
+                  : "Stops after \(ChatModel.AgentTuning.maxToolRounds) tool rounds per message.",
+                  systemImage: "info.circle")
         } label: {
             Image(nsImage: ToolGlyph.menuImage(policy: toolPrefs.executionPolicy, size: 19))
         }
@@ -2126,6 +2146,17 @@ private struct SettingsView: View {
                                 .accessibilityIdentifier("settings.tools.remoteFiles")
                         }
                         SettingsNote("Remote Workspace Files requires an active SSH workspace.")
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        SettingsSectionHeader(title: "Agent loop")
+                        Toggle("Unlimited tool rounds",
+                               isOn: $toolPrefs.unlimitedToolRounds)
+                            .toggleStyle(.switch)
+                            .accessibilityLabel("Unlimited tool rounds")
+                            .accessibilityIdentifier("settings.tools.unlimitedRounds")
+                        SettingsNote(toolPrefs.unlimitedToolRounds
+                            ? "No round cap: the agent keeps calling tools until it produces a final answer. Stop still ends the turn."
+                            : "The agent stops after \(ChatModel.AgentTuning.maxToolRounds) tool rounds per message without a final answer. Turn this on for long multi-file tasks.")
                     }
                     }
                     if tab == .models {

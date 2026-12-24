@@ -1358,6 +1358,10 @@ enum SelfTest {
         checks["tool_round_limit_cancelled"] = !ChatModel.AgentTuning.reachedToolRoundLimit(
             rounds: ChatModel.AgentTuning.maxToolRounds,
             lastRoundHadCalls: true, cancelled: true)
+        // The "Unlimited tool rounds" toggle removes the cap entirely.
+        checks["tool_round_limit_unlimited"] = !ChatModel.AgentTuning.reachedToolRoundLimit(
+            rounds: ChatModel.AgentTuning.maxToolRounds * 100,
+            lastRoundHadCalls: true, cancelled: false, unlimited: true)
         checks["tool_round_limit_message"] =
             ChatModel.AgentTuning.toolRoundLimitMessage.contains(
                 "\(ChatModel.AgentTuning.maxToolRounds)")
@@ -5060,6 +5064,19 @@ extension SelfTest {
 
             prefs.revokeAlwaysAllow(tool)
             checks["revoke_restores_prompting"] = !prefs.isAlwaysAllowed(tool)
+
+            // The unlimited-tool-rounds toggle defaults off and persists.
+            let roundKey = "CowcatAIUnlimitedToolRounds"
+            let previous = UserDefaults.standard.object(forKey: roundKey)
+            UserDefaults.standard.removeObject(forKey: roundKey)
+            checks["round_cap_on_by_default"] = !ToolPreferences().unlimitedToolRounds
+            UserDefaults.standard.set(true, forKey: roundKey)
+            checks["unlimited_rounds_persists"] = ToolPreferences().unlimitedToolRounds
+            if let previous {
+                UserDefaults.standard.set(previous, forKey: roundKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: roundKey)
+            }
 
             box.payload["checks"] = checks
             box.payload["status"] = checks.values.allSatisfy { $0 } ? "ok" : "error"

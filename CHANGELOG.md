@@ -4,6 +4,16 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.40 — 2026-12-24
+### Added
+- **"Unlimited tool rounds" toggle.** The agent's per-message tool-round cap
+  (8 rounds) can now be removed from the tool menu (AGENT LOOP section) or
+  Settings → Tools → Agent loop. Off by default; when on, the agent keeps
+  calling tools until it produces a final answer. The preference is persisted
+  and read live, so flipping it mid-turn lifts or restores the cap on the next
+  round. Stop, session changes and workspace switches still end the turn.
+
+
 ## v0.72.10.39 — 2026-12-24
 ### Fixed
 - **Session switch, New Chat and Delete during a live stream now stop it.**

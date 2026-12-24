@@ -439,17 +439,19 @@ final class ChatModel: ObservableObject {
     /// so the magic numbers have one home and one justification each; before
     /// this they were scattered literals in five methods.
     enum AgentTuning {
-        /// Hard cap on tool rounds in one user turn (each round is a full
+        /// Default cap on tool rounds in one user turn (each round is a full
         /// generation plus any tool executions). Prevents a loop that keeps
-        /// asking to run tools forever.
+        /// asking to run tools forever; the user can lift it with the
+        /// "Unlimited tool rounds" toggle (`ToolPreferences.unlimitedToolRounds`).
         static let maxToolRounds = 8
 
         /// True when the loop stopped because it used its last round on tool
         /// calls instead of producing a final answer. A cancelled/superseded
-        /// run is not a limit hit.
+        /// run is not a limit hit, and an unlimited turn has no limit.
         static func reachedToolRoundLimit(rounds: Int, lastRoundHadCalls: Bool,
-                                         cancelled: Bool) -> Bool {
-            !cancelled && rounds >= maxToolRounds && lastRoundHadCalls
+                                         cancelled: Bool,
+                                         unlimited: Bool = false) -> Bool {
+            !unlimited && !cancelled && rounds >= maxToolRounds && lastRoundHadCalls
         }
 
         /// User-visible notice for the stopped turn. The model cannot see
@@ -1621,7 +1623,10 @@ final class ChatModel: ObservableObject {
             var lastRoundHadCalls = false
             toolRoundDepth = 0
             memoryApprovalAsked.removeAll()
-            while rounds < ChatModel.AgentTuning.maxToolRounds && !Task.isCancelled {
+            // Read the toggle live: flipping it mid-turn lifts (or restores)
+            // the cap on the next round.
+            while (ToolPreferences.shared.unlimitedToolRounds
+                   || rounds < ChatModel.AgentTuning.maxToolRounds), !Task.isCancelled {
                 rounds += 1
                 // Reset per round: only the round that actually ends the loop
                 // decides whether the cap stopped a pending tool call. A final
@@ -1699,7 +1704,8 @@ final class ChatModel: ObservableObject {
             guard token == self.runToken else { return }
             if ChatModel.AgentTuning.reachedToolRoundLimit(
                 rounds: rounds, lastRoundHadCalls: lastRoundHadCalls,
-                cancelled: Task.isCancelled) {
+                cancelled: Task.isCancelled,
+                unlimited: ToolPreferences.shared.unlimitedToolRounds) {
                 status = "error: stopped after \(ChatModel.AgentTuning.maxToolRounds) tool rounds"
                 recordError(ChatModel.AgentTuning.toolRoundLimitMessage)
             }
