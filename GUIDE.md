@@ -30,7 +30,8 @@ and smart model routing on top. This guide explains how to use it.
   `GH_TOKEN` / `GITHUB_TOKEN` is set. LM Studio is optional. Copilot is a cloud
   provider: it is blocked while Sensitive mode is on, and only models served by
   its `/chat/completions` endpoint appear (GPT-5/6 `/responses`-only models do
-  not).
+  not). On Copilot Free/Student auto-only plans, the list also hides metered
+  and paid-plan models so every row shown can actually be called.
 
 ## Install
 

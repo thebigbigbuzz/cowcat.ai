@@ -14,6 +14,57 @@ enum CopilotAuth {
     /// refreshes its own OAuth token, so a short cache is all that is needed.
     static let tokenLifetime: TimeInterval = 60
 
+    /// Copilot API client identity. `Copilot-Integration-Id` selects the
+    /// public VS Code chat integration; the API version opts into the richer
+    /// `/models` metadata (`billing`, `is_chat_default`) that lets the catalog
+    /// hide models a plan cannot call instead of surfacing `not supported`.
+    static let integrationID = "vscode-chat"
+    static let editorVersion = "vscode/1.100.0"
+    static let apiVersion = "2026-08-01"
+    static let userAgent = "GitHubCopilotChat/0.26.7"
+
+    /// Non-auth headers for Copilot chat requests (LLMClient adds the Bearer).
+    static var chatHeaders: [String: String] {
+        ["User-Agent": userAgent,
+         "Copilot-Integration-Id": integrationID,
+         "Editor-Version": editorVersion,
+         "X-GitHub-Api-Version": apiVersion]
+    }
+
+    /// Apply the standard Copilot request headers to `req`.
+    static func applyHeaders(_ req: inout URLRequest, token: String) {
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        req.setValue(integrationID, forHTTPHeaderField: "Copilot-Integration-Id")
+        req.setValue(editorVersion, forHTTPHeaderField: "Editor-Version")
+        req.setValue(apiVersion, forHTTPHeaderField: "X-GitHub-Api-Version")
+    }
+
+    /// True when `copilot_internal/user` reports an auto-only plan (Copilot
+    /// Free/Student). Those accounts get every `model_picker_enabled: false`
+    /// and may call only the free-tier chat models directly; listings that are
+    /// metered or restricted to paid plans answer `model_not_supported`.
+    static func autoOnlyPlan(fromUserJSON data: Data) -> Bool {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return false }
+        let sku = (obj["access_type_sku"] as? String)?.lowercased() ?? ""
+        return sku.contains("free") || sku.contains("educat") || sku.contains("student")
+    }
+
+    /// Ask GitHub for the account's Copilot plan. Fails soft (false) so a
+    /// transient error never hides the paid catalog.
+    static func isAutoOnlyPlan(token: String) async -> Bool {
+        var req = URLRequest(url: URL(string: "https://api.github.com/copilot_internal/user")!)
+        req.timeoutInterval = 8
+        applyHeaders(&req, token: token)
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
+            return false
+        }
+        return autoOnlyPlan(fromUserJSON: data)
+    }
+
     private static let lock = NSLock()
     nonisolated(unsafe) private static var cached: (token: String, at: Date)?
 

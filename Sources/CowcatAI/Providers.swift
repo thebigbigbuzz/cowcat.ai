@@ -457,21 +457,30 @@ enum ModelCatalog {
     /// Keeps only models this app can chat with through the OpenAI-compatible
     /// `/chat/completions` endpoint:
     /// - `policy.state == "disabled"`: not enabled for this account/plan;
-    /// - embedding models: no chat endpoint;
+    /// - embedding and non-chat capability types: no chat endpoint;
     /// - `supported_endpoints` without `/chat/completions`: GPT-5/6 models
-    ///   there are served only by `/responses`, which cowcat.ai does not speak.
-    static func parseCopilotModels(_ data: Data) -> [AppModel] {
+    ///   there are served only by `/responses`, which cowcat.ai does not speak;
+    /// - on auto-only plans (Copilot Free/Student), `autoOnlyPlan` drops
+    ///   metered rows (`billing.token_prices.batch_size > 0`) and rows
+    ///   restricted to paid plans. GitHub still lists them, but calling one
+    ///   answers `model_not_supported`, so offering them only produces
+    ///   "not supported" errors.
+    static func parseCopilotModels(_ data: Data, autoOnlyPlan: Bool = false) -> [AppModel] {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let rows = obj["data"] as? [[String: Any]] else { return [] }
         var out: [AppModel] = []
         for row in rows {
             guard let id = row["id"] as? String, !id.isEmpty else { continue }
             if id.lowercased().contains("embedding") { continue }
+            let caps = row["capabilities"] as? [String: Any]
+            if let type = caps?["type"] as? String, type.lowercased() != "chat" { continue }
             if let policy = row["policy"] as? [String: Any],
                (policy["state"] as? String)?.lowercased() == "disabled" { continue }
             if let endpoints = row["supported_endpoints"] as? [String],
+               !endpoints.isEmpty,
                !endpoints.contains("/chat/completions") { continue }
-            let limits = (row["capabilities"] as? [String: Any])?["limits"] as? [String: Any]
+            if autoOnlyPlan, !isFreeCallableCopilotRow(row) { continue }
+            let limits = caps?["limits"] as? [String: Any]
             let context = limits?["max_context_window_tokens"] as? Int
             out.append(AppModel(id: AppModel.qualify(provider: .copilot, name: id),
                                 provider: .copilot, name: id,
@@ -481,6 +490,21 @@ enum ModelCatalog {
         return out.sorted { $0.name.lowercased() < $1.name.lowercased() }
     }
 
+    /// A Copilot row a Free/Student account can call directly: unmetered
+    /// (`batch_size == 0`) and not restricted to paid plans.
+    private static func isFreeCallableCopilotRow(_ row: [String: Any]) -> Bool {
+        let billing = row["billing"] as? [String: Any] ?? [:]
+        let prices = billing["token_prices"] as? [String: Any] ?? [:]
+        let batch = (prices["batch_size"] as? NSNumber)?.intValue
+            ?? (prices["batch_size"] as? Int) ?? 0
+        if batch > 0 { return false }
+        if let restricted = billing["restricted_to"] as? [String],
+           !restricted.isEmpty, !restricted.contains("free") {
+            return false
+        }
+        return true
+    }
+
     /// Live GitHub Copilot model list. Empty when no token can be resolved
     /// (gh not signed in, GH_TOKEN unset) so the provider simply stays out of
     /// the picker; the last good list survives a failed refresh.
@@ -488,8 +512,7 @@ enum ModelCatalog {
         guard let token = CopilotAuth.token() else { return [] }
         var req = URLRequest(url: CopilotAuth.baseURL.appendingPathComponent("models"))
         req.timeoutInterval = 8
-        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        CopilotAuth.applyHeaders(&req, token: token)
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
               let http = resp as? HTTPURLResponse else { return lastGoodCopilot }
         if http.statusCode == 401 || http.statusCode == 403 {
@@ -497,7 +520,10 @@ enum ModelCatalog {
             return []
         }
         guard http.statusCode == 200 else { return lastGoodCopilot }
-        let models = parseCopilotModels(data)
+        // Only ask for the plan after the catalog answered: an offline refresh
+        // should pay one timeout, and the plan lookup is an optimization.
+        let autoOnly = await CopilotAuth.isAutoOnlyPlan(token: token)
+        let models = parseCopilotModels(data, autoOnlyPlan: autoOnly)
         if !models.isEmpty { lastGoodCopilot = models }
         return models.isEmpty ? lastGoodCopilot : models
     }

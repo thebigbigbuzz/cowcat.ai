@@ -190,6 +190,10 @@ enum ClientError: Error, LocalizedError {
                         || lowered.contains("maximum context") {
                         return "Prompt is too long for this model. Start a new chat, remove large tool output, or choose a model with a larger context."
                     }
+                    if lowered.contains("model_not_supported")
+                        || lowered.contains("requested model is not supported") {
+                        return "This GitHub Copilot model isn't included in your plan. Pick another model from the Copilot list, or upgrade your Copilot plan."
+                    }
                     return "HTTP \(code): \(detail)"
                 }
                 return "LM Studio HTTP \(code)"
@@ -204,6 +208,9 @@ enum ClientError: Error, LocalizedError {
     /// Optional Bearer token for keyed remote workspaces (llama-swap etc.).
     /// Resolved through the dispatcher; never persisted on the client.
     var bearerToken: String? = nil
+    /// Provider-specific request headers (e.g. GitHub Copilot's integration
+    /// and API-version headers). Applied after the standard OpenAI headers.
+    var extraHeaders: [String: String] = [:]
 
     /// No SSE data for this long means the stream is dead, not slow.
     static let stallSeconds: TimeInterval = 120
@@ -287,6 +294,9 @@ enum ClientError: Error, LocalizedError {
                     req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
                     if let bearerToken {
                         req.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
+                    }
+                    for (name, value) in extraHeaders {
+                        req.setValue(value, forHTTPHeaderField: name)
                     }
                     var body: [String: Any] = [
                         "model": model,
@@ -423,7 +433,8 @@ enum ClientError: Error, LocalizedError {
                     "GitHub Copilot: no token. Run `gh auth login` or set GH_TOKEN."))
             }
         }
-        let copilot = LLMClient(baseURL: CopilotAuth.baseURL, bearerToken: token)
+        var copilot = LLMClient(baseURL: CopilotAuth.baseURL, bearerToken: token)
+        copilot.extraHeaders = CopilotAuth.chatHeaders
         return copilot.streamChat(model: model, messages: messages, tools: tools,
                                   maxOutputTokens: maxOutputTokens,
                                   leaseFamily: "copilot", usageFamily: "copilot")

@@ -70,6 +70,29 @@ enum SelfTest {
           {"id":"gpt-4.1"}
         ]}
         """
+        // Free/Student accounts (auto-only plans) may call only unmetered rows
+        // not restricted to paid plans; metered rows would answer
+        // model_not_supported. The plan parser and the filtered catalog are
+        // covered here alongside the regular catalog filter.
+        let copilotFreeFixture = """
+        {"data":[
+          {"id":"gpt-4.1","policy":{"state":"enabled"},"billing":{"token_prices":{"batch_size":0}}},
+          {"id":"gpt-4o","billing":{"token_prices":{"batch_size":0}}},
+          {"id":"claude-haiku-4.5","policy":{"state":"enabled"},"supported_endpoints":["/chat/completions"],"billing":{"token_prices":{"batch_size":1000000}}},
+          {"id":"gpt-3.5-turbo","billing":{"token_prices":{"batch_size":0},"restricted_to":["pro"]}},
+          {"id":"copilot-search-a","supported_endpoints":["/chat/completions"],"billing":{"token_prices":{"batch_size":0},"restricted_to":["free","pro"]}},
+          {"id":"gpt-5.6-luna","policy":{"state":"enabled"},"supported_endpoints":["/responses"],"billing":{"token_prices":{"batch_size":1000000},"restricted_to":["free"]}},
+          {"id":"gpt-6-luna-decisions","capabilities":{"type":"decisions"}}
+        ]}
+        """
+        let copilotFreeRows = ModelCatalog.parseCopilotModels(
+            Data(copilotFreeFixture.utf8), autoOnlyPlan: true)
+        let planFree = CopilotAuth.autoOnlyPlan(
+            fromUserJSON: Data("{\"access_type_sku\":\"free_limited_copilot\"}".utf8))
+        let planPaid = CopilotAuth.autoOnlyPlan(
+            fromUserJSON: Data("{\"access_type_sku\":\"copilot_individual\"}".utf8))
+        let copilotFreeOK = copilotFreeRows.map(\.name) == ["copilot-search-a", "gpt-4.1", "gpt-4o"]
+            && planFree && !planPaid
         let copilotRows = ModelCatalog.parseCopilotModels(Data(copilotFixture.utf8))
         let copilotOK = AppModel.parse("copilot:gpt-4.1").0 == .copilot
             && AppModel.parse("copilot:gpt-4.1").1 == "gpt-4.1"
@@ -77,6 +100,7 @@ enum SelfTest {
             && copilotRows.map(\.name) == ["claude-haiku-4.5", "gpt-4.1", "gpt-4o-mini"]
             && copilotRows.allSatisfy { $0.provider == .copilot && $0.isCloud }
             && copilotRows.first { $0.name == "gpt-4o-mini" }?.contextLength == 128000
+            && copilotFreeOK
             && CopilotAuth.token(environment: ["GH_TOKEN": "gho_selftest"]) == "gho_selftest"
             && ModelTaxonomy.classify(provider: .copilot, name: "gpt-4.1",
                                       origin: nil).id == "copilot"

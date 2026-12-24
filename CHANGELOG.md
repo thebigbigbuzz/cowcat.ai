@@ -4,6 +4,20 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.29 — 2026-12-23
+### Fixed
+- **Copilot no longer lists models your plan cannot call.** The Copilot
+  catalog now requests the richer model metadata (`X-GitHub-Api-Version:
+  2026-08-01`) and checks the account's plan. On Copilot Free/Student
+  auto-only plans, metered models (`billing.token_prices.batch_size > 0`) and
+  models restricted to paid plans are hidden, so the picker shows only the
+  unmetered chat models the account can actually use (GPT-4.1, GPT-4o,
+  GPT-4o mini, their dated snapshots, and search agents) instead of rows that
+  fail with *"The requested model is not supported."* Non-chat capability
+  types are filtered too. Copilot requests now send the standard
+  integration/editor/API-version headers, and a `model_not_supported`
+  refusal explains that the model is outside the account's Copilot plan.
+
 ## v0.72.10.28 — 2026-12-23
 ### Changed
 - **Dispatcher 0.14.25 — layered admission bounds.** Bounds no longer draw
