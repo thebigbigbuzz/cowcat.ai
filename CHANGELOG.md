@@ -4,6 +4,23 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.27 — 2026-12-23
+### Added
+- **GitHub Copilot models.** cowcat.ai lists and chats with GitHub Copilot
+  models using the token from an existing `gh auth login` (or `GH_TOKEN` /
+  `GITHUB_TOKEN`); nothing is stored by the app. Copilot appears under its own
+  picker section and bottom-strip chip, and supports streaming, tool calls,
+  title scan and model-check review. Only models served by Copilot's
+  `/chat/completions` endpoint are listed (GPT-5/6 `/responses`-only models
+  are excluded), and Copilot is blocked while Sensitive mode is on, like
+  Gemini. Dispatcher `authorize` grants the hosted `copilot` lease family under
+  the standard hosted bounds.
+
+### Changed
+- **Dispatcher 0.14.24.** `authorize` accepts the hosted `copilot` family for
+  dynamically fetched Copilot models under the standard hosted bounds; every
+  other unknown model still fails closed with `unknown_model`.
+
 ## v0.72.10.26 — 2026-12-23
 ### Fixed
 - **LAN/local models no longer receive a default token cap.** Chat and

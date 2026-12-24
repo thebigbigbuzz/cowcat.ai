@@ -3,6 +3,13 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.14.24 — 2026-12-23
+### Added
+- `authorize` grants a lease for the hosted `copilot` family without a static
+  registry row (Copilot's model catalog is fetched per GitHub account by the
+  app), under the standard hosted bounds. Every other unknown model still
+  fails closed with `unknown_model`.
+
 ## v0.14.23 — 2026-12-23
 ### Fixed
 - Mobile queue jobs resolve the 700-token hosted-provider cap at execution
