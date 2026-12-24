@@ -3,7 +3,7 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
-## Unreleased
+## v0.14.25 — 2026-12-23
 ### Added
 - Layered admission bounds: `daily_requests`, `hourly_requests`,
   `requests_per_minute`, `daily_tokens` and `tokens_per_minute` now apply to

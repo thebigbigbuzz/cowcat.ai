@@ -4,6 +4,19 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.28 — 2026-12-23
+### Changed
+- **Dispatcher 0.14.25 — layered admission bounds.** Bounds no longer draw
+  every provider from one global daily pool: `daily_requests`,
+  `hourly_requests`, `requests_per_minute` (30), `daily_tokens` and
+  `tokens_per_minute` (100000) now apply per provider family, so one family's
+  burn cannot lock out the others; `monthly_spend_usd` stays a shared wallet
+  cap. New rolling minute windows refuse bursts with `retry_after_s`, and a
+  duplicate-request loop guard refuses the same payload after
+  `duplicate_limit` (3) attempts within `duplicate_window_s` (120s) as
+  `loop_guard` (`duplicate_limit: 0` disables it; local/LAN stay exempt).
+  `router.py bounds` reports per-family hour/minute usage against the new caps.
+
 ## v0.72.10.27 — 2026-12-23
 ### Added
 - **GitHub Copilot models.** cowcat.ai lists and chats with GitHub Copilot
