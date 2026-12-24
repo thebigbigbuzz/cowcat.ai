@@ -3667,6 +3667,38 @@ class QueueMobileFlagTest(_Harness):
         self.assertTrue(job["mobile"])
 
 
+class QueueIdValidationTest(_Harness):
+    """Queue ids are filenames joined into state/queue/jobs; a traversal id must
+    never read or write a JSON file outside that folder."""
+
+    def test_traversal_id_does_not_read_state_usage(self):
+        state = os.path.join(self.tmp, "state")
+        os.makedirs(state, exist_ok=True)
+        with open(os.path.join(state, "usage.json"), "w") as f:
+            json.dump({"days": {"2026-12-24": {"requests": 7}}}, f)
+        p = self.run_router("queue", "get", "--id", "../../usage", "--json")
+        self.assertNotEqual(p.returncode, 0)
+        combined = p.stdout + p.stderr
+        self.assertIn("no queue job", combined)
+        self.assertNotIn("days", p.stdout)
+
+    def test_traversal_id_rejected_by_updates_and_cancel(self):
+        for verb in ("updates", "cancel"):
+            p = self.run_router("queue", verb, "--id", "../../usage")
+            self.assertNotEqual(p.returncode, 0, verb)
+            self.assertIn("no queue job", p.stdout + p.stderr, verb)
+
+    def test_valid_submitted_id_still_loads(self):
+        p = self.run_router("queue", "submit",
+                            "--model", "models/gemini-flash-latest",
+                            "--prompt", "hi", "--no-start", "--json")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        jid = json.loads(p.stdout)["id"]
+        g = self.run_router("queue", "get", "--id", jid, "--json")
+        self.assertEqual(g.returncode, 0, g.stderr)
+        self.assertEqual(json.loads(g.stdout)["id"], jid)
+
+
 class ScheduleVerbTest(_Harness):
     def _submit(self, *extra):
         return self.run_router("queue", "submit",

@@ -3,6 +3,15 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.14.28 — 2026-12-24
+### Fixed
+- Queue job ids are validated before they are joined into the queue directory.
+  `queue get --id ../../usage` (and other queue commands) could read any JSON
+  file next to the state directory, and a crafted id in a job record could
+  write outside it; ids must now match `[A-Za-z0-9][A-Za-z0-9._-]{0,63}` and
+  contain no `..`. Invalid ids surface as the normal `queue_not_found` error,
+  and orphan-inbox trimming treats a bad id as an orphan instead of raising.
+
 ## v0.14.27 — 2026-12-24
 ### Fixed
 - Session-managed token accounting: `authorize` now books the request into the

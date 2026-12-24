@@ -4,6 +4,34 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.39 — 2026-12-24
+### Fixed
+- **Session switch, New Chat and Delete during a live stream now stop it.**
+  Switching sessions mid-answer left the old stream running and appending into
+  the newly opened chat; every session-changing action now cancels the active
+  turn first, matching workspace switch.
+- **Copilot Auto cache is keyed by the prompt.** The Auto selection was cached
+  on the token alone, so a later, different turn reused the model chosen for
+  the first one; the cache now requires the same token *and* the same prompt
+  tail (a multi-step tool loop still stays on one model).
+- **Responses-only Copilot models appear in the model picker and work.**
+  Catalog rows that list only `/responses` (e.g. unmetered `gpt-5.4-nano` on
+  Free, `gpt-6-sol`) were dropped from the picker; they are now listed and
+  routed to the Responses API instead of `/chat/completions`.
+- **Sensitive mode blocks the `web_search` tool.** The tool always dialled out
+  even with sensitive mode on; it now refuses with a clear message.
+- **Truncated or cancelled turns no longer dispatch partial tool calls.**
+  `finish_reason: "length"` and cancellation in chat/completions, plus an
+  interrupted Responses stream, drop half-built tool calls rather than
+  executing a tool with incomplete arguments.
+- **SSH user/host are validated before spawning `ssh`.** A value starting with
+  `-` (or containing whitespace, quotes or `@`) would be parsed by OpenSSH as
+  an option such as `-oProxyCommand=...`; such endpoints are now rejected.
+- **Dispatcher 0.14.28: queue job ids are validated.** `queue get --id
+  ../../usage` could read any JSON file outside the queue directory; ids must
+  now be bare filenames and invalid ids return the normal `queue_not_found`.
+
+
 ## v0.72.10.38 — 2026-12-24
 ### Changed
 - **`run_shell` no longer times out a normal build or test run.** The default

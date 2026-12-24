@@ -32,7 +32,7 @@ struct CopilotAutoSelection {
 enum CopilotAuto {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var cached:
-        (token: String, selection: CopilotAutoSelection, at: Date)?
+        (token: String, prompt: String, selection: CopilotAutoSelection, at: Date)?
     /// Never reuse a selection longer than this even if its token lives longer.
     static let maxCacheAge: TimeInterval = 15 * 60
 
@@ -67,8 +67,13 @@ enum CopilotAuto {
     /// Ask Copilot's Auto router which model should answer `prompt`.
     static func select(token: String, prompt: String) async throws -> CopilotAutoSelection {
         let now = Date()
+        // The selection is scoped to the prompt that produced it: the Auto
+        // router picks a model per task, so a tool loop on the same user
+        // prompt reuses its model, while a new prompt/conversation re-routes
+        // instead of inheriting another chat's model for 15 minutes.
+        let keyPrompt = String(prompt.suffix(4_000))
         lock.lock()
-        if let c = cached, c.token == token,
+        if let c = cached, c.token == token, c.prompt == keyPrompt,
            now < c.selection.expiresAt.addingTimeInterval(-60),
            now.timeIntervalSince(c.at) < maxCacheAge {
             let hit = c.selection
@@ -82,8 +87,7 @@ enum CopilotAuto {
         req.timeoutInterval = 20
         CopilotAuth.applyHeaders(&req, token: token)
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let trimmed = String(prompt.suffix(4_000))
-        guard let body = try? JSONSerialization.data(withJSONObject: ["prompt": trimmed]) else {
+        guard let body = try? JSONSerialization.data(withJSONObject: ["prompt": keyPrompt]) else {
             throw LLMClient.ClientError.badRequestBody
         }
         req.httpBody = body
@@ -114,7 +118,7 @@ enum CopilotAuto {
                 "GitHub Copilot Auto returned no model selection.")
         }
         lock.lock()
-        cached = (token, selection, now)
+        cached = (token, keyPrompt, selection, now)
         lock.unlock()
         return selection
     }

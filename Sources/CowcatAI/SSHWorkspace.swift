@@ -17,6 +17,10 @@ struct RemoteEntry: Identifiable, Hashable {
     var id: String { path }
 }
 
+private extension Character {
+    var isQuote: Bool { self == "\"" || self == "'" || self == "`" }
+}
+
 enum SSHError: Error, LocalizedError {
     case commandFailed(String)
     case unsafePath(String)
@@ -46,6 +50,28 @@ final class SSHClient {
         "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
+    /// Rejects endpoint values that OpenSSH would read as options (argv
+    /// injection) or that would smuggle an extra `user@host` hop. The values
+    /// are interpolated into the `user@host` argument, so a leading `-` would
+    /// otherwise be parsed as a flag such as `-oProxyCommand=...`.
+    private func validateEndpoint() throws {
+        func valid(_ value: String, _ label: String) throws {
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, trimmed == value,
+                  !value.hasPrefix("-"),
+                  !value.contains("@"),
+                  !value.contains("\n"), !value.contains("\r"),
+                  !value.contains("\u{0}"),
+                  !value.contains(where: { $0.isWhitespace || $0.isQuote })
+            else {
+                throw SSHError.commandFailed(
+                    "invalid SSH \(label) '\(value)': expected a plain host or user name")
+            }
+        }
+        try valid(config.user, "user")
+        try valid(config.host, "host")
+    }
+
     private func hostArguments() -> [String] {
         var args = [
             "-o", "BatchMode=yes",
@@ -71,6 +97,7 @@ final class SSHClient {
         guard FileManager.default.isExecutableFile(atPath: "/usr/bin/ssh") else {
             throw SSHError.unavailable
         }
+        try validateEndpoint()
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
         // ssh joins argv with spaces; pass the script as ONE command string so

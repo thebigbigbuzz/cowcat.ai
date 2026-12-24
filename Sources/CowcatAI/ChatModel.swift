@@ -2171,8 +2171,15 @@ final class ChatModel: ObservableObject {
                 stream = client.streamGemini(model: modelName, messages: history,
                                              tools: toolSpecs)
             case .copilot:
-                stream = client.streamCopilot(model: modelName, messages: history,
-                                              tools: toolSpecs)
+                // Responses-only Copilot models (e.g. gpt-5.4-nano on Free)
+                // must be called on /responses, not /chat/completions.
+                let responsesOnly = models.first {
+                    $0.id == modelId || $0.name == modelName
+                }?.copilotResponsesOnly ?? false
+                stream = client.streamCopilot(model: modelName,
+                                              messages: history,
+                                              tools: toolSpecs,
+                                              responsesOnly: responsesOnly)
             }
             // Coalesce streamed tokens: publish UI/transcript updates at ~20 Hz
             // instead of once per token (keeps long transcripts responsive).
@@ -2594,6 +2601,10 @@ final class ChatModel: ObservableObject {
     }
 
     func newSession() {
+        // Switching away from a live stream must stop it first: otherwise the
+        // in-flight reply keeps writing deltas/tool results into the fresh
+        // session's message array.
+        if isStreaming { stop() }
         saveCurrent()
         resetDispatcherTracking()
         let fresh = String(UUID().uuidString.prefix(8)).lowercased()
@@ -2610,6 +2621,7 @@ final class ChatModel: ObservableObject {
 
     func selectSession(_ id: String) {
         guard let safe = safeSessionID(id), safe != currentSessionId else { return }
+        if isStreaming { stop() }
         saveCurrent()
         resetDispatcherTracking()
         loadSession(id: safe)
@@ -2619,6 +2631,7 @@ final class ChatModel: ObservableObject {
     /// starts a fresh one so the pane never points at a missing file.
     @MainActor func deleteSession(_ id: String) {
         guard let safe = safeSessionID(id) else { return }
+        if isStreaming { stop() }
         let workspaceID = activeWorkspaceID
         let state = stateDir(workspaceID: workspaceID)
         sessions.removeAll { $0.id == safe }

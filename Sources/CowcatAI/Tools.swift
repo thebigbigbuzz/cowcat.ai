@@ -176,6 +176,11 @@ enum WebSearchTool {
     static let name = "web_search"
 
     static func run(argumentsJSON: String) async -> ToolResult {
+        // Sensitive mode means no outside connections; web search is the one
+        // tool that always dials out regardless of the configured model host.
+        if RouterControlSettings.sensitiveModeEnabled() {
+            return .error("Sensitive mode is on - web search is blocked (no outside connections).")
+        }
         guard let data = argumentsJSON.data(using: .utf8),
               let args = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let raw = args["query"] as? String else {

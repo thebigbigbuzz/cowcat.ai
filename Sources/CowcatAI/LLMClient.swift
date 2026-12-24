@@ -39,6 +39,8 @@ enum SSEParser {
         var error: String?
         var blockReason: String?
         var usage: [String: Any]?
+        /// `choices[0].finish_reason` when the provider closes a turn.
+        var finishReason: String?
     }
 
     static func event(from line: String) -> LineEvent? {
@@ -53,6 +55,11 @@ enum SSEParser {
             event.error = (err["message"] as? String) ?? "provider error"
         } else if let err = obj["error"] as? String {
             event.error = err
+        }
+        if let choices = obj["choices"] as? [[String: Any]],
+           let first = choices.first,
+           let fr = first["finish_reason"] as? String, !fr.isEmpty {
+            event.finishReason = fr
         }
         if let choices = obj["choices"] as? [[String: Any]],
            let delta = choices.first?["delta"] as? [String: Any] {
@@ -333,6 +340,7 @@ enum ClientError: Error, LocalizedError {
                     var usage: [String: Any]?
                     var acc: [Int: (id: String, name: String, args: String,
                                     signature: String?)] = [:]
+                    var finishReason: String?
                     for try await line in bytes.lines {
                         if Task.isCancelled { break }
                         activity.touch()
@@ -342,6 +350,7 @@ enum ClientError: Error, LocalizedError {
                         if let block = event.blockReason {
                             throw ClientError.provider("request blocked by provider (\(block))")
                         }
+                        if let fr = event.finishReason { finishReason = fr }
                         if let u = event.usage { usage = u }
                         if let r = event.reasoning, !r.isEmpty {
                             continuation.yield(.reasoning(r))
@@ -360,7 +369,11 @@ enum ClientError: Error, LocalizedError {
                             acc[frag.index] = cur
                         }
                     }
-                    if !acc.isEmpty {
+                    let wasCancelled = Task.isCancelled
+                    // A cancelled turn or a `length`-truncated turn must not
+                    // dispatch half-built tool calls; dropping them avoids
+                    // executing a tool with incomplete arguments.
+                    if !wasCancelled, finishReason != "length", !acc.isEmpty {
                         let calls = acc.sorted { $0.key < $1.key }.map {
                             ToolCall(id: $0.value.id, name: $0.value.name,
                                      arguments: $0.value.args.isEmpty ? "{}" : $0.value.args,
@@ -380,6 +393,10 @@ enum ClientError: Error, LocalizedError {
                                             duration: Date().timeIntervalSince(started),
                                             family: usageFamily,
                                             countRequest: !leaseBooked)
+                    }
+                    if wasCancelled {
+                        continuation.finish(throwing: CancellationError())
+                        return
                     }
                     continuation.finish()
                 } catch {
@@ -423,7 +440,8 @@ enum ClientError: Error, LocalizedError {
     func streamCopilot(model: String,
                        messages: [ChatMessage],
                        tools: [[String: Any]]? = nil,
-                       maxOutputTokens: Int? = nil) -> AsyncThrowingStream<StreamEvent, Error> {
+                       maxOutputTokens: Int? = nil,
+                       responsesOnly: Bool = false) -> AsyncThrowingStream<StreamEvent, Error> {
         if RouterControlSettings.sensitiveModeEnabled() {
             return AsyncThrowingStream { continuation in
                 continuation.finish(throwing: ClientError.provider(
@@ -443,6 +461,13 @@ enum ClientError: Error, LocalizedError {
         }
         var copilot = LLMClient(baseURL: CopilotAuth.baseURL, bearerToken: token)
         copilot.extraHeaders = CopilotAuth.chatHeaders
+        if responsesOnly {
+            // Models whose catalog entry lists only `/responses` reject
+            // `/chat/completions`; route them to the Responses API directly.
+            return copilot.streamResponses(model: model, messages: messages, tools: tools,
+                                           maxOutputTokens: maxOutputTokens,
+                                           leaseFamily: "copilot", usageFamily: "copilot")
+        }
         return copilot.streamChat(model: model, messages: messages, tools: tools,
                                   maxOutputTokens: maxOutputTokens,
                                   leaseFamily: "copilot", usageFamily: "copilot")
@@ -565,6 +590,7 @@ enum ClientError: Error, LocalizedError {
                     var usage: (input: Int, output: Int)?
                     var calls: [ToolCall] = []
                     var yieldedText = false
+                    var completed = false
                     for try await line in bytes.lines {
                         if Task.isCancelled { break }
                         activity.touch()
@@ -580,6 +606,7 @@ enum ClientError: Error, LocalizedError {
                         if let call = event.functionCall { calls.append(call) }
                         if let u = event.usage { usage = u }
                         if event.done {
+                            completed = true
                             if !yieldedText, let t = event.completedText, !t.isEmpty {
                                 continuation.yield(.text(t))
                             }
@@ -589,7 +616,12 @@ enum ClientError: Error, LocalizedError {
                             break
                         }
                     }
-                    if !calls.isEmpty { continuation.yield(.toolCalls(calls)) }
+                    let wasCancelled = Task.isCancelled
+                    // Only a completed response carries whole tool calls; a
+                    // cancelled or interrupted stream may hold partial ones.
+                    if completed, !wasCancelled, !calls.isEmpty {
+                        continuation.yield(.toolCalls(calls))
+                    }
                     if let usage, let router = RouterClient() {
                         // Same rule as chat/completions: book the request
                         // here unless a granted lease already did.
@@ -598,6 +630,10 @@ enum ClientError: Error, LocalizedError {
                                             duration: Date().timeIntervalSince(started),
                                             family: usageFamily,
                                             countRequest: !leaseBooked)
+                    }
+                    if wasCancelled {
+                        continuation.finish(throwing: CancellationError())
+                        return
                     }
                     continuation.finish()
                 } catch {

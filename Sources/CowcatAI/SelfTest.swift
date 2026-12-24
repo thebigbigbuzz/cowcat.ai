@@ -82,6 +82,7 @@ enum SelfTest {
           {"id":"gpt-3.5-turbo","billing":{"token_prices":{"batch_size":0},"restricted_to":["pro"]}},
           {"id":"copilot-search-a","supported_endpoints":["/chat/completions"],"billing":{"token_prices":{"batch_size":0},"restricted_to":["free","pro"]}},
           {"id":"gpt-5.6-luna","policy":{"state":"enabled"},"supported_endpoints":["/responses"],"billing":{"token_prices":{"batch_size":1000000},"restricted_to":["free"]}},
+          {"id":"gpt-5.4-nano","policy":{"state":"enabled"},"supported_endpoints":["/responses"],"billing":{"token_prices":{"batch_size":0}}},
           {"id":"gpt-6-luna-decisions","capabilities":{"type":"decisions"}}
         ]}
         """
@@ -91,14 +92,21 @@ enum SelfTest {
             fromUserJSON: Data("{\"access_type_sku\":\"free_limited_copilot\"}".utf8))
         let planPaid = CopilotAuth.autoOnlyPlan(
             fromUserJSON: Data("{\"access_type_sku\":\"copilot_individual\"}".utf8))
-        let copilotFreeOK = copilotFreeRows.map(\.name) == ["auto", "copilot-search-a", "gpt-4.1", "gpt-4o"]
+        // An unmetered model served only by `/responses` (gpt-5.4-nano) is
+        // callable on a free plan, so it stays in the catalog and is flagged
+        // for the Responses transport.
+        let copilotFreeOK = copilotFreeRows.map(\.name) == ["auto", "copilot-search-a", "gpt-4.1", "gpt-4o", "gpt-5.4-nano"]
             && copilotFreeRows.first?.label == "Auto (Copilot chooses)"
+            && copilotFreeRows.first { $0.name == "gpt-5.4-nano" }?.copilotResponsesOnly == true
+            && copilotFreeRows.first { $0.name == "gpt-4.1" }?.copilotResponsesOnly == false
             && planFree && !planPaid
         let copilotRows = ModelCatalog.parseCopilotModels(Data(copilotFixture.utf8))
         let copilotOK = AppModel.parse("copilot:gpt-4.1").0 == .copilot
             && AppModel.parse("copilot:gpt-4.1").1 == "gpt-4.1"
             && AppModel.qualify(provider: .copilot, name: "gpt-4.1") == "copilot:gpt-4.1"
-            && copilotRows.map(\.name) == ["claude-haiku-4.5", "gpt-4.1", "gpt-4o-mini"]
+            && copilotRows.map(\.name) == ["claude-haiku-4.5", "gpt-4.1", "gpt-4o-mini", "gpt-6-sol"]
+            && copilotRows.first { $0.name == "gpt-6-sol" }?.copilotResponsesOnly == true
+            && copilotRows.first { $0.name == "gpt-4o-mini" }?.copilotResponsesOnly == false
             && copilotRows.allSatisfy { $0.provider == .copilot && $0.isCloud }
             && copilotRows.first { $0.name == "gpt-4o-mini" }?.contextLength == 128000
             && copilotFreeOK
@@ -422,8 +430,13 @@ enum SelfTest {
         let errEvent = SSEParser.event(from: sseLine(["error": ["message": "quota exceeded"]]))
         let doneEvent = SSEParser.event(from: "data: [DONE]")
         let textEvent = SSEParser.event(from: sseLine(["choices": [["delta": ["content": "hi"]]]]))
+        // A closing chunk carries `finish_reason`; `length` means the turn was
+        // truncated and any tool-call fragments must not be dispatched.
+        let finishEvent = SSEParser.event(
+            from: "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}")
         let sseEventOK = errEvent?.error == "quota exceeded"
             && doneEvent?.isDone == true && textEvent?.text == "hi"
+            && finishEvent?.finishReason == "length"
 
         // Tool sandbox checks (temp workspace).
         let sandbox = FileManager.default.temporaryDirectory
@@ -562,6 +575,20 @@ enum SelfTest {
             }
             dispatcherLive = true
         }
+
+        // SSH endpoint validation: OpenSSH parses a `user@host` argument that
+        // starts with `-` as an option (e.g. -oProxyCommand=...), so the client
+        // must reject it before spawning ssh.
+        var sshEndpointOK = false
+        do {
+            let client = SSHClient(config: SSHConfig(
+                user: "u", host: "-oProxyCommand=touch\u{20}/tmp/cowcat-pwn"))
+            _ = try client.run("true")
+        } catch let error as SSHError {
+            if case .commandFailed(let message) = error {
+                sshEndpointOK = message.contains("invalid SSH host")
+            }
+        } catch {}
 
         // Streaming publish regression: the conversation pane froze for whole
         // streams because ChatModel republished the SAME NSMutableAttributedString
@@ -807,7 +834,7 @@ enum SelfTest {
                     && workspacesOK && urlOK && tokenOK && windowingOK && tokenizerOK
                     && charBudgetOK && sseEventOK && boundedReadOK
                     && markdownViewerOK && memoryOK && schemeOK && normOK && hintOK
-                    && streamingPublishOK && fontCacheOK
+                    && streamingPublishOK && fontCacheOK && sshEndpointOK
                 report = [
                     "status": ok ? "ok" : "error",
                     "gpu": device.name,
@@ -838,7 +865,8 @@ enum SelfTest {
                                   "transcript_text": transcriptTextOK,
                                   "transcript_render": transcriptRenderOK,
                                   "streaming_publish": streamingPublishOK,
-                                  "font_cache": fontCacheOK],
+                                  "font_cache": fontCacheOK,
+                                  "ssh_endpoint_validation": sshEndpointOK],
                     "tools": ["sandbox_io": toolsOK, "escape_blocked": escapeBlocked,
                               "skill_root_readable": skillReadable,
                               "skill_root_read_only": skillReadOnly,
@@ -2459,6 +2487,15 @@ enum SelfTest {
                                                   argumentsJSON: "{\"query\": \"   \"}")
             checks["web_search_blank_query_errors"] =
                 blank.text.contains("missing query")
+
+            // Sensitive mode promises no outside connections; web_search is
+            // the one tool that always dials out, so it must be refused.
+            UserDefaults.standard.set(true, forKey: RouterControlSettings.sensitiveModeKey)
+            let blocked = await registry.executeAny(name: WebSearchTool.name,
+                                                    argumentsJSON: "{\"query\": \"swift\"}")
+            UserDefaults.standard.removeObject(forKey: RouterControlSettings.sensitiveModeKey)
+            checks["web_search_blocked_in_sensitive_mode"] =
+                blocked.text.contains("Sensitive mode")
 
             let formatted = WebSearchTool.format([
                 WebSearchResult(title: "Swift.org - About",

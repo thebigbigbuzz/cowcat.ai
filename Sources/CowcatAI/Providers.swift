@@ -16,6 +16,9 @@ struct AppModel: Identifiable, Hashable {
     /// Provider API model key when it differs from `name` (dispatcher registry
     /// rows keep a path-qualified id but LM Studio serves the short key).
     var apiModel: String? = nil
+    /// GitHub Copilot row whose catalog entry lists only the Responses API
+    /// (`/responses`, no `/chat/completions`). Calls must use streamResponses.
+    var copilotResponsesOnly: Bool = false
 
     var isCloud: Bool { provider == .gemini || provider == .copilot }
     /// LM Studio-hosted cloud models surfaced by the local server (`cloud:`
@@ -26,7 +29,7 @@ struct AppModel: Identifiable, Hashable {
 
     init(id: String, provider: Provider, name: String, label: String,
          origin: ModelOrigin = .unknown, contextLength: Int? = nil,
-         apiModel: String? = nil) {
+         apiModel: String? = nil, copilotResponsesOnly: Bool = false) {
         self.id = id
         self.provider = provider
         self.name = name
@@ -34,6 +37,7 @@ struct AppModel: Identifiable, Hashable {
         self.origin = origin
         self.contextLength = contextLength
         self.apiModel = apiModel
+        self.copilotResponsesOnly = copilotResponsesOnly
     }
 
     static func lmStudio(name: String, origin: ModelOrigin,
@@ -703,12 +707,13 @@ enum ModelCatalog {
 
     /// Parse the Copilot `/models` catalog into picker rows.
     ///
-    /// Keeps only models this app can chat with through the OpenAI-compatible
-    /// `/chat/completions` endpoint:
+    /// Keeps only models this app can chat with:
     /// - `policy.state == "disabled"`: not enabled for this account/plan;
     /// - embedding and non-chat capability types: no chat endpoint;
-    /// - `supported_endpoints` without `/chat/completions`: GPT-5/6 models
-    ///   there are served only by `/responses`, which cowcat.ai does not speak;
+    /// - `supported_endpoints`: models served by `/chat/completions` use the
+    ///   chat stream; models served only by `/responses` are marked
+    ///   `copilotResponsesOnly` and use the Responses stream. Rows that list
+    ///   neither endpoint are dropped;
     /// - on auto-only plans (Copilot Free/Student), `autoOnlyPlan` drops
     ///   metered rows (`billing.token_prices.batch_size > 0`) and rows
     ///   restricted to paid plans. GitHub still lists them, but calling one
@@ -725,16 +730,18 @@ enum ModelCatalog {
             if let type = caps?["type"] as? String, type.lowercased() != "chat" { continue }
             if let policy = row["policy"] as? [String: Any],
                (policy["state"] as? String)?.lowercased() == "disabled" { continue }
-            if let endpoints = row["supported_endpoints"] as? [String],
-               !endpoints.isEmpty,
-               !endpoints.contains("/chat/completions") { continue }
+            let endpoints = row["supported_endpoints"] as? [String] ?? []
+            let supportsChat = endpoints.isEmpty || endpoints.contains("/chat/completions")
+            let responsesOnly = !supportsChat && endpoints.contains("/responses")
+            if !supportsChat && !responsesOnly { continue }
             if autoOnlyPlan, !isFreeCallableCopilotRow(row) { continue }
             let limits = caps?["limits"] as? [String: Any]
             let context = limits?["max_context_window_tokens"] as? Int
             out.append(AppModel(id: AppModel.qualify(provider: .copilot, name: id),
                                 provider: .copilot, name: id,
                                 label: ModelName.descriptive(id),
-                                contextLength: context))
+                                contextLength: context,
+                                copilotResponsesOnly: responsesOnly))
         }
         if autoOnlyPlan {
             // Free/Student plans are auto-only: the official path is Copilot's

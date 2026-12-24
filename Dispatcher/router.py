@@ -7199,17 +7199,38 @@ def _write_private(path, text):
         f.write(text)
 
 
+_QUEUE_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
+
+
+def valid_queue_id(job_id):
+    """True when `job_id` is a safe bare filename for a queue job record.
+
+    Job ids arrive from CLI arguments and JSON files, and are joined into
+    QUEUE_JOBS_DIR. Without this check `queue get --id ../../usage` reads an
+    arbitrary JSON file (state/usage.json) and other commands could overwrite
+    one via a crafted id.
+    """
+    return isinstance(job_id, str) and ".." not in job_id and bool(_QUEUE_ID_RE.match(job_id))
+
+
 def _queue_path(job_id):
+    if not valid_queue_id(job_id):
+        raise ValueError("invalid queue job id")
     return os.path.join(QUEUE_JOBS_DIR, job_id + ".json")
 
 
 def queue_load(job_id):
+    if not valid_queue_id(job_id):
+        return None
     return load_json(_queue_path(job_id), None)
 
 
 def queue_save(job):
+    job_id = job.get("id") if isinstance(job, dict) else None
+    if not valid_queue_id(job_id):
+        raise ValueError("invalid queue job id")
     _queue_dirs()
-    save_json(_queue_path(job["id"]), job)
+    save_json(_queue_path(job_id), job)
 
 
 def queue_all():
@@ -7264,7 +7285,8 @@ def _queue_inbox_trim(inbox, now=None):
             summary_ts = summary_ts or row.get("ts")
             continue
         job_id = row.get("job_id")
-        if job_id and not os.path.exists(_queue_path(job_id)):
+        if job_id and (not valid_queue_id(job_id)
+                       or not os.path.exists(_queue_path(job_id))):
             if row.get("read"):
                 continue
             age = _inbox_row_age(row, now)
