@@ -4,6 +4,25 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.33 — 2026-12-24
+### Fixed
+- **Token accounting for session-managed turns is accurate again.** A turn
+  split between `authorize` and the post-turn usage log now counts the request
+  once and its tokens once, in the family, workspace and class ledgers; the
+  rolling token window gets the provider's real prompt tokens instead of the
+  pre-request estimate. Copilot turns made with Dispatch off no longer show
+  tokens with zero requests, and `log --family copilot` is accepted.
+- **No invented token/request allotments in the Dispatcher page.** Families
+  without a configured quota (`copilot`, `open-net`) no longer display a
+  generic "/ 20 requests" allowance. Configured families show both their
+  request allowance and daily input-token allowance with percentages.
+### Changed
+- **Cleaner Dispatcher page.** Usage is grouped into one card per active model
+  family (requests / allotment on the first line, tokens in / allotment and
+  output on the second), idle families collapse into a single line, and
+  workspace/cost rows spell out `in` / `out` instead of the ambiguous
+  `tok X/Y`. Dispatcher 0.14.27.
+
 ## v0.72.10.32 — 2026-12-24
 ### Fixed
 - **No more identical rows in model dropdowns.** Dropdown rows now use a

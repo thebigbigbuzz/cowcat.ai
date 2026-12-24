@@ -1875,6 +1875,13 @@ def settle_success(rid, in_tok, out_tok, cost_actual, cost_notional,
             item["reconciled_from"] = requested_fam
             item["family"] = fam
         fe = day_family(st, day, fam)  # pinned to reservation day (midnight-safe)
+        # Replace the admission-time input estimate with the provider's actual
+        # prompt tokens: the rolling TPM window must count what was really sent,
+        # not the guess made before the request body existed.
+        token_ts = item.get("token_ts", item.get("started"))
+        for entry in fe.get("token_times", []):
+            if entry.get("ts") == token_ts:
+                entry["n"] = int(in_tok)
         apply_usage(fe, in_tok, out_tok, duration_s, cost_actual, cost_notional, ws=ws)
         item.update(status="succeeded", tokens_in=in_tok, tokens_out=out_tok,
                     cost_actual=cost_actual, cost_notional=cost_notional,
@@ -2308,19 +2315,31 @@ def cmd_status(args):
     today = pacific_today()
     day = state.get("days", {}).get(today, {"families": {}, "decisions": []})
     families = {}
-    for fam in sorted(set(list((reg.get("quota_limits") or {}).keys())
+    configured = reg.get("quota_limits") or {}
+    for fam in sorted(set(list(configured.keys())
                           + list(day.get("families", {}).keys()))):
         if fam.startswith("_"):
             continue
         fe = day["families"].get(fam, {})
-        lim = effective_limits(reg, fam)
+        # Only families with a configured quota entry get limits. Previously
+        # every family without one (copilot, open-net) inherited the generic
+        # {"rpm": 5, "rpd": 20} fallback and the dashboard showed a made-up
+        # "/ 20" daily allowance for it.
+        has_quota = isinstance(configured.get(fam), dict)
+        lim = effective_limits(reg, fam) if has_quota else {}
         rpd = lim.get("rpd")
+        tpd = lim.get("tpd_input")
+        reqs = int(fe.get("requests", 0))
+        in_tok = int(fe.get("input_tokens", 0))
         families[fam] = {
-            "requests": fe.get("requests", 0),
-            "input_tokens": fe.get("input_tokens", 0),
-            "output_tokens": fe.get("output_tokens", 0),
+            "requests": reqs,
+            "input_tokens": in_tok,
+            "output_tokens": int(fe.get("output_tokens", 0)),
             "rpd": rpd,
-            "percent": (100 * fe.get("requests", 0) // rpd) if rpd else None,
+            "percent": (100 * reqs // rpd) if rpd else None,
+            "tpd_input": tpd,
+            "input_percent": (100 * in_tok // tpd) if tpd else None,
+            "quota_configured": has_quota,
             "cache_hits": fe.get("cache_hits", 0),
         }
     bl = rt.get("blacklist", [])
@@ -2369,6 +2388,9 @@ def cmd_status(args):
             fam, f["requests"], f["input_tokens"], f["output_tokens"])
         if f["rpd"]:
             line += "  limit_rpd=%s (%d%%)" % (f["rpd"], f["percent"])
+        if f["tpd_input"]:
+            line += "  limit_tpd_in=%s (%d%%)" % (f["tpd_input"],
+                                                    f["input_percent"])
         if f["cache_hits"]:
             line += "  cache_hits=%d" % f["cache_hits"]
         print(line)
@@ -4184,12 +4206,34 @@ def cmd_log(args):
         fam = args.family or "lmstudio-local"
         if args.tokens_in < 0 or args.tokens_out < 0:
             fail(EXIT_FAIL, "usage", "token counts must be >= 0")
+        # Tokens-only is the post-lease half of a session-managed turn: the
+        # request was already booked by `authorize`, so this must add tokens
+        # without adding a request. It still has to classify the model and
+        # stamp the token window — otherwise per-class token totals (and the
+        # bounded daily/TPM windows that read them) would miss every
+        # session-managed call.
+        try:
+            klass = resolve_model_class(load_registry_strict(),
+                                        args.model or "", fam)
+        except Exception:  # noqa: BLE001 - accounting must not fail the log
+            klass = getattr(args, "klass", None)
         with state_lock():
             st = load_state()
             fe = today_family(st, fam)
+            ws = args.workspace or workspace_label()
             apply_usage(fe, args.tokens_in, args.tokens_out, None, None, None,
-                        args.workspace or workspace_label(), ws_requests=0,
-                        klass=getattr(args, "klass", None))
+                        ws, ws_requests=0, klass=klass)
+            ts = now_iso()
+            if args.tokens_in:
+                fe.setdefault("token_times", []).append(
+                    {"ts": ts, "n": int(args.tokens_in)})
+                if klass:
+                    cb = fe.setdefault("by_class", {}).setdefault(
+                        klass, {"requests": 0, "in": 0, "out": 0,
+                                "cost_usd": 0.0})
+                    cb.setdefault("token_times", []).append(
+                        {"ts": ts, "n": int(args.tokens_in)})
+            prune_call_times(fe)
             save_json(STATE_PATH, st)
         if args.json:
             print(json.dumps({"ok": True, "family": fam,
@@ -4245,14 +4289,14 @@ def cmd_log(args):
             session_info["estimated"] = True
     if args.family:
         fam = args.family
-        if fam in ("lmstudio-cloud", "lmstudio-local", "open-net"):
+        if fam in ("lmstudio-cloud", "lmstudio-local", "open-net", "copilot"):
             provider = fam
         elif fam.startswith("gemini") or fam == "gemma4-api":
             provider = "gemini"
         else:
             fail(EXIT_POLICY, "unknown_family",
                  "unknown family '%s'; use lmstudio-cloud, lmstudio-local, "
-                 "gemini-*, or gemma4-api" % fam)
+                 "copilot, gemini-*, or gemma4-api" % fam)
     elif model.startswith("cloud:"):
         fam, provider = "lmstudio-cloud", "lmstudio-cloud"
     elif model.startswith("local:"):
@@ -4283,11 +4327,16 @@ def cmd_log(args):
     cost_actual, cost_notional = compute_cost(reg, provider, model, fam,
                                               args.tokens_in, args.tokens_out)
     ws = args.workspace or workspace_label()
+    try:
+        klass = resolve_model_class(reg, model or "", fam)
+    except Exception:  # noqa: BLE001 - accounting must not fail the log
+        klass = None
     with state_lock():
         state = load_state()
         record_call(state, fam, args.tokens_in, args.tokens_out,
                     duration_s=args.duration_s, cost_actual=cost_actual,
-                    cost_notional=cost_notional, ws=ws, requests=reqs)
+                    cost_notional=cost_notional, ws=ws, requests=reqs,
+                    klass=klass)
         save_json(STATE_PATH, state)
     if args.json:
         payload = {"family": fam, "provider": provider,
@@ -9610,18 +9659,16 @@ def cmd_bounds(args):
     return 0
 
 
-def cmd_authorize(args):
-    """Authorize one session-managed turn (the app executes it).
+def resolve_model_class(reg, model, family=None):
+    """Taxonomy class for one model id, or None when it cannot be resolved.
 
-    This is the gate that makes 'all calls go through the dispatcher' true for
-    models the app holds in its own LM Studio session: without a live lease the
-    app is not allowed to start the turn, and the lease is refused when a bound
-    or quota is met. Usage is reported back afterwards with `log`.
+    Shared by `authorize` and the app's post-turn `log`: both must classify a
+    session-managed model the same way so the per-class buckets in the ledger
+    (`by_class`) stay consistent with the family totals.
     """
-    family = (args.family or "lmstudio-local").strip()
-    model = (args.model or "").strip()
-    reg = load_registry_strict()
-    klass = None
+    model = (model or "").strip()
+    if not model:
+        return None
     # Registry first, then the live `lms ls` overlay: a model this Mac serves
     # today may exist only in the overlay, and it must still be recognised as
     # local or LAN (exempt) rather than hosted (bounded).
@@ -9631,13 +9678,12 @@ def cmd_authorize(args):
     candidates += [("lmstudio-local", e) for e in
                    (load_json(os.path.join(STATE_DIR, "local_inventory.json"),
                               {}).get("entries") or [])]
+
     def _names(m):
         return [str(m.get(k) or "") for k in ("api_model", "id", "name")]
 
     for provider, m in candidates:
         names = [n for n in _names(m) if n]
-        if not model:
-            continue
         # Exact first, then a segment match: registry ids are path-qualified and
         # a caller may hold only the short name. Matching must stay anchored —
         # a loose `endswith` let a stray "x" inherit a local model's exemption.
@@ -9652,17 +9698,31 @@ def cmd_authorize(args):
                     or candidate.endswith("/" + model))
 
         if any(matches(n) for n in names):
-            klass = model_class(
+            return model_class(
                 provider, m,
                 _llamaswap_server_by_id(m.get("server"))
                 if provider == "llamaswap" else None)
-            break
-    if not klass and family == "copilot":
+    if family == "copilot":
         # GitHub Copilot's model catalog is dynamic per GitHub account (the app
         # fetches it from the API), so there is no static registry row to match.
         # It is a hosted provider: authorize under the standard hosted bounds
         # instead of failing closed as unknown_model.
-        klass = "provider"
+        return "provider"
+    return None
+
+
+def cmd_authorize(args):
+    """Authorize one session-managed turn (the app executes it).
+
+    This is the gate that makes 'all calls go through the dispatcher' true for
+    models the app holds in its own LM Studio session: without a live lease the
+    app is not allowed to start the turn, and the lease is refused when a bound
+    or quota is met. Usage is reported back afterwards with `log`.
+    """
+    family = (args.family or "lmstudio-local").strip()
+    model = (args.model or "").strip()
+    reg = load_registry_strict()
+    klass = resolve_model_class(reg, model, family=family)
     if not klass:
         # Fail closed: a lease for a model we cannot identify is a lease to call
         # anything at all.
@@ -9681,7 +9741,12 @@ def cmd_authorize(args):
             if not ok:
                 fail(EXIT_QUOTA, "quota", reason, family=family,
                      retry_after_s=retry)
-        record_call(st, family, 0, 0, klass=klass)
+        # The request slot belongs to this workspace as well: the app's
+        # post-turn token log is tokens-only (it must not book the request
+        # twice), so without the workspace here the workspace ledger would
+        # show tokens with zero requests.
+        record_call(st, family, 0, 0, klass=klass,
+                    ws=args.workspace or workspace_label())
         save_json(STATE_PATH, st)
     now = datetime.now(PACIFIC)
     lease = {

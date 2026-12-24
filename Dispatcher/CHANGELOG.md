@@ -3,6 +3,26 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.14.27 — 2026-12-24
+### Fixed
+- Session-managed token accounting: `authorize` now books the request into the
+  caller's workspace (`by_ws`), and `log --tokens-only` classifies the model
+  into `by_class` and stamps the rolling `token_times` window. Previously a
+  turn could show tokens with zero requests per workspace and per class, and
+  the bounded per-class daily/minute token windows undercounted every
+  session-managed call.
+- `log --family copilot` is accepted (it was rejected as `unknown_family` when
+  the app logged a Copilot turn that had no lease); `copilot` is priced at $0
+  (included in the GitHub subscription) instead of unpriced.
+- `settle_success` replaces the admission-time input estimate in
+  `token_times` with the provider's actual prompt tokens, so the TPM window
+  counts what was really sent.
+- `status` reports real limits only for families with a configured quota entry
+  (`quota_configured`, `tpd_input`, `input_percent`) and stops inventing a
+  generic 20-requests/day allowance for `copilot`/`open-net`.
+- Shared `resolve_model_class` for `authorize` and `log`, so both halves of a
+  session-managed turn classify a model identically.
+
 ## v0.14.26 — 2026-12-24
 ### Fixed
 - Rolling minute/hour windows on a family that mixes exempt and bounded

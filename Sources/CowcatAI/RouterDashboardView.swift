@@ -85,6 +85,21 @@ struct RouterDashboardView: View {
         }.sorted { $0.0 < $1.0 }
     }
 
+    private func familyActive(_ info: [String: Any]) -> Bool {
+        (info["requests"] as? Int ?? 0) > 0
+            || (info["input_tokens"] as? Int ?? 0) > 0
+            || (info["output_tokens"] as? Int ?? 0) > 0
+            || (info["cache_hits"] as? Int ?? 0) > 0
+    }
+
+    private var activeFamilies: [(String, [String: Any])] {
+        families.filter { familyActive($0.1) }
+    }
+
+    private var idleFamilies: [(String, [String: Any])] {
+        families.filter { !familyActive($0.1) }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             header
@@ -251,70 +266,127 @@ struct RouterDashboardView: View {
 
     private var quotaSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("ROUTING TODAY - FREE-TIER QUOTA (PACIFIC)").sectionHeader()
+            HStack(alignment: .firstTextBaseline) {
+                Text("TODAY'S MODEL USAGE & ALLOTMENTS (PACIFIC)").sectionHeader()
+                Spacer()
+                Text("resets midnight PT")
+                    .font(AppTheme.Text.micro)
+                    .foregroundStyle(AppTheme.textTertiary)
+            }
             if families.isEmpty {
                 Text("No quota data yet.").muted()
             } else {
-                ForEach(families, id: \.0) { name, info in
-                    HStack(spacing: 12) {
-                        Text(name).font(AppTheme.Text.labelStrong)
-                            .frame(width: 170, alignment: .leading)
-                        let requests = info["requests"] as? Int ?? 0
-                        let rpd = info["rpd"] as? Int
-                        let percent = info["percent"] as? Int
-                        Text(verbatim: "\(TechnicalFormat.count(requests)) req").font(AppTheme.Text.label)
-                            .monospacedDigit()
-                            .frame(width: 72, alignment: .trailing)
-                        if let rpd {
-                            Text(verbatim: "/ \(TechnicalFormat.count(rpd))").font(AppTheme.Text.label)
-                                .foregroundStyle(AppTheme.textTertiary)
-                                .monospacedDigit()
-                                .frame(width: 62, alignment: .trailing)
-                            // Fixed track: only the fill may change width, so a
-                            // jump from 9% to 10% moves the fill, never the row.
-                            GeometryReader { geo in
-                                ZStack(alignment: .leading) {
-                                    Capsule().fill(.white.opacity(0.1))
-                                    Capsule().fill(percentColor(percent ?? 0))
-                                        .frame(width: geo.size.width * CGFloat(min(100, percent ?? 0)) / 100)
-                                }
-                            }
-                            .frame(width: 180, height: 5)
-                            Text(verbatim: "\(TechnicalFormat.count(percent ?? 0))%").font(AppTheme.Text.micro)
-                                .foregroundStyle(percentColor(percent ?? 0))
-                                .monospacedDigit()
-                                .frame(width: 40, alignment: .trailing)
-                        } else {
-                            Text("credit-based").font(AppTheme.Text.micro)
-                                .foregroundStyle(AppTheme.textTertiary)
-                        }
-                        Spacer()
-                        let inTok = info["input_tokens"] as? Int ?? 0
-                        let outTok = info["output_tokens"] as? Int ?? 0
-                        Text(verbatim: "tok \(TechnicalFormat.count(inTok))/\(TechnicalFormat.count(outTok))")
-                            .font(AppTheme.Text.micro)
-                            .foregroundStyle(AppTheme.textTertiary)
-                            .monospacedDigit()
-                            .frame(width: 118, alignment: .trailing)
-                        // Reserved slot: a cache counter appearing must not shift
-                        // the token column or the bar to its left.
-                        Group {
-                            if let hits = info["cache_hits"] as? Int, hits > 0 {
-                                Text(verbatim: "cache \(TechnicalFormat.count(hits))")
-                                    .font(AppTheme.Text.micro)
-                                    .foregroundStyle(AppTheme.accent)
-                            } else {
-                                Text(verbatim: " ")
-                            }
-                        }
-                        .monospacedDigit()
-                        .frame(width: 72, alignment: .trailing)
-                    }
-                    .padding(.horizontal, 10).padding(.vertical, 7)
-                    .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip))
+                if activeFamilies.isEmpty {
+                    Text("No model calls recorded today.").muted()
+                }
+                ForEach(activeFamilies, id: \.0) { name, info in
+                    quotaRow(name: name, info: info)
+                }
+                if !idleFamilies.isEmpty {
+                    Text(verbatim: "No usage today: "
+                         + idleFamilies.map(\.0).joined(separator: ", "))
+                        .font(AppTheme.Text.micro)
+                        .foregroundStyle(AppTheme.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
+    }
+
+    /// One family's usage card: request allotment on the first line, token
+    /// allotment on the second. A family with no configured quota says so
+    /// ("tracked only") instead of borrowing a generic 20/day default.
+    private func quotaRow(name: String, info: [String: Any]) -> some View {
+        let requests = info["requests"] as? Int ?? 0
+        let rpd = info["rpd"] as? Int
+        let percent = info["percent"] as? Int ?? 0
+        let input = info["input_tokens"] as? Int ?? 0
+        let output = info["output_tokens"] as? Int ?? 0
+        let tpd = info["tpd_input"] as? Int
+        let inputPercent = info["input_percent"] as? Int ?? 0
+        let cacheHits = info["cache_hits"] as? Int ?? 0
+        let configured = info["quota_configured"] as? Bool ?? true
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Text(name)
+                    .font(AppTheme.Text.labelStrong)
+                    .frame(width: 170, alignment: .leading)
+                if let rpd, rpd > 0 {
+                    Text(verbatim: "\(TechnicalFormat.count(requests)) / \(TechnicalFormat.count(rpd)) req")
+                        .font(AppTheme.Text.label)
+                        .monospacedDigit()
+                    quotaBar(percent: percent)
+                    Text(verbatim: "\(percent)%")
+                        .font(AppTheme.Text.micro)
+                        .foregroundStyle(percentColor(percent))
+                        .monospacedDigit()
+                        .frame(width: 40, alignment: .trailing)
+                } else if rpd == 0 {
+                    Text("requests disabled")
+                        .font(AppTheme.Text.label)
+                        .foregroundStyle(AppTheme.textTertiary)
+                } else {
+                    Text(configured ? "no daily request cap" : "tracked only - no daily cap")
+                        .font(AppTheme.Text.label)
+                        .foregroundStyle(AppTheme.textTertiary)
+                    Spacer(minLength: 8)
+                    Text(verbatim: "\(TechnicalFormat.count(requests)) req")
+                        .font(AppTheme.Text.label)
+                        .monospacedDigit()
+                }
+                Spacer(minLength: 8)
+                if cacheHits > 0 {
+                    Text(verbatim: "\(TechnicalFormat.count(cacheHits)) cache hit\(cacheHits == 1 ? "" : "s")")
+                        .font(AppTheme.Text.micro)
+                        .foregroundStyle(AppTheme.accent)
+                        .monospacedDigit()
+                        .help("Served from the dispatcher's response cache: no provider tokens or quota consumed.")
+                }
+            }
+            HStack(spacing: 10) {
+                Color.clear.frame(width: 170, height: 1)
+                if let tpd, tpd > 0 {
+                    Text(verbatim: "tokens in \(TechnicalFormat.count(input)) / \(TechnicalFormat.count(tpd))")
+                        .font(AppTheme.Text.label)
+                        .foregroundStyle(AppTheme.textSecondary)
+                        .monospacedDigit()
+                    quotaBar(percent: inputPercent)
+                    Text(verbatim: "\(inputPercent)%")
+                        .font(AppTheme.Text.micro)
+                        .foregroundStyle(percentColor(inputPercent))
+                        .monospacedDigit()
+                        .frame(width: 40, alignment: .trailing)
+                    Text(verbatim: "· out \(TechnicalFormat.count(output))")
+                        .font(AppTheme.Text.micro)
+                        .foregroundStyle(AppTheme.textTertiary)
+                        .monospacedDigit()
+                } else {
+                    Text(verbatim: "tokens in \(TechnicalFormat.count(input)) · out \(TechnicalFormat.count(output))")
+                        .font(AppTheme.Text.label)
+                        .foregroundStyle(AppTheme.textSecondary)
+                        .monospacedDigit()
+                    Spacer(minLength: 8)
+                    Text("no daily token cap")
+                        .font(AppTheme.Text.micro)
+                        .foregroundStyle(AppTheme.textTertiary)
+                }
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background(AppTheme.elevated, in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip))
+    }
+
+    /// Fixed track: only the fill may change width, so a jump from 9% to 10%
+    /// moves the fill, never the row.
+    private func quotaBar(percent: Int, width: CGFloat = 150) -> some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(.white.opacity(0.1))
+                Capsule().fill(percentColor(percent))
+                    .frame(width: geo.size.width * CGFloat(min(100, max(0, percent))) / 100)
+            }
+        }
+        .frame(width: width, height: 5)
     }
 
     private var workspaceSection: some View {
@@ -327,8 +399,8 @@ struct RouterDashboardView: View {
                     HStack {
                         Text(name).font(AppTheme.Text.label)
                             .frame(width: 220, alignment: .leading)
-                        Text(verbatim: "req \(TechnicalFormat.count(info["requests"] as? Int ?? 0))")
-                        Text(verbatim: "tok \(TechnicalFormat.count(info["in"] as? Int ?? 0))/\(TechnicalFormat.count(info["out"] as? Int ?? 0))")
+                        Text(verbatim: "\(TechnicalFormat.count(info["requests"] as? Int ?? 0)) req")
+                        Text(verbatim: "in \(TechnicalFormat.count(info["in"] as? Int ?? 0)) · out \(TechnicalFormat.count(info["out"] as? Int ?? 0))")
                         Spacer()
                     }
                     .font(AppTheme.Text.label)
@@ -492,8 +564,8 @@ struct RouterDashboardView: View {
                 HStack {
                     Text(name).font(AppTheme.Text.label)
                         .frame(width: 170, alignment: .leading)
-                    Text(verbatim: "req \(TechnicalFormat.count(info["requests"] as? Int ?? 0))")
-                    Text(verbatim: "tok \(TechnicalFormat.count(info["in"] as? Int ?? 0))/\(TechnicalFormat.count(info["out"] as? Int ?? 0))")
+                    Text(verbatim: "\(TechnicalFormat.count(info["requests"] as? Int ?? 0)) req")
+                    Text(verbatim: "in \(TechnicalFormat.count(info["in"] as? Int ?? 0)) · out \(TechnicalFormat.count(info["out"] as? Int ?? 0))")
                     Spacer()
                     Text(String(format: "actual $%.4f", info["cost"] as? Double ?? 0))
                     Text(String(format: "notional $%.4f", info["notional"] as? Double ?? 0))

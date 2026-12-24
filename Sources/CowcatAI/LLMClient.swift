@@ -280,7 +280,7 @@ enum ClientError: Error, LocalizedError {
                     // routing toggle off, so preferring the local OpenAI
                     // endpoint is a transport choice, never an authorization
                     // bypass.
-                    try await DispatcherGate.requireLease(
+                    let leaseBooked = try await DispatcherGate.requireLease(
                         model: model,
                         estimatedTokens: messages.reduce(0) { $0 + $1.content.count / 4 },
                         force: DispatcherGate.requiresLeaseAlways(for: model,
@@ -372,11 +372,14 @@ enum ClientError: Error, LocalizedError {
                        let tin = usage["prompt_tokens"] as? Int,
                        let tout = usage["completion_tokens"] as? Int,
                        let router = RouterClient() {
+                        // Only a granted lease has already booked the request
+                        // slot; an un-gated turn (routing off for a non-loopback
+                        // provider such as Copilot) must count its own request.
                         router.logUsageSync(model: model, tokensIn: tin,
                                             tokensOut: tout,
                                             duration: Date().timeIntervalSince(started),
                                             family: usageFamily,
-                                            countRequest: false)
+                                            countRequest: !leaseBooked)
                     }
                     continuation.finish()
                 } catch {
@@ -524,7 +527,7 @@ enum ClientError: Error, LocalizedError {
                                 "Sensitive mode is on - cloud and open-network models are blocked.")
                         }
                     }
-                    try await DispatcherGate.requireLease(
+                    let leaseBooked = try await DispatcherGate.requireLease(
                         model: model,
                         estimatedTokens: messages.reduce(0) { $0 + $1.content.count / 4 },
                         force: DispatcherGate.requiresLeaseAlways(for: model,
@@ -588,11 +591,13 @@ enum ClientError: Error, LocalizedError {
                     }
                     if !calls.isEmpty { continuation.yield(.toolCalls(calls)) }
                     if let usage, let router = RouterClient() {
+                        // Same rule as chat/completions: book the request
+                        // here unless a granted lease already did.
                         router.logUsageSync(model: model, tokensIn: usage.input,
                                             tokensOut: usage.output,
                                             duration: Date().timeIntervalSince(started),
                                             family: usageFamily,
-                                            countRequest: false)
+                                            countRequest: !leaseBooked)
                     }
                     continuation.finish()
                 } catch {

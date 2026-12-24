@@ -37,22 +37,30 @@ enum DispatcherGate {
     /// Ask for a lease before a session-managed turn. Throws `ClientError` with
     /// the dispatcher's reason when a bound or quota is met.
     ///
+    /// Returns `true` when a lease was granted: `authorize` has already booked
+    /// the request slot, so the post-turn token log must be tokens-only to
+    /// avoid counting the request twice. Returns `false` when no lease was
+    /// requested or the unknown-model bypass applied — then the token log
+    /// must book the request itself, or the ledger shows tokens with zero
+    /// requests.
+    ///
     /// `force` is the always-on local requirement above. Forced gating must not
     /// invent a refusal for a model the dispatcher has never seen — that is an
     /// unmanaged local server, not a bypass — so only an explicit routing
     /// toggle may fail closed on `unknown_model`.
+    @discardableResult
     static func requireLease(model: String, estimatedTokens: Int = 0,
                              force: Bool = false,
-                             family: String = "lmstudio-local") async throws {
+                             family: String = "lmstudio-local") async throws -> Bool {
         let enabled = isEnabled
-        guard enabled || force else { return }
+        guard enabled || force else { return false }
         guard let router = RouterClient() else {
             if enabled {
                 throw LLMClient.ClientError.provider(
                     "Dispatch is on but the dispatcher script was not found, so this "
                     + "call is blocked. Restore the dispatcher to continue.")
             }
-            return
+            return false
         }
         do {
             let payload = try await router.authorize(family: family,
@@ -63,10 +71,11 @@ enum DispatcherGate {
                     throw LLMClient.ClientError.provider(
                         "The dispatcher granted no lease; call blocked.")
                 }
-                return
+                return false
             }
+            return true
         } catch let failure as RouterClient.Failure {
-            if !enabled, failure.kind == "unknown_model" { return }
+            if !enabled, failure.kind == "unknown_model" { return false }
             throw LLMClient.ClientError.provider("Dispatcher refused this call: \(failure.detail)")
         }
     }
