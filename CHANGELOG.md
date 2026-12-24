@@ -4,6 +4,22 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.34 — 2026-12-24
+### Fixed
+- **A workspace allowed master (global) memory now actually sees it.** With
+  "Allow this workspace" granted, the agent prompt carries the full master
+  index up to the store's soft cap (20,000 bytes) instead of a 3,000-byte
+  slice that silently hid 11 of 37 notes, and the truncation notice now says
+  to call `memory_index` with `scope=master`. `memory_read`, `memory_search`
+  and `memory_index` fall back to master when no scope is given and the
+  workspace is allowed (workspace hits stay first, master-only hits are tagged
+  `[master]`); explicit `scope=workspace` or `scope=master` still pins one
+  store, and master remains gated. Master-wide tools now check the workspace
+  passed to them rather than whichever workspace happens to be active, the
+  sandbox lets an allowed workspace read master memory files (read-only), and
+  the workspace memory header no longer says master is unavailable when it is
+  allowed.
+
 ## v0.72.10.33 — 2026-12-24
 ### Fixed
 - **Token accounting for session-managed turns is accurate again.** A turn

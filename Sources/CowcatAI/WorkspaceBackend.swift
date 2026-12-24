@@ -42,6 +42,13 @@ final class LocalBackend: WorkspaceBackend, @unchecked Sendable {
         if !forWrite, readOnlyRoots.contains(where: { Self.isInside(resolved, root: $0) }) {
             return resolved
         }
+        // Master memory is granted per workspace and can be toggled at runtime
+        // (Settings or the approval prompt), so it is checked on every read
+        // rather than baked into init. Writes stay refused: the store is shared.
+        if !forWrite, MemoryAccess.masterAllowed(workspace),
+           Self.isInside(resolved, root: Self.masterRoot) {
+            return resolved
+        }
         // Name the root the call has to stay inside: the agent can retry with a
         // correct path instead of guessing, and the user reading the error knows
         // where the sandbox actually is.
@@ -49,6 +56,10 @@ final class LocalBackend: WorkspaceBackend, @unchecked Sendable {
             [NSLocalizedDescriptionKey:
                 "path escapes workspace sandbox: \(relative) "
                 + "(workspace is \(workspace.path))"])
+    }
+
+    private static var masterRoot: URL {
+        MasterMemory.root.standardizedFileURL.resolvingSymlinksInPath()
     }
 
     /// Containment on canonical paths, with the separator guard so

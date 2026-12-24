@@ -640,13 +640,13 @@ enum MasterMemoryTools {
         [
             ["type": "function", "function": [
                 "name": "memory_index",
-                "description": "Memory index. scope=workspace (default) is this workspace's own store; scope=master is the shared store, which needs the user to allow this workspace first.",
+                "description": "Memory index. Without scope, returns this workspace's own index plus the shared master index when this workspace is allowed master memory. scope=workspace or scope=master pins one store (master needs the workspace grant).",
                 "parameters": ["type": "object", "properties": [
                     "scope": ["type": "string", "description": "workspace (default) or master"]],
                     "required": []]]],
             ["type": "function", "function": [
                 "name": "memory_search",
-                "description": "Search memory notes by name, description or body text. Returns matching notes with their descriptions. scope=workspace by default.",
+                "description": "Search memory notes by name, description or body text. Returns matching notes with their descriptions. Without scope, searches this workspace's store and - when this workspace is allowed master memory - the shared master store too.",
                 "parameters": ["type": "object", "properties": [
                     "query": ["type": "string", "description": "words to find"],
                     "limit": ["type": "integer", "description": "max notes (default 8)"],
@@ -654,7 +654,7 @@ enum MasterMemoryTools {
                     "required": ["query"]]]],
             ["type": "function", "function": [
                 "name": "memory_read",
-                "description": "Read one memory note by its slug (the filename without .md). scope=workspace by default. mode=digest (the cheap default for deciding) returns the first 600 characters and the size; mode=path returns only the note's file path, for handing it to the dispatcher; mode=full returns the whole note.",
+                "description": "Read one memory note by its slug (the filename without .md). Without scope, reads from this workspace's store and falls back to the shared master store when this workspace is allowed master memory. mode=digest (the cheap default for deciding) returns the first 600 characters and the size; mode=path returns only the note's file path, for handing it to the dispatcher; mode=full returns the whole note.",
                 "parameters": ["type": "object", "properties": [
                     "name": ["type": "string", "description": "note slug, e.g. delegation-cost-policy"],
                     "scope": ["type": "string", "description": "workspace (default) or master"],
@@ -669,7 +669,7 @@ enum MasterMemoryTools {
                     "type": ["type": "string", "description": "user | feedback | project | reference"],
                     "description": ["type": "string", "description": "one line that makes future you open it"],
                     "body": ["type": "string", "description": "the fact, plain prose"],
-                    "note_scope": ["type": "string", "description": "global or repo (optional)"],
+                    "note_scope": ["type": "string", "description": "optional frontmatter label: global or repo (does not choose the store; use scope for that)"],
                     "replace": ["type": "boolean", "description": "true to update an existing note"],
                     "scope": ["type": "string", "description": "workspace (default) or master (approval required)"]],
                     "required": ["name", "type", "description", "body"]]]],
@@ -753,10 +753,17 @@ enum MasterMemoryTools {
     /// the approval marker, and the user can grant it from the prompt. Leaving them
     /// open would have let an un-granted workspace read master's lint and archive,
     /// promote or delete its notes.
-    private static func requireMasterGrant() throws {
-        guard MemoryAccess.masterAllowed(MemoryAccess.activeWorkspaceURL) else {
+    private static func requireMasterGrant(_ workspace: URL? = nil) throws {
+        guard MemoryAccess.masterAllowed(workspace ?? MemoryAccess.activeWorkspaceURL) else {
             throw ScopeError.masterNeedsApproval
         }
+    }
+
+    /// Explicit scope argument, or nil when the caller left it to the default.
+    private static func explicitScope(_ args: [String: Any]) -> String? {
+        guard let value = args["scope"] as? String else { return nil }
+        let raw = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return raw.isEmpty ? nil : raw
     }
 
     static func execute(name: String, argumentsJSON: String,
@@ -772,25 +779,70 @@ enum MasterMemoryTools {
         do {
             switch name {
             case "memory_index":
-                let store = try resolveStore(args, workspace: context)
-                guard let text = MasterMemory.indexText(in: store) else {
-                    return .ok("this \(scopeName(args)) store has no notes yet")
+                let explicit = explicitScope(args)
+                if explicit != nil || !MemoryAccess.masterAllowed(context) {
+                    let store = try resolveStore(args, workspace: context)
+                    guard let text = MasterMemory.indexText(in: store) else {
+                        return .ok("this \(scopeName(args)) store has no notes yet")
+                    }
+                    return .ok(text)
                 }
-                return .ok(text)
+                // Default for a granted workspace: show both stores, so an
+                // allowed workspace actually sees the shared index instead of
+                // only its private (often empty) one.
+                var blocks: [String] = []
+                let wsStore = MemoryAccess.workspaceStore(context)
+                if let text = MasterMemory.indexText(in: wsStore),
+                   !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    blocks.append("Workspace memory (\(wsStore.path)):\n" + text)
+                }
+                if let master = MasterMemory.indexText(),
+                   !master.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    blocks.append("Master memory (shared by every workspace; allowed here):\n" + master)
+                }
+                guard !blocks.isEmpty else { return .ok("no memory notes yet") }
+                return .ok(blocks.joined(separator: "\n\n"))
             case "memory_search":
                 guard let query = args["query"] as? String else { return .error("missing query") }
                 let limit = min(max((args["limit"] as? Int) ?? 8, 1), 20)
-                let store = try resolveStore(args, workspace: context)
-                let hits = MasterMemory.search(query, limit: limit, in: store)
-                guard !hits.isEmpty else { return .ok("no notes matched '\(query)'") }
-                return .ok(hits.map { "- \($0.slug): \($0.description)" }.joined(separator: "\n"))
+                if explicitScope(args) != nil || !MemoryAccess.masterAllowed(context) {
+                    let store = try resolveStore(args, workspace: context)
+                    let hits = MasterMemory.search(query, limit: limit, in: store)
+                    guard !hits.isEmpty else { return .ok("no notes matched '\(query)'") }
+                    return .ok(hits.map { "- \($0.slug): \($0.description)" }.joined(separator: "\n"))
+                }
+                // Allowed workspace with no explicit scope: recall from both
+                // stores. Workspace hits come first; master-only hits are tagged.
+                let wsHits = MasterMemory.search(query, limit: limit,
+                                                 in: MemoryAccess.workspaceStore(context))
+                let masterHits = MasterMemory.search(query, limit: limit, in: MasterMemory.root)
+                var seen = Set(wsHits.map(\.slug))
+                var lines = wsHits.map { "- \($0.slug): \($0.description)" }
+                for hit in masterHits where seen.insert(hit.slug).inserted {
+                    lines.append("- \(hit.slug) [master]: \(hit.description)")
+                }
+                guard !lines.isEmpty else { return .ok("no notes matched '\(query)'") }
+                return .ok(lines.prefix(limit).joined(separator: "\n"))
             case "memory_read":
                 guard let slug = args["name"] as? String else { return .error("missing name") }
-                let store = try resolveStore(args, workspace: context)
                 let mode = (args["mode"] as? String ?? "digest").lowercased()
+                var store = try resolveStore(args, workspace: context)
                 // Validate the slug and confirm the note exists before any
                 // mode answers, so mode=path never becomes a traversal probe.
-                let text = try MasterMemory.read(slug, in: store)
+                let text: String
+                do {
+                    text = try MasterMemory.read(slug, in: store)
+                } catch {
+                    // An allowed workspace sees master notes in its prompt and
+                    // must be able to open them by slug without remembering
+                    // scope=master. Explicit scope still pins one store.
+                    guard explicitScope(args) == nil,
+                          MemoryAccess.masterAllowed(context),
+                          let masterText = try? MasterMemory.read(slug, in: MasterMemory.root)
+                    else { throw error }
+                    store = MasterMemory.root
+                    text = masterText
+                }
                 switch mode {
                 case "path":
                     return .ok(store.appendingPathComponent(slug + ".md").path)
@@ -818,23 +870,23 @@ enum MasterMemoryTools {
                                                   in: try resolveStore(args, workspace: context))
                 return .ok("wrote \(path) and added its index pointer")
             case "memory_validate":
-                try requireMasterGrant()
+                try requireMasterGrant(context)
                 let findings = MasterMemory.validate()
                 return .ok(findings.isEmpty ? "clean: no lint findings" : findings.joined(separator: "\n"))
             case "memory_due":
-                try requireMasterGrant()
+                try requireMasterGrant(context)
                 let due = MasterMemory.dueNotes()
                 return .ok(due.isEmpty ? "no reviews are due"
                             : due.map { "- \($0.slug) (review due \($0.due))" }.joined(separator: "\n"))
             case "memory_compact":
-                try requireMasterGrant()
+                try requireMasterGrant(context)
                 return .ok(MasterMemory.compactReport())
             case "memory_archive":
                 guard let slug = args["name"] as? String,
                       let reason = args["reason"] as? String else {
                     return .error("missing name/reason")
                 }
-                try requireMasterGrant()
+                try requireMasterGrant(context)
                 return .ok(try MasterMemory.archive(slug: slug, reason: reason))
             case "memory_poll":
                 guard let topic = args["topic"] as? String,
@@ -842,7 +894,7 @@ enum MasterMemoryTools {
                       let names = args["names"] as? [String] else {
                     return .error("missing topic/action/names")
                 }
-                try requireMasterGrant()
+                try requireMasterGrant(context)
                 let url = try MasterMemory.poll(topic: topic, action: action, slugs: names)
                 return .ok("wrote ballot \(url.lastPathComponent); ask the user, then act on the answer")
             case "memory_promote":
@@ -851,7 +903,7 @@ enum MasterMemoryTools {
                       let poll = args["poll"] as? String else {
                     return .error("missing name/source/poll")
                 }
-                try requireMasterGrant()
+                try requireMasterGrant(context)
                 return .ok(try MasterMemory.promote(slug: slug, from: source, poll: poll,
                                         workspace: context))
             case "memory_delete":
@@ -859,7 +911,7 @@ enum MasterMemoryTools {
                       let poll = args["poll"] as? String else {
                     return .error("missing name/poll")
                 }
-                try requireMasterGrant()
+                try requireMasterGrant(context)
                 return .ok(try MasterMemory.delete(slug: slug, poll: poll))
             default:
                 return .error("unknown memory tool: \(name)")

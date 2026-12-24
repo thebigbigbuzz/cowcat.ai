@@ -22,7 +22,7 @@ enum AgentContext {
     Memory rules:
     - Recall first: memory_search on the task's terms, then memory_read the note. An index line is a pointer, not the fact.
     - Record when done: one durable fact per note, with a description that makes future-you open it. No file contents, no keys, no transcripts.
-    - Scope: tools default to this workspace's private store. Master is shared and gated - scope=master without a grant returns \(MemoryAccess.approvalMarker); ask the user once, do not retry.
+    - Scope: tools default to this workspace's private store. When this workspace is allowed master memory, reads and searches also see the shared master store (scope=master pins it; scope=workspace pins the private store). Master writes without a grant return \(MemoryAccess.approvalMarker); ask the user once, do not retry.
     - Placement: project state, drafts and session detail stay in the workspace; general rules, preferences and shared-hardware facts belong in master, moved with memory_promote after a poll.
     - Curate: one fact per note, under \(MasterMemory.noteByteLimit / 1000) KB, split rather than grow it; the index is capped. memory_due lists reviews that have come round; memory_validate before trusting the index.
     """
@@ -67,14 +67,22 @@ enum AgentContext {
         guard let text = MasterMemory.indexText(limit: budgetBytes * 2, in: store) else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        let header = "Workspace memory (private to this workspace; master is not "
-            + "available here unless the user allows it). Index:"
+        // Do not tell an allowed workspace that master is unavailable: that
+        // header contradicted the block printed right below it.
+        let header = MemoryAccess.masterAllowed(workspaceURL)
+            ? "Workspace memory (private to this workspace). Index:"
+            : "Workspace memory (private to this workspace; master is not "
+                + "available here unless the user allows it). Index:"
         return header + "\n" + cutToBudget(trimmed, budget: budgetBytes)
     }
 
-    /// Master memory: the one store shared by every workspace. Bounded like the
-    /// workspace block, with a pointer to the tools that read and write it.
-    nonisolated static func masterMemoryBlock(budgetBytes: Int = 3_000) -> String? {
+    /// Master memory: the one store shared by every workspace. The index is
+    /// bounded by the store's own soft cap (20 KB) and is meant to be loaded
+    /// into every session; the old 3 KB cap silently hid a third of a normal
+    /// index from an allowed workspace. When it does truncate, the notice names
+    /// the tool call that returns the rest instead of saying "read the file"
+    /// without a path.
+    nonisolated static func masterMemoryBlock(budgetBytes: Int = MasterMemory.softIndexBytes) -> String? {
         guard let text = MasterMemory.indexText(limit: budgetBytes * 2) else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
@@ -87,7 +95,11 @@ enum AgentContext {
         if let warning = MasterMemory.softCapWarning(for: text) {
             header += " " + warning
         }
-        return header + "\nIndex:\n" + cutToBudget(trimmed, budget: budgetBytes)
+        header += " Read a note with memory_read name=<slug>; search with memory_search."
+        return header + "\nIndex:\n"
+            + cutToBudget(trimmed, budget: budgetBytes,
+                          notice: "master index truncated at \(budgetBytes) bytes; "
+                            + "call memory_index with scope=master for the full index")
     }
 
     /// A compact list of skills the model may invoke. nil when there are none.
@@ -126,7 +138,8 @@ enum AgentContext {
     /// Cuts to `budget` bytes at a line boundary and says so explicitly, rather
     /// than truncating mid-sentence or splitting a UTF-8 sequence. Named apart
     /// from Darwin's global `truncate()` on purpose.
-    nonisolated static func cutToBudget(_ text: String, budget: Int) -> String {
+    nonisolated static func cutToBudget(_ text: String, budget: Int,
+                                        notice: String? = nil) -> String {
         guard budget > 0 else { return "" }
         let utf8 = Array(text.utf8)
         if utf8.count <= budget { return text }
@@ -136,7 +149,8 @@ enum AgentContext {
         if let newline = head.lastIndex(of: "\n") {
             head = String(head[head.startIndex..<newline])
         }
-        return head + "\n[memory truncated at \(budget) bytes; read the file for the rest]"
+        let tail = notice ?? "memory truncated at \(budget) bytes; read the file for the rest"
+        return head + "\n[" + tail + "]"
     }
 
     /// History plus system prefixes, in order. Pure so the injection rules are

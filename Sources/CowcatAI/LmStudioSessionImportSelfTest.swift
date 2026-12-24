@@ -592,7 +592,9 @@ extension SelfTest {
         let block = AgentContext.masterMemoryBlock() ?? ""
         checks["context block carries the index"] = block.contains("Master memory")
             && block.contains("verification-before-trust")
-        checks["context block respects its budget"] = block.utf8.count <= 3_000 + 400
+        let tight = AgentContext.masterMemoryBlock(budgetBytes: 20) ?? ""
+        checks["context block respects its budget"] = tight.utf8.count <= 20 + 400
+            && tight.contains("memory_index with scope=master")
         checks["tool specs are offered"] = MasterMemoryTools.specs.count == 11
 
         // promotion from a workspace store is poll-gated like deletion. The
@@ -891,6 +893,60 @@ extension SelfTest {
         MemoryAccess.setMasterAllowed(true, for: isoWS)
         checks["a grant covers only its workspace"] =
             MemoryAccess.masterAllowed(isoWS) && !MemoryAccess.masterAllowed(otherWS)
+        // Default read-only calls see master once this workspace is granted and
+        // only when the caller works in the granted workspace.
+        func text(_ name: String, _ json: String, workspace: URL? = nil) -> String {
+            if case .ok(let out) = MasterMemoryTools.execute(
+                name: name, argumentsJSON: json, workspace: workspace) { return out }
+            return ""
+        }
+        checks["default search sees allowed master"] = text(
+            "memory_search", "{\"query\":\"assertions\"}", workspace: isoWS)
+            .contains("verification-before-trust")
+        checks["explicit workspace scope stays private"] = !text(
+            "memory_search", "{\"query\":\"assertions\",\"scope\":\"workspace\"}",
+            workspace: isoWS).contains("verification-before-trust")
+        checks["default read falls back to allowed master"] = text(
+            "memory_read", "{\"name\":\"verification-before-trust\",\"mode\":\"full\"}",
+            workspace: isoWS).contains("Evidence before assertions")
+        checks["default index includes allowed master"] = {
+            let out = text("memory_index", "{}", workspace: isoWS)
+            return out.contains("Master memory") && out.contains("verification-before-trust")
+        }()
+        // Master-wide tools must test the workspace they were threaded, not a
+        // stale app-wide current workspace from another pane.
+        let savedActive = MemoryAccess.activeWorkspaceURL
+        MemoryAccess.activeWorkspaceURL = otherWS
+        checks["master-wide tools honour the threaded workspace"] = {
+            if case .ok = MasterMemoryTools.execute(
+                name: "memory_validate", argumentsJSON: "{}", workspace: isoWS) { return true }
+            return false
+        }()
+        checks["ungranted threaded workspace is still refused"] = {
+            if case .error(let message) = MasterMemoryTools.execute(
+                name: "memory_validate", argumentsJSON: "{}", workspace: otherWS) {
+                return message.contains(MemoryAccess.approvalMarker)
+            }
+            return false
+        }()
+        MemoryAccess.activeWorkspaceURL = savedActive
+        // The file sandbox follows the same grant read-only: allowed workspace
+        // can read master files, cannot write them; a revoked one cannot read.
+        let masterNotePath = root.appendingPathComponent("verification-before-trust.md").path
+        let allowedBackend = LocalBackend(workspace: isoWS)
+        if case .ok(let readText) = allowedBackend.read(path: masterNotePath) {
+            checks["allowed workspace can read master files"] =
+                readText.contains("Evidence before assertions")
+        } else {
+            checks["allowed workspace can read master files"] = false
+        }
+        let refusedWritePath = root.appendingPathComponent("sandbox-write.md").path
+        if case .error = allowedBackend.write(path: refusedWritePath, content: "x") {
+            checks["master file access stays read-only"] =
+                !fm.fileExists(atPath: refusedWritePath)
+        } else {
+            checks["master file access stays read-only"] = false
+        }
         let grantsBeforeAlias = MemoryAccess.grantedWorkspaces().count
         MemoryAccess.setMasterAllowed(true, for: isoWS.appendingPathComponent("."))
         checks["grant keys are canonical"] = MemoryAccess.grantedWorkspaces().count == grantsBeforeAlias
@@ -909,6 +965,16 @@ extension SelfTest {
             && fm.fileExists(atPath: root.appendingPathComponent("master-note.md").path)
         // context: workspace index always, master only when allowed
         MemoryAccess.setMasterAllowed(false, for: isoWS)
+        let revokedBackend = LocalBackend(workspace: isoWS)
+        if case .error(let message) = revokedBackend.read(path: masterNotePath) {
+            checks["revoked workspace cannot read master files"] =
+                message.contains("sandbox")
+        } else {
+            checks["revoked workspace cannot read master files"] = false
+        }
+        checks["revoked workspace default search omits master"] = !text(
+            "memory_search", "{\"query\":\"assertions\"}", workspace: isoWS)
+            .contains("verification-before-trust")
         let gatedContext = AgentContext.build(workspaceURL: isoWS, skills: [])
         checks["context carries workspace memory"] = gatedContext.contains("Workspace memory")
         checks["context omits master when not allowed"] =
@@ -924,6 +990,8 @@ extension SelfTest {
         MemoryAccess.setMasterAllowed(true, for: isoWS)
         let sharedContext = AgentContext.build(workspaceURL: isoWS, skills: [])
         checks["context adds master when allowed"] = sharedContext.contains("Master memory")
+            && sharedContext.contains("Workspace memory (private to this workspace). Index:")
+            && !sharedContext.contains("master is not available here")
         checks["rules are injected once"] =
             sharedContext.components(separatedBy: "Memory rules:").count - 1 == 1
         checks["context is scoped to the workspace asking"] =
