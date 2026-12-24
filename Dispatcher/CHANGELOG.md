@@ -3,6 +3,15 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## Unreleased
+### Fixed
+- Mobile queue jobs resolve the 700-token hosted-provider cap at execution
+  time instead of materializing it at `interact` time. A hosted-to-LAN
+  autoswitch or fallback (`lmstudio-local`, `llamaswap`) therefore runs
+  uncapped; an explicit `--max-output-tokens` still wins on every provider.
+- `_auto_review_slot` reads a slot's holder pid with a context manager so the
+  file descriptor is closed on every attempt.
+
 ## v0.14.22 — 2026-12-22
 ### Fixed
 - Corrupt non-UTF8 state is quarantined instead of raising a traceback, and

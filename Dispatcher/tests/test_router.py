@@ -3599,6 +3599,33 @@ class _Harness(unittest.TestCase):
                               timeout=timeout, env=run_env)
 
 
+class QueueMobileFlagTest(_Harness):
+    def test_mobile_queue_submit_records_marker_without_capping_job(self):
+        p = self.run_router("queue", "submit",
+                            "--model", "models/gemini-flash-latest",
+                            "--prompt", "hi", "--mobile",
+                            "--no-start", "--json")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        jid = json.loads(p.stdout)["id"]
+        g = self.run_router("queue", "get", "--id", jid, "--json")
+        self.assertEqual(g.returncode, 0, g.stderr)
+        job = json.loads(g.stdout)
+        self.assertTrue(job["mobile"])
+        self.assertIsNone(job["max_output_tokens"],
+                          "the hosted cap must be resolved at job execution")
+
+    def test_mobile_env_marks_queue_job(self):
+        p = self.run_router("queue", "submit",
+                            "--model", "models/gemini-flash-latest",
+                            "--prompt", "hi", "--no-start", "--json",
+                            env={"COWCAT_AI_MOBILE_MODE": "1"})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        jid = json.loads(p.stdout)["id"]
+        job = json.loads(self.run_router(
+            "queue", "get", "--id", jid, "--json").stdout)
+        self.assertTrue(job["mobile"])
+
+
 class ScheduleVerbTest(_Harness):
     def _submit(self, *extra):
         return self.run_router("queue", "submit",
@@ -3920,7 +3947,7 @@ class InteractLargePayloadTest(_Harness):
         self.assertNotIn("--max-output-tokens", captured["qargs"],
                          "mobile default must not cap a LAN model")
 
-    def test_mobile_interact_keeps_cap_for_hosted_primary(self):
+    def test_mobile_interact_defers_hosted_cap_to_execution(self):
         tmp = tempfile.mkdtemp(prefix="router-ip-")
         self.addCleanup(shutil.rmtree, tmp, True)
         mod = self._load_router(tmp)
@@ -3928,9 +3955,46 @@ class InteractLargePayloadTest(_Harness):
         mod.cmd_interact(self._ns(
             model="models/gemini-flash-latest", task="summarize", mobile=True))
         q = captured["qargs"]
-        self.assertIn("--max-output-tokens", q)
-        i = q.index("--max-output-tokens")
-        self.assertEqual(q[i + 1], str(mod.MOBILE_OUTPUT_TOKENS))
+        self.assertIn("--mobile", q,
+                      "the mobile marker must travel with the queued job")
+        self.assertNotIn("--max-output-tokens", q,
+                         "the default cap is resolved per model at execution time")
+        hosted = {"provider": "gemini", "model": "models/gemini-flash-latest",
+                  "mobile": True, "max_output_tokens": None}
+        self.assertEqual(mod._queue_output_cap(hosted),
+                         mod.MOBILE_OUTPUT_TOKENS)
+        cmd = mod._queue_job_command(hosted)
+        i = cmd.index("--max-output-tokens")
+        self.assertEqual(cmd[i + 1], str(mod.MOBILE_OUTPUT_TOKENS))
+
+    def test_mobile_autoswitch_to_lan_drops_default_cap(self):
+        tmp = tempfile.mkdtemp(prefix="router-ip-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        mod = self._load_router(tmp)
+        for provider, model in (
+                ("lmstudio-local",
+                 "local:lmstudio-community/Qwen3-14B-MLX-4bit"),
+                ("llamaswap", "llamaswap:lanbox:qwen-test")):
+            job = {"provider": provider, "model": model,
+                   "mobile": True, "max_output_tokens": None}
+            self.assertIsNone(mod._queue_output_cap(job))
+            self.assertNotIn("--max-output-tokens",
+                             mod._queue_job_command(job))
+            explicit = dict(job, max_output_tokens=1234)
+            self.assertEqual(mod._queue_output_cap(explicit), 1234)
+            cmd = mod._queue_job_command(explicit)
+            i = cmd.index("--max-output-tokens")
+            self.assertEqual(cmd[i + 1], "1234")
+
+    def test_mobile_mode_accepts_flag_and_env(self):
+        tmp = tempfile.mkdtemp(prefix="router-ip-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        mod = self._load_router(tmp)
+        self.assertEqual(mod.mobile_mode(
+            types.SimpleNamespace(mobile=True), {}), True)
+        self.assertEqual(mod.mobile_mode(
+            types.SimpleNamespace(mobile=False),
+            {"COWCAT_AI_MOBILE_MODE": "1"}), True)
 
     def test_mobile_prompt_file_keeps_mobile_instruction(self):
         tmp = tempfile.mkdtemp(prefix="router-ip-")

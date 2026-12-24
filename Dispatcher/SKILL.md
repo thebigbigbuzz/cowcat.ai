@@ -63,10 +63,15 @@ passing `--mobile`.
 - `call` and `openai-call` cap output at 700 tokens when the caller does not set
   `--max-output-tokens`, and add one instruction to the system prompt: answer
   first, a few short lines, plain ASCII, no markdown or preamble, one command
-  over several.
-- `interact` applies both: the queued job gets the cap and the worker sees the
-  instruction as part of its task.
-- `stream` gets the same cap and instruction as `call`.
+  over several. Local/LAN routes (`lmstudio-local`, `llamaswap`) are never
+  given that default cap; an explicit `--max-output-tokens` still applies.
+- `interact` applies the instruction to the payload and marks the queued job
+  mobile. The 700-token default is resolved when the job runs against its
+  current provider, so a hosted primary is capped while an autoswitch or
+  fallback to a local/LAN model runs uncapped.
+- `stream` gets the same hosted-only cap and instruction as `call`.
+- `queue submit --mobile` (or `COWCAT_AI_MOBILE_MODE=1`) records the marker so
+  runtime cap resolution works for jobs submitted outside `interact`.
 
 Do not enable mobile mode for desktop work - terseness there reads as a worse
 answer, not a faster one. Mobile mode never changes what is asked, only how
@@ -148,7 +153,7 @@ router.py probe-endpoint --url URL [--timeout S] [--json]
 router.py endpoint-key --url URL [--json]
                  # resolve the configured Bearer key for a remote workspace
 router.py queue submit --model M [--prompt P|--prompt-file F|--body-file B]
-                  [--fallback-models M1,M2] [--priority normal|high]
+                  [--fallback-models M1,M2] [--priority normal|high] [--mobile]
                   [--max-attempts 3] [--timeout 600] [--retry-backoff S]
                   [--idempotency-key K] [--schedule run_now|run_later|at:<ISO>] [--run-after <ISO>]
                   [--delivery notify|inject|push] [--controller ID]

@@ -5717,7 +5717,8 @@ def _auto_review_slot():
                 return {"path": path, "fd": fd, "pid": None}
             except FileExistsError:
                 try:
-                    holder = int((open(path).read().strip() or "0"))
+                    with open(path, encoding="utf-8") as f:
+                        holder = int(f.read().strip() or "0")
                 except (OSError, ValueError):
                     holder = 0
                 if holder and _pid_alive(holder):
@@ -7452,6 +7453,26 @@ def _queue_runner_lan_warning():
             "(and keep the session open), or let the app own the runner.")
 
 
+def _queue_output_cap(job):
+    """Output cap to use for the job's *current* model.
+
+    An explicit job cap always wins. A mobile job applies the default terse
+    cap only while it runs on a hosted provider; after an autoswitch or
+    fallback to a local/LAN model it runs uncapped, matching the policy that
+    own-hardware routes never get a default token cap.
+    """
+    if job.get("max_output_tokens") is not None:
+        return job["max_output_tokens"]
+    if not job.get("mobile"):
+        return None
+    provider = job.get("provider")
+    model = job.get("model") or ""
+    if is_local_or_lan_provider(provider) or \
+            model.startswith(("local:", "llamaswap:")):
+        return None
+    return MOBILE_OUTPUT_TOKENS
+
+
 def _queue_job_command(job):
     subcommand = "call" if job.get("provider", "gemini") == "gemini" else "openai-call"
     cmd = [sys.executable, "-B", os.path.abspath(__file__), subcommand,
@@ -7461,8 +7482,9 @@ def _queue_job_command(job):
         cmd += ["--body-file", job["body_file"]]
     elif job.get("prompt_file"):
         cmd += ["--prompt-file", job["prompt_file"]]
-    if job.get("max_output_tokens") is not None:
-        cmd += ["--max-output-tokens", str(job["max_output_tokens"])]
+    cap = _queue_output_cap(job)
+    if cap is not None:
+        cmd += ["--max-output-tokens", str(cap)]
     if job.get("approval_topic"):
         cmd += ["--approval-topic", job["approval_topic"]]
     return cmd
@@ -7526,6 +7548,8 @@ def _autoswitch_choose(job, tried):
     cmd = [sys.executable, "-B", os.path.abspath(__file__), "dispatch",
            "--task", task[:400], "--json",
            "--privacy", _autoswitch_privacy(job)]
+    if job.get("mobile"):
+        cmd.append("--mobile")
     if tried_ids:
         cmd += ["--exclude", ",".join(sorted(tried_ids))]
     for key, flag in (("complexity", "--complexity"), ("policy", "--policy"),
@@ -8212,6 +8236,7 @@ def cmd_queue_submit(args):
                "model_index": 0,
                "prompt_file": prompt_path,
                "body_file": body_path, "max_output_tokens": args.max_output_tokens,
+               "mobile": mobile_mode(args),
                "approval_topic": args.approval_topic, "priority": args.priority,
                "attempts": 0, "max_attempts": max(1, getattr(args, "max_attempts", 3)),
                "timeout": max(10, getattr(args, "timeout", 600)),
@@ -8962,13 +8987,6 @@ def cmd_interact(args):
             _forward_child_failure(proc, "interact_dispatch")
         dispatch = json.loads(proc.stdout)
     primary = dispatch["primary"]["model"]
-    # The phone mode default output cap is for hosted providers. Local/LAN
-    # models keep their own uncapped generation limits.
-    if mobile and args.max_output_tokens is None:
-        _prov, _entry = _registry_model(
-            registry_with_llamaswap(load_registry_strict()), primary)
-        if not is_local_or_lan_provider(_prov, _entry):
-            args.max_output_tokens = MOBILE_OUTPUT_TOKENS
     fallbacks = [f["model"] for f in dispatch.get("fallbacks", [])][:3]
     why = ((dispatch.get("primary") or {}).get("rationale")
            or "explicit model requested")
@@ -9027,6 +9045,11 @@ def cmd_interact(args):
         qargs += ["--privacy", args.privacy]
     if getattr(args, "private_only", False):
         qargs.append("--private-only")
+    if mobile:
+        # Keep the phone marker on the job so the hosted-only default cap is
+        # resolved at execution time, after any autoswitch/fallback. An
+        # explicit --max-output-tokens below still wins on every provider.
+        qargs.append("--mobile")
     if args.max_output_tokens is not None:
         qargs += ["--max-output-tokens", str(args.max_output_tokens)]
     if args.idempotency_key:
@@ -11069,6 +11092,8 @@ def main():
     qp.add_argument("--delivery", choices=list(_DELIVERY_MODES), default=None,
                     help="how results reach the controller; unavailable modes fall back to notify")
     qp.add_argument("--json", action="store_true")
+    qp.add_argument("--mobile", action="store_true",
+                    help="phone session: cap hosted-provider output at runtime; LAN models stay uncapped")
     qp.set_defaults(func=cmd_queue_submit)
 
     qp = qs.add_parser("batch",
