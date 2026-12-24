@@ -4,7 +4,7 @@ import Foundation
 /// the repository `VERSION` file by `scripts/bump_version.sh` and is surfaced
 /// in the cowcat.ai status strip.
 public enum DispatcherCoreInfo {
-    public static let version = "0.14.30"
+    public static let version = "0.14.31"
 }
 
 /// Thin Swift bridge to the dispatcher (`Dispatcher/router.py`).
@@ -781,12 +781,34 @@ public struct RouterClient: Sendable {
     }
 
     public func queueInbox(workspace: String? = nil,
-                           markRead: Bool = false) async throws -> [String: Any] {
+                           markRead: Bool = false,
+                           controller: String? = nil) async throws -> [String: Any] {
         var args = ["queue", "inbox", "--json"]
         if let workspace { args += ["--workspace", workspace] }
+        if let controller { args += ["--controller", controller] }
         if markRead { args.append("--mark-read") }
         let data = try await run(args)
         return (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+    }
+
+    /// Non-delivered handoffs owned by one controller identity: durable
+    /// discovery for the idle watcher after a restart or a session switch.
+    public func queueHandoffs(controller: String) async throws -> [[String: Any]] {
+        let data = try await run(["queue", "handoffs", "--controller", controller,
+                                  "--json"])
+        let payload = (try JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        return (payload?["handoffs"] as? [[String: Any]]) ?? []
+    }
+
+    /// Start the queue runner when none is alive (no-op when one holds the
+    /// lock). Called from the app so a runner that outlived a crash is
+    /// restarted under the app's own Local Network permission and lifecycle.
+    @discardableResult
+    public func ensureQueueRunner(workers: Int = 4) async throws -> Bool {
+        let data = try await run(["queue", "ensure-runner", "--workers",
+                                  String(workers), "--json"])
+        let payload = (try JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        return (payload?["runner_alive"] as? Bool) ?? false
     }
 
         public func queueWait(id: String, timeout: Double = 300) async throws -> [String: Any] {

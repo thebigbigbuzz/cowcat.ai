@@ -4,6 +4,69 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.43 — 2026-12-24
+### Fixed
+- **Dispatcher push wake actually wakes the agent — and survives restarts.**
+  After a job completed, the idle watcher could silently fail to resume the
+  primary for several reasons, all fixed:
+  - The tracked job set was memory-only and was lost on app relaunch or a
+    session switch, so completions landed with nobody watching. The app now
+    re-adopts non-delivered handoffs for the conversation's controller identity
+    (`queue handoffs`) whenever a session loads, and makes sure a queue runner
+    is alive (`queue ensure-runner`) so re-adopted work actually progresses
+    under the app's own lifecycle and Local Network permission.
+  - The idle watcher scanned only the first 50 unread inbox rows for the
+    workspace and tried to claim every one, including rows owned by other
+    sessions. A backlog could hide a fresh completion, and every poll spawned
+    dozens of doomed `queue claim` calls. Inbox reads are now controller-scoped
+    (`queue inbox --controller`) and legacy rows resolve without a subprocess.
+  - If the user had any draft text in the composer when a `push` notice
+    arrived, the wake was dropped forever. The notice is still inserted and
+    acknowledged, but the wake is now held and fires on the next idle tick once
+    the composer is clear.
+  - The batch `dispatcher_interact` result's trailing `next:` hint line was
+    parsed as a job id, so the tracked set never emptied and the watcher polled
+    forever. It is now skipped (as is any prose without an id).
+- **Queue runner no longer wedges on a transient registry error.** A registry
+  read failure during the runner's claim loop (for example while the app bundle
+  was being replaced during an update) killed the runner via `SystemExit` while
+  in-flight workers were still running, holding the runner lock until those
+  workers timed out; queued jobs stalled with no results for up to an hour. The
+  runner now retries the claim after a short backoff and never exits without
+  stopping its active workers.
+- **Delegation failures are diagnosable instead of `invalid_item`.** A
+  `tasks[]` packet that cannot be resolved now reports
+  `error:<i>:<kind>: <detail>` with the reason (`outside_roots` tells you to
+  copy the file into the workspace folder, `too_large` names the size limit,
+  `bad_ref`, conflicting `prompt`+`path`, …). A `{path, instruction}` object
+  that arrived as a JSON-encoded string is decoded instead of being sent to
+  the model as literal JSON, and `max_prompt_chars` can now go up to 100,000
+  for large review packets.
+- **Agents are told workers have no tools.** Tool specs, usage hints and the
+  dispatcher protocol prompt now state that queue workers are plain model
+  calls with no tools, shell or filesystem: never tell a worker to open a
+  path — embed the content or pass `{path, instruction}` (inside the
+  workspace folder) / `{ref: "memory:<slug>"}`.
+- **Batch `dispatcher_result` no longer hides finished replies behind "all
+  done".** When every requested id was already terminal and `include_done`
+  was false, the batch returned a bare `all done`, so the primary never saw
+  the replies (e.g. workers answering "no source was provided"). It now names
+  the ids and says to pass `include_done: true` or read one id.
+- **Workers no longer use the primary model's llama-swap server.** The
+  dispatcher excluded only the exact primary model id, so `dispatcher_plan`
+  kept recommending sibling models on the same llama-swap server (the
+  primary chat ran on `llamaswap:jaspurr:qwen4-35b`, workers were sent to
+  `llamaswap:jaspurr:tiel-coder-35b`). Because llama-swap serves one model at a
+  time per server, every worker job swapped the conversation model out and
+  stalled the chat turn. The server hosting the primary model is now reserved:
+  `dispatch` / auto-review omit all of its models, explicit submissions
+  (`queue submit`, `interact`, `queue batch`, `queue retry`) refuse with
+  `model_reserved`, autoswitch skips it and reserved fallbacks are dropped.
+- **Dispatcher 0.14.31** ships the runner resilience fix, controller-scoped
+  inbox reads, `queue handoffs` discovery, the worker-capability protocol
+  prompt and the primary llama-swap server reservation.
+
+
 ## v0.72.10.42 — 2026-12-24
 ### Fixed
 - **Dispatcher dashboard now updates while open.** The Dispatcher sheet

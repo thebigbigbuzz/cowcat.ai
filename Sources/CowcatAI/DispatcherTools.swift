@@ -61,8 +61,11 @@ enum DispatcherTools {
                  ids and end your turn; never wait or poll. A DISPATCHER \
                  completion notice arrives later; accept it with \
                  dispatcher_result. tasks[] sends up to 8 packets in one call.
-                 Prefer path/ref over pasting text: the dispatcher reads the file,
-                 so its bytes never enter this conversation.
+                 Workers are plain model calls: no tools, shell or filesystem — \
+                 the prompt text is all they see. Never tell a worker to open a \
+                 path. Prefer path/ref over pasting text: the dispatcher reads \
+                 the file and sends its contents, so its bytes never enter this \
+                 conversation.
                  """,
                  ["tasks": ["type": "array",
                             "description": "Up to 8 self-contained tasks in one call; returns one id line per item. An item is a string, or an object with exactly one of prompt (inline text), path (a file in this workspace, its memory store, or dispatcher state), or ref (memory:<slug>). Path/ref content is read by the dispatcher and never enters this conversation: prefer it for anything longer than a couple of paragraphs. Keep an inline prompt within max_prompt_chars (default 6000); split larger input.",
@@ -71,14 +74,14 @@ enum DispatcherTools {
                                 ["type": "object",
                                  "properties": [
                                      "prompt": ["type": "string", "description": "Inline prompt text."],
-                                     "path": ["type": "string", "description": "Absolute or workspace-relative file to read as the prompt body."],
+                                     "path": ["type": "string", "description": "Workspace-relative (or absolute, inside the workspace folder) file to read as the prompt body. Paths outside the workspace folder and its memory stores are refused; raise max_prompt_chars to fit the file (path content is clipped to it too)."],
                                      "ref": ["type": "string", "description": "memory:<slug> for this workspace's store, memory:master:<slug> for the shared store."],
                                      "instruction": ["type": "string", "description": "What to do with the referenced file; becomes the first line of the prompt."],
                                      "delivery": ["type": "string", "enum": ["push", "inject", "notify"]],
                                  ],
                                  "required": []]]]],
                   "max_prompt_chars": ["type": "integer",
-                                       "description": "Per-packet prompt cap (default 6000, max 100000). Longer prompts are truncated with a marker; split the input across packets instead."],
+                                       "description": "Per-packet prompt cap (default 6000, max 100000). Longer prompts (and path/ref file contents) are truncated with a marker; raise it for a referenced file or split the input across packets."],
                   "task": ["type": "string",
                            "description": "Short description of the work; used for model selection."],
                   "prompt": ["type": "string",
@@ -116,10 +119,13 @@ enum DispatcherTools {
                  Job state and reply. Pass an id to accept and read a finished \
                  job (this acknowledges its completion notice). Never wait \
                  in-turn for a running job; timeout_seconds (0-30) is only for \
-                 a result the user is waiting on. ids[] polls several; done \
-                 jobs are omitted unless include_done. mode=digest (default) \
-                 gives state, size, hash, record path and a short head; page the \
-                 rest with dispatcher_slice. mode=inline returns more text now.
+                 a result the user is waiting on. ids[] polls several, one \
+                 compact line each; finished jobs are omitted unless \
+                 include_done:true, so an all-finished batch returns a notice \
+                 instead of the replies — pass include_done:true or read one id \
+                 to see them. ids[] ignores mode. mode=digest (default) gives \
+                 state, size, hash, record path and a short head; page the rest \
+                 with dispatcher_slice. mode=inline returns more text now.
                  """,
                  ["mode": ["type": "string", "enum": ["digest", "inline", "handle"],
                            "description": "digest (default): metadata plus a short head. inline: the reply truncated to max_chars. handle: metadata only."],
@@ -349,12 +355,15 @@ enum DispatcherTools {
                     // One overall deadline for the whole batch — never timeout × ids.
                     let timeout = DispatcherTools.clampResultWait(
                         double(args["timeout_seconds"]))
+                    let requested = Array(ids.prefix(16))
                     let text = await DispatcherTools.runBatchWait(
-                        Array(ids.prefix(16)), timeoutSeconds: timeout,
+                        requested, timeoutSeconds: timeout,
                         includeDone: includeDone, cap: cap) { id in
                         try await router.queueGet(id: id)
                     }
-                    return .ok(text.isEmpty ? "all done" : text)
+                    return .ok(text.isEmpty
+                        ? DispatcherTools.terminalOnlyBatchMessage(requested)
+                        : text)
                 }
                 guard let id = nonEmpty(args["id"]) else { return .error("id is required") }
                 let timeout = DispatcherTools.clampResultWait(
@@ -504,6 +513,10 @@ enum DispatcherTools {
                                             identity: String,
                                             deliveredIds: Set<String>) async -> ClaimOutcome {
         let id = row["job_id"] as? String ?? "?"
+        // A controller-filtered inbox annotates every row with whether its job
+        // carries a handoff envelope. A legacy row (no envelope) can never be
+        // claimed: resolve it directly instead of spawning a doomed claim.
+        if isLegacyInboxRow(row) { return .legacy(reason: "no handoff envelope") }
         if deliveredIds.contains(id) {
             if let claim = try? await router.queueClaim(id: id, controller: identity),
                let token = claim["token"] as? String {
@@ -544,22 +557,28 @@ enum DispatcherTools {
                                      workspaceID: String? = nil) async -> PendingDelivery? {
         guard let router = client ?? RouterClient() else { return nil }
         let workspace = workspaceID ?? RouterClient.workspaceID
-        guard let payload = try? await router.queueInbox(workspace: workspace,
-                                                         markRead: false),
-              let rows = payload["notifications"] as? [[String: Any]] else { return nil }
-        let unread = rows.filter { ($0["read"] as? Bool) != true }
-        guard !unread.isEmpty else { return nil }
-
         // Final-review C2: the caller's captured identity drives every claim —
         // never a global re-read after an await a session switch may have moved.
         let who = identity ?? RouterController.identity ?? workspace
+        // Ask only for rows this controller can act on (its own handoffs plus
+        // legacy rows). Foreign handoffs are filtered out in the dispatcher:
+        // they could never be claimed here, and a backlog of them used to push
+        // a fresh completion past the scan window.
+        guard let payload = try? await router.queueInbox(workspace: workspace,
+                                                         markRead: false,
+                                                         controller: who),
+              let rows = payload["notifications"] as? [[String: Any]] else { return nil }
+        let unread = rows.filter { ($0["read"] as? Bool) != true }
+        guard !unread.isEmpty else { return nil }
         let deliveredIds = DispatcherDeliveryLog.deliveredIds(identity: who)
         // Final-review C3b: resolve oldest-first with an early exit once the
         // note budget is full, bounded by a hard candidate cap. Delivered hints
         // are cleared at the source (ack), so this window is the safety net.
+        // Legacy rows (annotated by the dispatcher) resolve without a claim
+        // subprocess, so the whole window is affordable.
         var outcomes: [String: ClaimOutcome] = [:]
         var actionable = 0
-        for row in unread.prefix(50) {
+        for row in unread.prefix(500) {
             if actionable >= max(1, limit) { break }
             guard let id = row["job_id"] as? String else { continue }
             let outcome = await resolveClaimOutcome(row, router: router,
@@ -581,7 +600,8 @@ enum DispatcherTools {
         // Handoff re-delivery never depends on the read flag.
         if pending.legacySeen && pending.claims.isEmpty && !pending.sawInert
             && pending.scannedAll {
-            _ = try? await router.queueInbox(workspace: workspace, markRead: true)
+            _ = try? await router.queueInbox(workspace: workspace, markRead: true,
+                                             controller: who)
         }
         let header = "DISPATCHER completion "
             + "(accept and read with dispatcher_result {id}):"
@@ -627,7 +647,9 @@ enum DispatcherTools {
     static let usageHint = """
     Dispatch: dispatcher_plan(job_types) -> dispatcher_interact(tasks[]) -> \
     report ids -> end turn. Never poll; a DISPATCHER notice carries each \
-    completion, and dispatcher_result accepts and reads it.
+    completion, and dispatcher_result accepts and reads it. Workers have no \
+    tools or filesystem: for files pass a {path, instruction} task \
+    (inside this workspace; raise max_prompt_chars).
     """
 
     // MARK: - Job-type planning
@@ -711,7 +733,8 @@ enum DispatcherTools {
 
     /// Job ids carried by a `dispatcher_interact` result: the single form is
     /// JSON with `interaction_id`/`job_id`; the batch form is one
-    /// `<id>:<state>` line per item (`error:` lines are skipped).
+    /// `<id>:<state>` line per item (`error:` lines and the trailing `next:`
+    /// hint are skipped).
     static func jobIDs(fromInteractResult text: String) -> [String] {
         if let data = text.data(using: .utf8),
            let object = (try? JSONSerialization.jsonObject(with: data))
@@ -724,12 +747,53 @@ enum DispatcherTools {
         var ids: [String] = []
         for rawLine in text.split(separator: "\n") {
             let line = String(rawLine)
-            if line.hasPrefix("ERROR") || line.hasPrefix("error:") { continue }
+            let lower = line.lowercased()
+            if line.hasPrefix("ERROR") || lower.hasPrefix("error:")
+                || lower.hasPrefix("next:") { continue }
+            // A real id line is `<id>:<state>`: never prose with whitespace.
             guard let id = line.split(separator: ":", maxSplits: 1).first,
-                  !id.isEmpty else { continue }
+                  !id.isEmpty,
+                  !id.contains(where: { $0.isWhitespace }) else { continue }
             ids.append(String(id))
         }
         return ids
+    }
+
+    /// True when a controller-filtered inbox row proves it has no handoff
+    /// envelope (dispatcher annotation `_handoff: false`), so it resolves as
+    /// legacy without a claim subprocess. Rows from an older dispatcher lack
+    /// the annotation and take the normal claim path.
+    static func isLegacyInboxRow(_ row: [String: Any]) -> Bool {
+        (row["_handoff"] as? Bool) == false
+    }
+
+    /// Job ids from a `queue handoffs` payload.
+    static func handoffIDs(fromHandoffs rows: [[String: Any]]) -> [String] {
+        rows.compactMap { row in
+            guard let id = row["id"] as? String, !id.isEmpty else { return nil }
+            return id
+        }
+    }
+
+    /// Non-delivered handoff ids owned by this controller identity. Durable
+    /// recovery for the idle watcher: the in-memory tracked set does not
+    /// survive a restart or a session switch, but the dispatcher's handoff
+    /// envelopes do, so pending work can be re-adopted instead of lost.
+    static func pendingHandoffIDs(identity: String,
+                                  client: RouterClient? = nil) async -> [String] {
+        guard let router = client ?? RouterClient() else { return [] }
+        guard let rows = try? await router.queueHandoffs(controller: identity)
+        else { return [] }
+        return handoffIDs(fromHandoffs: rows)
+    }
+
+    /// Make sure the dispatcher's queue runner is alive. Pending handoffs do
+    /// not progress if the previous runner died with the app (or a crash);
+    /// starting it from the app keeps the runner under the app's lifecycle and
+    /// Local Network permission. A no-op when a runner already holds the lock.
+    static func ensureQueueRunner(client: RouterClient? = nil) async {
+        guard let router = client ?? RouterClient() else { return }
+        _ = try? await router.ensureQueueRunner()
     }
 
     /// Job ids whose `dispatcher_result` payload is terminal: the handoffs the
@@ -832,17 +896,37 @@ enum DispatcherTools {
         return BatchItem(prompt: prompt, delivery: delivery, file: nil)
     }
 
+    /// A path/ref object that arrived as a JSON string inside `tasks[]` is
+    /// decoded back into the object it meant. Models occasionally serialise
+    /// the item instead of sending an object; taking the string literally sent
+    /// the worker the raw JSON text (clipped to the prompt cap) instead of the
+    /// referenced file, which looks like the file was sent but never arrived.
+    static func normalizedBatchItem(_ item: Any) -> Any {
+        guard let text = item as? String,
+              let data = text.data(using: .utf8),
+              let obj = (try? JSONSerialization.jsonObject(with: data))
+                as? [String: Any],
+              obj["path"] != nil || obj["ref"] != nil,
+              obj.keys.allSatisfy({
+                  ["path", "ref", "instruction", "delivery", "prompt"].contains($0)
+              }) else { return item }
+        return obj
+    }
+
     /// Decode an item that may carry `path` or `ref` instead of inline text.
     /// A referenced file is composed with its instruction and written to a
     /// private prompt file; the item still yields exactly one result line.
     static func resolveBatchItem(_ item: Any, workspace: URL?) -> BatchItem? {
-        guard let obj = item as? [String: Any] else { return decodeBatchItem(item) }
+        let normalized = normalizedBatchItem(item)
+        guard let obj = normalized as? [String: Any] else {
+            return decodeBatchItem(normalized)
+        }
         if obj["prompt"] != nil {
             // Same rule as the single form: one input, never a silent preference.
             let hasPath = !((obj["path"] as? String) ?? "").isEmpty
             let hasRef = !((obj["ref"] as? String) ?? "").isEmpty
             if hasPath || hasRef { return nil }
-            return decodeBatchItem(item)
+            return decodeBatchItem(obj)
         }
         let resolved: Reference?
         do { resolved = try reference(from: obj, workspace: workspace) }
@@ -860,6 +944,81 @@ enum DispatcherTools {
         guard let file = try? writePromptFile(body) else { return nil }
         return BatchItem(prompt: instruction.isEmpty ? "Review the referenced file." : instruction,
                          delivery: delivery, file: file)
+    }
+
+    /// Why one batch item could not be decoded: a stable kind plus a one-line
+    /// hint the model can act on. An opaque `invalid_item` gave the agent no
+    /// way to tell a rejected path (outside the workspace) from a malformed
+    /// task, so it blamed the worker models and resubmitted empty prompts.
+    static func batchItemFailure(_ item: Any, workspace: URL?)
+        -> (kind: String, detail: String) {
+        let normalized = normalizedBatchItem(item)
+        guard let obj = normalized as? [String: Any] else {
+            return ("invalid_item", "")
+        }
+        let path = (obj["path"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let ref = (obj["ref"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let hasPath = !path.isEmpty
+        let hasRef = !ref.isEmpty
+        if obj["prompt"] != nil, hasPath || hasRef {
+            return ("invalid_item", "give exactly one of prompt, path or ref")
+        }
+        if hasPath || hasRef {
+            do {
+                _ = try reference(from: obj, workspace: workspace)
+            } catch let error as ChannelError {
+                switch error {
+                case .outsideRoots(let p):
+                    return ("outside_roots",
+                            "\(p) is outside this workspace folder and its memory stores; "
+                            + "copy it into the workspace folder or save it as a memory note")
+                case .tooLarge(let n):
+                    return ("too_large",
+                            "file is \(n) bytes (limit \(maxReferenceBytes)); split it")
+                case .unreadable(let p):
+                    return ("unreadable", "cannot read \(p) as text")
+                case .badRef(let r):
+                    return ("bad_ref", "\(r) is not memory:<slug>")
+                case .ambiguous:
+                    return ("invalid_item", "give exactly one of prompt, path or ref")
+                case .masterNotAllowed:
+                    return ("master_not_allowed",
+                            "this workspace has no master-memory grant")
+                }
+            } catch {
+                return ("invalid_item", "")
+            }
+            if let raw = obj["delivery"],
+               !(raw is String && batchDeliveries.contains(raw as? String ?? "")) {
+                return ("invalid_item", "delivery must be push, inject or notify")
+            }
+            return ("invalid_item", "could not prepare the referenced prompt")
+        }
+        if obj["prompt"] == nil {
+            return ("invalid_item", "item needs prompt, path or ref")
+        }
+        if obj["delivery"] != nil, let raw = obj["delivery"],
+           !(raw is String && batchDeliveries.contains(raw as? String ?? "")) {
+            return ("invalid_item", "delivery must be push, inject or notify")
+        }
+        if let prompt = obj["prompt"] as? String,
+           prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return ("invalid_item", "")
+        }
+        return ("invalid_item", "")
+    }
+
+    /// One `error:` line for a batch item, with its detail kept single-line
+    /// and bounded so the result stays compact.
+    private static func batchErrorLine(_ index: Int, kind: String,
+                                       detail: String) -> String {
+        let clean = detail.replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let short = clean.count > 160 ? String(clean.prefix(160)) + "..." : clean
+        return short.isEmpty ? "error:\(index):\(kind)"
+            : "error:\(index):\(kind): \(short)"
     }
 
     /// Submit decoded batch items through `submit`, returning exactly one
@@ -883,7 +1042,9 @@ enum DispatcherTools {
                 continue
             }
             guard let decoded = resolveBatchItem(item, workspace: workspace) else {
-                lines.append("error:\(index):invalid_item")
+                let failure = batchItemFailure(item, workspace: workspace)
+                lines.append(batchErrorLine(index, kind: failure.kind,
+                                            detail: failure.detail))
                 continue
             }
             defer { if let file = decoded.file { removePromptFile(file) } }
@@ -910,8 +1071,13 @@ enum DispatcherTools {
                 }
                 lines.append(line)
             } catch {
-                let kind = (error as? RouterClient.Failure)?.kind ?? "submit_failed"
-                lines.append("error:\(index):\(kind)")
+                if let failure = error as? RouterClient.Failure {
+                    lines.append(batchErrorLine(index, kind: failure.kind,
+                                                detail: failure.detail))
+                } else {
+                    lines.append(batchErrorLine(index, kind: "submit_failed",
+                                                detail: error.localizedDescription))
+                }
             }
         }
         return lines.isEmpty ? "submit failed" : lines.joined(separator: "\n")
@@ -920,6 +1086,16 @@ enum DispatcherTools {
     static func isTerminalState(_ state: String) -> Bool {
         // Cancellation is a third terminal outcome: it will never complete.
         state == "succeeded" || state == "failed" || state == "cancelled"
+    }
+
+    /// Batch-poll reply when every requested job is already terminal and
+    /// include_done is false (so no lines are produced). "all done" hid the
+    /// replies from the caller; name the jobs and how to actually read them.
+    static func terminalOnlyBatchMessage(_ ids: [String]) -> String {
+        "all \(ids.count) requested job(s) are already terminal and omitted "
+            + "because include_done is false: \(ids.joined(separator: ",")) "
+            + "— read a reply with dispatcher_result {id} or pass "
+            + "include_done: true to include finished replies."
     }
 
     /// Format one compact line per polled job (the dispatcher_result batch

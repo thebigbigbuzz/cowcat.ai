@@ -347,6 +347,10 @@ final class ChatModel: ObservableObject {
     /// Dispatcher jobs submitted by this conversation that have not been
     /// accepted or acknowledged yet; the idle watcher polls while non-empty.
     private var trackedDispatcherJobs: Set<String> = []
+    /// A push handoff asked for a wake but could not run yet (the user was
+    /// typing in the composer). The idle watcher keeps ticking until the wake
+    /// can run instead of dropping it.
+    private var dispatcherWakePending = false
     /// The idle completion watcher (one per pane, started on demand).
     private var dispatcherWatchTask: Task<Void, Never>?
     /// A claimed completion notice that could not be inserted yet because a
@@ -1600,6 +1604,9 @@ final class ChatModel: ObservableObject {
     }
 
     private func runAgent() {
+        // Any turn (a user send or a dispatcher wake) supersedes a pending
+        // wake request.
+        dispatcherWakePending = false
         if let violation = sensitiveModeViolation() {
             status = "error: \(violation)"
             return
@@ -1763,7 +1770,8 @@ final class ChatModel: ObservableObject {
     /// Start the idle watcher when jobs are in flight and the pane is idle.
     /// One task per ChatModel; it exits when nothing is left to watch.
     private func ensureDispatcherWatch() {
-        guard dispatcherWatchTask == nil, !trackedDispatcherJobs.isEmpty,
+        guard dispatcherWatchTask == nil,
+              !trackedDispatcherJobs.isEmpty || dispatcherWakePending,
               RouterControlSettings.shared.enabled, DispatcherTools.isAvailable
         else { return }
         dispatcherWatchTask = Task { [weak self] in
@@ -1788,7 +1796,35 @@ final class ChatModel: ObservableObject {
     private func resetDispatcherTracking() {
         stopDispatcherWatch()
         trackedDispatcherJobs.removeAll()
+        dispatcherWakePending = false
         heldDispatcherNotice = nil
+    }
+
+    /// Re-adopt handoffs this conversation is still owed after a restart or a
+    /// session switch. The in-memory tracked set is lost with the pane, but
+    /// the dispatcher keeps the durable handoff envelope (`controller`,
+    /// `delivery_state`), so pending work is still watched and a later
+    /// completion still wakes the primary.
+    private func rediscoverDispatcherTracking() {
+        guard RouterControlSettings.shared.enabled, DispatcherTools.isAvailable,
+              !currentSessionId.isEmpty else { return }
+        let identity = RouterController.make(workspace: activeWorkspaceID,
+                                             session: currentSessionId)
+        Task { [weak self] in
+            let ids = await DispatcherTools.pendingHandoffIDs(identity: identity)
+            guard !ids.isEmpty, !Task.isCancelled else { return }
+            // Pending handoffs do not progress if the previous runner died with
+            // the app (or a crash): make sure one is alive again.
+            await DispatcherTools.ensureQueueRunner()
+            guard let self, !Task.isCancelled else { return }
+            // A session/workspace switch while the lookup ran owns its own
+            // tracking; never adopt another conversation's jobs into it.
+            guard RouterController.make(workspace: self.activeWorkspaceID,
+                                        session: self.currentSessionId) == identity
+            else { return }
+            self.trackedDispatcherJobs.formUnion(ids)
+            if !self.isStreaming { self.ensureDispatcherWatch() }
+        }
     }
 
     // MARK: - Chat titles
@@ -1918,18 +1954,26 @@ final class ChatModel: ObservableObject {
     /// idle and the user is not typing. Returns false when nothing is left.
     private func pollDispatcherWhileIdle() async -> Bool {
         guard RouterControlSettings.shared.enabled, DispatcherTools.isAvailable,
-              !trackedDispatcherJobs.isEmpty else { return false }
+              !trackedDispatcherJobs.isEmpty || dispatcherWakePending else {
+            return false
+        }
         guard !isStreaming, pendingApproval == nil else { return true }
         let identity = RouterController.identity ?? RouterClient.workspaceID
         if let held = heldDispatcherNotice {
             heldDispatcherNotice = nil
             await deliverDispatcherNotice(held.delivery, identity: held.identity)
-            return !trackedDispatcherJobs.isEmpty
+            return !trackedDispatcherJobs.isEmpty || dispatcherWakePending
+        }
+        // A push notice delivered while the user was typing waits here until
+        // the composer is clear: the wake must never be dropped silently.
+        if dispatcherWakePending {
+            tryDispatcherWake()
+            return !trackedDispatcherJobs.isEmpty || dispatcherWakePending
         }
         guard let pending = await DispatcherTools.pendingNotifications(
             identity: identity,
             workspaceID: RouterClient.sanitizedWorkspaceID(activeWorkspaceID)) else {
-            return !trackedDispatcherJobs.isEmpty
+            return !trackedDispatcherJobs.isEmpty || dispatcherWakePending
         }
         // Re-check after the await: a user turn or approval may have started.
         guard !isStreaming, pendingApproval == nil else {
@@ -1937,7 +1981,7 @@ final class ChatModel: ObservableObject {
             return true
         }
         await deliverDispatcherNotice(pending, identity: identity)
-        return !trackedDispatcherJobs.isEmpty
+        return !trackedDispatcherJobs.isEmpty || dispatcherWakePending
     }
 
     /// Insert one claimed completion notice into the conversation, ack the
@@ -1956,12 +2000,32 @@ final class ChatModel: ObservableObject {
         saveCurrentDebounced()
         await DispatcherTools.finishDelivery(pending.claims, identity: identity)
         for claim in pending.claims { trackedDispatcherJobs.remove(claim.jobId) }
+        if wake {
+            // The handoff asked for push delivery: wake the primary. If the
+            // user is mid-composition, the wake is held for a later idle tick
+            // rather than dropped (the notice already sits in the transcript
+            // and the watcher keeps running while dispatcherWakePending).
+            dispatcherWakePending = true
+            tryDispatcherWake()
+        }
+    }
+
+    /// Run the turn a `push` handoff asked for, when it is safe: idle pane, no
+    /// approval pending, no half-typed composer text. A typing user defers the
+    /// wake (flag stays set; the idle watcher retries); an unusable model or a
+    /// sensitive-mode block clears it instead of waking forever.
+    private func tryDispatcherWake() {
+        guard dispatcherWakePending, !isStreaming, pendingApproval == nil else { return }
+        guard !messages.isEmpty, !selectedModel.isEmpty,
+              sensitiveModeViolation() == nil else {
+            dispatcherWakePending = false
+            return
+        }
         let typing = !composer.text
             .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if wake, !typing, !selectedModel.isEmpty,
-           sensitiveModeViolation() == nil, !messages.isEmpty {
-            runAgent()
-        }
+        guard !typing else { return }
+        dispatcherWakePending = false
+        runAgent()
     }
 
     func catalogModel(forRouterID id: String) -> AppModel? {
@@ -2694,6 +2758,9 @@ final class ChatModel: ObservableObject {
         currentSessionId = id
         resetChatTitle()
         syncDispatcherIdentity()
+        // Re-adopt any handoffs this conversation is still owed from before
+        // a restart or session switch.
+        rediscoverDispatcherTracking()
         let workspaceID = activeWorkspaceID
         let url = sessionsDir.appendingPathComponent(id + ".json")
         // Never leave the previous conversation visible under the new title

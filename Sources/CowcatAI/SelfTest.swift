@@ -5266,6 +5266,48 @@ extension SelfTest {
         checks["batch_prompt_plus_path_is_invalid"] =
             DispatcherTools.resolveBatchItem(["prompt": "x", "path": "brief.md"],
                                              workspace: channelRoot) == nil
+        // A rejected path explains why: the model needs the reason to fix its
+        // call (copy the file into the workspace / use a ref), not a bare
+        // invalid_item it has to guess about.
+        let outsideFailure = DispatcherTools.batchItemFailure(
+            ["path": "/etc/hosts"], workspace: channelRoot)
+        checks["batch_outside_roots_reason"] =
+            outsideFailure.kind == "outside_roots"
+            && outsideFailure.detail.contains("outside this workspace folder")
+        let conflictFailure = DispatcherTools.batchItemFailure(
+            ["prompt": "x", "path": "brief.md"], workspace: channelRoot)
+        checks["batch_conflict_reason"] =
+            conflictFailure.kind == "invalid_item"
+            && conflictFailure.detail.contains("exactly one")
+        // A path/ref object serialised as a JSON string still resolves: the
+        // object was meant as a file reference, not literal prompt text.
+        checks["batch_stringified_path_object"] = {
+            let item = "{\"path\":\"brief.md\",\"instruction\":\"Review it\"}"
+            guard let batch = DispatcherTools.resolveBatchItem(
+                item, workspace: channelRoot) else { return false }
+            defer { if let file = batch.file { DispatcherTools.removePromptFile(file) } }
+            guard let file = batch.file,
+                  let body = try? String(contentsOf: file, encoding: .utf8) else {
+                return false
+            }
+            return batch.prompt == "Review it"
+                && body == "Review it\n\nTHE BRIEF BODY"
+        }()
+        final class BatchErrBox: @unchecked Sendable { var text = "" }
+        let batchErrBox = BatchErrBox()
+        let batchErrSem = DispatchSemaphore(value: 0)
+        Task {
+            batchErrBox.text = await DispatcherTools.runDispatcherBatch(
+                [["path": "/etc/hosts"]], maxOutputTokens: nil,
+                workspace: channelRoot) { _, _, _, _ in
+                ["job_id": "q", "status": "queued"]
+            }
+            batchErrSem.signal()
+        }
+        batchErrSem.wait()
+        checks["batch_outside_roots_line"] =
+            batchErrBox.text.hasPrefix("error:0:outside_roots: ")
+            && batchErrBox.text.contains("copy it into the workspace folder")
         checks["prompt_file_is_private"] = {
             guard let file = try? DispatcherTools.writePromptFile("x") else { return false }
             defer { DispatcherTools.removePromptFile(file) }
@@ -5342,6 +5384,16 @@ extension SelfTest {
         missSem.wait()
         checks["batch_wait_gives_up_on_unresolvable_id"] =
             missOut.elapsed < 5 && missOut.text.contains("ghost:failed")
+
+        // An all-terminal batch with include_done=false must not collapse to
+        // "all done" (the caller never saw the replies); name the jobs and
+        // how to read them.
+        let terminalMsg = DispatcherTools.terminalOnlyBatchMessage(["qA", "qB"])
+        checks["terminal_only_batch_names_jobs"] =
+            terminalMsg.contains("qA,qB")
+            && terminalMsg.contains("include_done: true")
+            && terminalMsg.contains("dispatcher_result {id}")
+            && terminalMsg != "all done"
 
         // Batch prompts honour the cap and say when they were cut.
         final class CapBox: @unchecked Sendable { var seen = "" }
@@ -5605,6 +5657,25 @@ else:
             == ["q1", "q2"]
         checks["job_ids_error_is_empty"] =
             DispatcherTools.jobIDs(fromInteractResult: "ERROR: offline").isEmpty
+        // The batch tool result ends with a `next:` hint line; it must never
+        // be tracked as a job id (it kept the idle watcher alive forever).
+        checks["job_ids_batch_skips_next_hint"] = DispatcherTools.jobIDs(
+            fromInteractResult: "q3fe68ec81eb9:queued\nq0041bc52132f:queued\n"
+                + "next: report the ids; end your turn; accept each "
+                + "DISPATCHER notice with dispatcher_result.")
+            == ["q3fe68ec81eb9", "q0041bc52132f"]
+        checks["job_ids_batch_skips_prose"] = DispatcherTools.jobIDs(
+            fromInteractResult: "q1:queued\nsubmit failed") == ["q1"]
+        // Controller-filtered inbox rows carry the dispatcher's `_handoff`
+        // annotation; legacy rows resolve without a claim subprocess.
+        checks["inbox_legacy_annotation"] =
+            DispatcherTools.isLegacyInboxRow(["job_id": "q1", "_handoff": false])
+            && !DispatcherTools.isLegacyInboxRow(["job_id": "q1", "_handoff": true])
+            && !DispatcherTools.isLegacyInboxRow(["job_id": "q1"])
+        // Durable handoff discovery: ids come from the queue handoffs payload.
+        checks["handoff_ids_payload"] = DispatcherTools.handoffIDs(
+            fromHandoffs: [["id": "q3fe68ec81eb9"], ["id": "q0041bc52132f"],
+                           ["id": ""]]) == ["q3fe68ec81eb9", "q0041bc52132f"]
         checks["accepted_single_terminal"] =
             DispatcherTools.acceptedJobIDs(
                 resultText: "{\"id\":\"q1\",\"status\":\"succeeded\","

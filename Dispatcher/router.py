@@ -2760,21 +2760,21 @@ def _manifest_prompt(manifest, selected_model=None):
     limits = manifest["limits"]
     lines = [
         "## cowcat.ai dispatcher protocol",
-        "The dispatcher picks models and runs work on its queue. You own the plan ",
-        "and stay the conversation partner.",
-        "- Match verbosity to the task: answer simple questions briefly, but ",
-        "while working say in a line what you are doing, what came back and what ",
-        "is next so the user can follow along. Do not go silent through a long ",
-        "tool or delegation sequence.",
-        "- Hand off: dispatcher_interact {\"tasks\":[\"...\"]} (<=8 prompts, "
-        "self-contained, <=40 words each). Returns ids immediately.",
+        "The dispatcher picks models and runs work on its queue; you own the plan.",
+        "- Match verbosity to the task: brief for simple questions; while working ",
+        "say in a line what you are doing, what came back and what is next so the ",
+        "user can follow along.",
+        "- Hand off: dispatcher_interact {\"tasks\":[...]} (<=8, returns ids).",
+        "- Workers see only the prompt: no tools, shell or filesystem. Never tell ",
+        "a worker to open a path. For files use "
+        "{\"path\":\"<file inside this workspace folder>\",\"instruction\":\"...\"} "
+        "(<=256KB; raise max_prompt_chars, default 6000, max 100000) or "
+        "{\"ref\":\"memory:<slug>\"}: the dispatcher embeds the contents.",
         "- Collect: dispatcher_result {\"ids\":[...]}, dispatcher_inbox, "
         "dispatcher_jobs; dispatcher_cancel stops one.",
-        "- Only if you hand work off, name the model that got it. Direct questions ",
-        "are answered directly: never discuss routing, model choice, policies or ",
-        "task classes for work you did not delegate.",
-        "- Handoff uses the tool call. Never print dispatcher JSON or tool syntax ",
-        "as text.",
+        "- Name the model that got delegated work; never discuss routing or models ",
+        "for work you did not delegate.",
+        "- Use the tool call; never print dispatcher JSON as text.",
         "Policies: " + ",".join(sorted(manifest.get("policies", {})))
         + ". Needs: " + ",".join(manifest["needs"])
         + ". Task classes: " + ",".join(manifest["task_classes"]) + ".",
@@ -4857,6 +4857,59 @@ def _primary_model_ident():
     return raw
 
 
+def _primary_llamaswap_server(primary=None):
+    """The llama-swap server hosting the primary conversation model, if any.
+
+    llama-swap serves one model at a time per server: loading a model for a
+    queue worker swaps out whatever is loaded, so any worker on the primary's
+    server evicts/interrupts the user's conversation model mid-turn. The whole
+    server is reserved for the primary while it hosts the conversation model."""
+    if primary is None:
+        primary = _primary_model_ident()
+    parts = str(primary or "").split(":")
+    if len(parts) >= 3 and parts[0] == "llamaswap" and parts[1]:
+        return parts[1]
+    return None
+
+
+def _is_primary_llamaswap_server(provider, entry, primary=None):
+    """True when a candidate model lives on the primary's llama-swap server."""
+    server = _primary_llamaswap_server(primary)
+    if not server or provider != "llamaswap":
+        return False
+    entry = entry or {}
+    if (entry.get("server") or "") == server:
+        return True
+    ident = entry.get("name") or entry.get("id") or ""
+    parts = str(ident).split(":")
+    return len(parts) >= 3 and parts[0] == "llamaswap" and parts[1] == server
+
+
+def _primary_server_refusal(reg, selector, primary=None):
+    """Refusal text when `selector` targets the primary's llama-swap server.
+
+    Returns None when the selector is not on the reserved server or when the
+    primary model is not a llama-swap model (nothing reserved)."""
+    if not selector:
+        return None
+    server = _primary_llamaswap_server(primary)
+    if not server:
+        return None
+    provider, entry = _registry_model(reg, selector)
+    if provider is None and not str(selector).startswith("llamaswap:%s:" % server):
+        return None
+    if provider is not None and provider != "llamaswap":
+        return None
+    if provider is None:
+        entry = {"server": server}  # unregistered id naming the reserved server
+    if not _is_primary_llamaswap_server("llamaswap", entry, primary):
+        return None
+    return ("%s is on llama-swap server '%s', which serves the primary "
+            "conversation model and swaps models on demand; that server is "
+            "reserved for the primary — pick another model"
+            % (selector, server))
+
+
 _PRIVACY_DOMAINS = ("this-device", "trusted-LAN", "wan-allowed")
 
 
@@ -5013,6 +5066,10 @@ def cmd_dispatch(args):
                 continue
             if primary and _is_primary(ident, primary):
                 rejected[ident] = "primary conversation model"
+                continue
+            if _is_primary_llamaswap_server(provider, m, primary):
+                rejected[ident] = ("primary model's llama-swap server (%s)"
+                                   % _primary_llamaswap_server(primary))
                 continue
             if provider == "gemini":
                 lim = effective_limits(reg, fam)
@@ -5592,6 +5649,8 @@ def auto_review_pick(reg, job, primary=None):
                     or model_tail(key) == model_tail(judged):
                 continue
             if primary and _is_primary(ident, primary):
+                continue
+            if _is_primary_llamaswap_server(provider, m, primary):
                 continue
             if provider == "open-net" and not open_net_selectable(reg, m):
                 continue
@@ -7688,6 +7747,11 @@ def _autoswitch_eligible(job, model, provider, entry):
         return False
     if circuit_open(model):
         return False
+    # Never autoswitch a worker onto the primary's llama-swap server: the
+    # swap would evict the conversation model it is sharing the box with.
+    if _is_primary_llamaswap_server(provider, entry,
+                                    job.get("primary_model") or None):
+        return False
     return _privacy_allows(provider, _autoswitch_privacy(job), entry)
 
 
@@ -7721,6 +7785,10 @@ def _autoswitch_choose(job, tried):
             cmd += [flag, str(value)]
     env = worker_env(workspace=job.get("workspace") or workspace_label(),
                      sensitive=bool(job.get("sensitive")))
+    # The re-rank must judge exclusion with the primary model the job was
+    # submitted under, not whatever the long-lived runner inherited.
+    if job.get("primary_model"):
+        env["MODEL_ROUTER_PRIMARY_MODEL"] = job["primary_model"]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True,
                               timeout=90, env=env)
@@ -8242,18 +8310,55 @@ def _queue_delivery_recovery_locked():
     return repaired
 
 
+def _queue_inbox_controller_rows(rows, controller):
+    """Controller-scoped view of inbox rows for the claim-based consumer.
+
+    Rows whose job carries a handoff envelope owned by another controller can
+    never be claimed here. Returning them made every poll spawn a doomed
+    `queue claim` per foreign row, and a backlog of foreign/legacy rows could
+    push a fresh completion past the consumer's scan window. Each returned row
+    is annotated with `_handoff` (true when the job carries an envelope) so
+    the consumer can resolve legacy rows without a subprocess round-trip."""
+    out = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        job = queue_load(row.get("job_id") or "")
+        handoff = job.get("handoff") if isinstance(job, dict) else None
+        annotated = dict(row)
+        if isinstance(handoff, dict):
+            if handoff.get("controller") != controller:
+                continue
+            annotated["_handoff"] = True
+            annotated["_delivery_state"] = handoff.get("delivery_state")
+        else:
+            annotated["_handoff"] = False
+        out.append(annotated)
+    return out
+
+
 def cmd_queue_inbox(args):
     _queue_delivery_recovery()
+    controller = getattr(args, "controller", None)
     with state_lock():
         inbox = load_json(QUEUE_INBOX_PATH, [])
         if args.workspace:
-            rows = [e for e in inbox if e.get("workspace") == args.workspace]
+            scoped = [e for e in inbox if e.get("workspace") == args.workspace]
         else:
-            rows = list(inbox)
+            scoped = list(inbox)
+        rows = (_queue_inbox_controller_rows(scoped, controller)
+                if controller else list(scoped))
         if args.mark_read:
+            shown_ids = {row.get("job_id") for row in rows}
             for e in inbox:
-                if not args.workspace or e.get("workspace") == args.workspace:
-                    e["read"] = True
+                if args.workspace and e.get("workspace") != args.workspace:
+                    continue
+                # With a controller filter, clear only the rows this consumer
+                # was shown (its own handoffs and legacy rows); another
+                # conversation's handoff hint must survive until it reads it.
+                if controller and e.get("job_id") not in shown_ids:
+                    continue
+                e["read"] = True
             save_json(QUEUE_INBOX_PATH, inbox)
     if args.json:
         print(json.dumps({"schema": 1, "notifications": rows}, indent=2))
@@ -8263,6 +8368,62 @@ def cmd_queue_inbox(args):
         for e in rows:
             print("%s %-9s %-14s %s" % (e.get("ts", "")[:19], e.get("state"),
                                         e.get("job_id"), e.get("error") or ""))
+    return 0
+
+
+def cmd_queue_ensure_runner(args):
+    """Start a queue runner unless one already holds the lock.
+
+    The app calls this when it re-adopts pending handoffs, so a queue that
+    outlived a crashed/replaced runner resumes under the app's own Local
+    Network permission and lifecycle. Prints whether a runner was started."""
+    attach = bool(getattr(args, "attach_runner", False))
+    started = _queue_ensure_runner(max(1, getattr(args, "workers", 4)),
+                                   attach=attach)
+    warning = (_queue_runner_lan_warning()
+               if started and not _queue_runner_attached_requested(attach)
+               else None)
+    if args.json:
+        payload = {"schema": 1, "runner_started": started,
+                   "runner_alive": _queue_runner_alive()}
+        if warning:
+            payload["warnings"] = [warning]
+        print(json.dumps(payload, indent=2))
+    else:
+        print("queue runner started" if started
+              else "queue runner already active")
+    return 0
+
+
+def cmd_queue_handoffs(args):
+    """Non-delivered handoffs owned by one controller (durable discovery).
+
+    The app's idle watcher tracks job ids in memory only; after a restart or
+    a session switch it asks the dispatcher which handoffs this conversation
+    is still owed, so a completion that lands later still wakes the primary
+    instead of sitting unclaimed in the inbox."""
+    controller = args.controller
+    rows = []
+    for job in queue_all():
+        handoff = job.get("handoff")
+        if not isinstance(handoff, dict):
+            continue
+        if handoff.get("controller") != controller:
+            continue
+        if handoff.get("delivery_state") == "delivered":
+            continue
+        rows.append({"id": job.get("id"),
+                     "status": job.get("status"),
+                     "delivery_state": handoff.get("delivery_state"),
+                     "requested_delivery": handoff.get("requested_delivery")})
+    if args.json:
+        print(json.dumps({"schema": 1, "handoffs": rows}, indent=2))
+    else:
+        for row in rows:
+            print("%-14s %-9s %s" % (row["id"], row["status"],
+                                     row["delivery_state"]))
+        if not rows:
+            print("no pending handoffs")
     return 0
 
 
@@ -8300,6 +8461,9 @@ def cmd_queue_submit(args):
     if not entry:
         fail(EXIT_POLICY, "unknown_model",
              "model '%s' is not in the registry" % args.model, model=args.model)
+    refusal = _primary_server_refusal(reg, args.model)
+    if refusal:
+        fail(EXIT_POLICY, "model_reserved", refusal, model=args.model)
     fam = entry.get("family") or provider
     fallback_models = [x.strip() for x in
                        (getattr(args, "fallback_models", "") or "").split(",")
@@ -8308,6 +8472,10 @@ def cmd_queue_submit(args):
         if not _registry_model(reg, fb)[1]:
             fail(EXIT_POLICY, "unknown_model",
                  "fallback model '%s' is not in the registry" % fb)
+    # Fallbacks must not put a worker back on the primary's llama-swap server
+    # either; the chain is advisory, so reserved candidates are dropped.
+    fallback_models = [fb for fb in fallback_models
+                       if not _primary_server_refusal(reg, fb)]
     sensitive = sensitive_mode()
     if sensitive:
         for candidate in [args.model] + fallback_models:
@@ -8388,6 +8556,7 @@ def cmd_queue_submit(args):
                "workspace": args.workspace or workspace_label(),
                "provider": provider, "family": fam,
                "model": args.model,
+               "primary_model": _primary_model_ident(),
                "sensitive": sensitive,
                "privacy": privacy_domain,
                "complexity": getattr(args, "complexity", "medium"),
@@ -8464,6 +8633,11 @@ def cmd_queue_batch(args):
     models = [m.strip() for m in (args.model or []) if m.strip()]
     if not models:
         fail(EXIT_FAIL, "batch", "--model is required (repeat it for each model)")
+    reg = load_registry_strict()
+    for model in models:
+        refusal = _primary_server_refusal(reg, model)
+        if refusal:
+            fail(EXIT_POLICY, "model_reserved", refusal, model=model)
     created = []
     first = True
     for model in models:
@@ -8889,32 +9063,60 @@ def cmd_queue_run(args):
             try:
                 with concurrent.futures.ThreadPoolExecutor(
                         max_workers=max(1, args.workers)) as pool:
-                    while True:
-                        if _STOP_REQUESTED.is_set():
-                            _terminate_active_workers()
-                            break
-                        _prune_workers()
-                        while len(active) < args.workers:
-                            job = _queue_claim()
-                            if not job:
+                    try:
+                        while True:
+                            if _STOP_REQUESTED.is_set():
+                                _terminate_active_workers()
                                 break
-                            active.add(pool.submit(_queue_run_job, job))
-                        if active:
-                            done, active = concurrent.futures.wait(
-                                active, timeout=1,
-                                return_when=concurrent.futures.FIRST_COMPLETED)
-                            if done:
-                                idle_until = time.time() + args.idle_timeout
-                            continue
-                        if time.time() >= idle_until:
-                            if queue_summary().get("queued", 0) > 0:
-                                idle_until = time.time() + args.idle_timeout
+                            _prune_workers()
+                            while len(active) < args.workers:
+                                try:
+                                    job = _queue_claim()
+                                except SystemExit as exc:
+                                    # load_registry_strict() fails closed with
+                                    # SystemExit. A transient registry gap (app
+                                    # update replacing the bundle) must not
+                                    # kill the runner: letting it escape
+                                    # blocks pool shutdown on in-flight
+                                    # workers while the runner lock stays
+                                    # held, stalling every queued job until
+                                    # those workers time out.
+                                    print("queue runner: claim refused (exit "
+                                          "%s); retrying in 1s" % (exc.code,),
+                                          file=sys.stderr)
+                                    time.sleep(1.0)
+                                    break
+                                except Exception as exc:  # pragma: no cover
+                                    print("queue runner: claim failed (%s); "
+                                          "retrying in 1s" % exc,
+                                          file=sys.stderr)
+                                    time.sleep(1.0)
+                                    break
+                                if not job:
+                                    break
+                                active.add(pool.submit(_queue_run_job, job))
+                            if active:
+                                done, active = concurrent.futures.wait(
+                                    active, timeout=1,
+                                    return_when=concurrent.futures.FIRST_COMPLETED)
+                                if done:
+                                    idle_until = time.time() + args.idle_timeout
                                 continue
-                            break
-                        # Periodically refresh the LM Link client set while idle.
-                        link_clients()
-                        # Idle: sleep until a job file appears (kqueue) or 0.5 s.
-                        watcher.wait(0.5)
+                            if time.time() >= idle_until:
+                                if queue_summary().get("queued", 0) > 0:
+                                    idle_until = time.time() + args.idle_timeout
+                                    continue
+                                break
+                            # Periodically refresh the LM Link client set while idle.
+                            link_clients()
+                            # Idle: sleep until a job file appears (kqueue) or 0.5 s.
+                            watcher.wait(0.5)
+                    except BaseException:
+                        # Never leave the runner lock held while waiting out
+                        # long in-flight workers after an unexpected error:
+                        # stop them so shutdown (and the lock release) is prompt.
+                        _terminate_active_workers(grace=2.0)
+                        raise
             finally:
                 watcher.close()
             print("queue runner stopped")
@@ -8955,6 +9157,10 @@ def cmd_queue_retry(args):
         if not job:
             fail(EXIT_TASK, "queue_not_found", "no queue job '%s'" % args.id)
         _queue_assert_owner(job, "retry", args)
+        refusal = _primary_server_refusal(load_registry_strict(),
+                                          job.get("model"))
+        if refusal:
+            fail(EXIT_POLICY, "model_reserved", refusal, model=job.get("model"))
         if job.get("status") not in ("failed", "cancelled"):
             fail(EXIT_FAIL, "queue", "only failed/cancelled jobs can be retried")
         handoff = job.get("handoff")
@@ -9099,6 +9305,9 @@ def cmd_interact(args):
     if getattr(args, "private_only", False) or args.policy == "private":
         privacy_domain = "this-device"
     if args.model:
+        refusal = _primary_server_refusal(load_registry_strict(), args.model)
+        if refusal:
+            fail(EXIT_POLICY, "model_reserved", refusal, model=args.model)
         if sensitive or privacy_domain != "wan-allowed":
             provider, _entry = _registry_model(load_registry_strict(), args.model)
             if not provider or not _entry:
@@ -11607,9 +11816,25 @@ def main():
 
     qp = qs.add_parser("inbox", help="read completion notifications")
     qp.add_argument("--workspace")
+    qp.add_argument("--controller",
+                    help="only rows this controller may claim (plus legacy rows)")
     qp.add_argument("--mark-read", action="store_true")
     qp.add_argument("--json", action="store_true")
     qp.set_defaults(func=cmd_queue_inbox)
+
+    qp = qs.add_parser("handoffs",
+                       help="non-delivered handoffs owned by a controller")
+    qp.add_argument("--controller", required=True)
+    qp.add_argument("--json", action="store_true")
+    qp.set_defaults(func=cmd_queue_handoffs)
+
+    qp = qs.add_parser("ensure-runner",
+                       help="start the queue runner unless one is alive")
+    qp.add_argument("--workers", type=int, default=4)
+    qp.add_argument("--attach-runner", dest="attach_runner",
+                    action="store_true")
+    qp.add_argument("--json", action="store_true")
+    qp.set_defaults(func=cmd_queue_ensure_runner)
 
     qp = qs.add_parser("run", help="run the multithreaded queue worker")
     qp.add_argument("--workers", type=int, default=4)

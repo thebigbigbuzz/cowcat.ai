@@ -269,6 +269,12 @@ class RouterTest(unittest.TestCase):
         # while working, not to stay silent through delegations.
         self.assertIn("Match verbosity to the task", p.stdout)
         self.assertIn("follow along", p.stdout)
+        # Workers are plain model calls: the prompt must say so and explain
+        # how to send files (path inside the workspace / memory ref), because
+        # agents otherwise tell a worker to open files or paste empty packets.
+        self.assertIn("no tools, shell or filesystem", p.stdout)
+        self.assertIn("raise max_prompt_chars", p.stdout)
+        self.assertIn("inside this workspace folder", p.stdout)
 
     def test_mobile_flag_is_accepted_everywhere(self):
         """Every command that can spend tokens takes --mobile."""
@@ -4489,5 +4495,287 @@ class AutoReviewTest(unittest.TestCase):
         self.assertEqual(p.stdout, "")
 
 
+class ControllerInboxAndHandoffsTest(unittest.TestCase):
+    """The idle watcher's claim view is scoped to its own controller, and
+    non-delivered handoffs can be rediscovered after a restart."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="router-inbox-ctl-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        for name in ("router.py", "registry.json"):
+            shutil.copy(os.path.join(ROOT, name), self.tmp)
+        with open(os.path.join(self.tmp, "config.json"), "w") as f:
+            json.dump({"api_key": "dummy"}, f)
+
+    def run_router(self, *args, timeout=30, env=None):
+        run_env = clean_env()
+        run_env["COWCAT_AI_WAKE_LOCAL_MODELS"] = "0"
+        if env:
+            run_env.update(env)
+        return subprocess.run(
+            [sys.executable, os.path.join(self.tmp, "router.py")] + list(args),
+            cwd=self.tmp, capture_output=True, text=True, timeout=timeout,
+            env=run_env)
+
+    def submit(self, controller=None, delivery=None, cancel=False):
+        args = ["queue", "submit", "--model", "models/gemini-flash-lite-latest",
+                "--prompt", "inbox scoping", "--no-start", "--json"]
+        if controller:
+            args += ["--controller", controller]
+        if delivery:
+            args += ["--delivery", delivery]
+        p = self.run_router(*args)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        job_id = json.loads(p.stdout)["id"]
+        if cancel:
+            c = self.run_router("queue", "cancel", "--id", job_id)
+            self.assertEqual(c.returncode, 0, c.stderr)
+        return job_id
+
+    def inbox(self, *extra):
+        p = self.run_router("queue", "inbox", "--json", *extra)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout)["notifications"]
+
+    def test_inbox_controller_filter_annotates_and_scopes_mark_read(self):
+        mine = self.submit(controller="ws/a", delivery="push", cancel=True)
+        theirs = self.submit(controller="ws/b", delivery="push", cancel=True)
+        legacy = self.submit(cancel=True)  # no handoff envelope
+        rows = self.inbox("--controller", "ws/a")
+        ids = [r["job_id"] for r in rows]
+        self.assertIn(mine, ids)
+        self.assertIn(legacy, ids)
+        self.assertNotIn(theirs, ids, "another controller's handoff is filtered")
+        by_id = {r["job_id"]: r for r in rows}
+        self.assertIs(by_id[mine]["_handoff"], True)
+        self.assertIs(by_id[legacy]["_handoff"], False)
+        # Marking read with a controller filter clears only the rows that
+        # controller was shown; the other controller's hint survives.
+        self.inbox("--controller", "ws/a", "--mark-read")
+        remaining = {r["job_id"]: r.get("read", False)
+                     for r in self.inbox()}
+        self.assertTrue(remaining.get(mine))
+        self.assertTrue(remaining.get(legacy))
+        self.assertFalse(remaining.get(theirs))
+
+    def test_handoffs_lists_only_undelivered_for_controller(self):
+        waiting = self.submit(controller="ws/a", delivery="push")
+        ready = self.submit(controller="ws/a", delivery="push", cancel=True)
+        delivered = self.submit(controller="ws/a", delivery="push", cancel=True)
+        other = self.submit(controller="ws/b", delivery="push", cancel=True)
+        claim = self.run_router("queue", "claim", "--id", delivered,
+                                "--controller", "ws/a", "--json")
+        self.assertEqual(claim.returncode, 0, claim.stderr)
+        token = json.loads(claim.stdout)["token"]
+        ack = self.run_router("queue", "ack", "--id", delivered,
+                              "--token", token, "--via", "notify")
+        self.assertEqual(ack.returncode, 0, ack.stderr)
+        p = self.run_router("queue", "handoffs", "--controller", "ws/a",
+                            "--json")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        rows = json.loads(p.stdout)["handoffs"]
+        ids = {row["id"] for row in rows}
+        self.assertIn(waiting, ids)
+        self.assertIn(ready, ids)
+        self.assertNotIn(delivered, ids, "delivered handoffs are not rediscovered")
+        self.assertNotIn(other, ids, "other controllers' handoffs are not listed")
+        states = {row["id"]: row["delivery_state"] for row in rows}
+        self.assertEqual(states[waiting], "waiting")
+        self.assertEqual(states[ready], "ready")
+
+
+class QueueRunnerResilienceTest(unittest.TestCase):
+    """A transient registry failure (e.g. the app bundle being replaced during
+    an update) must not kill the queue runner: SystemExit escaping the claim
+    loop left ThreadPoolExecutor waiting on in-flight workers while the runner
+    lock stayed held, stalling every queued job until those workers timed out."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="router-runner-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        for name in ("router.py", "registry.json"):
+            shutil.copy(os.path.join(ROOT, name), self.tmp)
+        self.mod = load_router_module(self.tmp,
+                                      "rt_runner_" + os.urandom(4).hex())
+
+    def test_claim_refusal_retries_instead_of_exiting(self):
+        calls = {"n": 0}
+        real_claim = self.mod._queue_claim
+
+        def flaky_claim():
+            calls["n"] += 1
+            if calls["n"] == 1:
+                self.mod.fail(self.mod.EXIT_POLICY, "registry",
+                              "simulated registry gap")
+            return real_claim()
+
+        self.mod._queue_claim = flaky_claim
+        rc = self.mod.cmd_queue_run(
+            types.SimpleNamespace(workers=1, idle_timeout=1.2))
+        self.assertEqual(rc, 0)
+        self.assertGreaterEqual(
+            calls["n"], 2, "runner must retry after a claim refusal")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+# --- Primary's llama-swap server is reserved for the primary conversation ---
+#
+# llama-swap serves one model at a time per server: a queue worker on the
+# server hosting the user's conversation model swaps that model out and stalls
+# the chat turn. Excluding only the exact primary model id let dispatcher_plan
+# keep recommending sibling models on the same server (e.g. jaspurr's
+# tiel-coder) as workers.
+
+class PrimaryServerReservationTest(_Harness):
+    PRIMARY = "llamaswap:jaspurr:qwen4-35b"
+    WORKER = "llamaswap:jaspurr:tiel-coder-35b"
+    OTHER = "llamaswap:fatbob:muse-glimmer-1.5-30b-coder"
+
+    def setUp(self):
+        super().setUp()
+        with open(os.path.join(self.tmp, "config.json"), "w") as f:
+            json.dump({"api_key": "dummy", "paid_enabled": True,
+                       "llamaswap": {"servers": [
+                           {"id": "jaspurr", "base_url": "http://127.0.0.1:1",
+                            "key_env": "LLAMASWAP_JASPURR_KEY"},
+                           {"id": "fatbob", "base_url": "http://127.0.0.1:1",
+                            "key_env": "LLAMASWAP_FATBOB_KEY"}]},
+                       "llamaswap_keys": {"jaspurr": "k", "fatbob": "k"}}, f)
+        with open(self.registry) as f:
+            reg = json.load(f)
+        reg["llamaswap"] = {"models": [
+            {"id": self.PRIMARY, "name": self.PRIMARY,
+             "api_model": "qwen4-35b", "server": "jaspurr",
+             "family": "llamaswap", "tier": "free", "privacy": "lan",
+             "capability_class": "strong", "max_concurrency": 1},
+            {"id": self.WORKER, "name": self.WORKER,
+             "api_model": "tiel-coder-35b", "server": "jaspurr",
+             "family": "llamaswap", "tier": "free", "privacy": "lan",
+             "capability_class": "strong", "max_concurrency": 2},
+            {"id": self.OTHER, "name": self.OTHER,
+             "api_model": "muse-glimmer-1.5-30b-coder", "server": "fatbob",
+             "family": "llamaswap", "tier": "free", "privacy": "lan",
+             "capability_class": "strong", "max_concurrency": 1}]}
+        with open(self.registry, "w") as f:
+            json.dump(reg, f)
+
+    def _dispatch(self, env=None):
+        p = self.run_router("dispatch", "--task", "review this code",
+                            "--complexity", "high", "--json", env=env)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout)
+
+    def test_submit_refuses_worker_on_primary_server(self):
+        p = self.run_router("queue", "submit", "--model", self.WORKER,
+                            "--prompt", "review", "--no-start", "--json",
+                            env={"MODEL_ROUTER_PRIMARY_MODEL": self.PRIMARY})
+        self.assertNotEqual(p.returncode, 0)
+        err = json.loads(p.stderr)
+        self.assertEqual(err.get("error"), "model_reserved")
+        self.assertIn("reserved for the primary", err.get("detail", ""))
+
+    def test_submit_allows_other_server_and_records_primary(self):
+        p = self.run_router("queue", "submit", "--model", self.OTHER,
+                            "--prompt", "review", "--no-start", "--json",
+                            env={"MODEL_ROUTER_PRIMARY_MODEL": self.PRIMARY})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        jid = json.loads(p.stdout)["id"]
+        stored = json.loads(self.run_router(
+            "queue", "get", "--id", jid, "--json").stdout)
+        self.assertEqual(stored.get("primary_model"), self.PRIMARY)
+
+    def test_submit_allows_primary_server_when_primary_elsewhere(self):
+        p = self.run_router("queue", "submit", "--model", self.WORKER,
+                            "--prompt", "review", "--no-start", "--json",
+                            env={"MODEL_ROUTER_PRIMARY_MODEL":
+                                 "models/gemini-3.1-flash-lite"})
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_submit_drops_reserved_fallback(self):
+        p = self.run_router(
+            "queue", "submit", "--model", self.OTHER,
+            "--fallback-models",
+            self.WORKER + ",local:lmstudio-community/Qwen3-14B-MLX-4bit",
+            "--prompt", "review", "--no-start", "--json",
+            env={"MODEL_ROUTER_PRIMARY_MODEL": self.PRIMARY})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        jid = json.loads(p.stdout)["id"]
+        stored = json.loads(self.run_router(
+            "queue", "get", "--id", jid, "--json").stdout)
+        self.assertEqual(stored["model_chain"][1:],
+                         ["local:lmstudio-community/Qwen3-14B-MLX-4bit"])
+
+    def test_interact_refuses_explicit_worker_on_primary_server(self):
+        p = self.run_router("interact", "--task", "review",
+                            "--model", self.WORKER, "--no-start", "--json",
+                            env={"MODEL_ROUTER_PRIMARY_MODEL": self.PRIMARY})
+        self.assertNotEqual(p.returncode, 0)
+        self.assertEqual(json.loads(p.stderr).get("error"), "model_reserved")
+
+    def test_dispatch_never_recommends_primary_server(self):
+        r = self._dispatch(env={"MODEL_ROUTER_PRIMARY_MODEL": self.PRIMARY})
+        self.assertNotEqual(r["primary"]["model"], self.WORKER)
+        self.assertNotEqual(r["primary"]["model"], self.PRIMARY)
+        for cand in ([r["primary"]] + (r.get("fallbacks") or [])):
+            self.assertFalse(cand["model"].startswith("llamaswap:jaspurr:"),
+                             "no worker candidate may share the primary server")
+        rejected = r.get("rejected") or {}
+        self.assertIn("primary model's llama-swap server",
+                      rejected.get(self.WORKER, ""))
+
+    def test_dispatch_allows_primary_server_when_primary_elsewhere(self):
+        r = self._dispatch(env={"MODEL_ROUTER_PRIMARY_MODEL":
+                                "models/gemini-3.1-flash-lite"})
+        rejected = r.get("rejected") or {}
+        self.assertNotIn("primary model's llama-swap server",
+                         rejected.get(self.WORKER, ""))
+
+
+class PrimaryServerUnitTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.mkdtemp(prefix="router-primary-unit-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.mod = load_router_module(tmp, "rt_pres_" + os.urandom(4).hex())
+
+    def test_primary_llamaswap_server_extraction(self):
+        self.assertEqual(
+            self.mod._primary_llamaswap_server("llamaswap:jaspurr:qwen4-35b"),
+            "jaspurr")
+        self.assertIsNone(self.mod._primary_llamaswap_server(
+            "models/gemini-3.1-flash-lite"))
+        self.assertIsNone(self.mod._primary_llamaswap_server(
+            "local:lmstudio-community/Qwen3-14B-MLX-4bit"))
+
+    def test_primary_server_membership(self):
+        entry = {"server": "jaspurr"}
+        self.assertTrue(self.mod._is_primary_llamaswap_server(
+            "llamaswap", entry, "llamaswap:jaspurr:qwen4-35b"))
+        self.assertFalse(self.mod._is_primary_llamaswap_server(
+            "llamaswap", {"server": "fatbob"}, "llamaswap:jaspurr:qwen4-35b"))
+        self.assertFalse(self.mod._is_primary_llamaswap_server(
+            "lmstudio-local", {"server": "jaspurr"},
+            "llamaswap:jaspurr:qwen4-35b"))
+
+    def test_autoswitch_skips_primary_server(self):
+        reg = {"llamaswap": {"models": [
+            {"id": "llamaswap:jaspurr:tiel-coder-35b",
+             "name": "llamaswap:jaspurr:tiel-coder-35b",
+             "api_model": "tiel-coder-35b", "server": "jaspurr",
+             "family": "llamaswap", "tier": "free", "privacy": "lan",
+             "capability_class": "strong"},
+            {"id": "llamaswap:fatbob:muse",
+             "name": "llamaswap:fatbob:muse",
+             "api_model": "muse", "server": "fatbob",
+             "family": "llamaswap", "tier": "free", "privacy": "lan",
+             "capability_class": "strong"}]}}
+        job = {"primary_model": "llamaswap:jaspurr:qwen4-35b",
+               "privacy": "wan-allowed"}
+        self.assertFalse(self.mod._autoswitch_eligible(
+            job, "llamaswap:jaspurr:tiel-coder-35b", "llamaswap",
+            {"server": "jaspurr", "privacy": "lan"}))
+        self.assertTrue(self.mod._autoswitch_eligible(
+            job, "llamaswap:fatbob:muse", "llamaswap",
+            {"server": "fatbob", "privacy": "lan"}))

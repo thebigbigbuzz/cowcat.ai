@@ -3,6 +3,54 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.14.31 — 2026-12-24
+### Changed
+- **Capability prompt explains that workers have no tools.** The built-in
+  protocol prompt now states that queue workers are plain model calls with no
+  tools, shell or filesystem, that a prompt must never tell a worker to open
+  a path, and that files should be sent as a `{path, instruction}` task
+  (file inside the workspace folder, up to 256 KB; raise `max_prompt_chars`,
+  default 6000, max 100000) or `{ref: memory:<slug>}`.
+
+### Fixed
+- **The primary's llama-swap server is reserved for the primary.** Only the
+  exact primary model id was excluded from routing, so other models on the same
+  llama-swap server (e.g. `llamaswap:jaspurr:tiel-coder-35b` while the primary
+  ran `llamaswap:jaspurr:qwen4-35b`) were recommended as workers. llama-swap
+  loads one model at a time per server, so each worker call swapped out the
+  conversation model and stalled the chat turn. When `MODEL_ROUTER_PRIMARY_MODEL`
+  is `llamaswap:<server>:<model>`, every model on that server is now excluded
+  from `dispatch` and `auto_review_pick`, refused on explicit submission
+  (`queue submit`, `queue batch`, `interact`, `queue retry`: `model_reserved`),
+  skipped by autoswitch, and dropped from fallback chains. Jobs record the
+  `primary_model` they were submitted under so a long-lived runner re-ranks with
+  the right reservation.
+- **Queue runner survives a transient registry failure.** `load_registry_strict()`
+  fails closed with `SystemExit`; when that happened inside the runner's claim
+  loop (e.g. while an app update was replacing the bundle), it escaped through
+  `ThreadPoolExecutor` shutdown, which waited on long in-flight LAN workers
+  while the runner lock stayed held. Every queued job then stalled until those
+  workers timed out. The claim loop now logs the refusal and retries after a
+  short backoff, and an unexpected error stops active workers before exit so
+  the lock is released promptly.
+- **Inbox is scoped to the reading controller.** `queue inbox --controller X`
+  returns only rows owned by X's handoffs plus legacy (no-envelope) rows, and
+  annotates each row with `_handoff` so the app can resolve legacy rows without
+  a doomed `queue claim` each. This stops foreign rows from spawning claim
+  subprocesses on every poll and from pushing a fresh completion past the
+  consumer's scan window; `--mark-read` with a controller clears only the rows
+  that controller was shown.
+
+### Added
+- **`queue handoffs --controller X --json`** lists non-delivered handoffs owned
+  by one controller, so the app's idle watcher can re-adopt pending work after
+  a restart or session switch and still wake the primary when it lands.
+- **`queue ensure-runner`** starts the queue runner only when none holds the
+  lock. The app calls it when re-adopting pending handoffs, so a runner that
+  died with a previous app instance or crash is restarted under the app's own
+  lifecycle and Local Network permission instead of leaving jobs stalled.
+
+
 ## v0.14.30 — 2026-12-24
 ### Changed
 - **Capability prompt allows variable verbosity.** The built-in dispatcher

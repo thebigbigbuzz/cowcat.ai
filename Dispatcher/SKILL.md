@@ -254,6 +254,13 @@ model polls `dispatcher_result` / `dispatcher_updates` and synthesises.
   so subtasks never bounce back to the model that is already talking to the
   user. The capability prompt names it as `Primary (you): <id> - it is never a
   dispatch target.`
+- **The primary's llama-swap server is reserved too.** llama-swap serves one
+  model at a time per server, so a worker on `llamaswap:<server>:...` would
+  swap out the conversation model of `llamaswap:<server>:<primary>`. While the
+  primary is a llama-swap model, `dispatch` and the silent auto-review omit
+  every model on that server, `queue submit` / `interact` / `queue batch` /
+  `queue retry` refuse them (`"error": "model_reserved"`), autoswitch skips
+  them, and reserved `--fallback-models` are dropped.
 - The UI-selected model is always the primary. Selecting a model never changes
   the mode, and no delegate ever runs on the primary.
 

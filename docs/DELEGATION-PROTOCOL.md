@@ -29,8 +29,13 @@ going while that work runs. Available to a model only when the pane is in
    says `unavailable (...)`.
 3. **Send sized packets.** `dispatcher_interact` submits one packet or up to
    eight with `tasks[]`; each packet is capped at `max_prompt_chars` (6,000 by
-   default, 24,000 max) and may name a model from the plan or leave routing
-   to the dispatcher. It returns job ids immediately.
+   default, 100,000 max) and may name a model from the plan or leave routing
+   to the dispatcher. It returns job ids immediately. Workers are plain model
+   calls with **no tools, shell or filesystem**: never tell a worker to open a
+   file or run a command — include the content, or pass a task object
+   `{path, instruction}` (file inside the workspace folder, up to 256 KB;
+   raise `max_prompt_chars` to fit) or `{ref: "memory:<slug>"}` so the
+   dispatcher reads the text into the prompt.
 4. **Completion, then acceptance.** The primary reports the ids and ends its
    turn. When the job finishes the app appends a `DISPATCHER` completion
    notice (id, state, model, error - never the payload) and, for the default
@@ -61,9 +66,9 @@ Every exchange uses the same compact shape, short keys, no prose:
 | --- | --- | --- |
 | plan | `{job_types: [..6]}` | one line per type: `pick model [provider/tier/class/privacy ctxN] | also ...` |
 | submit | `{task, prompt?, model?, complexity?, needs?, delivery?}` | `{id, state}` |
-| **batch submit** | `{tasks: [..8 prompts or {prompt, delivery}]}` | one `id:state` line per subtask |
+| **batch submit** | `{tasks: [..8 prompts or {prompt|path|ref, instruction?, delivery?}]}` | one `id:state` line per subtask |
 | poll / accept | `{id, max_chars?}` | `{id, state, result?: {reply, reply_chars, truncated}, error?}` |
-| **batch poll** | `{ids: [..16], include_done?: false}` | `id:state[:text]` lines; finished jobs omitted by default |
+| **batch poll** | `{ids: [..16], include_done?: false}` | `id:state[:text]` lines; finished jobs omitted by default, so an all-finished batch returns a notice instead of the replies — pass `include_done: true` or poll one id to read them (`ids[]` ignores `mode`) |
 | list | `{limit?, detail?: false}` | `id:state model` lines |
 | wait | `{id, timeout_seconds}` | same as poll, blocks at most the timeout |
 | cancel | `{id}` | `{id, state}` |
