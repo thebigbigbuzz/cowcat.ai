@@ -25,7 +25,12 @@ and smart model routing on top. This guide explains how to use it.
 - A Mac with Apple silicon, running macOS 14 or later.
 - Models somewhere reachable: [LM Studio](https://lmstudio.ai) on this Mac, an
   OpenAI-compatible server on your network (Ollama, llama.cpp, vLLM, and
-  others), or an LM Link peer (requires llmster). LM Studio is optional.
+  others), an LM Link peer (requires llmster), Gemini with your own API key, or
+  GitHub Copilot models when the `gh` CLI is logged in (`gh auth login`) or
+  `GH_TOKEN` / `GITHUB_TOKEN` is set. LM Studio is optional. Copilot is a cloud
+  provider: it is blocked while Sensitive mode is on, and only models served by
+  its `/chat/completions` endpoint appear (GPT-5/6 `/responses`-only models do
+  not).
 
 ## Install
 

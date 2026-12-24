@@ -42,7 +42,8 @@ enum DispatcherGate {
     /// unmanaged local server, not a bypass — so only an explicit routing
     /// toggle may fail closed on `unknown_model`.
     static func requireLease(model: String, estimatedTokens: Int = 0,
-                             force: Bool = false) async throws {
+                             force: Bool = false,
+                             family: String = "lmstudio-local") async throws {
         let enabled = isEnabled
         guard enabled || force else { return }
         guard let router = RouterClient() else {
@@ -54,7 +55,7 @@ enum DispatcherGate {
             return
         }
         do {
-            let payload = try await router.authorize(family: "lmstudio-local",
+            let payload = try await router.authorize(family: family,
                                                      model: model,
                                                      tokens: estimatedTokens)
             guard let lease = payload["lease"] as? String, !lease.isEmpty else {

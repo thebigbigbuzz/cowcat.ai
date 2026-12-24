@@ -243,7 +243,9 @@ enum ClientError: Error, LocalizedError {
                     messages: [ChatMessage],
                     tools: [[String: Any]]? = nil,
                     reasoning: String? = nil,
-                    maxOutputTokens: Int? = nil) -> AsyncThrowingStream<StreamEvent, Error> {
+                    maxOutputTokens: Int? = nil,
+                    leaseFamily: String = "lmstudio-local",
+                    usageFamily: String = "lmstudio-local") -> AsyncThrowingStream<StreamEvent, Error> {
         return AsyncThrowingStream { continuation in
             // Stall watchdog: a stream that stops producing bytes (linked
             // device dropped, model wedged) would otherwise wait forever and
@@ -275,7 +277,8 @@ enum ClientError: Error, LocalizedError {
                         model: model,
                         estimatedTokens: messages.reduce(0) { $0 + $1.content.count / 4 },
                         force: DispatcherGate.requiresLeaseAlways(for: model,
-                                                                  baseURL: baseURL))
+                                                                  baseURL: baseURL),
+                        family: leaseFamily)
                     var req = URLRequest(
                         url: baseURL.appendingPathComponent("chat/completions"))
                     req.httpMethod = "POST"
@@ -362,7 +365,7 @@ enum ClientError: Error, LocalizedError {
                         router.logUsageSync(model: model, tokensIn: tin,
                                             tokensOut: tout,
                                             duration: Date().timeIntervalSince(started),
-                                            family: "lmstudio-local",
+                                            family: usageFamily,
                                             countRequest: false)
                     }
                     continuation.finish()
@@ -393,6 +396,37 @@ enum ClientError: Error, LocalizedError {
                 watchdog.cancel()
             }
         }
+    }
+
+    /// Streams a GitHub Copilot model.
+    ///
+    /// Copilot exposes an OpenAI-compatible endpoint at
+    /// https://api.githubcopilot.com (`/chat/completions`, `/models` - no `/v1`
+    /// prefix). The token comes from the gh CLI login or GH_TOKEN (see
+    /// CopilotAuth); nothing is stored by the app. Sensitive mode blocks it
+    /// like every other cloud provider. Copilot's catalog is dynamic per
+    /// GitHub account, so the lease is requested under the hosted `copilot`
+    /// family rather than a static registry entry.
+    func streamCopilot(model: String,
+                       messages: [ChatMessage],
+                       tools: [[String: Any]]? = nil,
+                       maxOutputTokens: Int? = nil) -> AsyncThrowingStream<StreamEvent, Error> {
+        if RouterControlSettings.sensitiveModeEnabled() {
+            return AsyncThrowingStream { continuation in
+                continuation.finish(throwing: ClientError.provider(
+                    "Sensitive mode is on - GitHub Copilot cloud models are blocked."))
+            }
+        }
+        guard let token = CopilotAuth.token() else {
+            return AsyncThrowingStream { continuation in
+                continuation.finish(throwing: ClientError.provider(
+                    "GitHub Copilot: no token. Run `gh auth login` or set GH_TOKEN."))
+            }
+        }
+        let copilot = LLMClient(baseURL: CopilotAuth.baseURL, bearerToken: token)
+        return copilot.streamChat(model: model, messages: messages, tools: tools,
+                                  maxOutputTokens: maxOutputTokens,
+                                  leaseFamily: "copilot", usageFamily: "copilot")
     }
 
     /// Streams Gemini through the model-router skill. The router owns the key,

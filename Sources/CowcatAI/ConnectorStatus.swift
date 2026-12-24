@@ -197,6 +197,35 @@ final class ConnectorStatusStore: ObservableObject {
                 detail: detail, report: report, error: error, checkedAt: checked,
                 blocked: blocked))
         }
+        // GitHub Copilot is resolved in the app (gh CLI login or GH_TOKEN), so
+        // the dispatcher snapshot has no row for it. One chip, same shape as
+        // every hosted provider, shown when a token is resolvable.
+        if CopilotAuth.isAvailable {
+            let copilotCount = ModelCatalog.lastGoodCopilot.count
+            let blocked = sensitive
+            let copilotError: String?
+            if blocked {
+                copilotError = "Sensitive mode is on: WAN providers are blocked."
+            } else if copilotCount == 0 {
+                copilotError = "No selectable models yet."
+            } else {
+                copilotError = nil
+            }
+            remoteStatuses.append(ConnectorStatus(
+                id: ModelClass.copilot.id,
+                label: "Copilot · GitHub",
+                short: ModelClass.copilot.title,
+                available: !blocked,
+                active: activeClass.id == ModelClass.copilot.id && !blocked,
+                detail: blocked ? "blocked"
+                    : (copilotCount > 0 ? "\(copilotCount) models" : "ready"),
+                report: "GitHub Copilot API · gh login · \(copilotCount) model(s)"
+                    + " · needs internet"
+                    + (blocked ? " · blocked by Sensitive mode" : ""),
+                error: copilotError,
+                checkedAt: checked,
+                blocked: blocked))
+        }
         remoteStatuses.sort { a, b in
             let ra = ModelClass.rank(ModelClass.named(a.id))
             let rb = ModelClass.rank(ModelClass.named(b.id))

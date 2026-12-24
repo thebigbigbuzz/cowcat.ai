@@ -133,6 +133,9 @@ struct ResearchModelGateway: @unchecked Sendable {
                     stream = client.streamGemini(model: model.name, messages: messages,
                                                  maxOutputTokens: maxOutputTokens,
                                                  approvalTopic: approvalTopic)
+                case .copilot:
+                    stream = client.streamCopilot(model: model.name, messages: messages,
+                                                  maxOutputTokens: maxOutputTokens)
                 }
                 var output = ""
                 for try await event in stream {

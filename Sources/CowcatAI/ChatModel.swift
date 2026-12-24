@@ -1179,6 +1179,7 @@ final class ChatModel: ObservableObject {
         }
         let (provider, name) = AppModel.parse(modelID)
         if provider == .gemini { return 1_000_000 }
+        if provider == .copilot { return 128_000 }
         if name.hasPrefix("cloud:") { return 131_072 }
         return 40_960
     }
@@ -1189,7 +1190,7 @@ final class ChatModel: ObservableObject {
     /// cloud models.
     func isCloudModel(_ modelID: String) -> Bool {
         let (provider, name) = AppModel.parse(modelID)
-        if provider == .gemini { return true }
+        if provider == .gemini || provider == .copilot { return true }
         if name.hasPrefix("cloud:") || name.hasPrefix("open:") { return true }
         if let model = models.first(where: { $0.id == modelID }),
            case .remoteEndpoint(let host) = model.origin {
@@ -1329,6 +1330,10 @@ final class ChatModel: ObservableObject {
         }
         if !RouterControlSettings.sensitiveModeEnabled() {
             catalog += await ModelCatalog.geminiModels(using: RouterClient())
+            // GitHub Copilot models appear when a token is resolvable (gh CLI
+            // login or GH_TOKEN); with no login the list is empty and the
+            // provider simply stays out of the picker.
+            catalog += await ModelCatalog.copilotModels()
             // Open LLM models join the picker only when the user enabled the
             // toggle; the router already hides ones whose endpoint key is
             // missing, so a key-required model stays out until its key exists.
@@ -1868,6 +1873,9 @@ final class ChatModel: ObservableObject {
         case .gemini:
             stream = client.streamGemini(model: modelName, messages: history,
                                          tools: nil, maxOutputTokens: 96)
+        case .copilot:
+            stream = client.streamCopilot(model: modelName, messages: history,
+                                          tools: nil, maxOutputTokens: 96)
         }
         defer { titleScanInFlight = false }
         var reply = ""
@@ -2147,6 +2155,9 @@ final class ChatModel: ObservableObject {
             case .gemini:
                 stream = client.streamGemini(model: modelName, messages: history,
                                              tools: toolSpecs)
+            case .copilot:
+                stream = client.streamCopilot(model: modelName, messages: history,
+                                              tools: toolSpecs)
             }
             // Coalesce streamed tokens: publish UI/transcript updates at ~20 Hz
             // instead of once per token (keeps long transcripts responsive).
@@ -2427,6 +2438,11 @@ final class ChatModel: ObservableObject {
                 return await collect(client.streamGemini(model: primaryName,
                                                          messages: reviewMessages,
                                                          tools: nil))
+            }
+            if provider == .copilot {
+                return await collect(client.streamCopilot(model: primaryName,
+                                                          messages: reviewMessages,
+                                                          tools: nil))
             }
             if routesToDispatcher(primaryName, provider: provider) {
                 return await collect(client.streamOpenNetwork(routerModel: primaryName,

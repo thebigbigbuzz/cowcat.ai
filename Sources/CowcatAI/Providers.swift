@@ -3,10 +3,11 @@ import Foundation
 enum Provider: String, Codable {
     case lmstudio   // local + LM Link remote models, served by LM Studio's API
     case gemini     // cloud (Gemini API, free-tier models)
+    case copilot    // cloud (GitHub Copilot API via the gh CLI login)
 }
 
 struct AppModel: Identifiable, Hashable {
-    let id: String          // provider-qualified: "lmstudio:<model>" | "gemini:<model>"
+    let id: String          // provider-qualified: "lmstudio:<model>" | "gemini:<model>" | "copilot:<model>"
     let provider: Provider
     let name: String        // raw provider model id
     let label: String
@@ -16,7 +17,7 @@ struct AppModel: Identifiable, Hashable {
     /// rows keep a path-qualified id but LM Studio serves the short key).
     var apiModel: String? = nil
 
-    var isCloud: Bool { provider == .gemini }
+    var isCloud: Bool { provider == .gemini || provider == .copilot }
     /// LM Studio-hosted cloud models surfaced by the local server (`cloud:`
     /// ids). Kept distinct from Gemini so the picker can group them honestly.
     var isLMStudioCloud: Bool { provider == .lmstudio && name.hasPrefix("cloud:") }
@@ -122,6 +123,7 @@ struct AppModel: Identifiable, Hashable {
 
     static func parse(_ id: String) -> (Provider, String) {
         if id.hasPrefix("gemini:") { return (.gemini, String(id.dropFirst(7))) }
+        if id.hasPrefix("copilot:") { return (.copilot, String(id.dropFirst(8))) }
         if id.hasPrefix("lmstudio:") { return (.lmstudio, String(id.dropFirst(9))) }
         return (.lmstudio, id)   // legacy stored ids without a prefix
     }
@@ -444,6 +446,60 @@ enum ModelCatalog {
         let bare = name.replacingOccurrences(of: "models/", with: "")
         if let tier = geminiTiers[bare] { return tier != "free" }
         return bare.lowercased().contains("pro")
+    }
+
+    /// Last successful GitHub Copilot listing: a transient failure (gh slow,
+    /// network blip) must not blank the cloud section of the model picker.
+    nonisolated(unsafe) static var lastGoodCopilot: [AppModel] = []
+
+    /// Parse the Copilot `/models` catalog into picker rows.
+    ///
+    /// Keeps only models this app can chat with through the OpenAI-compatible
+    /// `/chat/completions` endpoint:
+    /// - `policy.state == "disabled"`: not enabled for this account/plan;
+    /// - embedding models: no chat endpoint;
+    /// - `supported_endpoints` without `/chat/completions`: GPT-5/6 models
+    ///   there are served only by `/responses`, which cowcat.ai does not speak.
+    static func parseCopilotModels(_ data: Data) -> [AppModel] {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let rows = obj["data"] as? [[String: Any]] else { return [] }
+        var out: [AppModel] = []
+        for row in rows {
+            guard let id = row["id"] as? String, !id.isEmpty else { continue }
+            if id.lowercased().contains("embedding") { continue }
+            if let policy = row["policy"] as? [String: Any],
+               (policy["state"] as? String)?.lowercased() == "disabled" { continue }
+            if let endpoints = row["supported_endpoints"] as? [String],
+               !endpoints.contains("/chat/completions") { continue }
+            let limits = (row["capabilities"] as? [String: Any])?["limits"] as? [String: Any]
+            let context = limits?["max_context_window_tokens"] as? Int
+            out.append(AppModel(id: AppModel.qualify(provider: .copilot, name: id),
+                                provider: .copilot, name: id,
+                                label: ModelName.display(id),
+                                contextLength: context))
+        }
+        return out.sorted { $0.name.lowercased() < $1.name.lowercased() }
+    }
+
+    /// Live GitHub Copilot model list. Empty when no token can be resolved
+    /// (gh not signed in, GH_TOKEN unset) so the provider simply stays out of
+    /// the picker; the last good list survives a failed refresh.
+    static func copilotModels() async -> [AppModel] {
+        guard let token = CopilotAuth.token() else { return [] }
+        var req = URLRequest(url: CopilotAuth.baseURL.appendingPathComponent("models"))
+        req.timeoutInterval = 8
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse else { return lastGoodCopilot }
+        if http.statusCode == 401 || http.statusCode == 403 {
+            CopilotAuth.invalidate()
+            return []
+        }
+        guard http.statusCode == 200 else { return lastGoodCopilot }
+        let models = parseCopilotModels(data)
+        if !models.isEmpty { lastGoodCopilot = models }
+        return models.isEmpty ? lastGoodCopilot : models
     }
 }
 

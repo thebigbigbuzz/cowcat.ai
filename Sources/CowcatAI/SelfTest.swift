@@ -57,6 +57,30 @@ enum SelfTest {
             && AppModel.parse("gemini:gemini-flash-lite-latest").0 == .gemini
             && AppModel.parse("qwen3-14b-mlx").0 == .lmstudio
 
+        // GitHub Copilot provider: provider-qualified ids, catalog filtering
+        // (policy-disabled, embedding and non-chat models dropped) and the
+        // context window captured from the API row.
+        let copilotFixture = """
+        {"data":[
+          {"id":"gpt-4o-mini","policy":{"state":"enabled"},"capabilities":{"limits":{"max_context_window_tokens":128000}}},
+          {"id":"claude-sonnet-5","policy":{"state":"disabled"}},
+          {"id":"text-embedding-3-small","policy":{"state":"enabled"}},
+          {"id":"gpt-6-sol","policy":{"state":"enabled"},"supported_endpoints":["/responses"]},
+          {"id":"claude-haiku-4.5","policy":{"state":"enabled"},"supported_endpoints":["/chat/completions","/v1/messages"]},
+          {"id":"gpt-4.1"}
+        ]}
+        """
+        let copilotRows = ModelCatalog.parseCopilotModels(Data(copilotFixture.utf8))
+        let copilotOK = AppModel.parse("copilot:gpt-4.1").0 == .copilot
+            && AppModel.parse("copilot:gpt-4.1").1 == "gpt-4.1"
+            && AppModel.qualify(provider: .copilot, name: "gpt-4.1") == "copilot:gpt-4.1"
+            && copilotRows.map(\.name) == ["claude-haiku-4.5", "gpt-4.1", "gpt-4o-mini"]
+            && copilotRows.allSatisfy { $0.provider == .copilot && $0.isCloud }
+            && copilotRows.first { $0.name == "gpt-4o-mini" }?.contextLength == 128000
+            && CopilotAuth.token(environment: ["GH_TOKEN": "gho_selftest"]) == "gho_selftest"
+            && ModelTaxonomy.classify(provider: .copilot, name: "gpt-4.1",
+                                      origin: nil).id == "copilot"
+
         // Gemini tool calling: functionCall parts parse into tool fragments and
         // the request body carries functionDeclarations, functionCall and
         // functionResponse turns with OpenAPI-uppercase schema types.
@@ -692,7 +716,7 @@ enum SelfTest {
                     && geminiToolParseOK && geminiToolBodyOK && toolCallsParseOK
                     && gemSchemaAnyOfOK && geminiSignatureFallbackOK
                     && reasoningEffortOK && openNetworkCapOK
-                    && openAIMessageNormalizeOK
+                    && openAIMessageNormalizeOK && copilotOK
                     && workspacesOK && urlOK && tokenOK && windowingOK && tokenizerOK
                     && charBudgetOK && sseEventOK && boundedReadOK
                     && markdownViewerOK && memoryOK && schemeOK && normOK && hintOK
@@ -714,6 +738,7 @@ enum SelfTest {
                                   "markdown": mdOK,
                                   "models_parse": modelsOK,
                                   "gemini_parse": geminiOK,
+                                  "copilot_parse": copilotOK,
                                   "gemini_tool_parse": geminiToolParseOK,
                                   "gemini_tool_body": geminiToolBodyOK,
                                   "gemini_signature_fallback": geminiSignatureFallbackOK,
@@ -4154,8 +4179,8 @@ enum SelfTest {
     }
 
     static func chatPing() -> Never {
-        // Accepts provider-qualified ids: "gemini:gemini-flash-lite-latest" or
-        // plain/legacy LM Studio ids like "qwen3-14b-mlx".
+        // Accepts provider-qualified ids: "gemini:gemini-flash-lite-latest",
+        // "copilot:gpt-4o-mini", or plain/legacy LM Studio ids like "qwen3-14b-mlx".
         let raw = argValue(after: "--chat-ping") ?? "lmstudio:qwen3-14b-mlx"
         let (provider, modelName) = AppModel.parse(raw)
         let client = LLMClient(baseURL: URL(string: AppSettings.serverURLString())!)
@@ -4169,6 +4194,8 @@ enum SelfTest {
                                          content: "Reply with exactly: OK")
                 if provider == .gemini {
                     stream = client.streamGemini(model: modelName, messages: [prompt])
+                } else if provider == .copilot {
+                    stream = client.streamCopilot(model: modelName, messages: [prompt])
                 } else if AppModel.routesViaDispatcher(
                     modelName, localBase: client.baseURL) {
                     stream = client.streamOpenNetwork(routerModel: modelName,

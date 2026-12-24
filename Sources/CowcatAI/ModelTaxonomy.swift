@@ -31,6 +31,10 @@ struct ModelClass: Hashable, Identifiable {
         id: "gemini", title: "Gemini", subtitle: "Google Gemini API, your key",
         offlineCapable: false, keyCustody: "your key", cost: "metered",
         trust: "Google sees prompts")
+    static let copilot = ModelClass(
+        id: "copilot", title: "Copilot", subtitle: "GitHub Copilot API via your gh login",
+        offlineCapable: false, keyCustody: "gh token", cost: "Copilot plan",
+        trust: "GitHub sees prompts")
     static let lmStudioCloud = ModelClass(
         id: "lmstudio-cloud", title: "LM Studio Cloud",
         subtitle: "hosted models served by LM Studio",
@@ -82,7 +86,7 @@ struct ModelClass: Hashable, Identifiable {
     /// Display order: your hardware first, then hosted providers, then the
     /// fallback for any unlisted endpoint.
     static let allCases: [ModelClass] = [
-        .local, .lan, .gemini, .lmStudioCloud, .huggingFace, .openRouter,
+        .local, .lan, .gemini, .copilot, .lmStudioCloud, .huggingFace, .openRouter,
         .nvidia, .groq, .cerebras, .together, .mistral, .github, .provider
     ]
 
@@ -91,6 +95,7 @@ struct ModelClass: Hashable, Identifiable {
         case "local", "this-mac": return .local
         case "lan": return .lan
         case "gemini": return .gemini
+        case "copilot", "github-copilot": return .copilot
         case "lmstudio-cloud": return .lmStudioCloud
         case "hf", "huggingface": return .huggingFace
         case "openrouter": return .openRouter
@@ -144,6 +149,7 @@ enum ModelTaxonomy {
                          name: String,
                          origin: ModelOrigin?) -> ModelClass {
         if provider == .gemini { return .gemini }
+        if provider == .copilot { return .copilot }
         if name.hasPrefix("cloud:") { return .lmStudioCloud }
         if name.hasPrefix("open:") {
             let parts = name.split(separator: ":", maxSplits: 2)

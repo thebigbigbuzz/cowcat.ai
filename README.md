@@ -20,8 +20,9 @@ accepted; see [the change policy](docs/DEVELOPING.md#change-policy).
   rendering is limited to the visible viewport. There is no Electron or Chromium
   runtime and no third-party Swift package dependency.
 - **Your models, your choice.** Connect to LM Studio on your Mac, LM Link devices,
-  an OpenAI-compatible server, or optional Gemini cloud models. You can start or
-  stop the local server and load or unload models without switching apps.
+  an OpenAI-compatible server, optional Gemini cloud models, or GitHub Copilot
+  models through your existing `gh` login. You can start or stop the local
+  server and load or unload models without switching apps.
 - **Sensitive mode when it matters.** One click on the bottom-strip
   **Sensitive** button (muted red at rest, lit red while engaged) keeps both
   the primary agent and the dispatcher on This Mac or a fully LAN-only server,

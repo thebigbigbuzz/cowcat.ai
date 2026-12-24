@@ -9409,6 +9409,12 @@ def cmd_authorize(args):
                 _llamaswap_server_by_id(m.get("server"))
                 if provider == "llamaswap" else None)
             break
+    if not klass and family == "copilot":
+        # GitHub Copilot's model catalog is dynamic per GitHub account (the app
+        # fetches it from the API), so there is no static registry row to match.
+        # It is a hosted provider: authorize under the standard hosted bounds
+        # instead of failing closed as unknown_model.
+        klass = "provider"
     if not klass:
         # Fail closed: a lease for a model we cannot identify is a lease to call
         # anything at all.
