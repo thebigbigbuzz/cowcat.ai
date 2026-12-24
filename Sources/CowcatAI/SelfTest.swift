@@ -4094,6 +4094,66 @@ enum SelfTest {
         checks["specs_point_outside_paths_to_shell"] =
             specText.contains("For paths outside the workspace use run_shell")
             && specText.contains("not confined to the workspace")
+
+        // 8c. Every provider's wire format carries the same context and tool
+        //     descriptions: OpenAI-compatible (This Mac, LM Link, llama-swap,
+        //     open-network, Copilot chat), Gemini, and Copilot Responses.
+        let providerRoot = temp.appendingPathComponent("provider-master", isDirectory: true)
+        try? FileManager.default.createDirectory(at: providerRoot, withIntermediateDirectories: true)
+        try? ("# Master Memory Index\n\n> PREAMBLE-X\n\n## feedback\n"
+              + "- [Verification](verification-before-trust.md) — run the check first\n")
+            .write(to: providerRoot.appendingPathComponent("MEMORY.md"),
+                   atomically: true, encoding: .utf8)
+        setenv("COWCAT_AI_MEMORY_ROOT", providerRoot.path, 1)
+        MemoryAccess.grantStore = InMemoryGrantStore()
+        MemoryAccess.setMasterAllowed(true, for: temp)
+        let providerContext = AgentContext.build(workspaceURL: temp, skills: [],
+                                                 toolsEnabled: true)
+        MemoryAccess.setMasterAllowed(false, for: temp)
+        MemoryAccess.grantStore = UserDefaultsGrantStore()
+        unsetenv("COWCAT_AI_MEMORY_ROOT")
+        let providerSpecs = ToolRegistry.specs(includeWorkspace: true, includeDispatcher: false)
+        let providerHistory = AgentContext.apply(
+            prefixes: [providerContext],
+            to: [ChatMessage(role: "user", content: "scan the system")])
+        let wanted = ["Workspace folder: \(temp.path)",
+                      "verification-before-trust — run the check first",
+                      "not confined to the workspace"]
+        func carries(_ text: String) -> Bool {
+            wanted.allSatisfy { text.contains($0) } && !text.contains("PREAMBLE-X")
+        }
+        // OpenAI chat/completions body shape (This Mac, Copilot chat, open-network).
+        let openAIBody = LLMClient.normalizedOpenAIMessages(providerHistory)
+            .map { $0.jsonObject() }
+        let openAISystem = openAIBody.first?["content"] as? String ?? ""
+        let openAIShell = providerSpecs.compactMap { spec -> String? in
+            let fn = spec["function"] as? [String: Any]
+            return (fn?["name"] as? String) == "run_shell" ? fn?["description"] as? String : nil
+        }.first ?? ""
+        checks["provider_openai_carries_context"] =
+            openAIBody.first?["role"] as? String == "system"
+            && carries(openAISystem)
+            && openAIShell.contains("not confined to the workspace")
+        // Gemini generateContent.
+        let gemBody = LLMClient.geminiBody(messages: providerHistory, tools: providerSpecs)
+        let gemSystem = (((gemBody["systemInstruction"] as? [String: Any])?["parts"]
+                          as? [[String: Any]]) ?? [])
+            .compactMap { $0["text"] as? String }.joined(separator: "\n")
+        let gemDecls = ((gemBody["tools"] as? [[String: Any]])?.first?["functionDeclarations"]
+                        as? [[String: Any]]) ?? []
+        let gemShell = gemDecls.first { ($0["name"] as? String) == "run_shell" }
+        checks["provider_gemini_carries_context"] =
+            carries(gemSystem)
+            && ((gemShell?["description"] as? String ?? "").contains("not confined to the workspace"))
+        // Copilot Responses API (Auto models).
+        let respBody = CopilotResponses.requestBody(model: "m", messages: providerHistory,
+                                                    tools: providerSpecs)
+        let respInstructions = respBody["instructions"] as? String ?? ""
+        let respShell = (respBody["tools"] as? [[String: Any]] ?? [])
+            .first { ($0["name"] as? String) == "run_shell" }
+        checks["provider_copilot_responses_carries_context"] =
+            carries(respInstructions)
+            && ((respShell?["description"] as? String ?? "").contains("not confined to the workspace"))
         // The specs are serialized into every request; the prompt budget now
         // charges them, and this guards against silent schema bloat.
         let specTokens = ToolRegistry.estimatedSpecTokens(

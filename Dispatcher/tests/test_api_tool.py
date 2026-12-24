@@ -273,6 +273,63 @@ class APIToolMatrix(_Harness):
             self.assertEqual(ok.returncode, 0, ok.stderr)
             self.assertIn("openai-ok", ok.stdout)
 
+    def test_openai_call_forwards_agent_context_and_tools(self):
+        """The agent's workspace block, compact memory index and tool
+        descriptions must reach the provider verbatim — including in mobile
+        mode, which appends its terse instruction instead of replacing them."""
+        endpoint = {"id": "stubnet", "name": "Stub", "base_url": "http://127.0.0.1:%d/v1",
+                    "key_env": "COWCAT_AI_TEST_OPENNET_KEY"}
+        marker = "Workspace folder: /tmp/ws on this Mac"
+        compact = "verification-before-trust — run the check first"
+        shell = ("Run a shell command on the machine that owns the workspace. "
+                 "The shell is a normal user shell and is not confined to the workspace.")
+        body = {
+            "messages": [
+                {"role": "system", "content": marker + "\n" + compact},
+                {"role": "user", "content": "scan the system"},
+            ],
+            "tools": [{"type": "function", "function": {
+                "name": "run_shell",
+                "description": shell,
+                "parameters": {"type": "object",
+                               "properties": {"command": {"type": "string"}}},
+            }}],
+            "tool_choice": "auto",
+        }
+        path = self.tmp + "/agent-context-body.json"
+        with open(path, "w") as f:
+            json.dump(body, f)
+        for mobile in (False, True):
+            with HTTPStub(body=openai_body()) as stub:
+                endpoint["base_url"] = "http://127.0.0.1:%d/v1" % stub.port
+                self.set_registry(**{
+                    "open_networks": {"endpoints": [endpoint]},
+                    "open-net": {"models": [{
+                        "id": "open:stubnet:stub-model", "api_model": "stub-model",
+                        "endpoint": "stubnet", "tier": "free", "family": "open-net",
+                        "capabilities": {"text": True, "stream": True},
+                        "privacy": "hosted", "max_concurrency": 1}]}})
+                args = ["openai-call", "--model", "open:stubnet:stub-model",
+                        "--body-file", path, "--json"]
+                if mobile:
+                    args.append("--mobile")
+                proc = self.run_router(*args,
+                                       env={"COWCAT_AI_TEST_OPENNET_KEY": "test"})
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                sent = json.loads(stub.last_body)
+                system = sent["messages"][0]
+                self.assertEqual(system["role"], "system")
+                self.assertIn(marker, system["content"])
+                self.assertIn(compact, system["content"])
+                self.assertEqual(sent["messages"][1], {"role": "user",
+                                                       "content": "scan the system"})
+                self.assertEqual(sent["tools"][0]["function"]["name"], "run_shell")
+                self.assertEqual(sent["tools"][0]["function"]["description"], shell)
+                self.assertEqual(sent.get("tool_choice"), "auto")
+                if mobile:
+                    self.assertGreater(len(system["content"]), len(body["messages"][0]["content"]),
+                                       "mobile instruction should be appended, not replace")
+
 
 if __name__ == "__main__":
     unittest.main()
