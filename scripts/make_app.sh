@@ -1,5 +1,7 @@
 #!/bin/bash
 # Builds cowcat.ai.app (release) with icon, Info.plist and ad-hoc signature.
+#   COWCAT_ARCH=arm64|x86_64   target architecture (default: host arch)
+#   COWCAT_APP=<path>          output bundle (default: cowcat.ai.app)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -12,16 +14,33 @@ fi
 VERSION="$(cat VERSION 2>/dev/null || echo 0.0.0)"
 BUILD_NUMBER="$(date +%Y%m%d%H%M)"
 
-swift build -c release
+HOST_ARCH="$(uname -m)"
+ARCH="${COWCAT_ARCH:-$HOST_ARCH}"
+APP="${COWCAT_APP:-cowcat.ai.app}"
+
+# --arch selects the slice; the macOS SDK can cross-compile x86_64 on Apple
+# silicon and arm64 on Intel. Keep the rest of the script on the same path.
+swift build -c release --arch "$ARCH"
+BIN_DIR="$(swift build -c release --arch "$ARCH" --show-bin-path)"
+BIN="$BIN_DIR/CowcatAI"
 
 # Build-time Metal compilation when the toolchain is available.
 METALLIB=".build/default.metallib"
 ./scripts/build_metallib.sh "$METALLIB" || true
 
-APP="cowcat.ai.app"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+# Keep the previous bundle's icon: a cross-arch build may not be executable on
+# this host (no Rosetta), and the icon does not depend on the architecture.
+PREV_ICON="$TMP/prev-AppIcon.icns"
+if [ -f "$APP/Contents/Resources/AppIcon.icns" ]; then
+  cp "$APP/Contents/Resources/AppIcon.icns" "$PREV_ICON"
+elif [ -f "cowcat.ai.app/Contents/Resources/AppIcon.icns" ]; then
+  cp "cowcat.ai.app/Contents/Resources/AppIcon.icns" "$PREV_ICON"
+fi
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp .build/release/CowcatAI "$APP/Contents/MacOS/cowcat.ai"
+cp "$BIN" "$APP/Contents/MacOS/cowcat.ai"
 strip -x "$APP/Contents/MacOS/cowcat.ai" 2>/dev/null || true
 lipo -info "$APP/Contents/MacOS/cowcat.ai" 2>/dev/null || true
 
@@ -52,28 +71,43 @@ cp docs/THIRD-PARTY.md "$LEGAL_DST/THIRD-PARTY.md"
 cp docs/licenses/PYTHON-3.12.txt "$LEGAL_DST/PYTHON-PSF-2.0.txt"
 
 # Bundled Python runtime: the dispatcher must run on machines without Python
-# or Xcode tools. Fetched once into .build (see scripts/fetch_python.sh).
-if [[ ! -x .build/python-runtime/python/bin/python3 ]]; then
-  ./scripts/fetch_python.sh
+# or Xcode tools. Fetched once per arch into .build (see scripts/fetch_python.sh).
+PY_CACHE=".build/python-runtime-$ARCH/python"
+if [[ ! -x "$PY_CACHE/bin/python3" ]]; then
+  COWCAT_ARCH="$ARCH" ./scripts/fetch_python.sh
 fi
 PY_DST="$APP/Contents/Resources/python"
 rm -rf "$PY_DST"
-cp -R .build/python-runtime/python "$PY_DST"
+cp -R "$PY_CACHE" "$PY_DST"
+# The bundle must be internally consistent: app binary and bundled CPython
+# must both target $ARCH, or the dispatcher cannot launch on the target Mac.
+ACTUAL_APP_ARCH="$(lipo -archs "$APP/Contents/MacOS/cowcat.ai" 2>/dev/null || true)"
+ACTUAL_PY_ARCH="$(lipo -archs "$PY_DST/bin/python3" 2>/dev/null || true)"
+if [ "$ACTUAL_APP_ARCH" != "$ARCH" ] || [ "$ACTUAL_PY_ARCH" != "$ARCH" ]; then
+  echo "make_app: architecture mismatch: app='$ACTUAL_APP_ARCH' python='$ACTUAL_PY_ARCH' expected '$ARCH'" >&2
+  exit 1
+fi
 # Strip code signatures/quarantine from the copied tree; the app bundle is
 # signed as a whole afterwards.
 find "$PY_DST" -name "*.pyc" -delete 2>/dev/null || true
 find "$PY_DST" -name "__pycache__" -type d -prune -exec rm -rf {} + 2>/dev/null || true
 
-TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
-.build/release/CowcatAI --export-icon "$TMP/icon-1024.png"
-mkdir -p "$TMP/AppIcon.iconset"
-for s in 16 32 128 256 512; do
-  sips -z $s $s "$TMP/icon-1024.png" --out "$TMP/AppIcon.iconset/icon_${s}x${s}.png" >/dev/null
-  d=$((s*2))
-  sips -z $d $d "$TMP/icon-1024.png" --out "$TMP/AppIcon.iconset/icon_${s}x${s}@2x.png" >/dev/null
-done
-iconutil -c icns "$TMP/AppIcon.iconset" -o "$APP/Contents/Resources/AppIcon.icns"
+if "$BIN" --export-icon "$TMP/icon-1024.png" 2>"$TMP/icon-export.err"; then
+  mkdir -p "$TMP/AppIcon.iconset"
+  for s in 16 32 128 256 512; do
+    sips -z $s $s "$TMP/icon-1024.png" --out "$TMP/AppIcon.iconset/icon_${s}x${s}.png" >/dev/null
+    d=$((s*2))
+    sips -z $d $d "$TMP/icon-1024.png" --out "$TMP/AppIcon.iconset/icon_${s}x${s}@2x.png" >/dev/null
+  done
+  iconutil -c icns "$TMP/AppIcon.iconset" -o "$APP/Contents/Resources/AppIcon.icns"
+elif [ -f "$PREV_ICON" ]; then
+  echo "make_app: cannot execute the $ARCH build on this $HOST_ARCH host (no Rosetta); reusing previous AppIcon.icns" >&2
+  cp "$PREV_ICON" "$APP/Contents/Resources/AppIcon.icns"
+else
+  echo "make_app: cannot execute the $ARCH build on this $HOST_ARCH host: $(head -1 "$TMP/icon-export.err")" >&2
+  echo "make_app: build on an $ARCH Mac or install Rosetta 2 to generate the app icon" >&2
+  exit 1
+fi
 if [ -f "$METALLIB" ]; then
   cp "$METALLIB" "$APP/Contents/Resources/default.metallib"
   echo "metallib: bundled build-time shaders"
@@ -108,4 +142,4 @@ if ! ./scripts/sign_app.sh "$APP"; then
     codesign --force --deep --sign - "$APP" 2>/dev/null || true
 fi
 ./scripts/scan_release_privacy.py "$APP"
-echo "Built $APP v${VERSION}"
+echo "Built $APP v${VERSION} ($ARCH)"

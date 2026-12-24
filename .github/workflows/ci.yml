@@ -135,3 +135,7 @@ jobs:
 
       - name: Build (release)
         run: swift build -c release
+
+      - name: Build (release, Intel x86_64 cross-compile)
+        run: ./scripts/verify_intel_build.sh
+

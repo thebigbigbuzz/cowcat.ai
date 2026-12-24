@@ -8,7 +8,7 @@ states the provenance of the code in this repository.
 
 | Component | Version | License | Notes |
 | --- | --- | --- | --- |
-| CPython | 3.12.7 (macOS arm64, python-build-standalone release 20241016, https://github.com/astral-sh/python-build-standalone; upstream CPython source: https://github.com/python/cpython at v3.12.7) | Python Software Foundation License 2.0 | Ships as `Contents/Resources/python` (interpreter, `libpython3.12.dylib`, standard library, a few extension modules such as `_crypt`). Unmodified; the runtime is only used to execute this project's own dispatcher script |
+| CPython | 3.12.7 (macOS: arm64 on Apple silicon builds, x86_64 on Intel builds; python-build-standalone release 20241016, https://github.com/astral-sh/python-build-standalone; upstream CPython source: https://github.com/python/cpython at v3.12.7) | Python Software Foundation License 2.0 | Ships as `Contents/Resources/python` (interpreter, `libpython3.12.dylib`, standard library, a few extension modules such as `_crypt`). Unmodified; the runtime is only used to execute this project's own dispatcher script |
 | Statically linked components inside that CPython build | as shipped upstream | OpenSSL (Apache-2.0), zlib (zlib license), expat (MIT), bzip2 (BSD-style), xz/liblzma (public domain), libffi (MIT), ncurses (MIT-style) | Not modified; included by the upstream standalone build |
 
 No other binaries, libraries, fonts, images, or models are bundled. The
