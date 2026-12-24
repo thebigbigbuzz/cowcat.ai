@@ -2062,10 +2062,15 @@ final class ChatModel: ObservableObject {
                 // Tool output belongs to the answer already in progress. Models
                 // that treat every round as a fresh request otherwise restate
                 // the whole answer, which reads as several replies to one prompt.
+                // A one-line progress note is allowed (and encouraged when it
+                // helps the user follow along): only verbatim repetition is banned.
                 prefixes.append("Tool output above belongs to the current request. "
-                                + "Continue the same answer from where you stopped. "
-                                + "Do not repeat or restate earlier text; if the tool "
-                                + "output adds nothing new, reply with nothing.")
+                                + "Continue the same answer from where you stopped; "
+                                + "do not repeat or restate earlier text. A brief "
+                                + "progress line (what you learned or will do next) "
+                                + "is welcome when it helps the user follow along; "
+                                + "skip it for routine steps or when the output adds "
+                                + "nothing new.")
             }
             // Dispatcher guidance only travels when its tools actually exist:
             // otherwise the prompt would name callable tools the model does

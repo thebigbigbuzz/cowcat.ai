@@ -4,6 +4,24 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.42 — 2026-12-24
+### Fixed
+- **Dispatcher dashboard now updates while open.** The Dispatcher sheet
+  fetched once on open and stayed stale while work ran. It now auto-refreshes
+  every 3 s with active jobs/tasks and every 10 s when idle, guards against
+  overlapping refreshes, and shows `updated HH:mm:ss` in the header.
+- **Green pane bars pulse slowly while thinking.** The Agent mode, Dispatcher
+  and Thinking & tools header bars breathe (1.5 s ease-in-out) while a turn is
+  actively running, so a long tool sequence still reads as live. Disabled when
+  Reduce Motion is on.
+- **Built-in agent instructions allow variable verbosity.** The agent context
+  now carries communication rules: match detail to the task, say what you are
+  about to do / what came back / what is next, and do not go silent through a
+  long tool sequence. The tool-round prompt no longer says "reply with
+  nothing" (it still forbids restating earlier text) and the dispatcher
+  protocol prompt (0.14.30) carries the same guidance.
+
+
 ## v0.72.10.41 — 2026-12-24
 ### Fixed
 - **LAN/local sessions get a much longer default timeout.** Model calls

@@ -4208,6 +4208,20 @@ enum SelfTest {
             return !without.contains("Workspace folder:")
                 && with.contains("Workspace folder: \(temp.path)")
         }()
+        // 8b2. Built-in agent instructions allow variable verbosity and ask the
+        //     model to describe its activity while working (some models went
+        //     silent through long tool sequences).
+        let comm = AgentContext.communicationGuidance
+        checks["communication_guidance_variable_verbosity"] =
+            comm.contains("Match detail to the task")
+            && comm.contains("more or less detail")
+            && comm.contains("Do not go silent")
+        checks["communication_guidance_only_with_tools"] = {
+            let without = AgentContext.build(workspaceURL: temp, skills: [])
+            let with = AgentContext.build(workspaceURL: temp, skills: [], toolsEnabled: true)
+            return !without.contains("Communication while working")
+                && with.contains("Communication while working")
+        }()
         let specText = ToolRegistry.specs(includeWorkspace: true, includeDispatcher: false)
             .compactMap { ($0["function"] as? [String: Any])?["description"] as? String }
             .joined(separator: " ")

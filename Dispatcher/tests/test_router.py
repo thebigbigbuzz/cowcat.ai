@@ -265,6 +265,10 @@ class RouterTest(unittest.TestCase):
         self.assertLessEqual(len(p.stdout), 1200, p.stdout)
         self.assertIn("dispatcher_interact", p.stdout)
         self.assertNotIn("Available models:", p.stdout)
+        # Variable verbosity: the model is told to keep the user oriented
+        # while working, not to stay silent through delegations.
+        self.assertIn("Match verbosity to the task", p.stdout)
+        self.assertIn("follow along", p.stdout)
 
     def test_mobile_flag_is_accepted_everywhere(self):
         """Every command that can spend tokens takes --mobile."""

@@ -3,6 +3,14 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.14.30 — 2026-12-24
+### Changed
+- **Capability prompt allows variable verbosity.** The built-in dispatcher
+  protocol prompt now tells the primary model to match verbosity to the task:
+  answer simple questions briefly, but while working say in a line what it is
+  doing, what came back and what is next so the user can follow along, and not
+  go silent through a long tool or delegation sequence.
+
 ## v0.14.29 — 2026-12-24
 ### Fixed
 - **LAN/local models get a much longer default timeout.** A model call's

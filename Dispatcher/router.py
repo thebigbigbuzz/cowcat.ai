@@ -2762,6 +2762,10 @@ def _manifest_prompt(manifest, selected_model=None):
         "## cowcat.ai dispatcher protocol",
         "The dispatcher picks models and runs work on its queue. You own the plan ",
         "and stay the conversation partner.",
+        "- Match verbosity to the task: answer simple questions briefly, but ",
+        "while working say in a line what you are doing, what came back and what ",
+        "is next so the user can follow along. Do not go silent through a long ",
+        "tool or delegation sequence.",
         "- Hand off: dispatcher_interact {\"tasks\":[\"...\"]} (<=8 prompts, "
         "self-contained, <=40 words each). Returns ids immediately.",
         "- Collect: dispatcher_result {\"ids\":[...]}, dispatcher_inbox, "

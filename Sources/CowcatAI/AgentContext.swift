@@ -13,6 +13,18 @@ enum AgentContext {
     /// out the conversation.
     static let defaultSkillLimit = 25
 
+    /// Built-in communication rules for agent turns. Verbosity is chosen per
+    /// task, not fixed: some models default to silent tool use, which leaves
+    /// the user staring at a frozen transcript while work happens offline in
+    /// the activity pane.
+    static let communicationGuidance = """
+    Communication while working:
+    - Match detail to the task: a quick question gets a short answer; a multi-step task or anything touching files, commands or other systems gets a working account the user can follow.
+    - Before a significant step, say in a line what you are about to do and why; after it, say what came back and what is next. Do not go silent through a long tool sequence.
+    - Skip narration of trivial mechanics and do not repeat output the user can already see; summarise what matters and state failures, surprises and blockers plainly.
+    - The user may ask for more or less detail at any time; follow that preference for the rest of the task.
+    """
+
     /// How to use memory, injected with the indexes whenever a store exists.
     ///
     /// These rules used to live in a skill, which meant the tools, the stores
@@ -45,6 +57,7 @@ enum AgentContext {
         if toolsEnabled {
             blocks.append(workspaceBlock(workspacePath: workspaceURL.path,
                                          remoteRoot: remoteWorkspaceRoot))
+            blocks.append(communicationGuidance)
         }
         // Workspaces are isolated by default: their own store first, and the
         // shared master store only when the user has allowed it for this one.

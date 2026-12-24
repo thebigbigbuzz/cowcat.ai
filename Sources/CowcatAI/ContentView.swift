@@ -498,6 +498,12 @@ private struct PaneBanner<Trailing: View>: View {
     var color: Color = .white.opacity(0.62)
     var identifier: String? = nil
     let trailing: Trailing
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pulsing = false
+
+    /// The green thinking bar breathes slowly while a turn is actively
+    /// running, so a long tool sequence still reads as live.
+    private var thinking: Bool { state == .thinking }
 
     var body: some View {
         HStack(spacing: 6) {
@@ -527,8 +533,21 @@ private struct PaneBanner<Trailing: View>: View {
         }
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, minHeight: 24)
-        .background(state.background)
+        .background {
+            ZStack {
+                state.background
+                if thinking && !reduceMotion {
+                    AppTheme.ok.opacity(pulsing ? 0.14 : 0.0)
+                }
+            }
+        }
         .animation(.easeOut(duration: 0.18), value: state)
+        .animation(thinking && !reduceMotion
+                   ? .easeInOut(duration: 1.5).repeatForever(autoreverses: true)
+                   : .easeOut(duration: 0.18), value: pulsing)
+        .onAppear { pulsing = thinking && !reduceMotion }
+        .onChange(of: state) { _, _ in pulsing = thinking && !reduceMotion }
+        .onChange(of: reduceMotion) { _, _ in pulsing = thinking && !reduceMotion }
         .overlay(alignment: .bottom) {
             Rectangle().fill(AppTheme.separator).frame(height: 1)
         }

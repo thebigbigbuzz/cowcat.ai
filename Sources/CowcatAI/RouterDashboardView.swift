@@ -12,12 +12,25 @@ final class RouterDashboardModel: ObservableObject {
     @Published var lastRefresh: Date?
     @Published var paidEnabled = false
 
+    /// True while there is live work the dashboard should follow closely:
+    /// running/queued jobs or an open dispatcher task.
+    var hasActiveWork: Bool {
+        let counts = queueStatus["counts"] as? [String: Any] ?? [:]
+        let jobs = (counts["running"] as? Int ?? 0) + (counts["queued"] as? Int ?? 0)
+        let tasks = (status["open_tasks"] as? [[String: Any]] ?? []).count
+        return jobs > 0 || tasks > 0
+    }
+
     func refresh() async {
+        // Auto-refresh can fire while a manual refresh is in flight; one
+        // snapshot at a time keeps the subprocess fan-out bounded.
+        guard !loading else { return }
         guard let router = RouterClient() else {
             error = "model-router skill not found; set MODEL_ROUTER_SCRIPT"
             return
         }
         loading = true
+        defer { loading = false }
         error = nil
         do {
             async let statusValue = router.status()
@@ -33,7 +46,6 @@ final class RouterDashboardModel: ObservableObject {
         } catch {
             self.error = error.localizedDescription
         }
-        loading = false
     }
 
     /// Toggle paid models for every cowcat.ai instance at once (shared config).
@@ -52,6 +64,11 @@ final class RouterDashboardModel: ObservableObject {
 /// Cross-workspace quota, task and cost view backed by `router.py --json`.
 /// Task text is hidden by default because the ledger is shared across projects.
 struct RouterDashboardView: View {
+    private static let clock: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss"
+        return f
+    }()
     @StateObject private var model = RouterDashboardModel()
     @ObservedObject private var routerControl = RouterControlSettings.shared
     @State private var showTaskText = false
@@ -131,7 +148,18 @@ struct RouterDashboardView: View {
         .foregroundStyle(AppTheme.textPrimary)
         .preferredColorScheme(.dark)
         .tint(AppTheme.accent)
-        .task { await model.refresh() }
+        // Poll while the sheet is open: the dashboard used to load once and
+        // then sit stale while jobs ran. Cadence follows the work: a few
+        // seconds with active jobs/tasks, slower when idle.
+        .task {
+            await model.refresh()
+            while !Task.isCancelled {
+                let seconds: UInt64 = model.hasActiveWork ? 3 : 10
+                try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
+                if Task.isCancelled { break }
+                await model.refresh()
+            }
+        }
     }
 
     /// The dispatcher's role, stated once, with the switches that decide how
@@ -163,7 +191,13 @@ struct RouterDashboardView: View {
                         .font(AppTheme.Text.micro).chip(color: AppTheme.warn)
                 }
                 Spacer(minLength: 8)
-                if let date = model.status["date"] as? String {
+                if let refreshed = model.lastRefresh {
+                    Text("updated " + Self.clock.string(from: refreshed))
+                        .font(AppTheme.Text.micro)
+                        .foregroundStyle(AppTheme.textTertiary)
+                        .monospacedDigit()
+                        .help("The dashboard refreshes automatically while open.")
+                } else if let date = model.status["date"] as? String {
                     Text(date).font(AppTheme.Text.micro)
                         .foregroundStyle(AppTheme.textTertiary)
                 }
