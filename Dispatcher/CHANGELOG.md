@@ -3,7 +3,7 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
-## Unreleased
+## v0.14.23 — 2026-12-23
 ### Fixed
 - Mobile queue jobs resolve the 700-token hosted-provider cap at execution
   time instead of materializing it at `interact` time. A hosted-to-LAN

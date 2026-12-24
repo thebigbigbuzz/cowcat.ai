@@ -6,9 +6,9 @@
 
 # Status and roadmap
 
-Current version: **0.72.10.25** (dispatcher **0.14.22**); latest published release is
-**v0.72.10.25** (app 0.72.10.25, dispatcher 0.14.22). The release contains the
-Developer ID-signed and notarized app archive and DMG; the `.pkg` is unsigned. The app is
+Current version: **0.72.10.26** (dispatcher **0.14.23**); latest published release is
+**v0.72.10.26** (app 0.72.10.26, dispatcher 0.14.23). The release contains the
+Developer ID-signed, notarized, and stapled `.pkg` and `.dmg` installers. The app is
 self-contained — it bundles its own Python runtime. LM Studio is optional —
 models can come from any OpenAI-compatible server on the network, found
 through discovery in Settings; LM Link peers require the user-installed

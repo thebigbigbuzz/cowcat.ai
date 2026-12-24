@@ -4,6 +4,48 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.26 — 2026-12-23
+### Fixed
+- **LAN/local models no longer receive a default token cap.** Chat and
+  dispatcher routes to LAN or local models no longer apply the desktop
+  4096-token default or a router cap; an explicit `--max-output-tokens` or
+  per-request limit still wins. Mobile's 700-token hosted-provider default is
+  resolved at execution time, so a hosted-to-LAN autoswitch or fallback runs
+  uncapped.
+- **Stop cancels routed and LAN calls.** `DispatcherClient.run(_:)` is now
+  cancellation-aware and terminates the routed `router.py` child instead of
+  leaving `openai-call` running; cancellation is no longer recorded as a
+  provider error.
+- **Deep research survives transient provider failures and cancels cleanly.**
+  Transient 503/429/timeout/empty responses retry with bounded backoff while
+  auth, policy, and 404 failures fail fast; pause/cancel no longer race runner
+  tasks or record cancellation as failed workers; retired Gemini 2.5 aliases
+  and exhausted families are filtered from discovery and auto-assignment.
+- **The File menu exposes New Chat (⌘N), New Window (⇧⌘N), and New Tab (⌘T)**,
+  replacing SwiftUI's default New Window; only the source window starts a new
+  chat.
+- **Menu and approval flows are harder to trip.** Accessibility labels and
+  identifiers were added to dashboard, settings, and research controls, and
+  the menu/approval UI automation paths retry around sheet transitions.
+
+### Added
+- **Exhaustive UI and QA coverage.** Added the per-element UI suite
+  (`scripts/ui_exhaustive_tests.py`), the user-level UI journey
+  (`scripts/ui_usage_journey.py`), the key-gated five-loop harness
+  (`scripts/qa_lock.sh`), and the routed-subprocess cancellation selftest
+  (`--cancel-test`), with expanded AX automation support.
+
+### Changed
+- **Dispatcher 0.14.23.** Mobile queue jobs resolve the hosted-only 700-token
+  cap at execution time, queue workers receive `--mobile`, empty-reply retries
+  preserve explicit/body-file/mobile caps, `stream` error handling matches
+  `call`, and `idempotency.json` is checked for corrupt state.
+- **Roadmap and milestones** now track full-time operation, self-maintenance,
+  and the GUI-only operational boundary.
+
+### Mobile
+- Mobile client 2.9.3.
+
 ## v0.72.10.25 — 2026-12-22
 ### Fixed
 - **Keyboard Shortcuts opens from the keyboard.** `Cmd+?` is reserved by macOS
