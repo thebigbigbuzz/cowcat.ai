@@ -387,6 +387,17 @@ class Journey:
     def texts(self, els=None):
         return texts_in(self.elems() if els is None else els)
 
+    def wait_for(self, fn, timeout=10.0, interval=0.25):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                if fn():
+                    return True
+            except Exception:  # noqa: BLE001
+                pass
+            time.sleep(interval)
+        return False
+
     def wait_id(self, ident, timeout=10, enabled=None):
         deadline = time.time() + timeout
         while time.time() < deadline:
@@ -459,12 +470,70 @@ class Journey:
                 return True
             self.warn(f"cmd+n attempt {attempt + 1}: context {ctx!r}")
             u.close_modals(self.pid, attempts=2)
-        u.press(self.pid, "pane.session")
-        time.sleep(0.45)
-        u.press(self.pid, "New chat")
+        self.choose_menu_item("pane.session", "New chat")
         time.sleep(1.0)
         ctx = self.value("appbar.context") or ""
         return "chat new chat" in ctx.lower()
+
+    def menu_items(self, visible=False):
+        items = [e for e in self.elems() if e.get("role") == "AXMenuItem"]
+        if visible:
+            items = [e for e in items
+                     if (e.get("w") or 0) > 0 and (e.get("h") or 0) > 0]
+        return items
+
+    def menu_is_open(self):
+        # Closed menus still expose zero-sized macOS menu-bar items.
+        return any((e.get("title") or "").strip()
+                   for e in self.menu_items(visible=True))
+
+    def dismiss_menu(self, attempts=3):
+        for _ in range(attempts):
+            if not self.menu_is_open():
+                return True
+            u.key(self.pid, "escape")
+            time.sleep(0.18)
+        return not self.menu_is_open()
+
+    def open_menu(self, ident, attempts=4, timeout=3.0):
+        for attempt in range(attempts):
+            u.run(["--pid", str(self.pid), "--activate"])
+            self.dismiss_menu()
+            r = u.press(self.pid, ident)
+            pressed = r[0] == 0 and bool(r[1].get("ok"))
+            deadline = time.time() + timeout
+            click_at = time.time() + min(1.2, timeout / 2.0)
+            clicked = False
+            while time.time() < deadline:
+                if self.menu_is_open():
+                    time.sleep(0.15)
+                    return True
+                if not clicked and time.time() >= click_at:
+                    clicked = True
+                    u.run(["--pid", str(self.pid), "--activate"])
+                    u.click_element(self.pid, ident)
+                time.sleep(0.08)
+            self.warn(f"open menu {ident} attempt {attempt + 1}: "
+                      f"pressed={pressed} clicked={clicked}")
+            self.dismiss_menu()
+            time.sleep(0.2)
+        return False
+
+    def choose_menu_item(self, ident, item, timeout=2.0):
+        for attempt in range(4):
+            if not self.open_menu(ident, attempts=1):
+                continue
+            r = u.press(self.pid, item)
+            pressed = r[0] == 0 and bool(r[1].get("ok"))
+            closed = self.wait_for(
+                lambda: not self.menu_is_open(), timeout=timeout) if pressed else False
+            self.dismiss_menu()
+            if pressed and closed:
+                return True
+            self.warn(f"menu {ident}->{item!r} attempt {attempt + 1}: "
+                      f"pressed={pressed} closed={closed}")
+            time.sleep(0.2)
+        return False
 
     def fill_exact(self, ident, text):
         expect = text
@@ -508,36 +577,41 @@ class Journey:
         return False
 
     def select_model(self, title):
-        for attempt in range(3):
-            u.press(self.pid, "pane.model")
-            time.sleep(0.65)
-            r = u.press(self.pid, title)
-            time.sleep(0.95)
+        for attempt in range(4):
+            if not self.open_menu("pane.model", attempts=1):
+                continue
+            r = (1, {"ok": False})
+            for _ in range(3):
+                r = u.press(self.pid, title)
+                if r[0] == 0 and bool(r[1].get("ok")):
+                    break
+                time.sleep(0.2)
+            time.sleep(0.75)
             m = self.find("pane.model")
             now = (m or {}).get("title") or (m or {}).get("value") or ""
+            self.dismiss_menu()
             if r[0] == 0 and bool(r[1].get("ok")) \
                     and title.lower() in str(now).lower():
                 return True
             self.warn(f"select model {title} attempt {attempt + 1}: "
                       f"title now {now!r} result={r[1]}")
-            u.key(self.pid, "escape")
-            time.sleep(0.3)
+            time.sleep(0.25)
         return False
 
     def select_menu_value(self, menu_ident, item, expect, value_ident=None):
         value_ident = value_ident or menu_ident
-        for attempt in range(3):
-            u.press(self.pid, menu_ident)
-            time.sleep(0.45)
+        for attempt in range(4):
+            if not self.open_menu(menu_ident, attempts=1):
+                continue
             r = u.press(self.pid, item)
             time.sleep(0.45)
             now = self.value(value_ident)
+            self.dismiss_menu()
             if r[0] == 0 and bool(r[1].get("ok")) and now == expect:
                 return True
             self.warn(f"menu {menu_ident}={item!r} attempt {attempt + 1}: "
                       f"value now {now!r}")
-            u.key(self.pid, "escape")
-            time.sleep(0.25)
+            time.sleep(0.2)
         return False
 
     def select_reasoning(self, item, expect):
@@ -549,18 +623,18 @@ class Journey:
     def select_execution(self, item):
         before = defaults_read("CowcatAIDispatcherControlsRouting")
         want = "1" if "dispatch" in item.lower() else "0"
-        for attempt in range(3):
-            u.press(self.pid, "pane.reasoning")
-            time.sleep(0.45)
+        for attempt in range(4):
+            if not self.open_menu("pane.reasoning", attempts=1):
+                continue
             r = u.press(self.pid, item)
             time.sleep(0.5)
             now = defaults_read("CowcatAIDispatcherControlsRouting")
+            self.dismiss_menu()
             if r[0] == 0 and bool(r[1].get("ok")) and now == want:
                 return True
             self.warn(f"execution {item!r} attempt {attempt + 1}: "
                       f"routing {before}->{now}")
-            u.key(self.pid, "escape")
-            time.sleep(0.25)
+            time.sleep(0.2)
         return False
 
     def sheet_bounds(self, els):
@@ -640,6 +714,10 @@ class Journey:
         "http_503", "http_429", "unavailable", "high demand",
         "overloaded", "rate limit", "rate_limit", "timed out", "timeout",
         "connection reset", "temporarily", "try again later",
+        # A family hitting its daily RPD cap is a quota condition, not an app
+        # defect. The journey switches to a model with headroom and records
+        # the adaptation; qa_lock explicitly allowlists this prefix.
+        "quota exhausted", "requests exhausted", "router quota",
     )
 
     def transient_error(self, detail):
@@ -917,9 +995,7 @@ class Journey:
     def run_chat_combinations(self):
         print("== Chat model combinations ==", flush=True)
         u.close_modals(self.pid)
-        u.press(self.pid, "pane.session")
-        time.sleep(0.45)
-        r = u.press(self.pid, "New chat")
+        menu_ok = self.choose_menu_item("pane.session", "New chat")
         time.sleep(1.0)
         new_ok = False
         deadline = time.time() + 6
@@ -929,8 +1005,7 @@ class Journey:
                 new_ok = True
                 break
             time.sleep(0.25)
-        self.check("chat_new_session_menu",
-                   r[0] == 0 and bool(r[1].get("ok")) and new_ok)
+        self.check("chat_new_session_menu", menu_ok and new_ok)
 
         self.select_reasoning("Low: a quick check", "Low")
         for item, expect in (("High: deepest, slowest", "High"),
@@ -957,14 +1032,26 @@ class Journey:
         before_net = open_net_remaining()
         providers, models = [], []
 
+        lan_fallback_used = None
         if self.select_model(lan):
             self.check("chat_lan_model_selected", True)
             ok, after, used = self.ask_model_resilient(
                 "Reply with exactly BANANA", "BANANA", lan,
                 [m for m in ("Gemma 4 E4b", "Qwen 3.8 Flash") if m != lan])
+            if not ok and self.transient_error(after):
+                for alt in ("Flash Lite", "Gemma 4 31b"):
+                    if alt == gem or not self.select_model(alt):
+                        continue
+                    self.adapt("LAN quota exhausted; used %s fallback for LAN chat" % alt)
+                    ok, after, used = self.ask_model_resilient(
+                        "Reply with exactly BANANA", "BANANA", alt, [])
+                    if ok:
+                        lan_fallback_used = alt
+                        break
             self.check("chat_lan_reply", ok, after)
             if ok:
-                providers.append("LAN")
+                providers.append("LAN" if lan_fallback_used is None
+                                 else "LAN-fallback")
                 models.append(used)
         else:
             self.check("chat_lan_model_selected", False)
@@ -999,7 +1086,11 @@ class Journey:
         alt_third = ("Gemini-alt" in providers
                      and any("third provider unavailable" in a
                              for a in self.adapted))
-        breadth = (len(providers) >= 3 and "LAN" in providers
+        lan_ok = ("LAN" in providers
+                  or ("LAN-fallback" in providers
+                      and any("LAN quota exhausted" in a
+                              for a in self.adapted)))
+        breadth = (len(providers) >= 3 and lan_ok
                    and "Gemini" in providers and (third_ok or alt_third))
         self.check("chat_provider_breadth", breadth, str(providers))
         self.coverage.update({

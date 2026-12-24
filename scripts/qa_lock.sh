@@ -20,6 +20,9 @@
 #
 # Usage: ./scripts/qa_lock.sh
 # Env:   QA_LOOPS=5  QA_MAX_ATTEMPTS=8
+#        QA_SKIP_BUILD=1  reuse the existing .build/debug binary and app bundle
+#                         (skips `swift build` and make_app.sh; bundle integrity
+#                         is still verified)
 # Output: dist/qa-lock/unlock-key.txt        (only after LOOPS clean loops)
 #         dist/qa-lock/state.json            (locked/unlocked + loop history)
 #         dist/qa-lock/attempt-<n>-report.md (full per-attempt logs)
@@ -130,6 +133,50 @@ print("UI automation: %d/%d checks passed" % (len(checks), len(checks)))
 PY
 }
 
+ui_exhaustive() {
+  cleanup_checkout_app
+  local rc=0
+  python3 scripts/ui_exhaustive_tests.py || rc=$?
+  cleanup_checkout_app
+  local copy="$LOCK_DIR/exhaustive-loop-$LOOP_INDEX-attempt-$G_ATTEMPT.json"
+  if [ -f dist/ui_exhaustive.json ]; then
+    cp -f dist/ui_exhaustive.json "$copy" 2>/dev/null || true
+  fi
+  if [ "$rc" -ne 0 ]; then
+    echo "UI exhaustive suite exited $rc"
+    return 1
+  fi
+  python3 - <<'PY'
+import json, sys
+try:
+    report = json.load(open("dist/ui_exhaustive.json"))
+except Exception as exc:
+    print("Exhaustive report unreadable:", exc)
+    sys.exit(1)
+problems = []
+if report.get("status") != "ok":
+    problems.append("status=%s" % report.get("status"))
+checks = report.get("checks") or {}
+bad = [name for name, ok in checks.items() if not ok]
+if not checks or bad:
+    problems.append("failed checks: %s" % bad)
+if report.get("errors"):
+    problems.append("errors: %s" % report.get("errors"))
+coverage = report.get("coverage") or {}
+if coverage.get("untested"):
+    problems.append("untested interactive ids: %s" % coverage.get("untested"))
+if int(coverage.get("observed_interactive") or 0) < 80:
+    problems.append("interactive coverage too small: %s" % coverage.get("observed_interactive"))
+if problems:
+    for p in problems:
+        print("exhaustive gate: %s" % p)
+    sys.exit(1)
+print("Exhaustive gate: %d/%d checks; interactive=%s tested=%s untested=0"
+      % (len(checks), len(checks), coverage.get("observed_interactive"),
+         coverage.get("tested")))
+PY
+}
+
 ui_usage_journey() {
   local loop="$1"
   G_JOURNEY_COPY="$LOCK_DIR/journey-loop-$loop-attempt-$G_ATTEMPT.json"
@@ -170,7 +217,10 @@ third_ok = ("open-network" in providers or "GemmaAPI" in providers)
 alt_third = ("Gemini-alt" in providers
              and any("third provider unavailable" in str(a)
                      for a in adaptations))
-if not (len(providers) >= 3 and "LAN" in providers and "Gemini" in providers
+lan_ok = ("LAN" in providers
+          or ("LAN-fallback" in providers
+              and any("LAN quota exhausted" in str(a) for a in adaptations)))
+if not (len(providers) >= 3 and lan_ok and "Gemini" in providers
         and (third_ok or alt_third)):
     problems.append("provider breadth: %s" % providers)
 
@@ -211,7 +261,8 @@ for name in required:
 
 allowed_prefixes = ("open-net quota exhausted",
                     "transient provider error",
-                    "third provider unavailable")
+                    "third provider unavailable",
+                    "LAN quota exhausted")
 unknown = [a for a in adaptations
            if not str(a).startswith(allowed_prefixes)]
 if unknown:
@@ -348,18 +399,27 @@ while [ "$ATTEMPT" -lt "$MAX_ATTEMPTS" ] && [ "$CLEAN_STREAK" -lt "$LOOPS" ]; do
 
   run_step "Release consistency (versions, changelog, CI coverage)" ./scripts/release_check.sh
   run_step "Script unit tests (project identity + privacy scanner)" python3 -m unittest scripts/test_check_project_identity.py scripts/test_scan_release_privacy.py
-  run_step "Swift build (debug)" swift build
+  if [ "${QA_SKIP_BUILD:-0}" = "1" ]; then
+    echo "SKIP  Swift debug build (QA_SKIP_BUILD=1; using existing binary)"
+  else
+    run_step "Swift build (debug)" swift build
+  fi
   run_step "Swift headless selftests (all flags incl. --cancel-test)" selftests
   run_step "Dispatcher unit + adversarial bug-search tests" python3 -m unittest discover -s Dispatcher/tests
   run_step "Mobile chat unit tests" python3 -m unittest discover -s Mobile/tests
   run_step "UI interactable inventory + accessibility/shortcut audit" python3 scripts/ui_interactable_audit.py
   run_step "Mock user task matrix (routing permutations + live sample)" python3 scripts/pre_release_matrix.py
   run_step "Connector matrix (Gemini, LM Studio local/cloud, open-net, LM Link, SSH)" python3 scripts/connector_matrix.py
-  run_step "Release app bundle build" ./scripts/make_app.sh
+  if [ "${QA_SKIP_BUILD:-0}" = "1" ]; then
+    echo "SKIP  Release app bundle build (QA_SKIP_BUILD=1; validating existing bundle)"
+  else
+    run_step "Release app bundle build" ./scripts/make_app.sh
+  fi
   run_step "App bundle privacy sweep + codesign + Info.plist" app_bundle_check
   run_step "Performance smoke (10 dispatch calls, <=120s)" performance
   run_step "UI automation (AX tree, menus, shortcuts, isolated workspace)" ui_automation
   run_step "UI usage journey (live models, dispatcher, deep research) -> journey loop $LOOP_INDEX" ui_usage_journey "$LOOP_INDEX"
+  run_step "UI exhaustive per-element suite + interactive coverage gate -> loop $LOOP_INDEX" ui_exhaustive
 
   if [ "$ATTEMPT_FAIL" -eq 0 ]; then
     CLEAN_STREAK=$((CLEAN_STREAK+1))

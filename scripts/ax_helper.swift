@@ -277,6 +277,7 @@ func keyCode(_ name: String) -> CGKeyCode? {
     case "n": return 45
     case "m": return 46
     case ".": return 47
+    case "`": return 50
     default: return nil
     }
 }
@@ -399,6 +400,49 @@ if let i = args.firstIndex(of: "--press-segment"), i + 1 < args.count {
     let err = AXUIElementPerformAction(el, kAXPressAction as CFString)
     emit(["ok": err == .success, "query": query, "error": err.rawValue], code: err == .success ? 0 : 1)
 }
+if let i = args.firstIndex(of: "--press-role"), i + 2 < args.count {
+    let role = args[i + 1], query = args[i + 2]
+    func matchRole(_ el: AXUIElement, _ depth: Int = 0) -> AXUIElement? {
+        if depth > 12 { return nil }
+        if (str(attr(el, kAXRoleAttribute)) ?? "") == role {
+            let id = str(attr(el, kAXIdentifierAttribute)) ?? ""
+            let title = str(attr(el, kAXTitleAttribute)) ?? ""
+            let desc = str(attr(el, kAXDescriptionAttribute)) ?? ""
+            if id == query || title.caseInsensitiveCompare(query) == .orderedSame
+                || desc.caseInsensitiveCompare(query) == .orderedSame {
+                return el
+            }
+        }
+        if let children = attr(el, kAXChildrenAttribute) as? [AXUIElement] {
+            for child in children {
+                if let hit = matchRole(child, depth + 1) { return hit }
+            }
+        }
+        return nil
+    }
+    guard let el = matchRole(app) else {
+        emit(["ok": false, "error": "not_found", "role": role, "query": query], code: 1)
+    }
+    let err = AXUIElementPerformAction(el, kAXPressAction as CFString)
+    emit(["ok": err == .success, "role": role, "query": query, "error": err.rawValue],
+         code: err == .success ? 0 : 1)
+}
+if let i = args.firstIndex(of: "--increment"), i + 1 < args.count {
+    let query = args[i + 1]
+    guard let el = find(app, query) else { emit(["ok": false, "error": "not_found", "query": query], code: 1) }
+    let err = AXUIElementPerformAction(el, "AXIncrement" as CFString)
+    usleep(120_000)
+    emit(["ok": err == .success, "query": query, "error": err.rawValue,
+          "value": str(attr(el, kAXValueAttribute)) ?? ""])
+}
+if let i = args.firstIndex(of: "--decrement"), i + 1 < args.count {
+    let query = args[i + 1]
+    guard let el = find(app, query) else { emit(["ok": false, "error": "not_found", "query": query], code: 1) }
+    let err = AXUIElementPerformAction(el, "AXDecrement" as CFString)
+    usleep(120_000)
+    emit(["ok": err == .success, "query": query, "error": err.rawValue,
+          "value": str(attr(el, kAXValueAttribute)) ?? ""])
+}
 if let i = args.firstIndex(of: "--focus"), i + 1 < args.count {
     let query = args[i + 1]
     guard let el = find(app, query) else { emit(["ok": false, "error": "not_found", "query": query], code: 1) }
@@ -494,7 +538,10 @@ if let i = args.firstIndex(of: "--move"), i + 2 < args.count,
           "y": now.map { Double($0.y) } ?? 0])
 }
 if args.contains("--activate") {
-    emit(["ok": activate(pid), "pid": pid])
+    // Wait until the app is actually frontmost; AXPress on SwiftUI Menus is
+    // dropped while another app owns focus.
+    let activated = ensureFrontmost(pid)
+    emit(["ok": activated, "activated": activated, "pid": pid])
 }
 // Real mouse click at a screen point: SwiftUI fields take focus from a
 // mouse-down, and an AX press cannot stand in for it.
@@ -520,15 +567,29 @@ if let i = args.firstIndex(of: "--keys"), i + 1 < args.count {
         emit(["ok": false, "error": "not_activated"], code: 1)
     }
     let source = CGEventSource(stateID: .hidSystemState)
+    // Shifted punctuation needs the unshifted virtual key plus Shift; without
+    // this map underscores, colons and parentheses were silently dropped.
+    let shifted: [Character: String] = [
+        "_": "-", "+": "=", ":": ";", "\"": "'", "<": ",", ">": ".",
+        "?": "/", "{": "[", "}": "]", "|": "\\", "!": "1", "@": "2",
+        "#": "3", "$": "4", "%": "5", "^": "6", "&": "7", "*": "8",
+        "(": "9", ")": "0", "~": "`",
+    ]
     var sent = 0
     for ch in text {
-        let lower = String(ch).lowercased()
-        guard let code = keyCode(lower) else { continue }
         var flags: CGEventFlags = []
-        if ch.isUppercase { flags.insert(.maskShift) }
+        var keyName = String(ch).lowercased()
+        if let base = shifted[ch] {
+            keyName = base
+            flags.insert(.maskShift)
+        } else if ch.isUppercase {
+            flags.insert(.maskShift)
+        }
+        guard let code = keyCode(keyName) else { continue }
         let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true)!
         down.flags = flags
         down.post(tap: .cghidEventTap)
+        usleep(8_000)
         let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)!
         up.flags = flags
         up.post(tap: .cghidEventTap)
