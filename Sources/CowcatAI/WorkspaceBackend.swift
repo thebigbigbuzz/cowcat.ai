@@ -34,6 +34,35 @@ enum ShellLimits {
     }
 }
 
+/// Turns a shell parse failure into actionable feedback for the agent (and the
+/// user reading the activity pane). A model that writes placeholder tokens such
+/// as `***` or `…` inside a command, or leaves a quote/parenthesis unclosed,
+/// gets a terse `zsh:1: parse error near ')'` and tends to retry the same broken
+/// shape. The hint names the real causes so it can rewrite the command once.
+enum ShellDiagnostics {
+    static func parseErrorHint(status: Int32, output: String) -> String? {
+        guard status != 0 else { return nil }
+        let head = String(output.prefix(400)).lowercased()
+        let patterns = ["parse error", "syntax error", "unexpected token",
+                        "unexpected eof", "unexpected end of file", "unmatched"]
+        guard patterns.contains(where: { head.contains($0) }) else { return nil }
+        return "[shell] The shell could not parse this command, so nothing ran. "
+            + "Check for unbalanced quotes, parentheses or brackets, an unterminated "
+            + "heredoc, or placeholder text (such as *** or …) left inside the command. "
+            + "Write valid shell: keep command substitutions like $(...) intact with the "
+            + "real command inside; never substitute a placeholder for part of the command."
+    }
+
+    static func result(status: Int32, output: String) -> String {
+        var text = "exit \(status)\n" + output
+        if let hint = parseErrorHint(status: status, output: output) {
+            if !text.hasSuffix("\n") { text += "\n" }
+            text += "\n" + hint + "\n"
+        }
+        return text
+    }
+}
+
 // MARK: - Local (sandboxed) backend
 
 final class LocalBackend: WorkspaceBackend, @unchecked Sendable {
@@ -239,7 +268,8 @@ final class LocalBackend: WorkspaceBackend, @unchecked Sendable {
         try? pipe.fileHandleForReading.close()
         _ = buffer.group.wait(timeout: .now() + 2)
         let output = String(decoding: buffer.data.prefix(64 * 1024), as: UTF8.self)
-        return .ok("exit \(process.terminationStatus)\n" + output)
+        return .ok(ShellDiagnostics.result(status: process.terminationStatus,
+                                           output: output))
     }
 }
 
@@ -276,7 +306,7 @@ final class SSHBackend: WorkspaceBackend, @unchecked Sendable {
         do {
             let limit = ShellLimits.timeout(requested: timeout)
             let (status, output) = try client.runCommand(command, timeout: limit)
-            return .ok("exit \(status)\n" + output)
+            return .ok(ShellDiagnostics.result(status: status, output: output))
         } catch { return .error(error.localizedDescription) }
     }
 }

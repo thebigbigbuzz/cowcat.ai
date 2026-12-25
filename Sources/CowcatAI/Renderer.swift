@@ -51,6 +51,7 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
     /// instead of the whole transcript. `contentHeightPixels` keeps scroll
     /// maths honest, `lastRasterKey` skips redundant work.
     private var viewportHeightPixels = 0
+    private var viewportWidthPixels = 0
     private var contentHeightPixels = 0
     private var lastRasterKey = ""
     private var pendingTranscript: NSAttributedString?
@@ -205,9 +206,28 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
         // NOT nulled: keeping the previous frame on screen (stretched) while a
         // new-sized raster is produced is what stops the black flash / flicker
         // on every layout pass (window resize, zoom, split drag, restore).
+        refreshViewportSize()
         lastTranscriptHash = ""
         lastRasterKey = ""
         transcriptDirty = true
+    }
+
+    /// The visible size of the pane in backing pixels. This is derived from the
+    /// attached view's bounds, not from the Metal drawable: during and right
+    /// after a SwiftUI resize the drawable can still carry the previous (larger)
+    /// height, and using that as the viewport makes the scroll window taller
+    /// than the visible pane — the bottom of the transcript then sits below the
+    /// pane's lower edge. Bounds are the truth of what the user can see.
+    private func refreshViewportSize(fallback: MTLTexture? = nil) {
+        if let view = attachedView,
+           view.bounds.width > 0.5, view.bounds.height > 0.5 {
+            let scale = view.window?.backingScaleFactor ?? (layoutScale > 0 ? layoutScale : 2)
+            viewportWidthPixels = max(1, Int((view.bounds.width * scale).rounded()))
+            viewportHeightPixels = max(1, Int((view.bounds.height * scale).rounded()))
+        } else if let fallback {
+            viewportWidthPixels = fallback.width
+            viewportHeightPixels = fallback.height
+        }
     }
 
     func scrollToTop() {
@@ -298,11 +318,15 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
         // early return during an active drag keeps showing the last good frame
         // (the texture is never nulled) and re-runs once the size has settled.
         if let view = attachedView {
-            let pixels = Int(view.drawableSize.width.rounded())
+            // Layout width from the view's visible bounds (backing pixels), not
+            // the drawable: a lagging drawable after a resize used to lay text
+            // out at the old width and mis-anchor the bottom of the pane.
+            let scale = view.window?.backingScaleFactor ?? 2
+            let pixels = Int((view.bounds.width * scale).rounded())
             if pixels > 0, pixels != targetWidthPixels {
                 let wasSettled = targetWidthPixels != 0
                 targetWidthPixels = pixels
-                targetScale = view.window?.backingScaleFactor ?? 2
+                targetScale = scale
                 // A brand-new pane (nothing rastered yet) or an explicit
                 // invalidate must raster immediately; only an actual size
                 // change while content is shown starts the debounce timer.
@@ -482,12 +506,9 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
             contentPixels = cachedContentPixels
         } else {
             framesetter = CTFramesetterCreateWithAttributedString(attr)
-            var fit = CFRange()
-            let probe = CGSize(width: max(1, widthPoints - inset * 2),
-                               height: Self.transcriptProbeHeight)
-            let suggested = CTFramesetterSuggestFrameSizeWithConstraints(
-                framesetter, CFRange(location: 0, length: 0), nil, probe, &fit)
-            contentPixels = max(64, Int(ceil((suggested.height + inset * 2) * scale)))
+            contentPixels = Self.fittedContentPixels(
+                framesetter: framesetter, text: attr.string as NSString,
+                widthPoints: widthPoints, scale: scale)
             cachedFramesetter = framesetter
             cachedFramesetterKey = layoutKey
             cachedContentPixels = contentPixels
@@ -601,6 +622,54 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
                             appliedFraction: appliedFraction)
     }
 
+    /// Measures the height of the laid-out transcript and verifies the frame
+    /// actually covers every visible character. CoreText's suggested height can
+    /// come back a few points short, which used to drop or clip the final line —
+    /// the bottom of the pane's text. Grow the document until the frame reports
+    /// the whole text, so the bottom is never cut off.
+    private static func fittedContentPixels(framesetter: CTFramesetter,
+                                            text: NSString,
+                                            widthPoints: CGFloat,
+                                            scale: CGFloat) -> Int {
+        let inset = transcriptInset
+        let pathWidth = max(1, widthPoints - inset * 2)
+        var fit = CFRange()
+        let probe = CGSize(width: pathWidth, height: transcriptProbeHeight)
+        let suggested = CTFramesetterSuggestFrameSizeWithConstraints(
+            framesetter, CFRange(location: 0, length: 0), nil, probe, &fit)
+        var pixels = max(64, Int(ceil((suggested.height + inset * 2) * scale)))
+        if fit.length < text.length, fit.length > 0 {
+            // The suggestion did not fit every character: scale up first so the
+            // verification loop converges in one or two steps.
+            let ratio = Double(text.length) / Double(fit.length)
+            pixels = max(pixels, Int(ceil(Double(pixels) * ratio)) + Int(ceil(scale * 4)))
+        }
+        let step = max(4, Int(ceil(scale * 4)))
+        for _ in 0..<128 {
+            let pathHeight = max(1, CGFloat(pixels) / scale - inset * 2)
+            let path = CGPath(rect: CGRect(x: inset, y: inset,
+                                           width: pathWidth, height: pathHeight),
+                              transform: nil)
+            let frame = CTFramesetterCreateFrame(
+                framesetter, CFRange(location: 0, length: 0), path, nil)
+            if coversAll(visible: CTFrameGetVisibleStringRange(frame), text: text) { break }
+            pixels += step
+        }
+        return pixels
+    }
+
+    /// True when the visible range reaches every non-whitespace character:
+    /// trailing newlines have no glyphs, so requiring the full length would
+    /// grow the document forever.
+    private static func coversAll(visible: CFRange, text: NSString) -> Bool {
+        if text.length == 0 { return true }
+        if visible.length <= 0 { return false }
+        let end = visible.location + visible.length
+        if end >= text.length { return true }
+        let rest = text.substring(from: end)
+        return rest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     /// Small ring of raster targets, rasterQueue-confined; see rasterize().
     private var rasterTexturePool: [MTLTexture] = []
 
@@ -614,17 +683,19 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
     private func encodeScene(into cb: MTLCommandBuffer,
                              pass: MTLRenderPassDescriptor,
                              forceRebuild: Bool = false) {
-        if let target = pass.colorAttachments[0].texture {
-            viewportHeightPixels = target.height
-        }
+        refreshViewportSize(fallback: pass.colorAttachments[0].texture)
         rebuildTranscriptIfNeeded(force: forceRebuild)
         guard let enc = cb.makeRenderCommandEncoder(descriptor: pass) else { return }
         // Solid black background: the render pass clear color is black and no
         // background geometry is drawn; only the transcript quad is rendered.
         if let pso = textPSO, let tex = transcriptTexture,
            let target = pass.colorAttachments[0].texture {
-            let vw = Float(target.width)
-            let vh = Float(target.height)
+            // Visible viewport in backing pixels (see refreshViewportSize). The
+            // quad is mapped in viewport space; the drawable only supplies the
+            // render target, so a drawable that lags a layout change cannot push
+            // the transcript's bottom out of view.
+            let vw = Float(max(1, viewportWidthPixels > 0 ? viewportWidthPixels : target.width))
+            let vh = Float(max(1, viewportHeightPixels > 0 ? viewportHeightPixels : target.height))
             // 1:1 pixel mapping: the texture is laid out at this exact width, so
             // the pane width only changes the visible terminal area.
             let contentW = min(Float(tex.width), vw)
@@ -641,12 +712,10 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
             let relTop = min(max(0, scrollOffset - Float(textureStartPixels)),
                              max(0, texH - vh))
             let visibleH = min(vh, texH - relTop)
-            let topPixels: Float = 0
-            let bottomPixels = visibleH
+            let top: Float = 1
+            let bottom = 1 - 2 * visibleH / vh
             let left: Float = -1
             let right = -1 + 2 * contentW / vw
-            let top = 1 - 2 * topPixels / vh
-            let bottom = 1 - 2 * bottomPixels / vh
             let verts: [SIMD2<Float>] = [
                 SIMD2<Float>(left, bottom), SIMD2<Float>(right, bottom),
                 SIMD2<Float>(left, top), SIMD2<Float>(right, top),

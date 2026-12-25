@@ -995,6 +995,25 @@ enum SelfTest {
         checks["tool_visibility_keep_answer"] = ToolVisibility.shouldDisplay(
             role: "assistant", text: "Here is the answer.", hasToolCalls: true,
             includeToolCalls: false)
+        // A shell parse error gets an actionable hint (and normal exits do not).
+        checks["shell_parse_error_hint"] = ShellDiagnostics.parseErrorHint(
+            status: 1, output: "zsh:1: parse error near `)'\n")?.contains("valid shell") == true
+        checks["shell_parse_error_hint_bash"] = ShellDiagnostics.parseErrorHint(
+            status: 2, output: "/tmp/x.sh: line 3: syntax error near unexpected token `)'\n") != nil
+        checks["shell_hint_no_false_positive"] = ShellDiagnostics.parseErrorHint(
+            status: 0, output: "zsh:1: parse error near `)'\n") == nil
+            && ShellDiagnostics.parseErrorHint(status: 1, output: "permission denied\n") == nil
+        // Full tool output reaches the Thinking & tools pane: the old 4,000-char
+        // prefix cut the bottom off long output.
+        let longTool = String(repeating: "row\n", count: 2_000) + "BOTTOM-MARKER"
+        let toolBlock = TranscriptBuilder.block(
+            for: ChatModel.Message(role: .tool, text: longTool,
+                                   toolCallId: "c1", toolName: "run_shell"),
+            theme: .highContrast, size: 12, panel: .activity)
+        checks["tool_output_keeps_bottom"] = toolBlock.string.contains("BOTTOM-MARKER")
+        // Shell commands must be valid shell, never placeholder-mangled.
+        checks["workspace_block_shell_rule"] = AgentContext.workspaceBlock(
+            workspacePath: "/tmp/ws").contains("Never replace command substitutions")
         checks["status_ready"] = ChatStatusClassifier.activity(
             isStreaming: false, hasApproval: false, status: "connected") == .ready
         checks["status_connecting"] = ChatStatusClassifier.activity(

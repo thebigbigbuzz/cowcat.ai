@@ -92,11 +92,16 @@ enum AgentContext {
     /// the shell can inspect it.
     nonisolated static func workspaceBlock(workspacePath: String,
                                            remoteRoot: String? = nil) -> String {
+        let shellRule = "run_shell executes the command text verbatim, so it must be valid "
+            + "shell exactly as written. Never replace command substitutions like $(...), "
+            + "variables, or arguments with placeholder text such as *** or …; keep secrets in "
+            + "variables or files instead of breaking the command."
         if let remoteRoot {
             return "Workspace: \(remoteRoot) on the SSH host.\n"
                 + "list_dir, read_file and write_file stay inside that folder. "
                 + "run_shell runs a normal shell on the SSH host as your user and is "
-                + "not confined to the folder: use it to inspect paths outside the workspace."
+                + "not confined to the folder: use it to inspect paths outside the workspace. "
+                + shellRule
         }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         return "Workspace folder: \(workspacePath) on this Mac (home \(home); "
@@ -105,7 +110,8 @@ enum AgentContext {
             + "run_shell runs a normal shell on this Mac as your user, starting in the folder, "
             + "and is not confined to the workspace: use it to inspect anything else on the "
             + "system (the home folder, /Applications, /Volumes) when a task needs a path "
-            + "outside the workspace."
+            + "outside the workspace. "
+            + shellRule
     }
 
     /// This workspace's own memory index (empty when it has no store yet).

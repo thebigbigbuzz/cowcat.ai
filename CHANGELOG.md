@@ -4,6 +4,24 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## Unreleased
+### Fixed
+- **Thinking & tools pane bottom no longer clips.** The transcript viewport is
+  now measured from the pane's visible bounds (backing pixels) instead of the
+  Metal drawable, so a layout/resize can never make the scroll window taller
+  than the pane and push the last lines below its lower edge. The CoreText
+  layout is also verified to cover the whole transcript and grows if the
+  suggested height comes up short, so the final line is never dropped.
+- **Long tool output is no longer cut off at 4,000 characters.** The Thinking
+  & tools pane renders the full tool message (the activity window budget still
+  bounds how much is kept) and honours the pane's text-size setting.
+- **Shell parse errors explain themselves.** When a command fails with a shell
+  parse/syntax error, the `run_shell` result appends a hint naming the usual
+  causes (unbalanced quotes/parentheses, unterminated heredoc, or placeholder
+  text such as `***` or `…` inside the command). Built-in agent guidance now
+  states that `run_shell` executes command text verbatim and placeholders must
+  not replace command substitutions or arguments.
+
 ## v0.72.10.47 — 2026-12-24
 ### Fixed
 - **Poll approval integrity.** Fresh unchecked `- [ ]` ballots no longer

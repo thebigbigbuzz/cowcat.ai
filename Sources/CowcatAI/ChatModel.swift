@@ -3024,7 +3024,7 @@ enum TranscriptBuilder {
         let out = NSMutableAttributedString()
         if panel == .activity {
             guard m.role == .tool else { return out }
-            out.append(NSAttributedString(styledTool: m.text, color: theme.body))
+            out.append(NSAttributedString(styledTool: m.text, color: theme.body, size: size))
             out.append(NSAttributedString(string: "\n", attributes: [
                 .font: NSFont.systemFont(ofSize: 6)]))
             return out
@@ -3193,15 +3193,19 @@ enum TranscriptBuilder {
 // TokenEstimator lives in Tokenizer.swift (real BPE tokenizer + heuristic fallback).
 
 private extension NSAttributedString {
-    convenience init(styledTool text: String, color: NSColor) {
+    /// Full tool output for the Thinking & tools pane. It used to take only the
+    /// first 4,000 characters, silently cutting off the bottom of long output
+    /// (and ignoring the pane's text size); the activity window budget already
+    /// bounds how much is kept, so render the whole message at the chosen size.
+    convenience init(styledTool text: String, color: NSColor, size: CGFloat) {
         let style = NSMutableParagraphStyle()
         style.lineSpacing = 2
         style.headIndent = 12
         style.firstLineHeadIndent = 12
         let body = NSMutableAttributedString(
             attributedString: MarkdownRenderer.ansiAttributed(
-                String(text.prefix(4000)) + "\n",
-                font: MarkdownRenderer.mono(14),
+                text + "\n",
+                font: MarkdownRenderer.mono(max(10, size)),
                 defaultColor: color))
         if body.length > 0 {
             body.addAttribute(.paragraphStyle, value: style,
