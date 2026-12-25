@@ -14,6 +14,7 @@ final class RouterControlSettings: ObservableObject {
     nonisolated static let fullScanOnLaunchKey = "CowcatAIFullScanOnLaunch"
     nonisolated static let sensitiveModeKey = "CowcatAISensitiveMode"
     nonisolated static let lanTimeoutKey = "CowcatAILanTimeoutSeconds"
+    nonisolated static let autoReviewKey = "CowcatAIAutoReviewEnabled"
 
     static let policies = ["balanced", "fastest", "cheapest",
                            "best_quality", "private", "high_stakes"]
@@ -156,6 +157,23 @@ final class RouterControlSettings: ObservableObject {
         return min(max(stored, 60), lanTimeoutMax)
     }
 
+    /// Run a silent second-model review after each successful queue job.
+    /// Useful dispatch feedback, but it doubles model work and adds tokens,
+    /// so it is a visible setting rather than always-on. Default on.
+    @Published var autoReviewEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(autoReviewEnabled,
+                                      forKey: Self.autoReviewKey)
+        }
+    }
+
+    nonisolated static func autoReviewEnabled(
+        defaults: UserDefaults = .standard
+    ) -> Bool {
+        guard defaults.object(forKey: autoReviewKey) != nil else { return true }
+        return defaults.bool(forKey: autoReviewKey)
+    }
+
     /// LAN/local timeout currently selected in Settings (seconds).
     @Published var lanTimeoutSeconds: Int {
         didSet {
@@ -173,6 +191,7 @@ final class RouterControlSettings: ObservableObject {
         openNetModelsEnabled = Self.openNetModelsEnabled(defaults: defaults)
         fullScanOnLaunch = Self.fullScanOnLaunchEnabled(defaults: defaults)
         sensitiveMode = Self.sensitiveModeEnabled(defaults: defaults)
+        autoReviewEnabled = Self.autoReviewEnabled(defaults: defaults)
         lanTimeoutSeconds = Self.lanTimeoutValue(defaults: defaults)
     }
 }

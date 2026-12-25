@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Master memory: the one store shared by every workspace on this machine.
@@ -93,8 +94,39 @@ enum MasterMemory {
             || candidate.path.hasPrefix(ownStore.path + "/")
     }
 
-    /// Serialises index read-modify-write cycles inside this process.
+    /// Serialises index read-modify-write cycles inside this process and, via
+    /// an advisory file lock, across app instances sharing Master-Memory.
     private static let indexLock = NSLock()
+
+    private static func withIndexTransaction<T>(_ body: () throws -> T) rethrows -> T {
+        indexLock.lock()
+        defer { indexLock.unlock() }
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let lockPath = root.appendingPathComponent(".index.lock").path
+        if !FileManager.default.fileExists(atPath: lockPath) {
+            _ = FileManager.default.createFile(
+                atPath: lockPath, contents: nil,
+                attributes: [.posixPermissions: 0o600])
+        }
+        let fd = Darwin.open(lockPath, O_RDWR)
+        if fd >= 0 {
+            var fileLock = Darwin.flock()
+            fileLock.l_type = Int16(F_WRLCK)
+            fileLock.l_whence = Int16(SEEK_SET)
+            fileLock.l_start = 0
+            fileLock.l_len = 0
+            if Darwin.fcntl(fd, F_SETLKW, &fileLock) == 0 {
+                defer {
+                    fileLock.l_type = Int16(F_UNLCK)
+                    _ = Darwin.fcntl(fd, F_SETLK, &fileLock)
+                    _ = Darwin.close(fd)
+                }
+                return try body()
+            }
+            _ = Darwin.close(fd)
+        }
+        return try body()
+    }
 
     static func noteURL(_ slug: String) -> URL {
         root.appendingPathComponent(slug + ".md")
@@ -187,15 +219,14 @@ enum MasterMemory {
         let fm = FileManager.default
         // Lock before the existence check: two concurrent creates with
         // replace=false must not both pass it and overwrite each other.
-        indexLock.lock()
-        defer { indexLock.unlock() }
-        let exists = fm.fileExists(atPath: url.path)
-        if exists && !replace { throw MemoryError.exists(slug) }
-        let today = ISO8601DateFormatter().string(from: Date()).prefix(10)
-        var created = String(today)
-        if exists, let old = try? String(contentsOf: url, encoding: .utf8),
-           let prior = frontMatter(old)["created"] {
-            created = prior
+        return try withIndexTransaction {
+            let exists = fm.fileExists(atPath: url.path)
+            if exists && !replace { throw MemoryError.exists(slug) }
+            let today = ISO8601DateFormatter().string(from: Date()).prefix(10)
+            var created = String(today)
+            if exists, let old = try? String(contentsOf: url, encoding: .utf8),
+               let prior = frontMatter(old)["created"] {
+                created = prior
         }
         let scopeLine = scope.map { "scope: \($0)\n" } ?? ""
         let text = """
@@ -220,6 +251,7 @@ enum MasterMemory {
         var message = "wrote \(url.path) and updated the index"
         if let warning { message += "\nNOTE: \(warning)" }
         return message
+        }
     }
 
     // MARK: - PII guard
@@ -244,7 +276,24 @@ enum MasterMemory {
             found.append("private key")
         }
         if containsAPIKey(text) { found.append("API key") }
+        if containsPostalAddress(text) { found.append("postal address") }
+        if containsLabeledName(text) { found.append("name") }
         return found
+    }
+
+    /// High-confidence street addresses. Free-form address detection cannot be
+    /// exhaustive; this catches the common numbered-street form and the model
+    /// rules forbid every other form.
+    private static func containsPostalAddress(_ text: String) -> Bool {
+        let pattern = #"\b\d{1,6}\s+(?:[A-Za-z0-9.'-]+\s+){0,5}(?:Street|St|Road|Rd|Avenue|Ave|Boulevard|Blvd|Lane|Ln|Drive|Dr|Court|Ct|Terrace|Way)\b"#
+        return matchesPattern(text, pattern)
+    }
+
+    /// Names cannot be detected generically without false positives, so this
+    /// guards explicit personal-name labels; the prompt carries the full rule.
+    private static func containsLabeledName(_ text: String) -> Bool {
+        let pattern = #"(?i)\b(?:(?:full|real|legal|first|last|user|customer) name\s*[:=]\s*|my name is\s+)[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?"#
+        return matchesPattern(text, pattern)
     }
 
     private static func matchesPattern(_ text: String, _ pattern: String) -> Bool {
@@ -533,6 +582,19 @@ enum MasterMemory {
         if !indexPII.isEmpty {
             findings.append("\(indexName): unencrypted PII (\(indexPII.joined(separator: ", ")))")
         }
+        // Polls and the archive are memory stores too; user-controlled text
+        // there is guarded on write and linted like notes.
+        for (label, dir) in [("archive", archiveURL), ("polls", pollsURL)] {
+            let aux = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil,
+                                                   options: [.skipsHiddenFiles])) ?? []
+            for url in aux where url.pathExtension == "md" {
+                guard let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
+                let found = piiFindings(in: text)
+                if !found.isEmpty {
+                    findings.append("\(label)/\(url.lastPathComponent): unencrypted PII (\(found.joined(separator: ", ")))")
+                }
+            }
+        }
         let lines = index.split(separator: "\n", omittingEmptySubsequences: false).count
         let bytes = index.utf8.count
         if lines > hardIndexLines || bytes > hardIndexBytes {
@@ -607,10 +669,19 @@ enum MasterMemory {
     static func archive(slug: String, reason: String) throws -> String {
         guard isInstalled else { throw MemoryError.missingStore }
         guard slugIsValid(slug) else { throw MemoryError.badSlug(slug) }
-        let source = noteURL(slug)
-        let fm = FileManager.default
-        guard fm.fileExists(atPath: source.path) else {
-            throw MemoryError.refused("no note named '\(slug)'")
+        let cleanReason = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanReason.isEmpty, !cleanReason.contains("\n") else {
+            throw MemoryError.refused("archive reason must be one non-empty line")
+        }
+        let reasonPII = piiFindings(in: cleanReason)
+        guard reasonPII.isEmpty else {
+            throw MemoryError.piiDetected(reasonPII.joined(separator: ", "))
+        }
+        return try withIndexTransaction {
+            let source = noteURL(slug)
+            let fm = FileManager.default
+            guard fm.fileExists(atPath: source.path) else {
+                throw MemoryError.refused("no note named '\(slug)'")
         }
         try fm.createDirectory(at: archiveURL, withIntermediateDirectories: true)
         let dest = archiveURL.appendingPathComponent(slug + ".md")
@@ -619,8 +690,6 @@ enum MasterMemory {
         }
         try fm.moveItem(at: source, to: dest)
         // index pointer out (same read-modify-write cycle as write/delete)
-        indexLock.lock()
-        defer { indexLock.unlock() }
         if let index = try? String(contentsOf: indexURL, encoding: .utf8) {
             let kept = index.split(separator: "\n", omittingEmptySubsequences: false)
                 .filter { !$0.contains("](\(slug).md)") }
@@ -641,32 +710,65 @@ enum MasterMemory {
         var log = (try? String(contentsOf: record, encoding: .utf8))
             ?? "# Archive\n\nRetired notes, kept but out of the index.\n"
         if !log.hasSuffix("\n") { log += "\n" }
-        log += "- \(slug) — \(reason) — \(stamp)\n"
+        log += "- \(slug) — \(cleanReason) — \(stamp)\n"
         try atomicWrite(Data(log.utf8), to: record)
         return "archived \(slug); pointer removed, \(repointed) inbound link(s) repointed"
+        }
     }
 
     /// A written ballot for a poll-gated change (deletion, promotion).
     /// A ballot approves a slug only on its own line. A substring match would
     /// let a ballot for `master-config` approve `config`.
     static func ballotApproves(_ text: String, slug: String, action: String) -> Bool {
-        guard text.contains("Action: \(action)") else { return false }
-        let marker = "] \(slug) — approve"
-        return text.split(separator: "\n").contains { line in
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            return trimmed.hasPrefix("- [") && trimmed.hasSuffix("approve")
-                && trimmed.contains(marker)
+        let lines = text.split(separator: "\n").map {
+            $0.trimmingCharacters(in: .whitespaces)
         }
+        // Match the exact action line, never a substring in topic/body text.
+        guard lines.contains("Action: \(action)") else { return false }
+        // A fresh poll writes unchecked `- [ ]` lines. Only an explicit checked
+        // `[x]`/`[X]` ballot authorizes promotion or deletion.
+        return lines.contains("- [x] \(slug) — approve")
+            || lines.contains("- [X] \(slug) — approve")
+    }
+
+    static func pollIDIsValid(_ pollID: String) -> Bool {
+        guard !pollID.isEmpty, pollID.count <= 140 else { return false }
+        return pollID.range(of: #"^[a-z0-9][a-z0-9-]*\Z"#,
+                            options: .regularExpression) != nil
+    }
+
+    private static func ballotURL(_ pollID: String) throws -> URL {
+        guard pollIDIsValid(pollID) else {
+            throw MemoryError.refused("invalid poll '\(pollID)'")
+        }
+        return pollsURL.appendingPathComponent(pollID + ".md")
     }
 
     static func poll(topic: String, action: String, slugs: [String]) throws -> URL {
+        let cleanTopic = topic.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanTopic.isEmpty, cleanTopic.count <= 120,
+              !cleanTopic.contains("\n"), !cleanTopic.contains("\r") else {
+            throw MemoryError.refused("poll topic must be one non-empty line under 120 characters")
+        }
+        guard action == "delete" || action == "promote" else {
+            throw MemoryError.refused("poll action must be delete or promote")
+        }
+        guard !slugs.isEmpty, slugs.allSatisfy(slugIsValid) else {
+            throw MemoryError.refused("poll names must be valid note slugs")
+        }
+        let pii = piiFindings(in: cleanTopic)
+        guard pii.isEmpty else {
+            throw MemoryError.piiDetected(pii.joined(separator: ", "))
+        }
         let fm = FileManager.default
         try fm.createDirectory(at: pollsURL, withIntermediateDirectories: true)
         let stamp = ISO8601DateFormatter().string(from: Date()).prefix(10)
-        let safe = topic.lowercased().replacingOccurrences(of: " ", with: "-")
+        let safe = cleanTopic.lowercased().replacingOccurrences(of: " ", with: "-")
             .filter { $0.isLetter || $0.isNumber || $0 == "-" }
-        let url = pollsURL.appendingPathComponent("\(stamp)-\(safe.isEmpty ? "poll" : safe).md")
-        var body = "# Poll \(stamp): \(topic)\n\nAction: \(action)\n\n"
+        let suffix = String(UUID().uuidString.prefix(8)).lowercased()
+        let url = pollsURL.appendingPathComponent(
+            "\(stamp)-\(safe.isEmpty ? "poll" : safe)-\(suffix).md")
+        var body = "# Poll \(stamp): \(cleanTopic)\n\nAction: \(action)\n\n"
         for slug in slugs {
             body += "- [ ] \(slug) — approve\n- [ ] \(slug) — reject\n"
         }
@@ -680,7 +782,7 @@ enum MasterMemory {
     static func promote(slug: String, from sourceStore: String, poll pollID: String,
                         workspace: URL? = nil) throws -> String {
         guard slugIsValid(slug) else { throw MemoryError.badSlug(slug) }
-        let ballot = pollsURL.appendingPathComponent(pollID + ".md")
+        let ballot = try ballotURL(pollID)
         guard let text = try? String(contentsOf: ballot, encoding: .utf8) else {
             throw MemoryError.refused("no poll '\(pollID)'; run memory_poll first")
         }
@@ -718,7 +820,7 @@ enum MasterMemory {
     /// Deletion is poll-gated: it needs a ballot that names the note.
     static func delete(slug: String, poll pollID: String) throws -> String {
         guard slugIsValid(slug) else { throw MemoryError.badSlug(slug) }
-        let ballot = pollsURL.appendingPathComponent(pollID + ".md")
+        let ballot = try ballotURL(pollID)
         guard let text = try? String(contentsOf: ballot, encoding: .utf8) else {
             throw MemoryError.refused("no poll '\(pollID)'; run memory_poll first")
         }
@@ -729,16 +831,16 @@ enum MasterMemory {
         guard fm.fileExists(atPath: noteURL(slug).path) else {
             throw MemoryError.refused("no note named '\(slug)'")
         }
-        indexLock.lock()
-        defer { indexLock.unlock() }
-        try fm.removeItem(at: noteURL(slug))
-        if let index = try? String(contentsOf: indexURL, encoding: .utf8) {
-            let kept = index.split(separator: "\n", omittingEmptySubsequences: false)
-                .filter { !$0.contains("](\(slug).md)") }
-                .joined(separator: "\n")
-            try atomicWrite(Data(kept.utf8), to: indexURL)
+        return try withIndexTransaction {
+            try fm.removeItem(at: noteURL(slug))
+            if let index = try? String(contentsOf: indexURL, encoding: .utf8) {
+                let kept = index.split(separator: "\n", omittingEmptySubsequences: false)
+                    .filter { !$0.contains("](\(slug).md)") }
+                    .joined(separator: "\n")
+                try atomicWrite(Data(kept.utf8), to: indexURL)
         }
         return "deleted \(slug) under poll \(pollID)"
+        }
     }
 
 }
@@ -847,16 +949,21 @@ enum MasterMemoryTools {
     /// the user's grant for this workspace specifically.
     static func resolveStore(_ args: [String: Any], workspace: URL? = nil) throws -> URL {
         let context = MemoryAccess.resolve(workspace)
-        let scope = (args["scope"] as? String ?? "workspace").lowercased()
-        if scope == "master" || scope == "global" {
+        let scope = (args["scope"] as? String ?? "workspace")
+            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch scope {
+        case "", "workspace":
+            let store = MemoryAccess.workspaceStore(context)
+            try? FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+            return store
+        case "master", "global":
             guard MemoryAccess.masterAllowed(context) else {
                 throw ScopeError.masterNeedsApproval
             }
             return MasterMemory.root
+        default:
+            throw MasterMemory.MemoryError.refused("invalid scope '\(scope)': use workspace or master")
         }
-        let store = MemoryAccess.workspaceStore(context)
-        try? FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
-        return store
     }
 
     static func scopeName(_ args: [String: Any]) -> String {
@@ -969,7 +1076,7 @@ enum MasterMemoryTools {
                     let bytes = text.utf8.count
                     let head = String(text.prefix(600))
                     let tail = head.count < text.count
-                        ? "\n[… \(head.count) of \(bytes) bytes; mode=full or mode=path]"
+                        ? "\n[… \(head.count) of \(text.count) characters (\(bytes) bytes); mode=full or mode=path]"
                         : ""
                     return .ok(head + tail)
                 }

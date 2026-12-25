@@ -551,7 +551,8 @@ public struct RouterClient: Sendable {
                 mobileMode: RouterControlSettings.mobileDispatcherEnabled(),
                 openNetEnabled: RouterControlSettings.openNetModelsEnabled(),
                 sensitiveMode: RouterControlSettings.sensitiveModeEnabled(),
-                lanTimeoutSeconds: RouterControlSettings.lanTimeoutValue())
+                lanTimeoutSeconds: RouterControlSettings.lanTimeoutValue(),
+                autoReviewEnabled: RouterControlSettings.autoReviewEnabled())
             process.environment = env
 
             let outPipe = Pipe()
@@ -560,6 +561,16 @@ public struct RouterClient: Sendable {
             process.standardError = errPipe
 
             let state = StreamState()
+            let stderrBox = StderrBox()
+            errPipe.fileHandleForReading.readabilityHandler = { handle in
+                let data = handle.availableData
+                if data.isEmpty {
+                    handle.readabilityHandler = nil
+                    stderrBox.finish()
+                } else {
+                    stderrBox.append(data)
+                }
+            }
 
             func emit(_ data: Data, isFinal: Bool) {
                 state.lock.lock()
@@ -624,8 +635,8 @@ public struct RouterClient: Sendable {
                 state.lock.unlock()
                 guard !ended else { return }
                 if finished.terminationStatus != 0 {
-                    let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-                    continuation.finish(throwing: Self.failure(from: errData,
+                    stderrBox.waitForEOF()
+                    continuation.finish(throwing: Self.failure(from: stderrBox.data(),
                                                                code: finished.terminationStatus))
                 } else {
                     if !calls.isEmpty { continuation.yield(.toolCalls(calls)) }
@@ -636,6 +647,7 @@ public struct RouterClient: Sendable {
             do {
                 try process.run()
             } catch {
+                errPipe.fileHandleForReading.readabilityHandler = nil
                 try? FileManager.default.removeItem(at: bodyFile)
                 continuation.finish(throwing: error)
             }
@@ -751,8 +763,17 @@ public struct RouterClient: Sendable {
         var args = ["interact", "--task", task, "--policy", policy,
                     "--complexity", complexity, "--priority", priority,
                     "--json"]
-        if let prompt { args += ["--prompt", prompt] }
-        if let promptFile { args += ["--prompt-file", promptFile] }
+        // Prompt content always travels through a private file: argv is visible
+        // in process listings and diagnostics. Keep only routing metadata there.
+        var promptFileArg = promptFile
+        var temporaryPrompt: URL?
+        if let prompt {
+            let file = try writePromptText(prompt)
+            temporaryPrompt = file
+            promptFileArg = file.path
+        }
+        defer { if let temporaryPrompt { try? FileManager.default.removeItem(at: temporaryPrompt) } }
+        if let promptFileArg { args += ["--prompt-file", promptFileArg] }
         if let model { args += ["--model", model] }
         if let needs { args += ["--needs", needs] }
         // Sensitive mode is carried by COWCAT_AI_SENSITIVE (on-device + LAN-only);
@@ -1051,7 +1072,8 @@ public struct RouterClient: Sendable {
                                       sensitiveMode: Bool = false,
                                       injectDelivery: Bool = true,
                                       pushWatch: Bool = true,
-                                      lanTimeoutSeconds: Int = 3600) -> [String: String] {
+                                      lanTimeoutSeconds: Int = 3600,
+                                      autoReviewEnabled: Bool = true) -> [String: String] {
         var env = ProcessInfo.processInfo.environment
         env["MODEL_ROUTER_WORKSPACE"] = workspaceID
         env["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -1077,6 +1099,9 @@ public struct RouterClient: Sendable {
         // Without these flags the dispatcher falls back to notify-only.
         env["COWCAT_AI_DELIVERY_INJECT"] = injectDelivery ? "1" : "0"
         env["COWCAT_AI_PUSH_WATCH"] = pushWatch ? "1" : "0"
+        // Silent post-job quality reviews are optional: they add a second
+        // model call (up to 8k prompt chars + 160 output tokens) per success.
+        env["COWCAT_AI_AUTO_REVIEW"] = autoReviewEnabled ? "1" : "0"
         return env
     }
 
@@ -1093,7 +1118,8 @@ public struct RouterClient: Sendable {
             mobileMode: RouterControlSettings.mobileDispatcherEnabled(),
             openNetEnabled: RouterControlSettings.openNetModelsEnabled(),
             sensitiveMode: RouterControlSettings.sensitiveModeEnabled(),
-            lanTimeoutSeconds: RouterControlSettings.lanTimeoutValue())
+            lanTimeoutSeconds: RouterControlSettings.lanTimeoutValue(),
+            autoReviewEnabled: RouterControlSettings.autoReviewEnabled())
         process.environment = env
 
         let outPipe = Pipe()
@@ -1181,6 +1207,17 @@ public struct RouterClient: Sendable {
                        detail: text.isEmpty ? "router failed" : String(text.prefix(800)))
     }
 
+    /// Plain-text prompt file for the router: owner-only, unique, and deleted
+    /// as soon as the submit returns.
+    private func writePromptText(_ text: String) throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CowcatAIRouter", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent(UUID().uuidString + ".prompt")
+        try secureWrite(text, to: url)
+        return url
+    }
+
     /// Prompt/body files can carry private conversation text, so they are
     /// created owner-only (0600) from the first byte, never world-readable.
     private func writeBody(_ body: [String: Any]) throws -> URL {
@@ -1208,6 +1245,45 @@ public struct RouterClient: Sendable {
         var finished = false
         var toolCalls: [ToolCall] = []
         let lock = NSLock()
+    }
+
+    /// Drains stderr while the child runs, retaining a bounded head for error
+    /// reporting. Waiting to read stderr after exit deadlocked on a full pipe.
+    private final class StderrBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private let eof = DispatchSemaphore(value: 0)
+        private var buffer = Data()
+        private var ended = false
+        private let limit = 64 * 1024
+
+        func append(_ data: Data) {
+            lock.lock()
+            if buffer.count < limit {
+                buffer.append(data.prefix(limit - buffer.count))
+            }
+            lock.unlock()
+        }
+
+        func finish() {
+            lock.lock()
+            let first = !ended
+            ended = true
+            lock.unlock()
+            if first { eof.signal() }
+        }
+
+        func waitForEOF() {
+            lock.lock()
+            let already = ended
+            lock.unlock()
+            if !already { _ = eof.wait(timeout: .now() + 2) }
+        }
+
+        func data() -> Data {
+            lock.lock()
+            defer { lock.unlock() }
+            return buffer
+        }
     }
 
     private struct StreamLine {

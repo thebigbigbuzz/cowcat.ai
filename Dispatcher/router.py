@@ -5730,10 +5730,16 @@ _AUTO_REVIEW_HARDCODED = (
 
 
 def auto_review_enabled():
-    """Hardcoded on for the installed dispatcher home; tests/checkouts never
-    spawn the background review. COWCAT_AI_AUTO_REVIEW=0 is a break-glass
-    off switch, not a user setting."""
-    if os.environ.get("COWCAT_AI_AUTO_REVIEW", "").strip() == "0":
+    """Reviews are on by default for the installed dispatcher home, but the
+    user can disable them in Settings (COWCAT_AI_AUTO_REVIEW=0) or config.json
+    ({"auto_review": false}). Tests/checkouts never spawn background work."""
+    raw = os.environ.get("COWCAT_AI_AUTO_REVIEW", "").strip().lower()
+    if raw in ("0", "false", "off", "no"):
+        return False
+    if raw in ("1", "true", "on", "yes"):
+        return _AUTO_REVIEW_HARDCODED
+    cfg = load_json(CONFIG_PATH, {})
+    if isinstance(cfg, dict) and cfg.get("auto_review") is False:
         return False
     return _AUTO_REVIEW_HARDCODED
 
@@ -7403,6 +7409,9 @@ def cmd_http(args):
 def _queue_dirs():
     for d in (STATE_DIR, QUEUE_DIR, QUEUE_JOBS_DIR, QUEUE_BODIES_DIR):
         os.makedirs(d, exist_ok=True)
+    # Repair legacy permissions once per process, not on every heartbeat/save.
+    if getattr(_queue_dirs, "_repaired", False):
+        return
     # Queue bodies carry prompt text: owner-only dirs, never world-readable.
     for d in (STATE_DIR, QUEUE_DIR, QUEUE_JOBS_DIR, QUEUE_BODIES_DIR):
         try:
@@ -7422,6 +7431,7 @@ def _queue_dirs():
                 os.chmod(extra, 0o600)
         except OSError:
             pass
+    _queue_dirs._repaired = True
 
 
 def _write_private(path, text):
@@ -8190,21 +8200,34 @@ def _is_unreachable_error(detail):
     return any(marker in low for marker in _UNREACHABLE_MARKERS)
 
 
+QUEUE_HEARTBEAT_SECONDS = 10
+
+
 def _queue_run_job(job):
     job_id = job["id"]
     job_env = worker_env(workspace=job.get("workspace") or workspace_label(),
                          sensitive=bool(job.get("sensitive")))
+    # Spool child output to unlinked temporary files. Pipes were drained only
+    # after the child exited, so a reply larger than the pipe buffer blocked the
+    # child and the runner waited until the job timeout.
     try:
-        proc = subprocess.Popen(
-            _queue_job_command(job), stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE, text=True,
-            env=job_env)
+        out_file = tempfile.TemporaryFile(mode="w+", encoding="utf-8")
+        err_file = tempfile.TemporaryFile(mode="w+", encoding="utf-8")
+        try:
+            proc = subprocess.Popen(
+                _queue_job_command(job), stdout=out_file,
+                stderr=err_file, text=True, env=job_env)
+        except Exception:
+            out_file.close()
+            err_file.close()
+            raise
     except Exception as e:  # noqa: BLE001
         _queue_update(job_id, status="failed", error=str(e), finished=now_iso())
         return
     _register_worker(proc)
     _queue_update(job_id, pid=proc.pid, heartbeat=now_iso())
     started = time.time()
+    last_heartbeat = started
     timeout = max(10, int(job.get("timeout")
                           or default_model_timeout(job.get("model"),
                                                    job.get("provider"),
@@ -8219,6 +8242,8 @@ def _queue_run_job(job):
                 proc.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 proc.kill()
+            out_file.close()
+            err_file.close()
             _queue_update(job_id, status="cancelled", finished=now_iso(),
                           pid=None, expected_pid=proc.pid)
             return
@@ -8230,8 +8255,16 @@ def _queue_run_job(job):
             except subprocess.TimeoutExpired:
                 proc.kill()
             break
-        _queue_update(job_id, heartbeat=now_iso(), expected_pid=proc.pid)
-    out, err = proc.communicate()
+        if time.time() - last_heartbeat >= QUEUE_HEARTBEAT_SECONDS:
+            last_heartbeat = time.time()
+            _queue_update(job_id, heartbeat=now_iso(), expected_pid=proc.pid)
+    proc.wait()
+    out_file.seek(0)
+    err_file.seek(0)
+    out = out_file.read()
+    err = err_file.read()
+    out_file.close()
+    err_file.close()
     current = queue_load(job_id) or {}
     if current.get("cancel_requested"):
         _queue_update(job_id, status="cancelled", finished=now_iso(),
@@ -8269,9 +8302,11 @@ def _queue_run_job(job):
                            cost_usd=payload.get("cost_usd"))
         except Exception:  # noqa: BLE001 - telemetry must never break a job
             pass
-        # Hardcoded silent review: grade the finished answer in a detached
-        # process. Never touches the queue, the inbox or this job record.
-        _auto_review_launch(job_id, env=job_env)
+        # Optional silent review: grade the finished answer in a detached
+        # process unless this job was submitted with the setting off. Never
+        # touches the queue, the inbox or this job record.
+        if job.get("auto_review", True) is not False:
+            _auto_review_launch(job_id, env=job_env)
         return
     terminal = rc in (4, 5, 6)
     # A negative rc is a signal death (runner restart, supervisor kill): the
@@ -8375,10 +8410,41 @@ def queue_summary():
     return counts
 
 
+def _queue_readable(job, args=None):
+    """Whether the caller may read this job's payload and result."""
+    owner = (job.get("workspace") or "").strip()
+    caller = (workspace_label() or "").strip()
+    # Legacy records with no owner remain readable for compatibility.
+    return not owner or owner == caller or _queue_operator(args)
+
+
+def _queue_assert_readable(job, action, args=None):
+    if _queue_readable(job, args):
+        return
+    fail(EXIT_TASK, "queue_not_owner",
+         "job %s belongs to workspace %r; %r may not %s it "
+         "(operator override: --force or COWCAT_AI_OPERATOR=1)"
+         % (job.get("id"), job.get("workspace", ""), workspace_label(), action),
+         owner=job.get("workspace", ""), caller=workspace_label())
+
+
+def _queue_summary_row(job):
+    """Metadata-only row for status/activity: never includes prompts or results."""
+    keys = ("id", "status", "created", "updated", "started", "finished",
+            "model", "provider", "workspace", "attempts", "timeout",
+            "priority", "error")
+    row = {key: job.get(key) for key in keys}
+    handoff = job.get("handoff")
+    if isinstance(handoff, dict):
+        row["delivery_state"] = handoff.get("delivery_state")
+    return row
+
+
 def cmd_queue_updates(args):
     job = queue_load(args.id)
     if not job:
         fail(EXIT_TASK, "queue_not_found", "no queue job '%s'" % args.id)
+    _queue_assert_readable(job, "read updates for", args)
     deadline = time.time() + max(0, args.wait)
     while True:
         events = job.get("events") or []
@@ -8403,6 +8469,7 @@ def cmd_queue_watch(args):
     job = queue_load(args.id)
     if not job:
         fail(EXIT_TASK, "queue_not_found", "no queue job '%s'" % args.id)
+    _queue_assert_readable(job, "watch", args)
     seen = int(args.since)
     while True:
         events = job.get("events") or []
@@ -8755,6 +8822,9 @@ def cmd_queue_submit(args):
                "task_class": task_class,
                "thinking_budget": thinking_budget,
                "thinking_explicit": thinking_explicit,
+               # Snapshot the visible app setting at submission: a long-lived
+               # runner's environment predates later Settings toggles.
+               "auto_review": auto_review_enabled(),
                "autoswitch": not getattr(args, "no_autoswitch", False),
                "autoswitches": 0,
                "model_chain": [args.model] + fallback_models,
@@ -8887,16 +8957,25 @@ def cmd_queue_batch(args):
 
 
 def cmd_queue_list(args):
-    jobs = queue_all()
+    jobs = [job for job in queue_all() if _queue_readable(job, args)]
     counts = queue_summary()
+    # Active work first (so a burst of newer terminal jobs cannot push it out
+    # of the activity/tool window), then newest terminal records.
+    active = [j for j in jobs if j.get("status") in ("running", "queued")]
+    active.sort(key=lambda j: (0 if j.get("status") == "running" else 1,
+                               j.get("created") or ""))
+    terminal = [j for j in jobs if j.get("status") not in ("running", "queued")]
+    terminal.sort(key=lambda j: j.get("updated") or j.get("created") or "",
+                  reverse=True)
+    shown = (active + terminal)[:max(0, args.limit)]
     if args.json:
         print(json.dumps({"schema": 1, "counts": counts,
-                          "jobs": jobs[-args.limit:]}, indent=2))
+                          "jobs": shown}, indent=2))
         return 0
     print("Queue: %(queued)d queued · %(running)d running · "
           "%(succeeded)d succeeded · %(failed)d failed · %(cancelled)d cancelled"
           % counts)
-    for job in jobs[-args.limit:]:
+    for job in shown:
         print("  %-14s %-9s %-38s ws=%s" %
               (job["id"], job.get("status", "?"), job.get("model", "?"),
                job.get("workspace", "?")))
@@ -8907,6 +8986,7 @@ def cmd_queue_get(args):
     job = queue_load(args.id)
     if not job:
         fail(EXIT_TASK, "queue_not_found", "no queue job '%s'" % args.id)
+    _queue_assert_readable(job, "read", args)
     if args.json:
         print(json.dumps(job, indent=2))
     else:
@@ -9106,6 +9186,7 @@ def cmd_queue_wait(args):
         job = queue_load(args.id)
         if not job:
             fail(EXIT_TASK, "queue_not_found", "no queue job '%s'" % args.id)
+        _queue_assert_readable(job, "wait on", args)
         if _queue_terminal(job):
             if job.get("status") == "succeeded":
                 if args.json:
@@ -9335,9 +9416,10 @@ def cmd_queue_run(args):
         signal.signal(signal.SIGINT, previous_int)
 
 def cmd_queue_status(args):
-    jobs = queue_all()
+    jobs = [job for job in queue_all() if _queue_readable(job, args)]
     counts = queue_summary()
-    recent = sorted(jobs, key=lambda j: j.get("updated", ""), reverse=True)[:10]
+    recent_jobs = sorted(jobs, key=lambda j: j.get("updated", ""), reverse=True)[:10]
+    recent = [_queue_summary_row(job) for job in recent_jobs]
     if args.json:
         # `home`/`state_dir` let a client find a job's record on disk without
         # re-deriving the router's home logic (checkout vs .app bundle).
@@ -9591,14 +9673,12 @@ def cmd_interact(args):
         # a multi-hundred-KB prompt cannot hit ARG_MAX on the submit hop.
         prompt_text = (sys.stdin.read() if getattr(args, "prompt_stdin", False)
                        else "") or args.prompt or args.task
-        if getattr(args, "prompt_stdin", False) \
-                or len(prompt_text) > _INTERACT_ARGV_LIMIT:
-            fd, _tmp_prompt = tempfile.mkstemp(prefix="interact_", suffix=".prompt")
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(prompt_text)
-            qargs += ["--prompt-file", _tmp_prompt]
-        else:
-            qargs += ["--prompt", prompt_text]
+        # Every prompt takes the private-file hop; argv (ps/diagnostics) must
+        # never carry task text, however short.
+        fd, _tmp_prompt = tempfile.mkstemp(prefix="interact_", suffix=".prompt")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(prompt_text)
+        qargs += ["--prompt-file", _tmp_prompt]
     if getattr(args, "schedule", None):
         qargs += ["--schedule", args.schedule]
     qargs += ["--priority", args.priority,
@@ -11984,11 +12064,15 @@ def main():
 
     qp = qs.add_parser("list", help="list tracked queue jobs")
     qp.add_argument("--limit", type=int, default=50)
+    qp.add_argument("--force", action="store_true",
+                    help="operator override: include every workspace")
     qp.add_argument("--json", action="store_true")
     qp.set_defaults(func=cmd_queue_list)
 
     qp = qs.add_parser("get", help="get a queue job and its result")
     qp.add_argument("--id", required=True)
+    qp.add_argument("--force", action="store_true",
+                    help="operator override: read across workspaces")
     qp.add_argument("--json", action="store_true")
     qp.set_defaults(func=cmd_queue_get)
 
@@ -12001,10 +12085,14 @@ def main():
     qp = qs.add_parser("wait", help="wait for a job result")
     qp.add_argument("--id", required=True)
     qp.add_argument("--timeout", type=float, default=300)
+    qp.add_argument("--force", action="store_true",
+                    help="operator override: read across workspaces")
     qp.add_argument("--json", action="store_true")
     qp.set_defaults(func=cmd_queue_wait)
 
     qp = qs.add_parser("status", help="queue counts and recent jobs")
+    qp.add_argument("--force", action="store_true",
+                    help="operator override: include every workspace")
     qp.add_argument("--json", action="store_true")
     qp.set_defaults(func=cmd_queue_status)
 
@@ -12031,12 +12119,16 @@ def main():
     qp.add_argument("--id", required=True)
     qp.add_argument("--since", type=int, default=0)
     qp.add_argument("--wait", type=float, default=0)
+    qp.add_argument("--force", action="store_true",
+                    help="operator override: read across workspaces")
     qp.add_argument("--json", action="store_true")
     qp.set_defaults(func=cmd_queue_updates)
 
     qp = qs.add_parser("watch", help="stream job events until terminal")
     qp.add_argument("--id", required=True)
     qp.add_argument("--since", type=int, default=0)
+    qp.add_argument("--force", action="store_true",
+                    help="operator override: read across workspaces")
     qp.set_defaults(func=cmd_queue_watch)
 
     qp = qs.add_parser("inbox", help="read completion notifications")

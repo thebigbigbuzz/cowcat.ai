@@ -936,7 +936,8 @@ class RouterTest(unittest.TestCase):
             run = self.run_router("queue", "run", "--workers", "1",
                                   "--idle-timeout", "2", timeout=60)
             self.assertEqual(run.returncode, 0, run.stderr)
-            updates = self.run_router("queue", "updates", "--id", job_id, "--json")
+            updates = self.run_router("queue", "updates", "--id", job_id, "--json",
+                                      env={"MODEL_ROUTER_WORKSPACE": "AsyncWS"})
             events = json.loads(updates.stdout)["events"]
             self.assertGreaterEqual(len(events), 2)
             inbox = self.run_router("queue", "inbox", "--workspace", "AsyncWS",
@@ -958,7 +959,8 @@ class RouterTest(unittest.TestCase):
                                   "--idle-timeout", "2", timeout=60,
                                   env={"LMSTUDIO_BASE_URL": "http://127.0.0.1:%d/v1" % server.port})
             self.assertEqual(run.returncode, 0, run.stderr)
-            got = self.run_router("queue", "get", "--id", job_id, "--json")
+            got = self.run_router("queue", "get", "--id", job_id, "--json",
+                                  env={"MODEL_ROUTER_WORKSPACE": "AsyncCloud"})
             payload = json.loads(got.stdout)
             self.assertEqual(payload["status"], "succeeded", payload.get("error"))
             self.assertEqual(payload["result"]["reply"], "openai-ok")
@@ -1067,8 +1069,9 @@ class RouterTest(unittest.TestCase):
             run = self.run_router("queue", "run", "--workers", "1",
                                   "--idle-timeout", "2", timeout=120, env=env)
             self.assertEqual(run.returncode, 0, run.stderr)
-            got = json.loads(self.run_router("queue", "get", "--id", job_id,
-                                             "--json").stdout)
+            got = json.loads(self.run_router(
+                "queue", "get", "--id", job_id, "--json",
+                env={"MODEL_ROUTER_WORKSPACE": "AsyncEmpty"}).stdout)
             self.assertEqual(got["status"], "failed", got)
             self.assertIn("empty_reply", got["error"])
 

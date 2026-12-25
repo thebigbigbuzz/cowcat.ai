@@ -69,6 +69,21 @@ class AutoReviewCapTest(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_user_setting_can_disable_installed_reviews(self):
+        mod, tmp = fresh_router()
+        try:
+            mod._AUTO_REVIEW_HARDCODED = True
+            self.assertTrue(mod.auto_review_enabled())
+            path = os.path.join(tmp, "config.json")
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump({"api_key": "dummy", "auto_review": False}, fh)
+            self.assertFalse(mod.auto_review_enabled())
+            os.environ["COWCAT_AI_AUTO_REVIEW"] = "1"
+            self.assertTrue(mod.auto_review_enabled())
+        finally:
+            os.environ.pop("COWCAT_AI_AUTO_REVIEW", None)
+            shutil.rmtree(tmp, ignore_errors=True)
+
 
 class AutoReviewSlotSecurityTest(unittest.TestCase):
     """The slot path arrives through the environment; it must not be a delete
@@ -171,6 +186,145 @@ class WorkerEnvTest(unittest.TestCase):
             self.assertNotIn("PYTHONPATH", out)
             self.assertNotIn("PYTHONHOME", out)
             self.assertEqual(out.get("PATH"), "/usr/bin")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class QueueReadIsolationTest(unittest.TestCase):
+    """Results are private to the submitting workspace; operator access is explicit."""
+
+    def tearDown(self):
+        os.environ.pop("MODEL_ROUTER_HOME", None)
+        os.environ.pop("MODEL_ROUTER_WORKSPACE", None)
+        os.environ.pop("COWCAT_AI_OPERATOR", None)
+
+    def cli(self, tmp, workspace, *args):
+        env = clean_env()
+        env["MODEL_ROUTER_HOME"] = tmp
+        env["MODEL_ROUTER_WORKSPACE"] = workspace
+        return subprocess.run(
+            [sys.executable, os.path.join(tmp, "router.py")] + list(args),
+            cwd=tmp, capture_output=True, text=True, timeout=30, env=env)
+
+    def test_private_result_requires_owner_or_operator(self):
+        mod, tmp = fresh_router()
+        try:
+            p = self.cli(tmp, "alpha", "queue", "submit", "--model",
+                         "models/gemini-flash-lite-latest", "--prompt",
+                         "alpha secret task", "--no-start", "--json")
+            self.assertEqual(p.returncode, 0, p.stderr)
+            jid = json.loads(p.stdout)["id"]
+            path = mod._queue_path(jid)
+            job = mod.queue_load(jid)
+            job.update(status="succeeded", result={"reply": "ALPHA-PRIVATE-RESULT"})
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump(job, fh)
+            denied = self.cli(tmp, "beta", "queue", "get", "--id", jid, "--json")
+            self.assertEqual(denied.returncode, 3, denied.stdout)
+            self.assertNotIn("ALPHA-PRIVATE-RESULT", denied.stdout + denied.stderr)
+            listed = self.cli(tmp, "beta", "queue", "list", "--json")
+            self.assertNotIn("alpha secret task", listed.stdout)
+            self.assertNotIn(jid, listed.stdout)
+            own = self.cli(tmp, "alpha", "queue", "get", "--id", jid, "--json")
+            self.assertEqual(own.returncode, 0, own.stderr)
+            self.assertIn("ALPHA-PRIVATE-RESULT", own.stdout)
+            operator = self.cli(tmp, "beta", "queue", "get", "--id", jid,
+                                "--force", "--json")
+            self.assertEqual(operator.returncode, 0, operator.stderr)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_list_keeps_active_jobs_before_terminal_noise(self):
+        mod, tmp = fresh_router()
+        try:
+            now = mod.now_iso()
+            mod.queue_save({"id": "qactive", "status": "running", "model": "m",
+                            "workspace": "alpha", "created": "2026-01-01T00:00:00-08:00",
+                            "updated": now})
+            mod.queue_save({"id": "qdone", "status": "succeeded", "model": "m",
+                            "workspace": "alpha", "created": "2026-12-01T00:00:00-08:00",
+                            "updated": now, "result": {"reply": "large result"}})
+            p = self.cli(tmp, "alpha", "queue", "list", "--limit", "1", "--json")
+            self.assertEqual(p.returncode, 0, p.stderr)
+            jobs = json.loads(p.stdout)["jobs"]
+            self.assertEqual([j["id"] for j in jobs], ["qactive"])
+            status = self.cli(tmp, "alpha", "queue", "status", "--json")
+            rows = json.loads(status.stdout)["recent"]
+            self.assertTrue(rows)
+            self.assertTrue(all("result" not in row and "dispatch_task" not in row
+                                for row in rows))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class AutoReviewPerJobTest(unittest.TestCase):
+    def tearDown(self):
+        os.environ.pop("MODEL_ROUTER_HOME", None)
+
+    def test_job_submitted_with_review_off_skips_review(self):
+        mod, tmp = fresh_router()
+        try:
+            jid = "qnoreview"
+            mod.queue_save({"id": jid, "status": "queued", "model": "m",
+                            "provider": "lmstudio-local", "workspace": "alpha",
+                            "attempts": 0, "max_attempts": 1, "timeout": 10,
+                            "auto_review": False, "prompt_file": None,
+                            "body_file": None})
+            mod._queue_job_command = lambda job: [
+                sys.executable, "-c",
+                'print(\'{"reply": "ok", "duration_s": 0.1}\')']
+            launched = []
+            mod._auto_review_launch = lambda *a, **k: launched.append(a) or True
+            mod._queue_run_job(mod.queue_load(jid))
+            self.assertEqual(mod.queue_load(jid).get("status"), "succeeded")
+            self.assertEqual(launched, [])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_submit_snapshots_current_setting(self):
+        mod, tmp = fresh_router()
+        try:
+            env = clean_env()
+            env.update(MODEL_ROUTER_HOME=tmp, MODEL_ROUTER_WORKSPACE="alpha",
+                       COWCAT_AI_AUTO_REVIEW="0")
+            p = subprocess.run(
+                [sys.executable, os.path.join(tmp, "router.py"), "queue", "submit",
+                 "--model", "models/gemini-flash-lite-latest", "--prompt", "hi",
+                 "--no-start", "--json"],
+                cwd=tmp, capture_output=True, text=True, timeout=30, env=env)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            job = mod.queue_load(json.loads(p.stdout)["id"])
+            self.assertIs(job.get("auto_review"), False)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class QueueLargeOutputTest(unittest.TestCase):
+    """The runner must drain child output while it runs, not only after exit."""
+
+    def tearDown(self):
+        os.environ.pop("MODEL_ROUTER_HOME", None)
+
+    def test_large_stdout_does_not_block_until_timeout(self):
+        mod, tmp = fresh_router()
+        try:
+            jid = "qlargeoutput"
+            mod.queue_save({"id": jid, "status": "queued", "model": "m",
+                            "provider": "lmstudio-local", "workspace": "alpha",
+                            "attempts": 0, "max_attempts": 1, "timeout": 2,
+                            "prompt_file": None, "body_file": None})
+            mod._queue_job_command = lambda job: [
+                sys.executable, "-c",
+                "import json; print(json.dumps({'reply': 'x' * 200000}))"]
+            mod._auto_review_launch = lambda *a, **k: False
+            job = mod.queue_load(jid)
+            started = __import__("time").time()
+            mod._queue_run_job(job)
+            elapsed = __import__("time").time() - started
+            done = mod.queue_load(jid)
+            self.assertEqual(done.get("status"), "succeeded", done.get("error"))
+            self.assertEqual(len(done["result"]["reply"]), 200000)
+            self.assertLess(elapsed, 1.5)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

@@ -159,9 +159,10 @@ enum DispatcherTools {
                  ["id"]),
             spec("dispatcher_jobs",
                  """
-                 This workspace's dispatched jobs, newest first.
+                 This workspace's dispatched jobs, active first then newest finished.
                  """,
-                 ["limit": ["type": "integer", "description": "Maximum jobs to return. Default 20."]],
+                 ["limit": ["type": "integer", "description": "Maximum jobs to return. Default 20."],
+                  "detail": ["type": "boolean", "description": "Raw job records for this workspace. Default false."]],
                  []),
             spec("dispatcher_inbox",
                  """
@@ -275,16 +276,20 @@ enum DispatcherTools {
                 var inlinePrompt = nonEmpty(args["prompt"])
                 var promptFile: URL?
                 defer { if let promptFile { DispatcherTools.removePromptFile(promptFile) } }
+                let promptCap = min(max(int(args["max_prompt_chars"]) ?? 6_000, 400), 100_000)
                 do {
                     // Non-token channel: a path or memory ref is read here and
                     // handed to the router as a file, so its bytes never enter
-                    // this conversation.
+                    // this conversation. Apply the advertised prompt cap to
+                    // the final composed file too, not only inline prompts.
                     if let reference = try DispatcherTools.reference(
                         from: args, workspace: context) {
                         let instruction = nonEmpty(args["instruction"])
                             ?? (task.isEmpty ? "Review the referenced file." : task)
-                        promptFile = try DispatcherTools.writePromptFile(
-                            [instruction, reference.text].joined(separator: "\n\n"))
+                        let body = DispatcherTools.boundedPrompt(
+                            [instruction, reference.text].joined(separator: "\n\n"),
+                            cap: promptCap)
+                        promptFile = try DispatcherTools.writePromptFile(body)
                         task = String(instruction.prefix(200))
                         inlinePrompt = nil
                     }
@@ -296,11 +301,7 @@ enum DispatcherTools {
                 }
                 // Hard prompt cap: a pasted file must not blow the budget.
                 let rawPrompt = inlinePrompt ?? task
-                let promptCap = min(max(int(args["max_prompt_chars"]) ?? 6_000, 400), 100_000)
-                let prompt = rawPrompt.count > promptCap
-                    ? String(rawPrompt.prefix(promptCap))
-                        + "\n[...truncated \(rawPrompt.count - promptCap) chars]"
-                    : rawPrompt
+                let prompt = DispatcherTools.boundedPrompt(rawPrompt, cap: promptCap)
                 // The task line is routing metadata, not a payload: keep it short.
                 task = String(task.prefix(200))
                 let payload = try await router.interact(
@@ -749,20 +750,34 @@ enum DispatcherTools {
         jobTypes: [String],
         fetch: @escaping @Sendable (_ jobType: String) async throws -> [String: Any]
     ) async -> String {
-        var lines: [String] = []
-        for type in jobTypes.prefix(6) {
-            do {
-                lines.append(planLine(jobType: type, result: try await fetch(type)))
-            } catch {
-                let detail: String
-                if let failure = error as? RouterClient.Failure {
-                    detail = "\(failure.kind): \(failure.detail)"
-                } else {
-                    detail = error.localizedDescription
+        let wanted = Array(jobTypes.prefix(6))
+        var ordered = [String?](repeating: nil, count: wanted.count)
+        // Bounded concurrency (3) keeps registry/network probes from stampeding
+        // while cutting up to six sequential subprocess round-trips.
+        for start in stride(from: 0, to: wanted.count, by: 3) {
+            let end = min(start + 3, wanted.count)
+            await withTaskGroup(of: (Int, String).self) { group in
+                for index in start..<end {
+                    let type = wanted[index]
+                    group.addTask {
+                        do {
+                            return (index, planLine(jobType: type,
+                                                    result: try await fetch(type)))
+                        } catch {
+                            let detail: String
+                            if let failure = error as? RouterClient.Failure {
+                                detail = "\(failure.kind): \(failure.detail)"
+                            } else {
+                                detail = error.localizedDescription
+                            }
+                            return (index, "\(type): unavailable (\(detail))")
+                        }
+                    }
                 }
-                lines.append("\(type): unavailable (\(detail))")
+                for await (index, line) in group { ordered[index] = line }
             }
         }
+        let lines = ordered.compactMap { $0 }
         return lines.isEmpty ? "no job types" : lines.joined(separator: "\n")
     }
 
@@ -961,7 +976,8 @@ enum DispatcherTools {
     /// Decode an item that may carry `path` or `ref` instead of inline text.
     /// A referenced file is composed with its instruction and written to a
     /// private prompt file; the item still yields exactly one result line.
-    static func resolveBatchItem(_ item: Any, workspace: URL?) -> BatchItem? {
+    static func resolveBatchItem(_ item: Any, workspace: URL?,
+                                 promptCap: Int = 6_000) -> BatchItem? {
         let normalized = normalizedBatchItem(item)
         guard let obj = normalized as? [String: Any] else {
             return decodeBatchItem(normalized)
@@ -989,8 +1005,9 @@ enum DispatcherTools {
         }
         let instruction = (obj["instruction"] as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let body = [instruction, reference.text].filter { !$0.isEmpty }
-            .joined(separator: "\n\n")
+        let body = boundedPrompt(
+            [instruction, reference.text].filter { !$0.isEmpty }.joined(separator: "\n\n"),
+            cap: min(max(promptCap, 400), 100_000))
         guard let file = try? writePromptFile(body) else { return nil }
         return BatchItem(prompt: instruction.isEmpty ? "Review the referenced file." : instruction,
                          delivery: delivery, file: file,
@@ -1085,54 +1102,61 @@ enum DispatcherTools {
                                      _ maxOutputTokens: Int?,
                                      _ thinkingBudget: Int?) async throws -> [String: Any]
     ) async -> String {
-        var lines: [String] = []
-        for (index, item) in items.enumerated() {
-            if index >= 8 {
-                // One line per input item contract (final-review I6a): over-cap
-                // items are explicit errors, never silent drops.
-                lines.append("error:\(index):over_limit")
-                continue
-            }
-            guard let decoded = resolveBatchItem(item, workspace: workspace) else {
-                let failure = batchItemFailure(item, workspace: workspace)
-                lines.append(batchErrorLine(index, kind: failure.kind,
-                                            detail: failure.detail))
-                continue
-            }
-            defer { if let file = decoded.file { removePromptFile(file) } }
-            do {
-                // Inline prompts are capped like the single-submit path, and
-                // say so: a silent cut is worse than a visible one.
-                let raw = decoded.prompt
-                let clipped = raw.count > promptCap
-                    ? String(raw.prefix(promptCap))
-                        + "\n[...truncated \(raw.count - promptCap) chars]"
-                    : raw
-                let payload = try await submit(clipped,
-                                               decoded.file?.path,
-                                               decoded.delivery, maxOutputTokens,
-                                               decoded.thinkingBudget ?? thinkingBudget)
-                let id = payload["interaction_id"] as? String
-                    ?? payload["job_id"] as? String
-                    ?? payload["id"] as? String ?? "?"
-                let state = (payload["status"] as? String) ?? "queued"
-                var line = "\(id):\(state)"
-                if let handoff = payload["handoff"] as? [String: Any],
-                   let events = handoff["events"] as? [[String: Any]],
-                   events.contains(where: { ($0["kind"] as? String) == "fallback" }) {
-                    line += ":fallback:\((handoff["requested_delivery"] as? String) ?? "?")"
+        let prepared = Array(items.enumerated()).prefix(8)
+        let overLimit = items.dropFirst(8).enumerated().map {
+            "error:\($0.offset + 8):over_limit"
+        }
+        var ordered = [String?](repeating: nil, count: prepared.count)
+        // Submit in bounds of four, preserving one ordered line per input item.
+        for start in stride(from: 0, to: prepared.count, by: 4) {
+            let end = min(start + 4, prepared.count)
+            await withTaskGroup(of: (Int, String).self) { group in
+                for position in start..<end {
+                    let index = prepared[position].offset
+                    let item = prepared[position].element
+                    let copy = promptCap
+                    group.addTask {
+                        guard let decoded = resolveBatchItem(
+                            item, workspace: workspace, promptCap: copy) else {
+                            let failure = batchItemFailure(item, workspace: workspace)
+                            return (position, batchErrorLine(
+                                index, kind: failure.kind, detail: failure.detail))
+                        }
+                        defer { if let file = decoded.file { removePromptFile(file) } }
+                        do {
+                            let clipped = boundedPrompt(decoded.prompt, cap: copy)
+                            let payload = try await submit(
+                                clipped, decoded.file?.path, decoded.delivery,
+                                maxOutputTokens,
+                                decoded.thinkingBudget ?? thinkingBudget)
+                            let id = payload["interaction_id"] as? String
+                                ?? payload["job_id"] as? String
+                                ?? payload["id"] as? String ?? "?"
+                            let state = (payload["status"] as? String) ?? "queued"
+                            var line = "\(id):\(state)"
+                            if let handoff = payload["handoff"] as? [String: Any],
+                               let events = handoff["events"] as? [[String: Any]],
+                               events.contains(where: {
+                                   ($0["kind"] as? String) == "fallback"
+                               }) {
+                                line += ":fallback:\((handoff["requested_delivery"] as? String) ?? "?")"
+                            }
+                            return (position, line)
+                        } catch {
+                            if let failure = error as? RouterClient.Failure {
+                                return (position, batchErrorLine(
+                                    index, kind: failure.kind, detail: failure.detail))
+                            }
+                            return (position, batchErrorLine(
+                                index, kind: "submit_failed",
+                                detail: error.localizedDescription))
+                        }
+                    }
                 }
-                lines.append(line)
-            } catch {
-                if let failure = error as? RouterClient.Failure {
-                    lines.append(batchErrorLine(index, kind: failure.kind,
-                                                detail: failure.detail))
-                } else {
-                    lines.append(batchErrorLine(index, kind: "submit_failed",
-                                                detail: error.localizedDescription))
-                }
+                for await (position, line) in group { ordered[position] = line }
             }
         }
+        let lines = ordered.compactMap { $0 } + overLimit
         return lines.isEmpty ? "submit failed" : lines.joined(separator: "\n")
     }
 
@@ -1227,7 +1251,12 @@ enum DispatcherTools {
             }
             if allTerminal || Date() >= deadline { break }
             if Task.isCancelled { break }
-            do { try await Task.sleep(nanoseconds: 400_000_000) } catch { break }
+            // One-second cadence: a subprocess per ID every 400 ms was costly
+            // and the router results are durable; terminal jobs are never missed.
+            let remaining = deadline.timeIntervalSinceNow
+            if remaining <= 0 { break }
+            let wait = UInt64(min(1.0, remaining) * 1_000_000_000)
+            do { try await Task.sleep(nanoseconds: wait) } catch { break }
         }
         return batchResultLines(latest, includeDone: includeDone, cap: cap)
             .joined(separator: "\n")
@@ -1444,6 +1473,13 @@ enum DispatcherTools {
         return nil
     }
 
+    /// Applies the advertised prompt cap once, with a visible truncation marker.
+    static func boundedPrompt(_ raw: String, cap: Int) -> String {
+        guard raw.count > cap else { return raw }
+        return String(raw.prefix(cap))
+            + "\n[...truncated \(raw.count - cap) chars]"
+    }
+
     static func resolveRef(_ raw: String, workspace: URL?) throws -> Reference {
         guard raw.hasPrefix("memory:") else { throw ChannelError.badRef(raw) }
         var rest = String(raw.dropFirst("memory:".count))
@@ -1457,13 +1493,24 @@ enum DispatcherTools {
         } else {
             store = MemoryAccess.workspaceStore(workspace ?? MemoryAccess.activeWorkspaceURL)
         }
-        guard !rest.isEmpty else { throw ChannelError.badRef(raw) }
+        guard !rest.isEmpty, MasterMemory.slugIsValid(rest) else {
+            throw ChannelError.badRef(raw)
+        }
+        let noteURL = store.appendingPathComponent(rest + ".md")
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: noteURL.path),
+              (attributes[.type] as? FileAttributeType) != .typeDirectory else {
+            throw ChannelError.unreadable(raw)
+        }
+        // Check the original file size before read's truncating limit: an
+        // oversized note must be refused as too large, never accepted clipped.
+        let originalBytes = (attributes[.size] as? NSNumber)?.intValue ?? 0
+        guard originalBytes <= maxReferenceBytes else {
+            throw ChannelError.tooLarge(originalBytes)
+        }
         guard let text = try? MasterMemory.read(rest, in: store,
                                                limit: maxReferenceBytes) else {
             throw ChannelError.unreadable(raw)
         }
-        let bytes = text.utf8.count
-        guard bytes <= maxReferenceBytes else { throw ChannelError.tooLarge(bytes) }
         return Reference(text: text, label: rest)
     }
 

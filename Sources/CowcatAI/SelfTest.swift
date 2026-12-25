@@ -5343,6 +5343,31 @@ extension SelfTest {
         checks["batch_outside_roots_line"] =
             batchErrBox.text.hasPrefix("error:0:outside_roots: ")
             && batchErrBox.text.contains("copy it into the workspace folder")
+        final class PromptCapBox: @unchecked Sendable {
+            var body = ""
+        }
+        let promptCapBox = PromptCapBox()
+        let promptCapSem = DispatchSemaphore(value: 0)
+        let longReference = channelRoot.appendingPathComponent("long-reference.txt")
+        try? String(repeating: "z", count: 7_000)
+            .write(to: longReference, atomically: true, encoding: .utf8)
+        Task {
+            _ = await DispatcherTools.runDispatcherBatch(
+                [["path": "long-reference.txt"]], maxOutputTokens: nil,
+                promptCap: 400, workspace: channelRoot) { _, promptFile, _, _, _ in
+                if let promptFile,
+                   let body = try? String(contentsOfFile: promptFile, encoding: .utf8) {
+                    promptCapBox.body = body
+                }
+                return ["job_id": "q", "status": "queued"]
+            }
+            promptCapSem.signal()
+        }
+        promptCapSem.wait()
+        checks["referenced prompt obeys max_prompt_chars"] =
+            promptCapBox.body.contains("truncated")
+            && promptCapBox.body.count < 600
+        try? FileManager.default.removeItem(at: longReference)
         checks["prompt_file_is_private"] = {
             guard let file = try? DispatcherTools.writePromptFile("x") else { return false }
             defer { DispatcherTools.removePromptFile(file) }
@@ -5352,6 +5377,59 @@ extension SelfTest {
             }
             return mode(file.path) == 0o600
                 && mode(file.deletingLastPathComponent().path) == 0o700
+        }()
+        // Inline prompt payloads must never appear in subprocess argv.
+        checks["interact prompt avoids process arguments"] = {
+            let dir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("argv-probe-\(UUID().uuidString.prefix(6))")
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let log = dir.appendingPathComponent("args.txt")
+            let probe = dir.appendingPathComponent("probe.sh")
+            let script = "#!/bin/sh\nprintf '%s\\n' \"$@\" > '\(log.path)'\nprintf '{}\\n'\n"
+            try? script.write(to: probe, atomically: true, encoding: .utf8)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700],
+                                                  ofItemAtPath: probe.path)
+            let fakeRouter = dir.appendingPathComponent("router.py")
+            try? "# probe".write(to: fakeRouter, atomically: true, encoding: .utf8)
+            guard let client = RouterClient(scriptURL: fakeRouter, pythonURL: probe) else {
+                return false
+            }
+            let sem = DispatchSemaphore(value: 0)
+            Task {
+                _ = try? await client.interact(task: "safe", prompt: "PROMPT-SECRET-9371")
+                sem.signal()
+            }
+            guard sem.wait(timeout: .now() + 5) == .success else { return false }
+            let args = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+            return !args.contains("PROMPT-SECRET-9371")
+        }()
+        // A child that fills stderr before exiting must not hold the stream open.
+        checks["stream drains stderr concurrently"] = {
+            let dir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("stderr-probe-\(UUID().uuidString.prefix(6))")
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let probe = dir.appendingPathComponent("probe.sh")
+            let script = "#!/bin/sh\n/usr/bin/python3 -c 'import sys; sys.stderr.write(\"e\"*200000)'\nexit 1\n"
+            try? script.write(to: probe, atomically: true, encoding: .utf8)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700],
+                                                  ofItemAtPath: probe.path)
+            let fakeRouter = dir.appendingPathComponent("router.py")
+            try? "# probe".write(to: fakeRouter, atomically: true, encoding: .utf8)
+            guard let client = RouterClient(scriptURL: fakeRouter, pythonURL: probe) else {
+                return false
+            }
+            let sem = DispatchSemaphore(value: 0)
+            let task = Task {
+                do {
+                    for try await _ in client.streamEvents(model: "m", body: [:]) {}
+                } catch {}
+                sem.signal()
+            }
+            let done = sem.wait(timeout: .now() + 5) == .success
+            if !done { task.cancel() }
+            return done
         }()
         checks["slice_reports_bounds"] =
             DispatcherTools.sliceText("abcdefghij", offset: 3, limit: 4)
@@ -6009,6 +6087,13 @@ else:
             for: "http://10.0.0.9:1234/v1", in: wsList) == nil
         let wakeSuite = VolatileDefaults()
         checks["wake_default_on"] = RouterControlSettings.wakeLocalModelsEnabled(defaults: wakeSuite)
+        checks["auto_review_default_on"] = RouterControlSettings.autoReviewEnabled(defaults: wakeSuite)
+        wakeSuite.set(false, forKey: RouterControlSettings.autoReviewKey)
+        checks["auto_review_off_persists"] = !RouterControlSettings.autoReviewEnabled(defaults: wakeSuite)
+        let reviewOffEnv = RouterClient.subprocessEnvironment(
+            primaryModel: nil, wakeLocalValue: "0", mobileMode: false,
+            autoReviewEnabled: false)
+        checks["auto_review_env_export"] = reviewOffEnv["COWCAT_AI_AUTO_REVIEW"] == "0"
         wakeSuite.set(false, forKey: RouterControlSettings.wakeLocalKey)
         checks["wake_off_persists"] = !RouterControlSettings.wakeLocalModelsEnabled(defaults: wakeSuite)
         checks["mobile_dispatcher_off_by_default"] =

@@ -67,9 +67,10 @@ enforcement; this document explains the contract.
 
 ## No unencrypted PII
 
-`MasterMemory.write` (and therefore promotion, which goes through it) refuses
-content matching high-confidence PII/credential shapes, and `memory_validate`
-reports existing hits:
+`MasterMemory.write` (and therefore promotion, which goes through it), archive
+reasons and poll topics refuse content matching high-confidence PII/credential
+shapes. `memory_validate` reports existing hits in notes, the index, `archive/`
+and `polls/`:
 
 - email addresses (scp remotes like `git@github.com:org/repo` and
   `user@host.local`/`.lan` machine references are excluded),
@@ -77,11 +78,13 @@ reports existing hits:
 - government IDs (SSN shape),
 - payment card numbers (13–19 digits, confirmed by Luhn),
 - private key blocks,
-- API keys (`ghp_…`, `github_pat_…`, `sk-…`, `AIza…`, `AKIA…`, `xox…`).
+- API keys (`ghp_…`, `github_pat_…`, `sk-…`, `AIza…`, `AKIA…`, `xox…`),
+- explicitly labeled personal names (`full name: …`, `my name is …`),
+- numbered street addresses (`123 Main Street`).
 
-Refusals name only the category, never the matched value. Names, postal
+Refusals name only the category, never the matched value. Generic names,
 addresses and other personal details are forbidden by the same rule even where
-no detector can catch them. Sensitive facts belong in the Keychain or an
+no detector can catch them without false positives. Sensitive facts belong in the Keychain or an
 encrypted bundle, with only a pointer or ciphertext in memory (for example
 `api-keys-encrypted.md`). Operational identifiers needed for shared-hardware
 runbooks (hostnames, LAN addresses, local usernames, service account labels)
@@ -101,10 +104,15 @@ are permitted only when general and no more specific than the runbook needs.
   pointers, size and index caps, dangling `[[links]]` and PII.
 - `memory_due` lists notes whose `review: YYYY-MM-DD` has passed.
 - Promotion (workspace → master) and deletion (master) are **poll-gated**:
-  `memory_poll` writes a ballot under `polls/`; the operation is refused unless
-  the ballot's own line approves that exact slug (`ballotApproves`). Archive
-  (`memory_archive`) retires a note to `archive/`, removes its pointer,
-  repoints inbound `[[links]]` and records why in `archive/ARCHIVE.md`.
+  `memory_poll` writes a unique ballot under `polls/` with unchecked `- [ ]`
+  lines. The operation is refused unless the user changes the exact slug's
+  approve line to `- [x] slug — approve`; an exact `Action:` line and a bare,
+  generated poll ID are also required. Archive (`memory_archive`) retires a
+  note to `archive/`, removes its pointer, repoints inbound `[[links]]` and
+  records why in `archive/ARCHIVE.md`.
+- Legacy-layout migration removes the old directory only after every child
+  moved. Destination collisions and failed moves leave the legacy source in
+  place for reconciliation instead of deleting it.
 
 ## Content placement
 

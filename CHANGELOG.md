@@ -4,6 +4,37 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## Unreleased
+### Fixed
+- **Poll approval integrity.** Fresh unchecked `- [ ]` ballots no longer
+  authorize promotion or deletion; an explicit checked `- [x]` line, exact
+  action line and validated bare poll ID are required. Ballots now use unique
+  names so same-day polls cannot overwrite each other. Archive reasons and poll
+  topics are PII-guarded, and validation covers `archive/` and `polls/`.
+- **Memory migration safety.** Destination collisions or move failures leave
+  legacy source files in place instead of deleting unmoved notes.
+- **Memory consistency.** Unknown scopes are refused; symlinked workspaces share
+  one canonical store folder; index transactions use an interprocess file lock;
+  PII detection adds labeled names and numbered street addresses.
+- **Queue read isolation.** Reads, updates, waits and watches are restricted to
+  the submitting workspace unless an operator explicitly uses `--force`; queue
+  status returns metadata only, and active jobs stay visible ahead of newer
+  terminal records.
+- **Dispatcher process reliability.** Queue workers spool child output to
+  temporary files, preventing large replies from blocking until timeout;
+  Gemini streaming drains stderr concurrently; inline prompts use owner-only
+  files instead of process arguments.
+- **Referenced prompt caps.** Path/memory references now obey
+  `max_prompt_chars`, including batch items; oversized notes are checked before
+  a truncated read.
+
+### Changed
+- **Dispatcher efficiency.** Queue heartbeats write every 10 s, permission
+  repair runs once per process, batch polling uses a one-second cadence,
+  planning/batch submission use bounded ordered concurrency, and the new
+  Settings toggle “Review finished queue jobs” can disable silent post-job
+  reviews to save model calls/tokens.
+
 ## v0.72.10.46 — 2026-12-24
 ### Changed
 - **One memory root (core operational mandate).** All memory stores now live

@@ -610,6 +610,8 @@ extension SelfTest {
             ("card", "card 4111 1111 1111 1111", true),
             ("private key", privateKeyHeader, true),
             ("api key", "ghp_" + String(repeating: "a", count: 30), true),
+            ("labeled name", "full name: Jane Doe", true),
+            ("postal address", "deliver to 123 Main Street", true),
             ("git remote", "git" + at + "github.com:thebigbigbuzz/cowcat.ai.git", false),
             ("machine host", "ssh bunger" + at + "Benjamins-MacBook-Air.local", false),
             ("plain prose", "Evidence before assertions.", false),
@@ -666,16 +668,29 @@ extension SelfTest {
             name: "memory_poll",
             argumentsJSON: "{\"topic\":\"promotion\",\"action\":\"promote\","
                 + "\"names\":[\"ws-rule\"]}")
-        let promotePoll = ((try? fm.contentsOfDirectory(at: root.appendingPathComponent("polls"),
-                                                        includingPropertiesForKeys: nil)) ?? [])
-            .first { $0.lastPathComponent.contains("promotion") }?
+        let promotePollURL = ((try? fm.contentsOfDirectory(at: root.appendingPathComponent("polls"),
+                                                         includingPropertiesForKeys: nil)) ?? [])
+            .first { $0.lastPathComponent.contains("promotion") }
+        let promotePoll = promotePollURL?
             .deletingPathExtension().lastPathComponent ?? ""
+        var uncheckedPromoteRefused = false
+        if case .error = MasterMemoryTools.execute(
+            name: "memory_promote",
+            argumentsJSON: "{\"name\":\"ws-rule\",\"source\":\"\(ws.path)\","
+                + "\"poll\":\"\(promotePoll)\"}") { uncheckedPromoteRefused = true }
+        checks["unchecked ballot refuses promotion"] = uncheckedPromoteRefused
+        if let ballot = promotePollURL,
+           let raw = try? String(contentsOf: ballot, encoding: .utf8) {
+            try? raw.replacingOccurrences(of: "- [ ] ws-rule — approve",
+                                          with: "- [x] ws-rule — approve")
+                .write(to: ballot, atomically: true, encoding: .utf8)
+        }
         var promoted = false
         if case .ok = MasterMemoryTools.execute(
             name: "memory_promote",
             argumentsJSON: "{\"name\":\"ws-rule\",\"source\":\"\(ws.path)\","
                 + "\"poll\":\"\(promotePoll)\"}") { promoted = true }
-        checks["poll then promote copies into master"] = promoted
+        checks["checked poll promotes into master"] = promoted
             && fm.fileExists(atPath: root.appendingPathComponent("ws-rule.md").path)
             && fm.fileExists(atPath: ws.appendingPathComponent("ws-rule.md").path)
 
@@ -743,6 +758,20 @@ extension SelfTest {
                                    encoding: .utf8)) ?? ""
             return log.contains("memory-tool-probe") && log.contains("fixture")
         }()
+        _ = MasterMemoryTools.execute(
+            name: "memory_write",
+            argumentsJSON: "{\"name\":\"pii-archive-source\",\"type\":\"reference\","
+                + "\"description\":\"archive pii fixture\",\"body\":\"safe body\","
+                + "\"scope\":\"master\"}")
+        var archivePIIRefused = false
+        if case .error(let message) = MasterMemoryTools.execute(
+            name: "memory_archive",
+            argumentsJSON: "{\"name\":\"pii-archive-source\","
+                + "\"reason\":\"contact \(testEmail)\"}") {
+            archivePIIRefused = message.contains("PII")
+                && fm.fileExists(atPath: root.appendingPathComponent("pii-archive-source.md").path)
+        }
+        checks["archive reason is PII guarded"] = archivePIIRefused
 
         // poll-gated deletion: refused without a ballot, allowed with one
         var deleteRefused = false
@@ -750,6 +779,14 @@ extension SelfTest {
             name: "memory_delete",
             argumentsJSON: "{\"name\":\"stray-note\",\"poll\":\"none\"}") { deleteRefused = true }
         checks["delete refused without a poll"] = deleteRefused
+        var pollPIIRefused = false
+        if case .error(let message) = MasterMemoryTools.execute(
+            name: "memory_poll",
+            argumentsJSON: "{\"topic\":\"contact \(testEmail)\",\"action\":\"delete\","
+                + "\"names\":[\"stray-note\"]}") {
+            pollPIIRefused = message.contains("PII")
+        }
+        checks["poll writes are PII guarded"] = pollPIIRefused
         let pollPath: URL? = {
             if case .ok(let text) = MasterMemoryTools.execute(
                 name: "memory_poll",
@@ -775,14 +812,34 @@ extension SelfTest {
             return nil
         }()
         let pollName = pollPath?.deletingPathExtension().lastPathComponent ?? ""
+        var uncheckedDeleteRefused = false
+        if case .error = MasterMemoryTools.execute(
+            name: "memory_delete",
+            argumentsJSON: "{\"name\":\"stray-note\",\"poll\":\"\(pollName)\"}") {
+            uncheckedDeleteRefused = true
+        }
+        checks["unchecked ballot refuses deletion"] = uncheckedDeleteRefused
+        if let ballot = pollPath,
+           let raw = try? String(contentsOf: ballot, encoding: .utf8) {
+            try? raw.replacingOccurrences(of: "- [ ] stray-note — approve",
+                                          with: "- [x] stray-note — approve")
+                .write(to: ballot, atomically: true, encoding: .utf8)
+        }
         let deleted: Bool = {
             if case .ok = MasterMemoryTools.execute(
                 name: "memory_delete",
                 argumentsJSON: "{\"name\":\"stray-note\",\"poll\":\"\(pollName)\"}") { return true }
             return false
         }()
-        checks["poll then delete works"] = pollPath != nil && deleted
+        checks["checked poll then delete works"] = pollPath != nil && deleted
             && !fm.fileExists(atPath: root.appendingPathComponent("stray-note.md").path)
+        var traversalRefused = false
+        if case .error(let message) = MasterMemoryTools.execute(
+            name: "memory_delete",
+            argumentsJSON: "{\"name\":\"master-note\",\"poll\":\"../MEMORY\"}") {
+            traversalRefused = message.contains("invalid poll")
+        }
+        checks["ballot id cannot traverse"] = traversalRefused
 
         // ---- workspace isolation: own store by default, master granted per workspace
         let isoWS = root.appendingPathComponent("workspace", isDirectory: true)
@@ -797,6 +854,12 @@ extension SelfTest {
         let wsStore = MemoryAccess.workspaceStore(isoWS)
         checks["default scope writes into the workspace store"] =
             fm.fileExists(atPath: wsStore.appendingPathComponent("ws-note.md").path)
+        var unknownScopeRefused = false
+        if case .error(let message) = MasterMemoryTools.execute(
+            name: "memory_index", argumentsJSON: "{\"scope\":\"matser\"}") {
+            unknownScopeRefused = message.contains("invalid scope")
+        }
+        checks["unknown memory scope refused"] = unknownScopeRefused
         checks["workspace write does not touch master"] =
             !fm.fileExists(atPath: root.appendingPathComponent("ws-note.md").path)
         checks["workspace store lives under the master root"] =
@@ -805,6 +868,14 @@ extension SelfTest {
         checks["workspace store folder name is stable"] =
             MemoryAccess.workspaceStoreURL(isoWS)
                 == MemoryAccess.workspaceStore(isoWS)
+        let symlinkWS = root.appendingPathComponent("symlink-workspace", isDirectory: true)
+        let symlinkAlias = root.appendingPathComponent("alias-workspace", isDirectory: true)
+        try? fm.createDirectory(at: symlinkWS, withIntermediateDirectories: true)
+        try? fm.removeItem(at: symlinkAlias)
+        try? fm.createSymbolicLink(at: symlinkAlias, withDestinationURL: symlinkWS)
+        checks["symlinked workspace uses one memory folder"] =
+            MemoryAccess.workspaceFolderName(for: symlinkWS)
+                == MemoryAccess.workspaceFolderName(for: symlinkAlias)
         // memory_read modes: digest is bounded, path is the file, full is the body.
         let modeNote = wsStore.appendingPathComponent("mode-note.md")
         try? ("---\nname: mode-note\ndescription: mode test\ntype: reference\n---\n"
@@ -899,11 +970,14 @@ extension SelfTest {
             && !fm.fileExists(atPath: MemoryAccess.workspaceStore(threadedOther)
                 .appendingPathComponent("explicit-ws.md").path)
         // A ballot approves one whole slug, never a suffix of a longer one.
-        let ballot = "# Poll\n\nAction: delete\n\n- [ ] master-config — approve\n"
+        let ballot = "# Poll\n\nAction: delete\n\n- [x] master-config — approve\n"
             + "- [ ] master-config — reject\n"
         checks["ballot_needs_a_whole_slug"] =
             !MasterMemory.ballotApproves(ballot, slug: "config", action: "delete")
             && MasterMemory.ballotApproves(ballot, slug: "master-config", action: "delete")
+            && !MasterMemory.ballotApproves(
+                ballot.replacingOccurrences(of: "[x]", with: "[ ]"),
+                slug: "master-config", action: "delete")
         MemoryAccess.activeWorkspaceURL = savedWorkspace
         var masterRefused = false
         if case .error(let message) = MasterMemoryTools.execute(
@@ -1078,6 +1152,28 @@ extension SelfTest {
             fm.fileExists(atPath: migrated.appendingPathComponent("legacy-note.md").path)
             && !fm.fileExists(atPath: legacyDir.appendingPathComponent("MEMORY.md").path)
             && migrated.path.hasPrefix(MemoryAccess.workspacesRoot.path + "/")
+        // A destination collision must not delete the source file that was
+        // skipped; the legacy directory stays until every item moved.
+        let collisionWS = root.appendingPathComponent("collision-ws", isDirectory: true)
+        let collisionLegacy = collisionWS.appendingPathComponent(
+            MemoryAccess.legacyWorkspaceFolder, isDirectory: true)
+        let collisionDest = MemoryAccess.workspaceStoreURL(collisionWS)
+        try? fm.createDirectory(at: collisionLegacy, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: collisionDest, withIntermediateDirectories: true)
+        try? "# Memory Index\n".write(to: collisionLegacy.appendingPathComponent("MEMORY.md"),
+                                     atomically: true, encoding: .utf8)
+        try? "source conflict".write(to: collisionLegacy.appendingPathComponent("conflict.md"),
+                                     atomically: true, encoding: .utf8)
+        try? "source only".write(to: collisionLegacy.appendingPathComponent("only.md"),
+                                 atomically: true, encoding: .utf8)
+        try? "destination keeps this".write(to: collisionDest.appendingPathComponent("conflict.md"),
+                                             atomically: true, encoding: .utf8)
+        _ = MemoryAccess.workspaceStore(collisionWS)
+        checks["migration preserves collided source files"] =
+            fm.fileExists(atPath: collisionDest.appendingPathComponent("only.md").path)
+            && fm.fileExists(atPath: collisionLegacy.appendingPathComponent("conflict.md").path)
+            && ((try? String(contentsOf: collisionDest.appendingPathComponent("conflict.md"),
+                             encoding: .utf8)) == "destination keeps this")
         MemoryAccess.grantStore = UserDefaultsGrantStore()
 
         detail["root"] = root.path

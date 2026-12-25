@@ -62,9 +62,9 @@ enum MemoryAccess {
     /// Readable, stable, collision-free folder name for a workspace:
     /// `<sanitized-name>-<8 hex of sha256(canonical path)>`.
     static func workspaceFolderName(for workspace: URL) -> String {
-        let ws = resolve(workspace)
+        let canonical = URL(fileURLWithPath: key(for: workspace))
         var slug = ""
-        for scalar in ws.lastPathComponent.lowercased() {
+        for scalar in canonical.lastPathComponent.lowercased() {
             if scalar.isLetter || scalar.isNumber {
                 slug.append(scalar)
             } else if !slug.isEmpty, !slug.hasSuffix("-") {
@@ -75,7 +75,7 @@ enum MemoryAccess {
         if slug.count > 40 { slug = String(slug.prefix(40)) }
         slug = slug.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
         if slug.isEmpty { slug = "workspace" }
-        let digest = SHA256.hash(data: Data(key(for: ws).utf8))
+        let digest = SHA256.hash(data: Data(canonical.path.utf8))
         let hash = digest.prefix(4).map { String(format: "%02x", $0) }.joined()
         return "\(slug)-\(hash)"
     }
@@ -126,15 +126,24 @@ enum MemoryAccess {
 
     // MARK: - Migration into the one memory root
 
-    private static func moveContents(of source: URL, into destination: URL) {
+    /// Moves non-conflicting children and reports whether every child moved.
+    /// Callers may remove the legacy directory only when this is true; a
+    /// collision or failed move must preserve the remaining source files.
+    @discardableResult
+    private static func moveContents(of source: URL, into destination: URL) -> Bool {
         let fm = FileManager.default
-        guard fm.fileExists(atPath: source.path) else { return }
-        try? fm.createDirectory(at: destination, withIntermediateDirectories: true)
-        let items = (try? fm.contentsOfDirectory(at: source, includingPropertiesForKeys: nil)) ?? []
-        for item in items {
-            let target = destination.appendingPathComponent(item.lastPathComponent)
-            if fm.fileExists(atPath: target.path) { continue }
-            try? fm.moveItem(at: item, to: target)
+        guard fm.fileExists(atPath: source.path) else { return true }
+        do {
+            try fm.createDirectory(at: destination, withIntermediateDirectories: true)
+            let items = try fm.contentsOfDirectory(at: source, includingPropertiesForKeys: nil)
+            for item in items {
+                let target = destination.appendingPathComponent(item.lastPathComponent)
+                if fm.fileExists(atPath: target.path) { continue }
+                try fm.moveItem(at: item, to: target)
+            }
+            return (try fm.contentsOfDirectory(atPath: source.path)).isEmpty
+        } catch {
+            return false
         }
     }
 
@@ -151,8 +160,9 @@ enum MemoryAccess {
             return
         }
         try? fm.createDirectory(at: workspacesRoot, withIntermediateDirectories: true)
-        moveContents(of: legacy, into: destination)
-        try? fm.removeItem(at: legacy)
+        if moveContents(of: legacy, into: destination) {
+            try? fm.removeItem(at: legacy)
+        }
     }
 
     /// One-time migration of the pre-mandate layout: the master store moves from
@@ -168,8 +178,9 @@ enum MemoryAccess {
            !fm.fileExists(atPath: root.appendingPathComponent(MasterMemory.indexName).path) {
             try? fm.createDirectory(at: root.deletingLastPathComponent(),
                                     withIntermediateDirectories: true)
-            moveContents(of: legacyRoot, into: root)
-            try? fm.removeItem(at: legacyRoot)
+            if moveContents(of: legacyRoot, into: root) {
+                try? fm.removeItem(at: legacyRoot)
+            }
         }
         // Workspaces that may still carry an in-workspace store: the app's
         // default workspace and Documents-level workspace folders. Any other

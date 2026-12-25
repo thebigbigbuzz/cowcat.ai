@@ -2029,6 +2029,13 @@ private struct SettingsView: View {
                         }
                         .padding(.top, 4)
                         SettingsNote("Default per-job timeout for local and LAN models (dispatcher jobs and direct LAN requests). Raise it for very slow local servers such as a large llama-swap model; an explicit per-job timeout still wins.")
+                        Toggle("Review finished queue jobs",
+                               isOn: $routerControl.autoReviewEnabled)
+                            .toggleStyle(.switch)
+                            .accessibilityLabel("Review finished queue jobs")
+                            .accessibilityIdentifier("settings.dispatcher.autoReview")
+                            .padding(.top, 4)
+                        SettingsNote("Runs a silent second-model quality review after each successful queue job. Turn off to save model calls and tokens; dispatch keeps learning from explicit feedback and job outcomes.")
                         Toggle("Open-network models",
                                isOn: $routerControl.openNetModelsEnabled)
                             .toggleStyle(.switch)
