@@ -588,6 +588,46 @@ extension SelfTest {
         }
         checks["oversized note refused"] = refusedLarge
 
+        // PII guard: high-confidence personal/credential shapes are refused,
+        // and the refusal never echoes the matched value. Fixtures are built at
+        // runtime so the compiled binary never carries an email or key header
+        // literal (the release privacy sweep scans the executable).
+        // Same anti-folding trick as the discovery fixtures: a runtime lookup
+        // keeps the literal character out of the compiled string table.
+        func runtimeChar(_ fallback: Character, _ key: String) -> String {
+            ProcessInfo.processInfo.environment[key] ?? String(fallback)
+        }
+        let at = runtimeChar("@", "COWCAT_AI_TESTAT")
+        let dash = runtimeChar("-", "COWCAT_AI_TESTDASH")
+        let testEmail = "someone" + at + "example.com"
+        let testEmail2 = "someone" + at + "example.org"
+        let privateKeyHeader = String(repeating: dash, count: 5)
+            + "BEGIN RSA PRIVATE KEY" + String(repeating: dash, count: 5)
+        let piiCases: [(String, String, Bool)] = [
+            ("email", "contact " + testEmail + " for access", true),
+            ("phone", "call 555" + dash + "123" + dash + "4567 any time", true),
+            ("government id", "SSN 123" + dash + "45" + dash + "6789", true),
+            ("card", "card 4111 1111 1111 1111", true),
+            ("private key", privateKeyHeader, true),
+            ("api key", "ghp_" + String(repeating: "a", count: 30), true),
+            ("git remote", "git" + at + "github.com:thebigbigbuzz/cowcat.ai.git", false),
+            ("machine host", "ssh bunger" + at + "Benjamins-MacBook-Air.local", false),
+            ("plain prose", "Evidence before assertions.", false),
+        ]
+        checks["pii detector classifies shapes"] = piiCases.allSatisfy {
+            MasterMemory.piiFindings(in: $0.1).isEmpty != $0.2
+        }
+        var refusedPII = false
+        let piiArgs = "{\"name\":\"pii-note\",\"type\":\"reference\","
+            + "\"description\":\"contact\",\"body\":\"mail me at " + testEmail2 + "\"}"
+        if case .error(let message) = MasterMemoryTools.execute(
+            name: "memory_write", argumentsJSON: piiArgs) {
+            refusedPII = message.contains("PII") && !message.contains(testEmail2)
+        }
+        checks["unencrypted PII write refused without echo"] = refusedPII
+            && !fm.fileExists(atPath: MemoryAccess.workspaceStore(testWS)
+                .appendingPathComponent("pii-note.md").path)
+
         // context block is present and bounded
         let block = AgentContext.masterMemoryBlock() ?? ""
         checks["context block carries the index"] = block.contains("Master memory")
@@ -759,6 +799,12 @@ extension SelfTest {
             fm.fileExists(atPath: wsStore.appendingPathComponent("ws-note.md").path)
         checks["workspace write does not touch master"] =
             !fm.fileExists(atPath: root.appendingPathComponent("ws-note.md").path)
+        checks["workspace store lives under the master root"] =
+            wsStore.path.hasPrefix(MemoryAccess.workspacesRoot.path + "/")
+            && !wsStore.path.hasPrefix(isoWS.path + "/")
+        checks["workspace store folder name is stable"] =
+            MemoryAccess.workspaceStoreURL(isoWS)
+                == MemoryAccess.workspaceStore(isoWS)
         // memory_read modes: digest is bounded, path is the file, full is the body.
         let modeNote = wsStore.appendingPathComponent("mode-note.md")
         try? ("---\nname: mode-note\ndescription: mode test\ntype: reference\n---\n"
@@ -788,11 +834,14 @@ extension SelfTest {
         let hookLine = indexText.split(separator: "\n").first { $0.contains("long-hook.md") }
         checks["long_description_keeps_the_pointer"] = hookLine != nil
             && !hookLine!.contains("memory truncated")
-        // Promote may only read from inside this workspace.
+        // Promote may only read from this workspace's own store.
         checks["promote_source_outside_workspace_refused"] =
-            !MasterMemory.promoteSourceAllowed(URL(fileURLWithPath: "/etc"))
+            !MasterMemory.promoteSourceAllowed(URL(fileURLWithPath: "/etc"), workspace: isoWS)
+            && !MasterMemory.promoteSourceAllowed(
+                MemoryAccess.workspaceStoreURL(root.appendingPathComponent("not-this-workspace")),
+                workspace: isoWS)
         checks["promote_source_inside_workspace_allowed"] =
-            MasterMemory.promoteSourceAllowed(isoWS)
+            MasterMemory.promoteSourceAllowed(MemoryAccess.workspaceStore(isoWS), workspace: isoWS)
         // Re-writing a note whose file vanished must not duplicate its pointer.
         _ = MasterMemoryTools.execute(
             name: "memory_write",
@@ -1015,6 +1064,20 @@ extension SelfTest {
         checks["legacy scoped keys are removed"] =
             dropped.contains("CowcatAIMasterMemory./tmp/stale-path")
             && !dropped.contains("SomeOtherSetting")
+        // A legacy in-workspace store migrates under the memory root on first use.
+        let legacyWS = root.appendingPathComponent("legacy-ws", isDirectory: true)
+        let legacyDir = legacyWS.appendingPathComponent(MemoryAccess.legacyWorkspaceFolder,
+                                                        isDirectory: true)
+        try? fm.createDirectory(at: legacyDir, withIntermediateDirectories: true)
+        try? "# Memory Index\n".write(to: legacyDir.appendingPathComponent("MEMORY.md"),
+                                     atomically: true, encoding: .utf8)
+        try? "legacy body".write(to: legacyDir.appendingPathComponent("legacy-note.md"),
+                                 atomically: true, encoding: .utf8)
+        let migrated = MemoryAccess.workspaceStore(legacyWS)
+        checks["legacy workspace store migrates under the root"] =
+            fm.fileExists(atPath: migrated.appendingPathComponent("legacy-note.md").path)
+            && !fm.fileExists(atPath: legacyDir.appendingPathComponent("MEMORY.md").path)
+            && migrated.path.hasPrefix(MemoryAccess.workspacesRoot.path + "/")
         MemoryAccess.grantStore = UserDefaultsGrantStore()
 
         detail["root"] = root.path
@@ -1056,17 +1119,17 @@ extension SelfTest {
             "allowed": MemoryAccess.masterAllowed(MemoryAccess.activeWorkspaceURL),
             "granted": MemoryAccess.grantedWorkspaces(),
         ]
+        out["workspaces_root"] = MemoryAccess.workspacesRoot.path
         out["workspace_stores"] = {
-            let docs = NSHomeDirectory() + "/Documents"
-            let names = (try? FileManager.default.contentsOfDirectory(atPath: docs)) ?? []
-            var found: [String] = []
-            for name in names {
-                let store = docs + "/" + name + "/" + MemoryAccess.workspaceFolder
-                guard FileManager.default.fileExists(atPath: store + "/MEMORY.md") else { continue }
-                let count = MasterMemory.notes(in: URL(fileURLWithPath: store)).count
-                found.append("\(name): \(count) notes")
+            let dirs = (try? FileManager.default.contentsOfDirectory(
+                at: MemoryAccess.workspacesRoot, includingPropertiesForKeys: nil)) ?? []
+            return dirs.sorted { $0.lastPathComponent < $1.lastPathComponent }.compactMap {
+                dir -> String? in
+                guard FileManager.default.fileExists(
+                    atPath: dir.appendingPathComponent(MasterMemory.indexName).path)
+                else { return nil }
+                return "\(dir.lastPathComponent): \(MasterMemory.notes(in: dir).count) notes"
             }
-            return found
         }()
         emitImport(out)
     }

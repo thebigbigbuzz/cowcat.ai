@@ -32,11 +32,13 @@ enum AgentContext {
     /// they are built from the same constants the tools enforce.
     static let memoryGuidance = """
     Memory rules:
+    - Storage: all memory lives under ~/Documents/Master-Memory. Master notes and MEMORY.md sit at its root; each workspace's private store is a folder under workspaces/. Never put a memory store inside a workspace or a repo.
     - Recall first: memory_search on the task's terms, then memory_read the note. An index line is a pointer, not the fact.
     - Record when done: one durable fact per note, with a description that makes future-you open it. No file contents, no keys, no transcripts.
+    - No unencrypted PII, ever: names, emails, phone numbers, postal addresses, government or financial IDs, private keys and API keys stay out of every note. Store a pointer or an encrypted form instead; matching writes are refused.
     - Scope: tools default to this workspace's private store. When this workspace is allowed master memory, reads and searches also see the shared master store (scope=master pins it; scope=workspace pins the private store). Master writes without a grant return \(MemoryAccess.approvalMarker); ask the user once, do not retry.
     - Placement: project state, drafts and session detail stay in the workspace; general rules, preferences and shared-hardware facts belong in master, moved with memory_promote after a poll. Operational references (machines, network, access) may live in master only when they stay general across workspaces and carry a `review:` date. Master notes mirror to Google Drive, one .md per note.
-    - Curate: one fact per note, under \(MasterMemory.noteByteLimit / 1000) KB, split rather than grow it; the index is capped. memory_due lists reviews that have come round; memory_validate before trusting the index.
+    - Curate: one fact per note, under \(MasterMemory.noteByteLimit / 1000) KB, split rather than grow it; the index is capped. memory_due lists reviews that have come round; memory_validate before trusting the index. Promotion and deletion are poll-gated.
     """
 
 

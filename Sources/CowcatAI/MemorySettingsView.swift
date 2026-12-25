@@ -78,12 +78,16 @@ struct MemorySettingsView: View {
                         .lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 8)
                     Button("Reveal in Finder") {
-                        NSWorkspace.shared.open(MemoryAccess.workspaceStore())
+                        let store = MemoryAccess.workspaceStore()
+                        try? FileManager.default.createDirectory(at: store,
+                                                                 withIntermediateDirectories: true)
+                        NSWorkspace.shared.open(store)
                     }
                 }
                 SettingsRow(label: "Store") {
-                    Text("\(MemoryAccess.workspaceFolder)/ · \(workspaceNoteCount) notes")
+                    Text("\(MemoryAccess.workspacesFolderName)/\(MemoryAccess.workspaceFolderName(for: MemoryAccess.activeWorkspaceURL))/ · \(workspaceNoteCount) notes")
                         .font(AppTheme.Text.label)
+                        .lineLimit(1).truncationMode(.middle)
                 }
                 SettingsRow(label: "Master access") {
                     Toggle("Allow this workspace", isOn: $masterAllowed)
@@ -104,11 +108,13 @@ struct MemorySettingsView: View {
                             .font(AppTheme.Text.label)
                     }
                 }
-                SettingsNote("Each workspace keeps its own notes and index, and starts without "
+                SettingsNote("All memory lives under ~/Documents/Master-Memory: master notes "
+                             + "and MEMORY.md at its root, and each workspace's private store "
+                             + "in a folder under workspaces/. Each workspace starts without "
                              + "access to master memory. This switch grants one workspace: every "
                              + "agent and model running in it - local, LAN or cloud - then shares "
                              + "the master store. Other workspaces are unaffected until granted "
-                             + "here.")
+                             + "here. Unencrypted PII is never stored.")
             }
 
             VStack(alignment: .leading, spacing: 8) {

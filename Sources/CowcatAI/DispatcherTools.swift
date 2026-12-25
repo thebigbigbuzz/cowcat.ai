@@ -1415,9 +1415,10 @@ enum DispatcherTools {
     /// right move is a worker that summarizes, not a bigger prompt.
     static let maxReferenceBytes = 262_144
 
-    /// Directories a path reference may read from. The workspace already
-    /// contains its own store; master is separate. Anything else (a home
-    /// directory, ~/.ssh, dispatcher state) is refused, so a model cannot hand
+    /// Directories a path reference may read from: the workspace and its own
+    /// store under the memory root, plus master memory when this workspace is
+    /// granted. Anything else (a home directory, ~/.ssh, dispatcher state,
+    /// another workspace's private store) is refused, so a model cannot hand
     /// a secret to a cloud worker by path.
     static func inputRoots(workspace: URL?) -> [URL] {
         let base = workspace ?? MemoryAccess.activeWorkspaceURL
@@ -1477,7 +1478,11 @@ enum DispatcherTools {
         let inside = roots.contains {
             url.path == $0.path || url.path.hasPrefix($0.path + "/")
         }
-        guard inside else { throw ChannelError.outsideRoots(raw) }
+        // A master grant opens master memory at the root, not other
+        // workspaces' private stores under workspaces/.
+        guard inside, !MemoryAccess.isAnotherWorkspaceStore(url, workspace: workspace) else {
+            throw ChannelError.outsideRoots(raw)
+        }
         // Stat before reading: a multi-gigabyte file must be refused, not loaded
         // into memory and then rejected.
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),

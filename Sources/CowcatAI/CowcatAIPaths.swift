@@ -4,8 +4,11 @@ import Foundation
 ///
 /// Split deliberately by sensitivity:
 ///   - `dataRoot`    (non-secure) -> `~/Documents/cowcat.ai` — default workspaces,
-///     sessions, markdown memory, research, the skill import target. Everything
-///     a user would expect to find in their Documents, which may be iCloud-synced.
+///     sessions, research, the skill import target. Everything a user would
+///     expect to find in their Documents, which may be iCloud-synced.
+///   - `masterMemoryRoot` -> `~/Documents/Master-Memory` — the one memory root
+///     for every store: master notes at its root, per-workspace stores under
+///     `workspaces/`. Not inside the app home and never inside a workspace.
 ///   - `secureRoot`  (credentials/state) -> `~/.cowcat.ai` — the dispatcher config
 ///     (API keys), device policy, delivery log. Never under Documents/iCloud.
 ///
@@ -45,25 +48,23 @@ enum CowcatAIPaths {
         storageRoot.appendingPathComponent("skills", isDirectory: true)
     }
 
-    /// Master memory: shared by every workspace on this machine. Lives inside
-    /// the app home so the app and its agents can reach it directly.
+    /// The one memory root on this machine: `~/Documents/Master-Memory`.
+    /// Master memory notes and `MEMORY.md` live directly here; each workspace's
+    /// private store is a folder under `workspaces/`. `COWCAT_AI_MEMORY_ROOT`
+    /// overrides it for tests.
     static var masterMemoryRoot: URL {
         if let override = ProcessInfo.processInfo.environment["COWCAT_AI_MEMORY_ROOT"],
            !override.isEmpty {
             return URL(fileURLWithPath: override, isDirectory: true)
         }
-        let inAppHome = dataRoot.appendingPathComponent("Master-Memory", isDirectory: true)
-        if FileManager.default.fileExists(atPath: inAppHome.appendingPathComponent("MEMORY.md").path) {
-            return inAppHome
-        }
-        // A machine without the app home (this Mac authors the store in
-        // Documents) still finds its library instead of showing "not installed".
-        let inDocuments = FileManager.default.homeDirectoryForCurrentUser
+        return FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Documents/Master-Memory", isDirectory: true)
-        if FileManager.default.fileExists(atPath: inDocuments.appendingPathComponent("MEMORY.md").path) {
-            return inDocuments
-        }
-        return inAppHome
+    }
+
+    /// Pre-mandate master store location (`~/Documents/cowcat.ai/Master-Memory`),
+    /// migrated into `masterMemoryRoot` at launch.
+    static var legacyMasterMemoryRoot: URL {
+        dataRoot.appendingPathComponent("Master-Memory", isDirectory: true)
     }
 
     static var devicePolicyURL: URL {

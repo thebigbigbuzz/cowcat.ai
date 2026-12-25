@@ -23,6 +23,12 @@ system. The security-relevant surfaces are:
 - **Agent tools** (file read/write, shell) — sandboxed to the workspace folder;
   writes and commands are approval-gated by default. See `docs/ROADMAP.md`
   (“Security posture”).
+- **Memory stores** — all memory lives under `~/Documents/Master-Memory`: master
+  notes and `MEMORY.md` at the root, per-workspace private stores under
+  `workspaces/`. Stores are plain text, kept outside repositories, injected into
+  prompts, and mirrored to the user's Drive; the write path refuses unencrypted
+  PII and credential shapes, validation reports existing hits, and master access
+  is granted per workspace. See `docs/MEMORY.md`.
 - **The dispatcher’s Gemini API key** — stored in a 0600 file under
   `~/.cowcat.ai/dispatcher/`, owned by the Python dispatcher; the app never reads
   it and it never appears in process arguments.

@@ -4168,6 +4168,10 @@ enum SelfTest {
         checks["guidance carries preamble rules"] =
             AgentContext.memoryGuidance.contains("`review:` date")
             && AgentContext.memoryGuidance.contains("Google Drive")
+        checks["guidance carries the memory mandate"] =
+            AgentContext.memoryGuidance.contains("~/Documents/Master-Memory")
+            && AgentContext.memoryGuidance.contains("No unencrypted PII")
+            && AgentContext.memoryGuidance.contains("workspaces/")
         checks["grant_is_scoped_to_the_workspace"] =
             MemoryAccess.masterAllowed(temp)
             && !MemoryAccess.masterAllowed(temp.appendingPathComponent("elsewhere"))

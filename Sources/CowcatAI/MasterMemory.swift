@@ -2,12 +2,15 @@ import Foundation
 
 /// Master memory: the one store shared by every workspace on this machine.
 ///
-/// The app exposes it to primary agents two ways - a bounded index in the
-/// context prefix (see `AgentContext.build`) and four tools: `memory_index`,
-/// `memory_search`, `memory_read`, `memory_write`. Writes follow the store's own
-/// rules: one file per fact, frontmatter, an index pointer, the index caps, and
-/// the poll-gated operations (promotion, deletion) are refused rather than
-/// guessed.
+/// All memory lives under `~/Documents/Master-Memory`: master notes and
+/// `MEMORY.md` directly at the root, each workspace's private store in a folder
+/// under `workspaces/` (see `MemoryAccess`).
+///
+/// The app exposes master memory to primary agents two ways - a bounded index in
+/// the context prefix (see `AgentContext.build`) and the `memory_*` tools.
+/// Writes follow the store's own rules: one file per fact, frontmatter, an index
+/// pointer, the index caps, no unencrypted PII, and the poll-gated operations
+/// (promotion, deletion) are refused rather than guessed.
 enum MasterMemory {
     static let folderName = "Master-Memory"
     static let indexName = "MEMORY.md"
@@ -31,6 +34,7 @@ enum MasterMemory {
         case exists(String)
         case indexFull(String)
         case refused(String)
+        case piiDetected(String)
 
         var errorDescription: String? {
             switch self {
@@ -54,6 +58,10 @@ enum MasterMemory {
                 return "refusing to grow the index: \(why). Compact it first (merge duplicates or archive cold notes); the index is loaded into every session."
             case .refused(let why):
                 return why
+            case .piiDetected(let kinds):
+                return "refusing to store unencrypted PII (\(kinds)). Memory is synced and "
+                    + "injected into prompts: store a pointer or an encrypted form instead "
+                    + "(see memory-rules)."
             }
         }
     }
@@ -76,12 +84,13 @@ enum MasterMemory {
         return byteLimited(text, limit: limit)
     }
 
-    /// Whether a promote source may be read: inside this workspace only.
+    /// Whether a promote source may be read: this workspace's own store only
+    /// (under the memory root's `workspaces/`), never another store.
     static func promoteSourceAllowed(_ sourceDir: URL, workspace: URL? = nil) -> Bool {
-        let workspace = MemoryAccess.resolve(workspace).resolvingSymlinksInPath()
+        let ownStore = MemoryAccess.workspaceStoreURL(workspace).resolvingSymlinksInPath()
         let candidate = sourceDir.standardizedFileURL.resolvingSymlinksInPath()
-        return candidate.path == workspace.path
-            || candidate.path.hasPrefix(workspace.path + "/")
+        return candidate.path == ownStore.path
+            || candidate.path.hasPrefix(ownStore.path + "/")
     }
 
     /// Serialises index read-modify-write cycles inside this process.
@@ -169,6 +178,8 @@ enum MasterMemory {
         guard !cleanBody.isEmpty else { throw MemoryError.emptyBody }
         let size = cleanBody.utf8.count
         guard size <= noteByteLimit else { throw MemoryError.tooLarge(size) }
+        let pii = piiFindings(in: desc + "\n" + cleanBody)
+        guard pii.isEmpty else { throw MemoryError.piiDetected(pii.joined(separator: ", ")) }
         if let scope, !validScopes.contains(scope) {
             throw MemoryError.refused("invalid scope '\(scope)': use global or repo")
         }
@@ -209,6 +220,104 @@ enum MasterMemory {
         var message = "wrote \(url.path) and updated the index"
         if let warning { message += "\nNOTE: \(warning)" }
         return message
+    }
+
+    // MARK: - PII guard
+
+    /// The mandate: no unencrypted PII is ever stored in any memory store.
+    /// High-confidence personal data and credential shapes are refused at write
+    /// time, and `validate` reports them in existing notes. A match reports the
+    /// category only, never the value, so the refusal cannot leak it.
+    static let piiRule = """
+        No unencrypted PII is ever stored. Names, email addresses, phone numbers,
+        postal addresses, government or financial IDs, private keys and API keys
+        stay out of every note; record a pointer or an encrypted form instead.
+        """
+
+    static func piiFindings(in text: String) -> [String] {
+        var found: [String] = []
+        if containsEmailAddress(text) { found.append("email address") }
+        if matchesPattern(text, #"\b\d{3}-\d{2}-\d{4}\b"#) { found.append("government ID") }
+        if containsPhoneNumber(text) { found.append("phone number") }
+        if containsPaymentCard(text) { found.append("payment card number") }
+        if matchesPattern(text, #"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"#) {
+            found.append("private key")
+        }
+        if containsAPIKey(text) { found.append("API key") }
+        return found
+    }
+
+    private static func matchesPattern(_ text: String, _ pattern: String) -> Bool {
+        guard let rx = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+        else { return false }
+        return rx.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+    }
+
+    /// Emails only: scp-style remotes (`git@github.com:org/repo`) and
+    /// user@host.local/lan addresses are machine references, not email.
+    private static func containsEmailAddress(_ text: String) -> Bool {
+        let pattern = #"[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+"#
+        guard let rx = try? NSRegularExpression(pattern: pattern) else { return false }
+        let ns = text as NSString
+        for match in rx.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            let address = ns.substring(with: match.range)
+            let end = match.range.location + match.range.length
+            if end < ns.length, ns.character(at: end) == 58 { continue } // ':'
+            guard let domain = address.split(separator: "@").last?.lowercased() else { continue }
+            let machineSuffixes = [".local", ".lan", ".internal", ".home", ".arpa"]
+            if machineSuffixes.contains(where: { domain.hasSuffix($0) }) { continue }
+            // Require an alphabetic TLD of at least two characters.
+            guard let tld = domain.split(separator: ".").last,
+                  tld.count >= 2, tld.allSatisfy({ $0.isLetter }) else { continue }
+            return true
+        }
+        return false
+    }
+
+    private static func containsPhoneNumber(_ text: String) -> Bool {
+        let pattern = #"(?<![\w.-])(?:\+?1[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]\d{3}[\s.-]\d{4}(?![\w.-])"#
+        return matchesPattern(text, pattern)
+    }
+
+    /// Card-number candidates (13–19 digits, optionally spaced or dashed) are
+    /// confirmed with the Luhn check so long IDs and hashes are not refused.
+    private static func containsPaymentCard(_ text: String) -> Bool {
+        let pattern = #"(?<![\d-])(?:\d[ -]?){13,19}(?![\d-])"#
+        guard let rx = try? NSRegularExpression(pattern: pattern) else { return false }
+        let ns = text as NSString
+        for match in rx.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            let digits = ns.substring(with: match.range).unicodeScalars
+                .filter { CharacterSet.decimalDigits.contains($0) }
+                .compactMap { Int(String($0)) }
+            guard (13...19).contains(digits.count), luhnValid(digits) else { continue }
+            return true
+        }
+        return false
+    }
+
+    private static func luhnValid(_ digits: [Int]) -> Bool {
+        var sum = 0
+        for (offset, digit) in digits.reversed().enumerated() {
+            if offset % 2 == 1 {
+                let doubled = digit * 2
+                sum += doubled > 9 ? doubled - 9 : doubled
+            } else {
+                sum += digit
+            }
+        }
+        return sum > 0 && sum % 10 == 0
+    }
+
+    private static func containsAPIKey(_ text: String) -> Bool {
+        let patterns = [
+            #"\bgh[pousr]_[A-Za-z0-9]{20,}"#,
+            #"\bgithub_pat_[A-Za-z0-9_]{20,}"#,
+            #"\bsk-[A-Za-z0-9_-]{20,}"#,
+            #"\bAIza[0-9A-Za-z_-]{30,}"#,
+            #"\bAKIA[0-9A-Z]{16}\b"#,
+            #"\bxox[baprs]-[A-Za-z0-9-]{10,}"#,
+        ]
+        return patterns.contains { matchesPattern(text, $0) }
     }
 
     // MARK: - internals
@@ -406,6 +515,10 @@ enum MasterMemory {
             if text.utf8.count > noteByteLimit && !isRunbook {
                 findings.append("\(slug): \(text.utf8.count) bytes, over the \(noteByteLimit) note limit (split it)")
             }
+            let pii = piiFindings(in: text)
+            if !pii.isEmpty {
+                findings.append("\(slug): unencrypted PII (\(pii.joined(separator: ", ")))")
+            }
             if !pointers.contains(slug) { findings.append("\(slug): no index pointer") }
         }
         for pointer in pointers where !slugs.contains(pointer) {
@@ -415,6 +528,10 @@ enum MasterMemory {
             // A link to a note that does not exist yet is allowed by the
             // discipline; report it as information, not as a defect.
             findings.append("note: \(link.note) references [[\(link.target)]], which has no note yet")
+        }
+        let indexPII = piiFindings(in: index)
+        if !indexPII.isEmpty {
+            findings.append("\(indexName): unencrypted PII (\(indexPII.joined(separator: ", ")))")
         }
         let lines = index.split(separator: "\n", omittingEmptySubsequences: false).count
         let bytes = index.utf8.count
@@ -640,13 +757,13 @@ enum MasterMemoryTools {
         [
             ["type": "function", "function": [
                 "name": "memory_index",
-                "description": "Memory index. Without scope, returns this workspace's own index plus the shared master index when this workspace is allowed master memory. scope=workspace or scope=master pins one store (master needs the workspace grant).",
+                "description": "Memory index. Without scope, returns this workspace's index plus master's when allowed. scope=workspace|master pins one store (master needs the grant).",
                 "parameters": ["type": "object", "properties": [
                     "scope": ["type": "string", "description": "workspace (default) or master"]],
                     "required": []]]],
             ["type": "function", "function": [
                 "name": "memory_search",
-                "description": "Search memory notes by name, description or body text. Returns matching notes with their descriptions. Without scope, searches this workspace's store and - when this workspace is allowed master memory - the shared master store too.",
+                "description": "Search notes by name, description or body. Without scope, searches this workspace's store plus master when allowed.",
                 "parameters": ["type": "object", "properties": [
                     "query": ["type": "string", "description": "words to find"],
                     "limit": ["type": "integer", "description": "max notes (default 8)"],
@@ -654,7 +771,7 @@ enum MasterMemoryTools {
                     "required": ["query"]]]],
             ["type": "function", "function": [
                 "name": "memory_read",
-                "description": "Read one memory note by its slug (the filename without .md). Without scope, reads from this workspace's store and falls back to the shared master store when this workspace is allowed master memory. mode=digest (the cheap default for deciding) returns the first 600 characters and the size; mode=path returns only the note's file path, for handing it to the dispatcher; mode=full returns the whole note.",
+                "description": "Read one note by slug (filename without .md). Without scope, reads this workspace's store and falls back to master when allowed. mode=digest (default: 600-char head + size), full, or path.",
                 "parameters": ["type": "object", "properties": [
                     "name": ["type": "string", "description": "note slug, e.g. delegation-cost-policy"],
                     "scope": ["type": "string", "description": "workspace (default) or master"],
@@ -663,7 +780,7 @@ enum MasterMemoryTools {
                     "required": ["name"]]]],
             ["type": "function", "function": [
                 "name": "memory_write",
-                "description": "Record one durable fact (one fact per note; frontmatter and the index pointer are added for you). scope=workspace (default) writes to this workspace's private store; scope=master writes the shared store and needs the user to allow this workspace first. Promotion and deletion are poll-gated and refused here.",
+                "description": "Record one durable fact (one fact per note; frontmatter and index pointer are added). scope=workspace (default) writes this workspace's store; scope=master writes the shared root store and needs the grant for this workspace. No unencrypted PII. Promotion and deletion are poll-gated.",
                 "parameters": ["type": "object", "properties": [
                     "name": ["type": "string", "description": "kebab-case slug, <=60 chars"],
                     "type": ["type": "string", "description": "user | feedback | project | reference"],
@@ -675,26 +792,26 @@ enum MasterMemoryTools {
                     "required": ["name", "type", "description", "body"]]]],
             ["type": "function", "function": [
                 "name": "memory_validate",
-                "description": "Lint master memory: frontmatter, frontmatter/hash mismatches, duplicate descriptions, index pointers (missing and dangling), note-size limits, index caps, [ [links]] without a note. Master-wide, so this workspace must be allowed to use master memory.",
+                "description": "Lint master memory: frontmatter, duplicate descriptions, missing/dangling pointers, size and index caps, [[links]], PII. Needs the master grant.",
                 "parameters": ["type": "object", "properties": [:], "required": []]]],
             ["type": "function", "function": [
                 "name": "memory_due",
-                "description": "List notes whose review: date is due or past, so stale facts get re-checked instead of trusted. Master-wide, so this workspace must be allowed to use master memory.",
+                "description": "List notes whose review: date is due or past. Needs the master grant.",
                 "parameters": ["type": "object", "properties": [:], "required": []]]],
             ["type": "function", "function": [
                 "name": "memory_compact",
-                "description": "Report what compaction would do: index lines carrying prose, duplicate descriptions, orphans, oversized notes, notes untouched for 90+ days. Reads only; nothing is changed. Master-wide, so this workspace must be allowed to use master memory.",
+                "description": "Report compaction findings (prose index lines, duplicates, orphans, oversized or 90+-day-stale notes); read-only. Needs the master grant.",
                 "parameters": ["type": "object", "properties": [:], "required": []]]],
             ["type": "function", "function": [
                 "name": "memory_archive",
-                "description": "Retire a note: move it to archive/, remove its index pointer, repoint inbound links, and record why. The file is kept, never deleted. Master-wide, so this workspace must be allowed to use master memory.",
+                "description": "Retire a note: move to archive/, drop its pointer, repoint inbound links, record why. Kept, never deleted. Needs the master grant.",
                 "parameters": ["type": "object", "properties": [
                     "name": ["type": "string", "description": "note slug"],
                     "reason": ["type": "string", "description": "why it is retired (one line)"]],
                     "required": ["name", "reason"]]]],
             ["type": "function", "function": [
                 "name": "memory_poll",
-                "description": "Write a ballot for a poll-gated change (deletion or promotion from a workspace store). Nothing is applied until the user answers. Master-wide, so this workspace must be allowed to use master memory.",
+                "description": "Write a ballot for a poll-gated change (deletion or promotion). Nothing applies until the user answers. Needs the master grant.",
                 "parameters": ["type": "object", "properties": [
                     "topic": ["type": "string", "description": "short topic for the file name"],
                     "action": ["type": "string", "description": "delete or promote"],
@@ -703,15 +820,15 @@ enum MasterMemoryTools {
                     "required": ["topic", "action", "names"]]]],
             ["type": "function", "function": [
                 "name": "memory_promote",
-                "description": "Copy a note from a workspace store into master memory once a ballot approves it. Never moves the source; refuses without a matching poll.",
+                "description": "Copy a workspace note into master once a ballot approves it. Never moves the source; refuses without a matching poll.",
                 "parameters": ["type": "object", "properties": [
                     "name": ["type": "string", "description": "note slug"],
-                    "source": ["type": "string", "description": "workspace store directory, e.g. <workspace>/.cowcat-memory"],
+                    "source": ["type": "string", "description": "this workspace's store path"],
                     "poll": ["type": "string", "description": "ballot file name without .md"]],
                     "required": ["name", "source", "poll"]]]],
             ["type": "function", "function": [
                 "name": "memory_delete",
-                "description": "Delete a note only when a written poll approves it. Refuses without a matching ballot.",
+                "description": "Delete a master note only when a written poll approves it. Refuses without a matching ballot.",
                 "parameters": ["type": "object", "properties": [
                     "name": ["type": "string", "description": "note slug"],
                     "poll": ["type": "string", "description": "ballot file name without .md"]],

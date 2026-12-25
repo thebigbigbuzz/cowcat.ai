@@ -156,10 +156,16 @@ carry historical names are migrated once via `DefaultsMigration`.
 
 ## On-disk layout
 
-- **Non-secure data** (default + added workspaces, sessions, markdown memory,
-  research, the skill import target) lives under `~/Documents/cowcat.ai` (see
+- **Non-secure data** (default + added workspaces, sessions, research, the
+  skill import target) lives under `~/Documents/cowcat.ai` (see
   `CowcatAIPaths.dataRoot`). The default workspace is
   `~/Documents/cowcat.ai/Workspace`.
+- **Memory** lives in its own root, `~/Documents/Master-Memory`
+  (`CowcatAIPaths.masterMemoryRoot`): master notes and `MEMORY.md` directly at
+  the root, and each workspace's private store under
+  `workspaces/<name>-<hash>/`. Never inside a workspace or a repo. No
+  unencrypted PII is ever stored. See [MEMORY.md](MEMORY.md) for the full
+  contract and migration.
 - **Secure items** (credentials and state) live under the user's home in
   `~/.cowcat.ai` (`CowcatAIPaths.secureRoot`): the dispatcher home is
   `~/.cowcat.ai/dispatcher/` with `config.json` (0600, holds the Gemini key) and

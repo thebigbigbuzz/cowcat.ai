@@ -1,18 +1,25 @@
+import CryptoKit
 import Foundation
 
 /// Where memory lives per workspace, and the user's decision about sharing the
 /// master store with each one.
 ///
-/// Storage and access are both isolated per workspace: a workspace has its own
-/// store inside its folder (`.cowcat-memory/`), and it reaches the shared master
-/// store only when the user grants that specific workspace. Every agent and every
-/// model the app runs - local, LAN or cloud - inherits the workspace's answer, so
-/// a remote agent is not treated differently from this Mac.
+/// Every store lives under the one memory root, `~/Documents/Master-Memory`:
+/// master memory notes and `MEMORY.md` sit directly at its root, and each
+/// workspace's private store is a folder under `workspaces/`. A workspace
+/// reaches the shared master store only when the user grants that specific
+/// workspace. Every agent and every model the app runs - local, LAN or cloud -
+/// inherits the workspace's answer, so a remote agent is not treated differently
+/// from this Mac.
 ///
 /// Grants are recorded per workspace path in the app's own defaults domain and
 /// default to off.
 enum MemoryAccess {
-    static let workspaceFolder = ".cowcat-memory"
+    /// Per-workspace stores live under this folder inside the memory root.
+    static let workspacesFolderName = "workspaces"
+    /// Pre-mandate in-workspace store folder (`<workspace>/.cowcat-memory`),
+    /// migrated under `workspaces/` on launch and on first access.
+    static let legacyWorkspaceFolder = ".cowcat-memory"
 
     /// Granted workspace paths. An absent key means nothing is granted.
     static let grantsKey = "CowcatAIMasterMemoryWorkspaces"
@@ -45,16 +52,144 @@ enum MemoryAccess {
         (workspace ?? activeWorkspaceURL).standardizedFileURL
     }
 
-    /// A workspace's own memory store (created lazily on first write).
+    // MARK: - Layout
+
+    /// Container for every workspace's private store: `<memory root>/workspaces`.
+    static var workspacesRoot: URL {
+        MasterMemory.root.appendingPathComponent(workspacesFolderName, isDirectory: true)
+    }
+
+    /// Readable, stable, collision-free folder name for a workspace:
+    /// `<sanitized-name>-<8 hex of sha256(canonical path)>`.
+    static func workspaceFolderName(for workspace: URL) -> String {
+        let ws = resolve(workspace)
+        var slug = ""
+        for scalar in ws.lastPathComponent.lowercased() {
+            if scalar.isLetter || scalar.isNumber {
+                slug.append(scalar)
+            } else if !slug.isEmpty, !slug.hasSuffix("-") {
+                slug.append("-")
+            }
+        }
+        slug = slug.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        if slug.count > 40 { slug = String(slug.prefix(40)) }
+        slug = slug.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        if slug.isEmpty { slug = "workspace" }
+        let digest = SHA256.hash(data: Data(key(for: ws).utf8))
+        let hash = digest.prefix(4).map { String(format: "%02x", $0) }.joined()
+        return "\(slug)-\(hash)"
+    }
+
+    /// A workspace's store URL under `workspaces/`, without side effects.
+    static func workspaceStoreURL(_ workspace: URL? = nil) -> URL {
+        workspacesRoot.appendingPathComponent(workspaceFolderName(for: resolve(workspace)),
+                                              isDirectory: true)
+    }
+
+    /// A workspace's own memory store (moved out of the workspace on first use
+    /// if a legacy `.cowcat-memory` folder is still there).
     static func workspaceStore(_ workspace: URL? = nil) -> URL {
-        (workspace ?? activeWorkspaceURL)
-            .appendingPathComponent(workspaceFolder, isDirectory: true)
+        let ws = resolve(workspace)
+        let store = workspaceStoreURL(ws)
+        migrateLegacyWorkspaceStoreIfNeeded(ws)
+        return store
     }
 
     static func workspaceHasStore(_ workspace: URL? = nil) -> Bool {
-        FileManager.default.fileExists(
-            atPath: workspaceStore(workspace).appendingPathComponent(MasterMemory.indexName).path)
+        let ws = resolve(workspace)
+        let fm = FileManager.default
+        return fm.fileExists(
+            atPath: workspaceStoreURL(ws).appendingPathComponent(MasterMemory.indexName).path)
+            || fm.fileExists(
+                atPath: ws.appendingPathComponent(legacyWorkspaceFolder)
+                    .appendingPathComponent(MasterMemory.indexName).path)
     }
+
+    /// Whether `url` is inside some workspace's private store under
+    /// `workspaces/` but not the given workspace's own store. A master grant
+    /// opens master memory at the root; it must not open other workspaces'
+    /// private notes.
+    static func isAnotherWorkspaceStore(_ url: URL, workspace: URL? = nil) -> Bool {
+        let candidate = url.standardizedFileURL.resolvingSymlinksInPath()
+        guard isInside(candidate, root: workspacesRoot) else { return false }
+        return !isInside(candidate, root: workspaceStoreURL(resolve(workspace)))
+    }
+
+    /// Canonical containment check with the separator guard.
+    static func isInside(_ url: URL, root: URL) -> Bool {
+        let u = url.standardizedFileURL.resolvingSymlinksInPath().path
+        let r = root.standardizedFileURL.resolvingSymlinksInPath().path
+        if u == r { return true }
+        let prefix = r.hasSuffix("/") ? r : r + "/"
+        return u.hasPrefix(prefix)
+    }
+
+    // MARK: - Migration into the one memory root
+
+    private static func moveContents(of source: URL, into destination: URL) {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: source.path) else { return }
+        try? fm.createDirectory(at: destination, withIntermediateDirectories: true)
+        let items = (try? fm.contentsOfDirectory(at: source, includingPropertiesForKeys: nil)) ?? []
+        for item in items {
+            let target = destination.appendingPathComponent(item.lastPathComponent)
+            if fm.fileExists(atPath: target.path) { continue }
+            try? fm.moveItem(at: item, to: target)
+        }
+    }
+
+    /// Moves a legacy `<workspace>/.cowcat-memory` store under the memory root.
+    /// Idempotent; never overwrites an existing new-layout store.
+    static func migrateLegacyWorkspaceStoreIfNeeded(_ workspace: URL? = nil) {
+        let ws = resolve(workspace)
+        let fm = FileManager.default
+        let legacy = ws.appendingPathComponent(legacyWorkspaceFolder, isDirectory: true)
+        guard fm.fileExists(atPath: legacy.appendingPathComponent(MasterMemory.indexName).path)
+        else { return }
+        let destination = workspaceStoreURL(ws)
+        if fm.fileExists(atPath: destination.appendingPathComponent(MasterMemory.indexName).path) {
+            return
+        }
+        try? fm.createDirectory(at: workspacesRoot, withIntermediateDirectories: true)
+        moveContents(of: legacy, into: destination)
+        try? fm.removeItem(at: legacy)
+    }
+
+    /// One-time migration of the pre-mandate layout: the master store moves from
+    /// `~/Documents/cowcat.ai/Master-Memory` to `~/Documents/Master-Memory`, and
+    /// every workspace's `.cowcat-memory` moves to `workspaces/` under it.
+    /// Runs at launch; skipped when `COWCAT_AI_MEMORY_ROOT` overrides the root.
+    static func migrateLegacyLayoutIfNeeded() {
+        guard ProcessInfo.processInfo.environment["COWCAT_AI_MEMORY_ROOT"] == nil else { return }
+        let fm = FileManager.default
+        let root = CowcatAIPaths.masterMemoryRoot
+        let legacyRoot = CowcatAIPaths.legacyMasterMemoryRoot
+        if fm.fileExists(atPath: legacyRoot.appendingPathComponent(MasterMemory.indexName).path),
+           !fm.fileExists(atPath: root.appendingPathComponent(MasterMemory.indexName).path) {
+            try? fm.createDirectory(at: root.deletingLastPathComponent(),
+                                    withIntermediateDirectories: true)
+            moveContents(of: legacyRoot, into: root)
+            try? fm.removeItem(at: legacyRoot)
+        }
+        // Workspaces that may still carry an in-workspace store: the app's
+        // default workspace and Documents-level workspace folders. Any other
+        // workspace is migrated on first access via `workspaceStore`.
+        var candidates: [URL] = [CowcatAIPaths.defaultWorkspaceURL]
+        let docs = fm.homeDirectoryForCurrentUser.appendingPathComponent("Documents", isDirectory: true)
+        let children = (try? fm.contentsOfDirectory(
+            at: docs, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
+        for child in children {
+            let isDir = (try? child.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
+            guard isDir, child.standardizedFileURL.path != CowcatAIPaths.dataRoot.standardizedFileURL.path
+            else { continue }
+            candidates.append(child)
+        }
+        for ws in candidates {
+            migrateLegacyWorkspaceStoreIfNeeded(ws)
+        }
+    }
+
+    // MARK: - Grants
 
     /// Every workspace the user has granted, canonicalised and de-duplicated.
     static func grantedWorkspaces() -> [String] {

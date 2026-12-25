@@ -68,11 +68,19 @@ final class LocalBackend: WorkspaceBackend, @unchecked Sendable {
         if !forWrite, readOnlyRoots.contains(where: { Self.isInside(resolved, root: $0) }) {
             return resolved
         }
+        // This workspace's own private memory store lives under the memory
+        // root; it stays readable through the file tools whatever the master
+        // grant says.
+        if !forWrite, Self.isInside(resolved, root: MemoryAccess.workspaceStoreURL(workspace)) {
+            return resolved
+        }
         // Master memory is granted per workspace and can be toggled at runtime
         // (Settings or the approval prompt), so it is checked on every read
         // rather than baked into init. Writes stay refused: the store is shared.
+        // Another workspace's private store stays private even with a grant.
         if !forWrite, MemoryAccess.masterAllowed(workspace),
-           Self.isInside(resolved, root: Self.masterRoot) {
+           Self.isInside(resolved, root: Self.masterRoot),
+           !MemoryAccess.isAnotherWorkspaceStore(resolved, workspace: workspace) {
             return resolved
         }
         // Name the root the call has to stay inside: the agent can retry with a

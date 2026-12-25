@@ -4,6 +4,41 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.46 — 2026-12-24
+### Changed
+- **One memory root (core operational mandate).** All memory stores now live
+  under `~/Documents/Master-Memory`: master notes and `MEMORY.md` directly at
+  the root, and each workspace's private store in
+  `workspaces/<name>-<hash>/` (readable name + SHA-256 of the canonical
+  workspace path). No memory store lives inside a workspace or a repo.
+- **Automatic migration.** Launch (and first workspace access) moves the legacy
+  `~/Documents/cowcat.ai/Master-Memory` and every `<workspace>/.cowcat-memory`
+  into the new layout, idempotently; skipped when `COWCAT_AI_MEMORY_ROOT` is
+  set. Settings → Memory shows the new workspace store path.
+- **Read isolation.** A master grant opens master notes at the root and the
+  workspace's own store, but not another workspace's store under `workspaces/`
+  (`WorkspaceBackend`, `DispatcherTools` path/ref resolution, promote source).
+- **Rules consolidated.** `AgentContext.memoryGuidance` now carries one
+  consolidated rule block (storage, recall, write, PII, scope, placement,
+  curation, poll gates); the store's governing notes were merged into
+  `memory-rules.md` and the four old notes archived; `docs/MEMORY.md` is the
+  applied in-repo contract ([MEMORY.md](docs/MEMORY.md)).
+- **No unencrypted PII, ever.** `memory_write` (and promotion) refuses notes
+  matching email addresses, phone numbers, SSN-shaped government IDs,
+  Luhn-valid payment card numbers, private key blocks and API keys; refusal
+  names only the category. `memory_validate` reports PII in existing notes and
+  in the index. Machine references (`git@github.com:…`, `user@host.local`) are
+  not misclassified as email.
+- Memory helper scripts (`memory-poll.sh`, `memory-backup.sh`) now use the
+  memory root and `workspaces/` layout.
+
+### Added
+- `--memory-tool-test`: assertions for the new layout, stable workspace folder
+  names, legacy workspace migration, PII classifier/refusal, and promote-source
+  scoping; `--memory-report` reports `workspaces_root` and the stores under it.
+- `--agent-context-test`: asserts the injected guidance carries the memory
+  mandate.
+
 ## v0.72.10.45 — 2026-12-24
 ### Added
 - **Code dispatches default to no thinking.** The dispatcher now classifies every
