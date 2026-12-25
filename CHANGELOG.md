@@ -6,6 +6,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
 ## Unreleased
 ### Fixed
+- **Dispatcher token-rate bound raised to 250,000 tokens/min.** The strict
+  bounds `tokens_per_minute` default is now 250000 (was 100000), and the live
+  dispatcher `config.json` sets the same value explicitly, so a burst of large
+  prompts or a batch fan-out is not refused by the runaway token cap. The
+  hourly/daily request, daily-token, loop-guard and spend caps still apply.
 - **Blacklisted models stay selectable by the user without being dispatched.**
   The dispatcher blacklist is now a routing gate instead of a picker filter:
   `router.py list` still lists blacklisted models (flagged `manual_only`), so

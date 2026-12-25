@@ -9877,7 +9877,7 @@ DEFAULT_BOUNDS = {
     "hourly_requests": 80,
     "requests_per_minute": 30,
     "daily_tokens": 400000,
-    "tokens_per_minute": 100000,
+    "tokens_per_minute": 250000,
     "monthly_spend_usd": 2.0,
     "duplicate_limit": 3,
     "duplicate_window_s": 120,
