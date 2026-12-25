@@ -3,6 +3,27 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.14.34 — 2026-12-24
+### Fixed
+- **Queue read isolation.** Queue list/get/wait/updates/watch are restricted to
+  the submitting workspace (ownerless legacy records stay readable); operator
+  access requires `--force` or `COWCAT_AI_OPERATOR=1`. Queue status returns
+  metadata-only rows, list puts active jobs ahead of newer terminal records,
+  and list/status counts match the caller's visible workspace rows.
+- **Queue worker deadlock and runaway output.** Child stdout/stderr are drained
+  concurrently on reader threads into a 16M-character bounded buffer; excess
+  output is discarded with a visible truncation marker instead of deadlocking
+  the pipe or filling disk.
+- **Queue auto-review setting.** Auto-review can be disabled from the app
+  Settings (`COWCAT_AI_AUTO_REVIEW=0`) or config.json
+  (`{"auto_review": false}`); each submitted job snapshots the setting at
+  submission.
+
+### Changed
+- **Queue efficiency.** Heartbeats write every 10 s instead of per poll tick;
+  queue directory permission repair runs once per process; inline prompt
+  content is written to an owner-only prompt file instead of process arguments.
+
 ## v0.14.33 — 2026-12-24
 ### Added
 - **Master rule: code dispatches default to no thinking.** `resolve_thinking_budget`

@@ -4,7 +4,7 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
-## Unreleased
+## v0.72.10.47 — 2026-12-24
 ### Fixed
 - **Poll approval integrity.** Fresh unchecked `- [ ]` ballots no longer
   authorize promotion or deletion; an explicit checked `- [x]` line, exact
@@ -33,6 +33,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
   a full one.
 
 ### Changed
+- **Dispatcher 0.14.34.** Bumped for the queue isolation, bounded output drain,
+  scoped counts and auto-review setting changes below.
 - **Dispatcher efficiency.** Queue heartbeats write every 10 s, permission
   repair runs once per process, batch polling uses a one-second cadence,
   planning/batch submission use bounded ordered concurrency, and the new
