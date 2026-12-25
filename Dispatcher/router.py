@@ -1712,12 +1712,15 @@ def _quota_reset_text():
                                       hour, reset.minute, ampm)
 
 
-def check_quota(state, family, limits, day=None, input_tokens=0):
+def check_quota(state, family, limits, day=None, input_tokens=0,
+                klass=None):
     """Check RPD hard stop, RPM window, daily input-token and TPM budgets.
 
     Caller must hold state_lock. Returns (ok, reason, retry_after_s).
     Never sleeps. Reasons are kept short for the UI status strip; the exact
-    numbers live in the usage ledger."""
+    numbers live in the usage ledger. `klass` selects the per-class daily
+    token cap switch; when that class's cap is off, `tpd_input` is not
+    enforced (request and per-minute limits stay in force)."""
     fe = day_family(state, day or pacific_today(), family)
     rpd = limits.get("rpd")
     if rpd is not None:
@@ -1736,9 +1739,11 @@ def check_quota(state, family, limits, day=None, input_tokens=0):
                 max(1.0, 60.0 - (now - oldest).total_seconds() + 1.0)
     tpd = limits.get("tpd_input")
     if tpd:
-        used_day = int(fe.get("input_tokens", 0))
-        if used_day + max(0, int(input_tokens)) > tpd:
-            return False, ("Tokens exhausted until %s" % _quota_reset_text()), 0
+        bounds = bounds_config()
+        if daily_token_cap_enabled(bounds, family, klass):
+            used_day = _capped_family_input_tokens(fe, bounds, family)
+            if used_day + max(0, int(input_tokens)) > tpd:
+                return False, ("Tokens exhausted until %s" % _quota_reset_text()), 0
     tpm = limits.get("tpm_input")
     if tpm:
         now = datetime.now(PACIFIC)
@@ -2399,6 +2404,7 @@ def cmd_status(args):
     today = pacific_today()
     day = state.get("days", {}).get(today, {"families": {}, "decisions": []})
     families = {}
+    bounds = bounds_config()
     configured = reg.get("quota_limits") or {}
     for fam in sorted(set(list(configured.keys())
                           + list(day.get("families", {}).keys()))):
@@ -2423,6 +2429,8 @@ def cmd_status(args):
             "percent": (100 * reqs // rpd) if rpd else None,
             "tpd_input": tpd,
             "input_percent": (100 * in_tok // tpd) if tpd else None,
+            "daily_token_cap_enabled": _family_daily_token_cap_enabled(
+                bounds, fam, fe),
             "quota_configured": has_quota,
             "cache_hits": fe.get("cache_hits", 0),
         }
@@ -2450,6 +2458,7 @@ def cmd_status(args):
             "billing_active": bool(reg.get("billing_active")),
             "gemini_pro_disabled": ((reg.get("quota_limits") or {})
                                     .get("gemini-pro", {}).get("rpd") == 0),
+            "daily_token_caps": daily_token_caps_snapshot(bounds),
             "families": families,
             "decisions": day.get("decisions", []),
             "blacklist": bl,
@@ -2694,7 +2703,10 @@ def _local_model_live(entry, live):
     return api in live
 
 
-def _model_manifest_entry(reg, state, rt, provider, m, excluded):
+def _model_manifest_entry(reg, state, rt, provider, m, excluded,
+                          bounds=None):
+    if bounds is None:
+        bounds = bounds_config()
     ident = m.get("name") or m.get("id")
     fam = m.get("family") or family_of(ident)
     tier = m.get("tier", "free")
@@ -2718,13 +2730,15 @@ def _model_manifest_entry(reg, state, rt, provider, m, excluded):
         used_tok = int(day_family(state, pacific_today(), fam)
                        .get("input_tokens") or 0)
         tpd = eff.get("tpd_input")
+        cap_on = daily_token_cap_enabled(bounds, fam, "gemini")
         quota_today = {"requests": used, "rpd": rpd,
-                       "input_tokens": used_tok, "tpd_input": tpd}
+                       "input_tokens": used_tok, "tpd_input": tpd,
+                       "daily_token_cap_enabled": cap_on}
         if rpd == 0:
             reasons.append("zero_quota")
         elif rpd is not None and used >= rpd:
             reasons.append("daily_quota_exhausted")
-        elif tpd is not None and int(used_tok) >= int(tpd):
+        elif cap_on and tpd is not None and int(used_tok) >= int(tpd):
             reasons.append("daily_token_quota_exhausted")
     price = price_for(reg, ident, fam) or {}
     return {
@@ -2758,6 +2772,7 @@ def dispatcher_manifest(reg=None, state=None, rt=None):
     state = state or load_state()
     rt = rt or load_runtime()
     excluded = excluded_devices(reg)
+    bounds = bounds_config()
     models = []
     live_local = _live_local_models(reg)
     for provider in ("gemini", "lmstudio-cloud", "lmstudio-local", "open-net",
@@ -2773,7 +2788,8 @@ def dispatcher_manifest(reg=None, state=None, rt=None):
             # hand back an id the server answers with 400.
             if provider == "lmstudio-local" and not _local_model_live(m, live_local):
                 continue
-            models.append(_model_manifest_entry(reg, state, rt, provider, m, excluded))
+            models.append(_model_manifest_entry(reg, state, rt, provider, m,
+                                                excluded, bounds))
     return {
         "schema": 1,
         "protocol": "dispatcher",
@@ -3052,6 +3068,7 @@ def cmd_call(args):
              "model '%s' is not in the registry (gemini); add it or check the provider prefix" % model,
              model=model)
     fam = entry.get("family") or family_of(model)
+    klass = model_class("gemini", entry)
     tier = entry.get("tier", "free")
     ws = args.workspace or workspace_label()
     explicit_budget, _ = explicit_thinking_budget(args)
@@ -3168,10 +3185,10 @@ def cmd_call(args):
     # an RPD slot). Quota is checked first so its message (rate/token window)
     # wins over the coarser configured bounds.
     pre_ok, pre_reason, pre_retry = check_quota(
-        load_state(), fam, lim, input_tokens=estimated_input)
+        load_state(), fam, lim, input_tokens=estimated_input, klass=klass)
     if not pre_ok and (pre_retry <= 0 or not args.wait):
         fail(EXIT_QUOTA, "quota", pre_reason, family=fam)
-    enforce_bounds(fam, estimated_input)
+    enforce_bounds(fam, estimated_input, klass=klass)
     enforce_loop_guard(fam, request_fingerprint(fam, model, body))
     # Atomic admission: reserve under lock before any network I/O.
     rid = None
@@ -3181,7 +3198,8 @@ def cmd_call(args):
             rf = load_reservations()
             reconcile_stale_reservations(rf)
             okq, reason, retry_s = check_quota(st, fam, lim,
-                                               input_tokens=estimated_input)
+                                               input_tokens=estimated_input,
+                                               klass=klass)
             if okq:
                 fe = today_family(st, fam)
                 ts = now_iso()
@@ -3375,6 +3393,7 @@ def cmd_stream(args):
         fail(EXIT_POLICY, "unknown_model",
              "model '%s' is not in the registry (gemini)" % model, model=model)
     fam = entry.get("family") or family_of(model)
+    klass = model_class("gemini", entry)
     tier = entry.get("tier", "free")
     ws = args.workspace or workspace_label()
 
@@ -3432,10 +3451,10 @@ def cmd_stream(args):
     # Admission before reservation (see cmd_call): quota first for its message,
     # then configured bounds, both read-only, then the duplicate-loop guard.
     pre_ok, pre_reason, pre_retry = check_quota(
-        load_state(), fam, lim, input_tokens=estimated_input)
+        load_state(), fam, lim, input_tokens=estimated_input, klass=klass)
     if not pre_ok and (pre_retry <= 0 or not args.wait):
         fail(EXIT_QUOTA, "quota", pre_reason, family=fam)
-    enforce_bounds(fam, estimated_input)
+    enforce_bounds(fam, estimated_input, klass=klass)
     enforce_loop_guard(fam, request_fingerprint(fam, model, body))
     rid = None
     for _ in range(5):
@@ -3444,7 +3463,8 @@ def cmd_stream(args):
             rf = load_reservations()
             reconcile_stale_reservations(rf)
             okq, reason, retry_s = check_quota(st, fam, lim,
-                                               input_tokens=estimated_input)
+                                               input_tokens=estimated_input,
+                                               klass=klass)
             if okq:
                 fe = today_family(st, fam)
                 ts = now_iso()
@@ -5096,6 +5116,7 @@ def cmd_dispatch(args):
     reg = load_registry_strict()
     state = load_state()
     rt = load_runtime()
+    bounds = bounds_config()
     mine = args.workspace or workspace_label()
     primary = _primary_model_ident()
     # Blacklist entries are written in whatever form the caller used (often a
@@ -5220,8 +5241,10 @@ def cmd_dispatch(args):
                 lim = effective_limits(reg, fam)
                 df = day_family(state, pacific_today(), fam)
                 rpd, tpd = lim.get("rpd"), lim.get("tpd_input")
+                cap_on = daily_token_cap_enabled(bounds, fam, "gemini")
+                used_in = _capped_family_input_tokens(df, bounds, fam)
                 if (rpd is not None and df.get("requests", 0) >= rpd) or \
-                        (tpd and int(df.get("input_tokens", 0)) >= tpd):
+                        (cap_on and tpd and used_in >= tpd):
                     rejected[ident] = "daily budget exhausted"
                     continue
             elif provider == "llamaswap" \
@@ -9875,12 +9898,27 @@ DEFAULT_BOUNDS = {
     "duplicate_limit": 3,
     "duplicate_window_s": 120,
     "families": {},
+    "daily_token_caps": {},
 }
 BOUND_KEYS = ("daily_requests", "hourly_requests", "requests_per_minute",
               "daily_tokens", "tokens_per_minute", "monthly_spend_usd",
               "duplicate_limit", "duplicate_window_s")
 LEASE_PATH = os.path.join(STATE_DIR, "leases.json")
 LEASE_SECONDS = 180
+
+
+def _normalize_daily_token_caps(raw):
+    """Per-class daily token cap switches. Missing = on; false = off."""
+    out = {}
+    if not isinstance(raw, dict):
+        return out
+    for key, value in raw.items():
+        if not isinstance(key, str) or not isinstance(value, bool):
+            continue
+        k = key.strip().lower()
+        if k:
+            out[k] = value
+    return out
 
 
 def bounds_config():
@@ -9891,11 +9929,16 @@ def bounds_config():
         if isinstance(blk, dict):
             merged = dict(DEFAULT_BOUNDS)
             for k, v in blk.items():
-                if k != "families":
+                if k not in ("families", "daily_token_caps"):
                     merged[k] = v
             merged["families"] = dict(blk.get("families") or {})
+            merged["daily_token_caps"] = _normalize_daily_token_caps(
+                blk.get("daily_token_caps"))
             return merged
-    return dict(DEFAULT_BOUNDS)
+    merged = dict(DEFAULT_BOUNDS)
+    merged["families"] = {}
+    merged["daily_token_caps"] = {}
+    return merged
 
 
 def _family_caps(bounds, family):
@@ -9932,6 +9975,64 @@ LAN_CLASS = "lan"
 # the shared request/token/spend caps that gate hosted providers.
 EXEMPT_CLASSES = frozenset(LOCAL_CLASSES | {LAN_CLASS})
 
+# Model classes the Settings switch can turn on/off for the daily token cap.
+# Local and LAN are always exempt and deliberately absent; `all` is a master
+# switch stored beside these keys, not a class.
+DAILY_TOKEN_CAP_CLASSES = (
+    "gemini", "copilot", "lmstudio-cloud", "huggingface", "openrouter",
+    "nvidia", "groq", "cerebras", "together", "mistral", "github",
+    "provider", "llamaswap",
+)
+GEMINI_FAMILIES = frozenset({
+    "gemini-flash", "gemini-flash-lite", "gemini-pro", "gemini-other",
+    "gemma4-api",
+})
+
+
+def _cap_class_for(family, klass=None):
+    """The daily-token-cap class for one request or accounting bucket."""
+    family = (family or "").strip().lower()
+    if family == "copilot":
+        return "copilot"
+    if family == "lmstudio-cloud":
+        return "lmstudio-cloud"
+    if family in GEMINI_FAMILIES:
+        return "gemini"
+    if klass:
+        k = str(klass).strip().lower()
+        return LOCAL_CLASS if k in LOCAL_CLASSES else k
+    if family in ("lmstudio-local", "llamaswap"):
+        return family
+    if family == "open-net":
+        return "provider"
+    return family or "provider"
+
+
+def daily_token_cap_enabled(bounds, family, klass=None):
+    """Whether the daily token cap applies to this family/class.
+
+    Default on. `bounds.daily_token_caps.all = false` disables the cap for
+    every class; `<class> = false` disables it for one class. Request,
+    per-minute rate, monthly spend and loop-guard bounds are unaffected."""
+    raw = bounds.get("daily_token_caps") if isinstance(bounds, dict) else None
+    caps = _normalize_daily_token_caps(raw)
+    if caps.get("all") is False:
+        return False
+    return caps.get(_cap_class_for(family, klass)) is not False
+
+
+def daily_token_caps_snapshot(bounds):
+    """JSON-safe view of the per-class switches for the app and `bounds`."""
+    raw = bounds.get("daily_token_caps") if isinstance(bounds, dict) else None
+    caps = _normalize_daily_token_caps(raw)
+    values = {name: caps.get(name, True) for name in DAILY_TOKEN_CAP_CLASSES}
+    for key, value in caps.items():
+        if key != "all" and key not in values:
+            values[key] = value
+    return {"all": caps.get("all", True),
+            "classes": list(DAILY_TOKEN_CAP_CLASSES),
+            "values": values}
+
 
 def _bounded_family_totals(f):
     """Requests and tokens for ONE family that belong to a bounded tier.
@@ -9953,6 +10054,50 @@ def _bounded_family_totals(f):
         req += int(f.get("requests") or 0)
         tok += int(f.get("input_tokens") or 0) + int(f.get("output_tokens") or 0)
     return req, tok
+
+
+def _capped_family_tokens(f, bounds, family):
+    """Bounded tokens for ONE family whose class still has a daily token cap."""
+    by_class = f.get("by_class") or {}
+    if by_class:
+        total = 0
+        for name, bucket in by_class.items():
+            if name in EXEMPT_CLASSES or not isinstance(bucket, dict):
+                continue
+            if not daily_token_cap_enabled(bounds, family, name):
+                continue
+            total += int(bucket.get("in") or 0) + int(bucket.get("out") or 0)
+        return total
+    if not daily_token_cap_enabled(bounds, family, None):
+        return 0
+    return int(f.get("input_tokens") or 0) + int(f.get("output_tokens") or 0)
+
+
+def _capped_family_input_tokens(f, bounds, family):
+    """Bounded input tokens for ONE family whose class still has a daily cap."""
+    by_class = f.get("by_class") or {}
+    if by_class:
+        total = 0
+        for name, bucket in by_class.items():
+            if name in EXEMPT_CLASSES or not isinstance(bucket, dict):
+                continue
+            if not daily_token_cap_enabled(bounds, family, name):
+                continue
+            total += int(bucket.get("in") or 0)
+        return total
+    if not daily_token_cap_enabled(bounds, family, None):
+        return 0
+    return int(f.get("input_tokens") or 0)
+
+
+def _family_daily_token_cap_enabled(bounds, family, fe):
+    """True when every bounded class recorded for the family still has a cap."""
+    by_class = fe.get("by_class") or {}
+    bounded = [name for name in by_class if name not in EXEMPT_CLASSES]
+    if bounded:
+        return all(daily_token_cap_enabled(bounds, family, name)
+                   for name in bounded)
+    return daily_token_cap_enabled(bounds, family, None)
 
 
 def _nonlocal_totals(fams):
@@ -10070,6 +10215,8 @@ def bounds_snapshot(state, family, est_tokens=0, day=None, klass=None):
             "estimated_input_tokens": int(est_tokens or 0),
         }
     fam_req, fam_tok = _bounded_family_totals(fam)
+    cap_on = daily_token_cap_enabled(bounds, family, klass)
+    cap_tok = _capped_family_tokens(fam, bounds, family)
     now = datetime.now(PACIFIC)
     hour_ago = now - timedelta(hours=1)
     minute_ago = now - timedelta(minutes=1)
@@ -10081,23 +10228,22 @@ def bounds_snapshot(state, family, est_tokens=0, day=None, klass=None):
     snap = {
         "ok": True, "reason": "", "family": family,
         "caps": caps,
+        "daily_token_cap_enabled": cap_on,
         "used": {"requests_today": total_req, "requests_hour": hourly,
                  "tokens_today": total_tok,
                  "family_requests": fam_req,
                  "family_requests_hour": fam_hour,
                  "family_tokens_today": fam_tok,
+                 "family_tokens_capped": cap_tok,
                  "family_requests_min": fam_min_req,
                  "family_tokens_min": fam_min_tok,
                  "month_spend_usd": spend},
         "estimated_input_tokens": int(est_tokens or 0),
     }
     snap["enforced"] = True
-    checks = (
-        ("daily_requests", fam_req, "daily request cap"),
-        ("hourly_requests", fam_hour, "hourly request cap"),
-        ("daily_tokens", fam_tok + int(est_tokens or 0), "daily token cap"),
-    )
-    for key, used, label in checks:
+    for key, used, label in (
+            ("daily_requests", fam_req, "daily request cap"),
+            ("hourly_requests", fam_hour, "hourly request cap")):
         cap = caps.get(key)
         if cap is None:
             continue
@@ -10107,6 +10253,15 @@ def bounds_snapshot(state, family, est_tokens=0, day=None, klass=None):
             snap["ok"] = False
             snap["reason"] = "%s reached (%d of %d)" % (label, used, cap)
             return snap
+    if cap_on:
+        cap = caps.get("daily_tokens")
+        if cap is not None:
+            used = cap_tok + int(est_tokens or 0)
+            if int(cap) <= 0 or int(used) >= int(cap):
+                snap["ok"] = False
+                snap["reason"] = "daily token cap reached (%d of %d)" \
+                    % (used, cap)
+                return snap
 
     # Rolling minute windows: brake bursts before they become daily overruns.
     rpm = caps.get("requests_per_minute")
@@ -10283,21 +10438,67 @@ def link_served_note(reg):
 
 
 def cmd_bounds(args):
+    updates = []
+    for spec in (getattr(args, "daily_token_cap", None) or []):
+        if "=" not in spec:
+            fail(EXIT_POLICY, "bad_daily_token_cap",
+                 "expected CLASS=on|off, got %r" % spec)
+        target, raw = spec.split("=", 1)
+        target = target.strip().lower()
+        raw = raw.strip().lower()
+        if target != "all" and target not in DAILY_TOKEN_CAP_CLASSES:
+            fail(EXIT_POLICY, "bad_daily_token_cap",
+                 "unknown model class %r (valid: all, %s)"
+                 % (target, ", ".join(DAILY_TOKEN_CAP_CLASSES)))
+        if raw in ("on", "true", "1", "yes", "enable", "enabled"):
+            value = True
+        elif raw in ("off", "false", "0", "no", "disable", "disabled"):
+            value = False
+        else:
+            fail(EXIT_POLICY, "bad_daily_token_cap",
+                 "expected on or off for %s, got %r" % (target, raw))
+        updates.append((target, value))
+    if updates:
+        def _mutate(cfg):
+            blk = cfg.get("bounds") if isinstance(cfg.get("bounds"), dict) else {}
+            caps = _normalize_daily_token_caps(blk.get("daily_token_caps"))
+            for target, value in updates:
+                caps[target] = value
+            blk["daily_token_caps"] = caps
+            cfg["bounds"] = blk
+        _config_write_locked(_mutate)
+
     with state_lock():
         state = load_state()
         bounds = bounds_config()
+        today_fams = _day_families(state, pacific_today())
         families = sorted(set(list((bounds.get("families") or {}).keys())
-                              + list(_day_families(state, pacific_today()).keys())
+                              + list(today_fams.keys())
                               + ["lmstudio-local", "open-net", "gemini-flash"]))
         report = {"enforced": True,
                   "month_spend_usd": month_spend(state),
+                  "daily_token_caps": daily_token_caps_snapshot(bounds),
                   "families": {}}
         for fam in families:
-            report["families"][fam] = bounds_snapshot(state, fam)
+            fe = today_fams.get(fam) or {}
+            bounded = sorted(name for name in (fe.get("by_class") or {})
+                             if name not in EXEMPT_CLASSES)
+            klass = bounded[0] if len(bounded) == 1 else None
+            snap = bounds_snapshot(state, fam, klass=klass)
+            snap["daily_token_caps"] = {
+                name: daily_token_cap_enabled(bounds, fam, name)
+                for name in (bounded or [_cap_class_for(fam)])}
+            report["families"][fam] = snap
     if args.json:
         print(json.dumps(report, indent=2))
         return 0
-    print("Strict bounds — always enforced (no disable switch)")
+    caps_state = report["daily_token_caps"]
+    print("Strict bounds — request, rate, spend and loop caps are always "
+          "enforced; daily token caps: %s"
+          % ("ALL OFF" if not caps_state["all"] else "per-class (see Settings)"))
+    print("  daily token cap switches: %s"
+          % ", ".join("%s=%s" % (name, "on" if enabled else "off")
+                      for name, enabled in caps_state["values"].items()))
     exempt_usage = {label: {"requests": 0, "tokens": 0}
                     for label in (LOCAL_CLASS, LAN_CLASS)}
     with state_lock():
@@ -10315,14 +10516,16 @@ def cmd_bounds(args):
               % (label, used["requests"], used["tokens"]))
     for fam, snap in report["families"].items():
         caps, used = snap["caps"], snap["used"]
-        print("  %-16s family day %d/%s req  %d/%s tok  hour %d/%s  min %d/%s req  %d/%s tok   | global day %d req  %d tok  spend $%.4f/$%s"
+        cap_note = "" if snap.get("daily_token_cap_enabled", True) \
+            else "  [daily token cap OFF]"
+        print("  %-16s family day %d/%s req  %d/%s tok  hour %d/%s  min %d/%s req  %d/%s tok   | global day %d req  %d tok  spend $%.4f/$%s%s"
               % (fam, used["family_requests"], caps.get("daily_requests"),
                  used["family_tokens_today"], caps.get("daily_tokens"),
                  used.get("family_requests_hour", 0), caps.get("hourly_requests"),
                  used.get("family_requests_min", 0), caps.get("requests_per_minute"),
                  used.get("family_tokens_min", 0), caps.get("tokens_per_minute"),
                  used["requests_today"], used["tokens_today"],
-                 used["month_spend_usd"], caps.get("monthly_spend_usd")))
+                 used["month_spend_usd"], caps.get("monthly_spend_usd"), cap_note))
     return 0
 
 
@@ -10404,7 +10607,8 @@ def cmd_authorize(args):
         st = load_state()
         if limits:
             ok, reason, retry = check_quota(st, family, limits,
-                                            input_tokens=args.tokens or 0)
+                                            input_tokens=args.tokens or 0,
+                                            klass=klass)
             if not ok:
                 fail(EXIT_QUOTA, "quota", reason, family=family,
                      retry_after_s=retry)
@@ -11824,6 +12028,10 @@ def main():
     sp.set_defaults(func=cmd_authorize)
 
     sp = sub.add_parser("bounds", help="strict bounds status (caps and headroom)")
+    sp.add_argument("--daily-token-cap", action="append", default=[],
+                    metavar="CLASS=ON|OFF",
+                    help="switch the daily token cap for one model class "
+                         "(or all=on|off); repeatable")
     sp.add_argument("--json", action="store_true")
     sp.set_defaults(func=cmd_bounds)
 

@@ -202,6 +202,122 @@ class RollingRateLimitTest(_TempHome):
         self.assertIn("request rate limit reached", snap["reason"])
 
 
+class DailyTokenCapToggleTest(_TempHome):
+    """Settings can switch the daily token cap off per model class or all."""
+
+    def _state(self, families):
+        return {"days": {router.pacific_today(): {"families": families}}}
+
+    def test_per_class_off_frees_that_class_only(self):
+        cfg = dict(GENEROUS)
+        cfg["daily_token_caps"] = {"gemini": False}
+        self.write_config(cfg)
+        st = self._state({
+            "gemini-flash": {
+                "requests": 5, "input_tokens": 0, "output_tokens": 0,
+                "call_times": [], "by_class": {
+                    "gemini": {"requests": 5, "in": 2_000_000,
+                               "out": 50_000}}},
+            "open-net": {
+                "requests": 5, "input_tokens": 0, "output_tokens": 0,
+                "call_times": [], "by_class": {
+                    "huggingface": {"requests": 5, "in": 2_000_000,
+                                    "out": 50_000}}},
+        })
+        gem = router.bounds_snapshot(st, "gemini-flash", est_tokens=500,
+                                     klass="gemini")
+        self.assertTrue(gem["ok"], gem["reason"])
+        self.assertFalse(gem["daily_token_cap_enabled"])
+        self.assertEqual(gem["used"]["family_tokens_capped"], 0)
+        hf = router.bounds_snapshot(st, "open-net", est_tokens=500,
+                                    klass="huggingface")
+        self.assertFalse(hf["ok"])
+        self.assertIn("daily token cap reached", hf["reason"])
+        self.assertTrue(hf["daily_token_cap_enabled"])
+
+    def test_global_off_disables_every_class_still_enforces_other_caps(self):
+        cfg = dict(GENEROUS)
+        cfg["daily_token_caps"] = {"all": False}
+        self.write_config(cfg)
+        hot_tokens = self._state({"gemini-flash": {
+            "requests": 5, "input_tokens": 0, "output_tokens": 0,
+            "call_times": [], "by_class": {
+                "gemini": {"requests": 5, "in": 2_000_000,
+                           "out": 50_000}}}})
+        snap = router.bounds_snapshot(hot_tokens, "gemini-flash",
+                                      est_tokens=100, klass="gemini")
+        self.assertTrue(snap["ok"], snap["reason"])
+        self.assertFalse(snap["daily_token_cap_enabled"])
+        # The request cap is a separate bound and must stay in force.
+        hot_requests = self._state({"gemini-flash": {
+            "requests": 400, "input_tokens": 0, "output_tokens": 0,
+            "call_times": [], "by_class": {
+                "gemini": {"requests": 400, "in": 10, "out": 10}}}})
+        snap_req = router.bounds_snapshot(hot_requests, "gemini-flash",
+                                          est_tokens=0, klass="gemini")
+        self.assertFalse(snap_req["ok"])
+        self.assertIn("daily request cap reached", snap_req["reason"])
+
+    def test_mixed_open_net_counts_only_capped_classes(self):
+        cfg = dict(GENEROUS)
+        cfg["daily_tokens"] = 1_000_000
+        cfg["daily_token_caps"] = {"huggingface": False}
+        self.write_config(cfg)
+        st = self._state({"open-net": {
+            "requests": 10, "input_tokens": 0, "output_tokens": 0,
+            "call_times": [], "by_class": {
+                "huggingface": {"requests": 5, "in": 2_000_000,
+                                 "out": 0},
+                "groq": {"requests": 5, "in": 600_000, "out": 0},
+            }}})
+        snap = router.bounds_snapshot(st, "open-net", est_tokens=400_000,
+                                      klass="groq")
+        self.assertEqual(snap["used"]["family_tokens_capped"], 600_000)
+        self.assertFalse(snap["ok"])
+        self.assertIn("daily token cap reached", snap["reason"])
+        # Disabling the remaining class clears the token gate entirely.
+        cfg["daily_token_caps"]["groq"] = False
+        self.write_config(cfg)
+        snap2 = router.bounds_snapshot(st, "open-net", est_tokens=400_000,
+                                       klass="groq")
+        self.assertTrue(snap2["ok"], snap2["reason"])
+        self.assertEqual(snap2["used"]["family_tokens_capped"], 0)
+
+    def test_check_quota_skips_tpd_only_when_that_class_is_off(self):
+        self.write_config({"daily_token_caps": {"gemini": False}})
+        day = router.pacific_today()
+        st = {"days": {day: {"families": {"gemini-flash": {
+            "requests": 5, "input_tokens": 0, "output_tokens": 0,
+            "by_class": {"gemini": {"requests": 5, "in": 10_000,
+                                     "out": 0}}}}}}}
+        limits = {"tpd_input": 1000, "rpd": 100}
+        ok, reason, _ = router.check_quota(st, "gemini-flash", limits,
+                                           input_tokens=500, klass="gemini")
+        self.assertTrue(ok, reason)
+        # Request/day quota is not a daily-token cap and must still refuse.
+        ok_req, reason_req, _ = router.check_quota(
+            st, "gemini-flash", {"tpd_input": 1000, "rpd": 5},
+            input_tokens=500, klass="gemini")
+        self.assertFalse(ok_req)
+        self.assertIn("Requests exhausted", reason_req)
+        # Re-enabling the class restores the token check.
+        self.write_config({"daily_token_caps": {"gemini": True}})
+        ok_on, reason_on, _ = router.check_quota(
+            st, "gemini-flash", limits, input_tokens=500, klass="gemini")
+        self.assertFalse(ok_on)
+        self.assertIn("Tokens exhausted", reason_on)
+
+    def test_master_switch_preserves_per_class_values(self):
+        self.write_config({"daily_token_caps": {"all": False,
+                                                 "gemini": False}})
+        snap = router.daily_token_caps_snapshot(router.bounds_config())
+        self.assertFalse(snap["all"])
+        self.assertFalse(snap["values"]["gemini"])
+        self.assertTrue(snap["values"]["copilot"])
+        self.assertFalse(router.daily_token_cap_enabled(
+            router.bounds_config(), "gemini-flash", "gemini"))
+
+
 class LoopGuardTest(_TempHome):
     def test_fourth_identical_request_refused(self):
         self.write_config({"duplicate_limit": 3, "duplicate_window_s": 120})
@@ -404,6 +520,67 @@ class LoopGuardCallTest(_Harness):
 
 
 class BoundsCommandTest(_Harness):
+    def test_bounds_daily_token_cap_cli_writes_and_validates(self):
+        p = self.run_router("bounds", "--daily-token-cap", "gemini=off",
+                            "--json")
+        self.assertEqual(p.returncode, 0, p.stderr[:400])
+        report = json.loads(p.stdout)
+        self.assertFalse(report["daily_token_caps"]["values"]["gemini"])
+        self.assertTrue(report["daily_token_caps"]["values"]["copilot"])
+        with open(os.path.join(self.tmp, "config.json")) as f:
+            cfg = json.load(f)
+        self.assertIs(cfg["bounds"]["daily_token_caps"]["gemini"], False)
+
+        p2 = self.run_router("bounds", "--daily-token-cap", "all=off",
+                             "--daily-token-cap", "gemini=on", "--json")
+        self.assertEqual(p2.returncode, 0, p2.stderr[:400])
+        report2 = json.loads(p2.stdout)
+        self.assertFalse(report2["daily_token_caps"]["all"])
+        self.assertTrue(report2["daily_token_caps"]["values"]["gemini"])
+
+        bad_target = self.run_router("bounds", "--daily-token-cap",
+                                     "nope=off")
+        self.assertNotEqual(bad_target.returncode, 0)
+        self.assertIn("bad_daily_token_cap", bad_target.stderr)
+        bad_value = self.run_router("bounds", "--daily-token-cap",
+                                    "gemini=maybe")
+        self.assertNotEqual(bad_value.returncode, 0)
+        self.assertIn("bad_daily_token_cap", bad_value.stderr)
+
+    def test_status_and_manifest_honour_class_cap_switches(self):
+        p0 = self.run_router("bounds", "--daily-token-cap", "gemini=off",
+                             "--json")
+        self.assertEqual(p0.returncode, 0, p0.stderr[:400])
+        p = self.run_router("status", "--json")
+        self.assertEqual(p.returncode, 0, p.stderr[:400])
+        report = json.loads(p.stdout)
+        self.assertFalse(report["daily_token_caps"]["values"]["gemini"])
+        self.assertFalse(
+            report["families"]["gemini-flash"]["daily_token_cap_enabled"])
+
+        # With the token cap off, an exhausted Gemini token ledger must not
+        # mark the model unavailable; the request quota still decides.
+        config_path = os.path.join(self.tmp, "config.json")
+        with open(config_path) as f:
+            cfg = json.load(f)
+        cfg["bounds"] = {"daily_token_caps": {"gemini": False}}
+        with open(config_path, "w") as f:
+            json.dump(cfg, f)
+        os.makedirs(os.path.join(self.tmp, "state"), exist_ok=True)
+        with open(os.path.join(self.tmp, "state", "usage.json"), "w") as f:
+            json.dump({"version": 1, "days": {
+                router.pacific_today(): {
+                    "families": {"gemini-flash": {
+                        "requests": 1, "input_tokens": 2_000_000}},
+                    "decisions": []}}}, f)
+        cap = self.run_router("capabilities", "--json")
+        self.assertEqual(cap.returncode, 0, cap.stderr[:400])
+        manifest = json.loads(cap.stdout)
+        row = next(m for m in manifest["models"]
+                   if m["id"] == "models/gemini-flash-latest")
+        self.assertNotIn("daily_token_quota_exhausted",
+                         row["unavailable_reasons"])
+
     def test_bounds_json_exposes_layered_caps_and_usage(self):
         p = self.run_router("bounds", "--json")
         self.assertEqual(p.returncode, 0, p.stderr[:400])

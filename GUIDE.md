@@ -237,7 +237,7 @@ first and its cost is booked.
   `bounds`:
   - **Per-family envelopes:** `daily_requests` (400), `hourly_requests` (80),
     `requests_per_minute` (30), `daily_tokens` (400000) and
-    `tokens_per_minute` (100000) apply to each provider family's own usage,
+    `tokens_per_minute` (250000) apply to each provider family's own usage,
     so one family running hot cannot lock out the others. Optional overrides
     per family live under `families`.
   - **Rolling minute windows:** `requests_per_minute` and
@@ -253,7 +253,15 @@ first and its cost is booked.
     exception to the rule below.
   A cap of `0` means zero — it never means unlimited (except
   `duplicate_limit: 0`, above). Any cap is enforced on the attempt, before a
-  request is sent, and there is no switch to disable enforcement.
+  request is sent. Request, rate, spend and loop caps have no disable switch;
+  the **daily token cap** is the exception: Settings → Dispatcher → **Daily
+  token caps** has an **Enforce daily token caps** master switch plus a toggle
+  for each hosted model class (Gemini, Copilot, LM Studio Cloud, HF,
+  OpenRouter, NVIDIA, Groq, Cerebras, Together, Mistral, GitHub, Provider and
+  llama-swap). Switching a class off disables its provider `tpd_input` guard
+  and strict `daily_tokens` ceiling together; an all-off master preserves the
+  per-class choices. Local and LAN stay exempt. From the CLI:
+  `router.py bounds --daily-token-cap gemini=off` or `all=off`.
 - **What you see when a cap is hit:** the reply fails immediately with the
   dispatcher's own words, e.g. *"Dispatcher refused this call: daily request cap
   reached (12 of 400)"*. Nothing is sent to the model, and no tokens are spent.
@@ -300,6 +308,10 @@ to keep the machine from starting a server on its own.
 - **LAN/local timeout** sets the default per-job timeout for models on This Mac
   and the LAN (default one hour; raise it for very slow servers such as a large
   llama-swap model). An explicit per-job timeout still wins.
+- **Daily token caps** is a master switch plus per-class toggles. Turn a class
+  off (or the master off) to remove only its daily token ceiling; request,
+  rate, spend and duplicate-loop bounds stay in force. The Router Dashboard
+  labels a switched-off family **daily token cap off**.
 - **Code dispatches default to thinking off.** The dispatcher classifies each
   dispatch; code tasks run with the thinking budget set to 0 unless the agent
   explicitly asks for reasoning. Non-code tasks keep the model default.

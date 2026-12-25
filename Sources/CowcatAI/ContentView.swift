@@ -1819,6 +1819,11 @@ private struct SettingsView: View {
     /// fields while the error sat behind the modal where nobody could see it.
     @State private var serverURLError: String?
     @State private var workspaceFormError: String?
+    /// Per-class daily token cap switches read from and written to the
+    /// dispatcher's `bounds` command (Settings → Dispatcher).
+    @State private var dailyTokenCaps = DailyTokenCaps.allOn
+    @State private var dailyTokenCapsAvailable = true
+    @State private var dailyTokenCapsNote = ""
 
     private var chat: ChatModel { panes.primary }
 
@@ -1832,6 +1837,50 @@ private struct SettingsView: View {
         return status.configured
             ? "Cloud provider: key stored for the dispatcher"
             : "Cloud provider: no key stored - add one above"
+    }
+
+    private func loadDailyTokenCaps() async {
+        guard let client = RouterClient() else {
+            dailyTokenCapsAvailable = false
+            dailyTokenCapsNote = "Dispatcher unavailable."
+            return
+        }
+        do {
+            let report = try await client.boundsStatus()
+            if let parsed = DailyTokenCaps.parse(report: report) {
+                dailyTokenCaps = parsed
+                dailyTokenCapsAvailable = true
+                dailyTokenCapsNote = ""
+            } else {
+                dailyTokenCapsAvailable = false
+                dailyTokenCapsNote = "The bundled dispatcher does not report daily token cap settings."
+            }
+        } catch {
+            dailyTokenCapsAvailable = false
+            dailyTokenCapsNote = "Could not read daily token caps: \(error.localizedDescription)"
+        }
+    }
+
+    private func applyDailyTokenCap(_ target: String, enabled: Bool) {
+        dailyTokenCaps.set(target, enabled: enabled)
+        guard let client = RouterClient() else {
+            dailyTokenCapsNote = "Dispatcher unavailable."
+            return
+        }
+        Task {
+            do {
+                _ = try await client.setDailyTokenCap(target: target, enabled: enabled)
+                let report = try await client.boundsStatus()
+                if let parsed = DailyTokenCaps.parse(report: report) {
+                    dailyTokenCaps = parsed
+                    dailyTokenCapsAvailable = true
+                    dailyTokenCapsNote = ""
+                }
+            } catch {
+                dailyTokenCapsNote = "Could not update daily token caps: \(error.localizedDescription)"
+                await loadDailyTokenCaps()
+            }
+        }
     }
 
     private func refreshKeyState() {
@@ -2036,6 +2085,33 @@ private struct SettingsView: View {
                             .accessibilityIdentifier("settings.dispatcher.autoReview")
                             .padding(.top, 4)
                         SettingsNote("Runs a silent second-model quality review after each successful queue job. Turn off to save model calls and tokens; dispatch keeps learning from explicit feedback and job outcomes.")
+                        Divider().padding(.vertical, 4)
+                        SettingsSectionHeader(title: "Daily token caps")
+                        Toggle("Enforce daily token caps",
+                               isOn: Binding(
+                                   get: { dailyTokenCaps.all },
+                                   set: { applyDailyTokenCap("all", enabled: $0) }))
+                            .toggleStyle(.switch)
+                            .accessibilityLabel("Enforce daily token caps")
+                            .accessibilityIdentifier("settings.dispatcher.dailyCapAll")
+                            .disabled(!dailyTokenCapsAvailable)
+                        SettingsNote("Master switch for the daily token cap on every hosted model class. Turn it off to stop only the daily token limits; request, rate, spend and loop bounds stay in force. Local and LAN models are always exempt.")
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 8)],
+                                  alignment: .leading, spacing: 6) {
+                            ForEach(DailyTokenCaps.classes, id: \.self) { cls in
+                                Toggle(DailyTokenCaps.label(for: cls), isOn: Binding(
+                                    get: { dailyTokenCaps.values[cls] ?? true },
+                                    set: { applyDailyTokenCap(cls, enabled: $0) }))
+                                    .toggleStyle(.checkbox)
+                                    .disabled(!dailyTokenCaps.all || !dailyTokenCapsAvailable)
+                                    .accessibilityLabel("Daily token cap for \(DailyTokenCaps.label(for: cls))")
+                                    .accessibilityIdentifier("settings.dispatcher.dailyCap.\(cls)")
+                            }
+                        }
+                        .padding(.top, 2)
+                        if !dailyTokenCapsNote.isEmpty {
+                            SettingsNote(dailyTokenCapsNote)
+                        }
                         Toggle("Open-network models",
                                isOn: $routerControl.openNetModelsEnabled)
                             .toggleStyle(.switch)
@@ -2052,6 +2128,7 @@ private struct SettingsView: View {
                             .padding(.top, 4)
                         SettingsNote("Restricts the app and dispatcher to This Mac and fully LAN-only llama-swap servers. Blocks all WAN providers and LM Link; LAN selections are flagged.")
                     }
+                    .task { await loadDailyTokenCaps() }
                     Divider()
                     VStack(alignment: .leading, spacing: 8) {
                         SettingsSectionHeader(

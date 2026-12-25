@@ -1,6 +1,63 @@
 import Foundation
 import Combine
 
+/// Per-class daily token cap switches shared by Settings and the dispatcher
+/// `bounds` commands. `all` is the master switch; each hosted model class has
+/// its own switch. Local and LAN are always exempt and are not listed.
+struct DailyTokenCaps: Equatable {
+    var all: Bool
+    var values: [String: Bool]
+
+    static let classes: [String] = ModelClass.allCases
+        .filter { $0.id != ModelClass.local.id && $0.id != ModelClass.lan.id }
+        .map(\.id) + ["llamaswap"]
+
+    static let allOn = DailyTokenCaps(
+        all: true,
+        values: Dictionary(uniqueKeysWithValues: classes.map { ($0, true) }))
+
+    /// Parse the `daily_token_caps` block from `router.py bounds --json`.
+    /// Returns nil when the dispatcher does not report the switches (older
+    /// bundled router), so Settings can show an explanatory note instead of
+    /// pretending every cap is on or off.
+    static func parse(report: [String: Any]) -> DailyTokenCaps? {
+        guard let caps = report["daily_token_caps"] as? [String: Any],
+              let all = caps["all"] as? Bool else { return nil }
+        var values = allOn.values
+        if let raw = caps["values"] as? [String: Any] {
+            for (key, value) in raw {
+                let id = key.lowercased()
+                if let flag = value as? Bool {
+                    values[id] = flag
+                } else if let number = value as? NSNumber {
+                    values[id] = number.boolValue
+                }
+            }
+        }
+        return DailyTokenCaps(all: all, values: values)
+    }
+
+    func enabled(for classID: String) -> Bool {
+        guard all else { return false }
+        return values[classID.lowercased()] ?? true
+    }
+
+    mutating func set(_ target: String, enabled: Bool) {
+        let id = target.lowercased()
+        if id == "all" {
+            all = enabled
+        } else {
+            values[id] = enabled
+        }
+    }
+
+    static func label(for classID: String) -> String {
+        if classID == "llamaswap" { return "llama-swap" }
+        if classID == "huggingface" { return "Hugging Face" }
+        return ModelClass.named(classID).title
+    }
+}
+
 /// Global control switch: when enabled, the dispatcher overrides model choice
 /// in chat and research and owns task routing/leases.
 @MainActor

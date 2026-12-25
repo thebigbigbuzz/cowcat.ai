@@ -6,6 +6,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
 ## Unreleased
 ### Changed
+- **Daily token caps can be switched off per model class or for all.**
+  Settings → Dispatcher now has an **Enforce daily token caps** master switch
+  and per-class checkboxes for Gemini, Copilot, LM Studio Cloud, HF,
+  OpenRouter, NVIDIA, Groq, Cerebras, Together, Mistral, GitHub, Provider and
+  llama-swap. Turning a class (or all) off disables both the provider
+  `tpd_input` guard and the strict `bounds.daily_tokens` ceiling for that
+  class while request/day, hourly, per-minute, monthly-spend and loop-guard
+  caps stay in force; local and LAN remain exempt. Mixed open-net usage counts
+  only classes whose cap is on. CLI: `router.py bounds --daily-token-cap
+  gemini=off` / `all=off` (repeatable); `bounds --json` and `status --json`
+  expose the switches and per-family `daily_token_cap_enabled`, and the Router
+  Dashboard shows **daily token cap off** when a class is switched off.
 - **Leaner standing context and tool schemas.** Tool descriptions, memory and
   communication guidance, the workspace block, dispatcher guidance and the
   compact memory index were tightened without dropping tools, parameters,

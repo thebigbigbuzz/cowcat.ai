@@ -609,6 +609,15 @@ cowcat.ai must use `RouterClient.swift`, which launches this CLI with `MODEL_ROU
 - Quota guards: `check_quota` enforces RPD, RPM, input-TPM and the daily
   input-token cap (`tpd_input`, 1M/day on the free flash families); dispatch
   skips families whose daily budget is spent and falls through the waterfall.
+- Daily token cap switches share one rule: `bounds.daily_token_caps` in
+  `config.json` maps each model class (and `all`) to true/false. Missing = on;
+  false turns off both `tpd_input` and the strict `bounds.daily_tokens` check
+  for that class, while request, per-minute, spend and loop caps remain in
+  force. Local/LAN are always exempt. `router.py bounds --daily-token-cap
+  CLASS=on|off` (repeatable, `all=on|off` for the master) writes it;
+  `bounds --json` and `status --json` expose `daily_token_caps` and each
+  family's `daily_token_cap_enabled`. Mixed `open-net` usage counts only
+  classes whose cap is enabled.
 - Every dispatch names the chosen model and why: `queue submit` returns a
   `dispatch` block (`model`, `why`, `fallbacks`, `provider`), `interact` returns
   `why` alongside the model, and `dispatch` returns per-candidate rationale.

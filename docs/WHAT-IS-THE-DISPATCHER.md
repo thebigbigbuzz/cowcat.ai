@@ -42,7 +42,7 @@ A candidate model must pass every filter to remain in consideration. If a model 
 *   **Primary exclusion:** The model currently acting as your primary conversation partner is never chosen for delegation.
 *   **Privacy domain:** The model must satisfy the locality requirement of the request (`this-device`, `trusted-LAN`, or `wan-allowed`).
 *   **Paid toggle:** Paid models are excluded unless the machine-wide paid switch is turned on. For gated Gemini models, billing verification and a recorded approval poll are also required.
-*   **Quotas and limits:** Models that have exhausted their per-minute or daily request or token allowances are removed. Hosted families have layered hard caps (daily and hourly request envelopes, rolling minute windows, token caps, and a duplicate loop guard); local and LAN tiers are exempt from shared caps.
+*   **Quotas and limits:** Models that have exhausted their per-minute or daily request or token allowances are removed. Hosted families have layered hard caps (daily and hourly request envelopes, rolling minute windows, token caps, and a duplicate loop guard); local and LAN tiers are exempt from shared caps. The daily token cap can be switched off per model class or for all in Settings → Dispatcher, while the other bounds remain enforced.
 *   **Circuit breakers:** A model with three failures in its last five attempts within an hour is benched for a five-minute cooldown.
 *   **Task needs:** The model must support the context length, tools, JSON mode, or vision capabilities required by the job.
 *   **Device exclusions:** Any model or hardware matching your configured device blacklist or exclusion rules is skipped.

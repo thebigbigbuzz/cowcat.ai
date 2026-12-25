@@ -904,6 +904,22 @@ public struct RouterClient: Sendable {
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
     }
 
+    /// Strict-bounds report: per-family headroom plus the daily-token-cap
+    /// switches (per model class and the `all` master switch).
+    public func boundsStatus() async throws -> [String: Any] {
+        let data = try await run(["bounds", "--json"])
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+    }
+
+    /// Switch the daily token cap for one model class (`all` is the master
+    /// switch). Only daily token caps move; request, rate, spend and loop
+    /// bounds stay in force.
+    public func setDailyTokenCap(target: String, enabled: Bool) async throws -> [String: Any] {
+        let spec = "\(target.lowercased())=\(enabled ? "on" : "off")"
+        let data = try await run(["bounds", "--daily-token-cap", spec, "--json"])
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+    }
+
     /// Reconcile the dispatcher registry with the live Gemini catalog: adds
     /// newly served models, retires dead ones. `probe` makes one minimal live
     /// call per eligible model (slow); `assist` asks a working free model to

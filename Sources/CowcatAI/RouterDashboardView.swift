@@ -340,6 +340,7 @@ struct RouterDashboardView: View {
         let inputPercent = info["input_percent"] as? Int ?? 0
         let cacheHits = info["cache_hits"] as? Int ?? 0
         let configured = info["quota_configured"] as? Bool ?? true
+        let capEnabled = info["daily_token_cap_enabled"] as? Bool ?? true
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
                 Text(name)
@@ -379,7 +380,16 @@ struct RouterDashboardView: View {
             }
             HStack(spacing: 10) {
                 Color.clear.frame(width: 170, height: 1)
-                if let tpd, tpd > 0 {
+                if !capEnabled {
+                    Text(verbatim: "tokens in \(TechnicalFormat.count(input)) · out \(TechnicalFormat.count(output))")
+                        .font(AppTheme.Text.label)
+                        .foregroundStyle(AppTheme.textSecondary)
+                        .monospacedDigit()
+                    Spacer(minLength: 8)
+                    Text("daily token cap off")
+                        .font(AppTheme.Text.micro)
+                        .foregroundStyle(AppTheme.textTertiary)
+                } else if let tpd, tpd > 0 {
                     Text(verbatim: "tokens in \(TechnicalFormat.count(input)) / \(TechnicalFormat.count(tpd))")
                         .font(AppTheme.Text.label)
                         .foregroundStyle(AppTheme.textSecondary)

@@ -1523,6 +1523,31 @@ enum SelfTest {
             merged.count == 2 && merged.first?.id == "dup"
             && merged.first?.title == "fresh" && merged.last?.id == "other"
 
+        var dailyCaps = DailyTokenCaps.allOn
+        checks["daily_caps_default_all_on"] =
+            dailyCaps.all && dailyCaps.enabled(for: "gemini")
+        dailyCaps.set("gemini", enabled: false)
+        checks["daily_caps_per_class_off"] =
+            !dailyCaps.enabled(for: "gemini")
+                && dailyCaps.enabled(for: "copilot")
+        let parsedCaps = DailyTokenCaps.parse(report: [
+            "daily_token_caps": ["all": false,
+                                 "values": ["gemini": true,
+                                            "copilot": false]],
+        ])
+        checks["daily_caps_parse_master_off"] =
+            parsedCaps?.all == false
+                && parsedCaps?.values["gemini"] == true
+                && parsedCaps?.values["copilot"] == false
+        checks["daily_caps_parse_absent"] = DailyTokenCaps.parse(report: [:]) == nil
+        checks["daily_caps_labels"] =
+            DailyTokenCaps.label(for: "huggingface") == "Hugging Face"
+                && DailyTokenCaps.label(for: "llamaswap") == "llama-swap"
+        checks["daily_caps_classes_exclude_local"] =
+            !DailyTokenCaps.classes.contains("local")
+                && !DailyTokenCaps.classes.contains("lan")
+                && DailyTokenCaps.classes.contains("llamaswap")
+
         let ok = checks.values.allSatisfy { $0 }
         emit(["status": ok ? "ok" : "error", "checks": checks])
         exit(ok ? 0 : 1)
