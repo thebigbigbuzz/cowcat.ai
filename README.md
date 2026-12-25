@@ -4,12 +4,13 @@
 already use, give an agent a job, run cited research, and route background work—
 without an Electron shell or a Chromium runtime getting in the way.
 
-[Download v0.72.9.37](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.9.37) ·
+[Download v0.72.10.47](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.47) ·
 [User guide](GUIDE.md) · [Build from source](#build-from-source) ·
 [GPL-2.0](LICENSE)
 
-**Project status: feature freeze** (2026-12-20). Only blocking-bug fixes are
-accepted; see [the change policy](docs/DEVELOPING.md#change-policy).
+**Project status: pre-release alpha** (v0.72.10.47, dispatcher 0.14.34).
+cowcat.ai is under active development; see the [changelog](CHANGELOG.md) and
+[roadmap](docs/ROADMAP.md).
 
 ![cowcat.ai showing a conversation beside thinking and tool activity](docs/images/main.png)
 
@@ -21,7 +22,8 @@ accepted; see [the change policy](docs/DEVELOPING.md#change-policy).
   runtime and no third-party Swift package dependency.
 - **Your models, your choice.** Connect to LM Studio on your Mac, LM Link devices,
   an OpenAI-compatible server, optional Gemini cloud models, or GitHub Copilot
-  models through your existing `gh` login. You can start or stop the local
+  models through your existing `gh` login (including the server-side **Auto**
+  router on Copilot Free/Student plans). You can start or stop the local
   server and load or unload models without switching apps.
 - **Sensitive mode when it matters.** One click on the bottom-strip
   **Sensitive** button (muted red at rest, lit red while engaged) keeps both
@@ -35,11 +37,20 @@ accepted; see [the change policy](docs/DEVELOPING.md#change-policy).
 - **An agent that works where you choose.** Ask it to read files, draft changes,
   or run commands inside a project workspace. Writes and commands require
   approval under the default policy, and workspace boundaries block file escapes.
+  The shell tool allows up to 600 s per call, and an **Unlimited tool rounds**
+  toggle removes the eight-round cap for long multi-file tasks.
+- **Memory that stays on your Mac.** Every store lives under
+  `~/Documents/Master-Memory`: master notes at the root and a private store per
+  workspace under `workspaces/`. A workspace reaches the shared master store
+  only when you grant it, and the write path refuses unencrypted PII and
+  credential shapes. See [docs/MEMORY.md](docs/MEMORY.md).
 - **Research with a paper trail.** Data Mining lets you review a plan, choose the
   number of workers, gather sources, audit citations, and save a written report.
 - **Background work without the babysitting.** The dispatcher can match tasks to
   models, enforce quotas and spending limits, retry failed work, and keep a
-  durable queue while you continue chatting.
+  durable queue while you continue chatting. Code dispatches default to thinking
+  off, LAN/local jobs get a long timeout you can raise for slow servers, and the
+  silent post-job quality review can be turned off in Settings.
 - **A workflow you can extend.** Add reusable skills, keep separate workspaces
   and conversations, read Markdown reports in the app, and connect over SSH when
   your projects live on another Mac.
@@ -69,28 +80,37 @@ No account, telemetry, or cloud provider is required for local-model use.
 ### Settings without the treasure hunt
 
 Choose a workspace, connect a server, adjust text sizes, review allowed tools,
-and manage optional providers from one settings window.
+manage memory grants, and manage optional providers from one Settings window
+with seven tabs: **General** (workspace, workspaces, appearance), **Models**
+(model server, network discovery, provider keys), **Dispatcher** (behaviour,
+LAN/local timeout, finished-job reviews, allowed tools), **Tools** (tool policy,
+unlimited tool rounds), **Skills**, **Memory** (store layout, master grant,
+validation), and **Version**.
 
-![cowcat.ai settings using a generic demo workspace](docs/images/settings.png)
+![cowcat.ai Settings open to the Dispatcher tab using a generic demo workspace](docs/images/settings.png)
 
 ## Get cowcat.ai
 
 ### Download
 
 The latest published GitHub release is
-[cowcat.ai v0.72.9.10](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.9.10).
+[cowcat.ai v0.72.10.47](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.47).
 
-- [cowcat.ai-0.72.9.10.zip](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.9.10/cowcat.ai-0.72.9.10.zip)
-- [cowcat.ai-0.72.9.10.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.9.10/cowcat.ai-0.72.9.10.sha256)
-- [cowcat.ai-0.72.9.10.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.9.10/cowcat.ai-0.72.9.10.txt)
+- [cowcat.ai-0.72.10.47.zip](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.47/cowcat.ai-0.72.10.47.zip)
+- [cowcat.ai-0.72.10.47.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.47/cowcat.ai-0.72.10.47.pkg)
+- [cowcat.ai-0.72.10.47.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.47/cowcat.ai-0.72.10.47.sha256)
+- [cowcat.ai-0.72.10.47.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.47/cowcat.ai-0.72.10.47.txt)
 
-**This release is a pre-release alpha.** The app is signed and notarized by Apple; the
-`.pkg` is not separately signed, so install from the zip. It is for evaluation, not important production
-work. Read its release notes, verify the checksum, and only install it if you
-are comfortable running pre-release software.
+**This release is a pre-release alpha.** The app is signed with the project's
+stable development identity and is **not notarized by Apple**; the `.pkg` is
+unsigned, so install from the zip. On first launch, right-click the app and
+choose **Open** (or allow it under **System Settings → Privacy & Security**). It
+is for evaluation, not important production work. Read its release notes, verify
+the checksum, and only install it if you are comfortable running pre-release
+software.
 
 ```sh
-shasum -a 256 -c cowcat.ai-0.72.9.10.sha256
+shasum -a 256 -c cowcat.ai-0.72.10.47.sha256
 ```
 
 For the newest development code, build the app yourself instead.
@@ -132,14 +152,21 @@ require llmster; cowcat.ai detects it but does not bundle it.
 - For sensitive work, turn on **Sensitive** mode: the primary agent and the
   dispatcher are restricted to LM Studio models on This Mac or a fully
   LAN-only server (with a warning when the model is on your LAN); every WAN
-  model and API used by cowcat.ai is blocked. Sensitive mode is **not** a
-  firewall: it does not block the agent's `web_search` tool or shell commands
-  you approve (e.g. `curl`), other apps, or LM Studio itself. Read
+  model and API used by cowcat.ai is blocked, including GitHub Copilot, and the
+  agent's `web_search` tool is disabled. Sensitive mode is **not** a firewall:
+  it does not block shell commands you approve (e.g. `curl`), other apps, or
+  LM Studio itself. Read
   [Sensitive mode — what it does and doesn't do](docs/SENSITIVE.md) for the
-  full security definition; a dedicated GitHub page is planned (see
-  [Roadmap](docs/ROADMAP.md)).
-- The optional Gemini key is stored by the dispatcher in an owner-only file,
-  outside the app bundle and process arguments.
+  full security definition.
+- Memory lives under `~/Documents/Master-Memory`: master notes at the root and
+  a private store for each workspace under `workspaces/`. Workspace memory is
+  private to that workspace; the shared master store is readable only after you
+  grant it to that workspace. The write path refuses unencrypted PII and
+  credential shapes, and validation reports any existing hits.
+- Provider keys (Gemini and optional open-network keys) are stored by the
+  dispatcher in an owner-only (0600) file under `~/.cowcat.ai/dispatcher/`,
+  outside the app bundle and process arguments. GitHub Copilot uses your
+  existing `gh` login and stores no key in cowcat.ai.
 - There is no telemetry and no cowcat.ai account system.
 - Agent writes and shell commands are approval-gated by default. Review each
   request carefully; “always allow” permissions can be revoked in Settings.
@@ -156,7 +183,8 @@ review approvals, and cross-check answers before relying on them.
 
 - [User guide](GUIDE.md) — everyday features, keyboard shortcuts, and troubleshooting
 - [What is the Dispatcher?](docs/WHAT-IS-THE-DISPATCHER.md) — end-user guide to routing, privacy, the queue, and autoswitch
-- [Sensitive mode](docs/SENSITIVE.md) — what the Sensitive button does and doesn't do (security definition; source for the planned GitHub page)
+- [Memory system](docs/MEMORY.md) — the single memory root, workspace grants, ballots, PII rules, and tools
+- [Sensitive mode](docs/SENSITIVE.md) — what the Sensitive button does and doesn't do (security definition)
 - [Changelog](CHANGELOG.md) — what changed in each version
 - [Developing](docs/DEVELOPING.md) — architecture, build, and test instructions
 - [Roadmap](docs/ROADMAP.md) — planned and completed work

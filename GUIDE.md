@@ -2,10 +2,10 @@
 
 | | |
 | --- | --- |
-| App version | 0.72.9.26 (dispatcher 0.14.1) |
-| Latest release | v0.72.9.10 (alpha) |
-| Guide revision | 102 |
-| Updated | 2026-12-20 |
+| App version | 0.72.10.47 (dispatcher 0.14.34) |
+| Latest release | v0.72.10.47 (alpha) |
+| Guide revision | 119 |
+| Updated | 2026-12-24 |
 
 ## Welcome
 
@@ -38,23 +38,25 @@ and smart model routing on top. This guide explains how to use it.
 ## Install
 
 The latest published release is
-[cowcat.ai v0.72.9.10](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.9.10).
-It is an **alpha pre-release**. The app is signed and notarized by Apple; the `.pkg`
-is not separately signed, so install from the zip. It is intended for evaluation, not important production work.
+[cowcat.ai v0.72.10.47](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.47).
+It is an **alpha pre-release**. The app is signed with the project's stable
+development identity and is **not notarized by Apple**; the `.pkg` is unsigned,
+so install from the zip. It is intended for evaluation, not important production work.
 
-1. Download [cowcat.ai-0.72.9.10.zip](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.9.10/cowcat.ai-0.72.9.10.zip),
-   [cowcat.ai-0.72.9.10.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.9.10/cowcat.ai-0.72.9.10.sha256),
-   and [cowcat.ai-0.72.9.10.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.9.10/cowcat.ai-0.72.9.10.txt).
+1. Download [cowcat.ai-0.72.10.47.zip](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.47/cowcat.ai-0.72.10.47.zip),
+   [cowcat.ai-0.72.10.47.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.47/cowcat.ai-0.72.10.47.pkg),
+   [cowcat.ai-0.72.10.47.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.47/cowcat.ai-0.72.10.47.sha256),
+   and [cowcat.ai-0.72.10.47.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.47/cowcat.ai-0.72.10.47.txt).
 2. Verify the download with
-   `shasum -a 256 -c cowcat.ai-0.72.9.10.sha256`.
+   `shasum -a 256 -c cowcat.ai-0.72.10.47.sha256`.
 3. Read the release notes. Only continue if you are comfortable installing
    pre-release software.
 4. Extract the ZIP, drag `cowcat.ai.app` to Applications, then launch cowcat.ai.
 
-If macOS blocks the first launch, follow the current release notes. You can
-right-click the app and choose **Open**, or review it under **System Settings →
-Privacy & Security**. For the newest development code, build from source using
-[docs/DEVELOPING.md](docs/DEVELOPING.md).
+On first launch macOS will block an app that is not notarized: right-click the
+app and choose **Open**, or allow it under **System Settings → Privacy &
+Security → Open Anyway**. For the newest development code, build from source
+using [docs/DEVELOPING.md](docs/DEVELOPING.md).
 
 ## Your first conversation
 
@@ -100,11 +102,11 @@ The model list refreshes automatically when you start the server or load a model
   workspace sources, and the dispatcher receives `COWCAT_AI_SENSITIVE=1` so no
   dispatcher call can widen the model boundary. Click the button again to turn
   it off. Hover the button for a one-line reminder of what it does.
-  Sensitive mode is not a firewall: the agent's `web_search` tool and shell
+  The agent's `web_search` tool is disabled while Sensitive is on; shell
   commands you approve (e.g. `curl`) can still reach the internet, and other
-  apps or LM Studio itself are unaffected. See
-  [docs/SENSITIVE.md](docs/SENSITIVE.md) for the complete security definition
-  (source for the dedicated GitHub page planned in the roadmap).
+  apps or LM Studio itself are unaffected — Sensitive mode is not a firewall.
+  GitHub Copilot models are blocked as a WAN provider. See
+  [docs/SENSITIVE.md](docs/SENSITIVE.md) for the complete security definition.
 - **Single / Dispatch** live in the **thinking menu** under the **EXECUTION**
   heading — both answer “how is this reply produced”, so they sit together in
   one explainable place instead of a bare icon.
@@ -199,6 +201,7 @@ catch-all "Provider" class and HF is not treated as a special aggregator class:
 | **LAN** | your hardware on a private network: linked peers, self-hosted inference servers, SSH boxes | free | yes | nobody else |
 | **Gemini** | Google Gemini API, your key | metered | no | Google |
 | **HF** | Hugging Face inference API, your key | metered | no | Hugging Face |
+| **GitHub Copilot** | Copilot API through your `gh` login (`gh auth login` or `GH_TOKEN`) | plan-based | no | GitHub |
 | **OpenRouter / NVIDIA / Groq / Cerebras / Together / Mistral / GitHub** | each provider's API, your key | metered | no | that vendor |
 | **LM Studio Cloud** | hosted models served by LM Studio | metered | no | LM Studio |
 
@@ -277,12 +280,29 @@ With routing control on, chat and Data Mining let the dispatcher choose
 models; with it off, your selected model leads and only delegated work follows
 dispatcher policy.
 
+The dashboard refreshes while it is open. Queued and running jobs carry their
+workspace; a workspace sees its own queue, and an operator can inspect the whole
+queue with `router.py queue ... --force` or `COWCAT_AI_OPERATOR=1`.
+
 **Wake local models** (Settings, on by default) starts the LM Studio server
 when it is down and queries `/v1/models` before the dispatcher acts, so local
 and LM Link models are visible and load just in time on first use. The models
 from this Mac and connected LM Link devices are indexed for routing
 automatically (device-policy exclusions apply). Turn it off
 to keep the machine from starting a server on its own.
+
+**Dispatcher behaviour in Settings:**
+
+- **Review finished queue jobs** (on by default) runs a silent second-model
+  quality review after each successful queue job and records the rating as
+  routing feedback. Turn it off to save model calls and tokens; explicit
+  feedback and job outcomes still train routing.
+- **LAN/local timeout** sets the default per-job timeout for models on This Mac
+  and the LAN (default one hour; raise it for very slow servers such as a large
+  llama-swap model). An explicit per-job timeout still wins.
+- **Code dispatches default to thinking off.** The dispatcher classifies each
+  dispatch; code tasks run with the thinking budget set to 0 unless the agent
+  explicitly asks for reasoning. Non-code tasks keep the model default.
 
 ## Working with the agent
 
@@ -309,11 +329,17 @@ completion notice arrives, the primary accepts the data with
 The agent can also **search the web** (`web_search`): it queries the public
 web and reads back ranked results with title, URL and snippet. The search is
 read-only — the agent cannot open pages or post anything — and results are
-treated as untrusted evidence, so verify links before relying on them.
+treated as untrusted evidence, so verify links before relying on them. While
+Sensitive mode is on, `web_search` is blocked because it would leave this Mac.
 
 **Always allow.** The approval card offers *Always allow <tool>*, which
 approves the current call and stops future prompts for that tool. Settings
 lists always-allowed tools with a Revoke button.
+
+**Tool rounds.** By default the agent stops after eight tool rounds in one
+message when it has not produced a final answer. Turn on **Unlimited tool
+rounds** in Settings → Tools (or the tool menu) for long multi-file tasks; Stop
+still ends the turn.
 
 **Tool calls are hidden by default.** The transcript shows the answer, not the
 machinery; turn on **Show tool calls** in the tool menu (or Settings) to see
@@ -329,10 +355,40 @@ Safety rules:
   inspect the rest of your system, including external drives under `/Volumes`,
   when a task needs a path outside the workspace. Approve shell commands with
   that in mind. Commands run up to 120 s by default; the agent can pass
-  `timeout_seconds` (up to 600) for builds or full test suites.
+  `timeout_seconds` (up to 600) for builds or full test suites, and
+  `COWCAT_AI_SHELL_TIMEOUT` changes the default.
 - Approval is default-deny: **Esc** declines, and there is deliberately no
   keyboard shortcut for Approve, so a stray Return cannot approve a call.
 - Never approve a command you don't trust.
+
+## Memory
+
+cowcat.ai keeps its memory in one place: `~/Documents/Master-Memory`.
+
+- **Master memory** lives at the root: `MEMORY.md` (the index) and one
+  Markdown note per fact. It is shared across workspaces.
+- **Workspace memory** lives under `workspaces/<workspace-name>-<hash>/`. Each
+  workspace has its own private store, separate from every other workspace.
+- **Grants are per workspace and off by default.** A workspace can read and
+  search the shared master store only after you grant it: the agent asks once in
+  chat, or you manage grants in **Settings → Memory**. A grant opens master
+  notes at the root and the workspace's own store — never another workspace's
+  store.
+- **No unencrypted PII.** The memory write path refuses email addresses, phone
+  numbers, government or payment IDs, private keys, API keys, labeled personal
+  names, and numbered street addresses. `memory_validate` reports any hits in
+  notes, the index, `archive/`, and `polls/`. Sensitive facts belong in the
+  Keychain or an encrypted bundle, with only a pointer in memory.
+- **Ballots for destructive changes.** Deleting or promoting a note requires a
+  poll (`memory_poll`); only an explicit checked `- [x] <slug> — approve` line
+  on a matching poll approves it.
+- **Settings → Memory** shows the workspace and master store locations, note
+  counts, the switch that grants the active workspace access to master memory,
+  validation, compaction, and backup/sync actions. Archived notes and polls stay
+  under `archive/` and `polls/` inside the memory root.
+
+See [docs/MEMORY.md](docs/MEMORY.md) for the full contract, tools, and write
+rules.
 
 ## Data Mining
 
@@ -450,7 +506,7 @@ A downloaded skill is **untrusted text the model will follow**: read it before
 you trust it, and remember that skills can contain instructions that ask for
 tools.
 
-## Skills
+### Managing skills
 
 Skills add reusable abilities to the agent. Open **Settings → Skills** (or press ⇧⌘K)
 to see what's installed and turn skills on or off.
@@ -507,11 +563,15 @@ Good to know:
   anything sensitive, and keep backups of important work.
 - Use the left-of-bottom-strip **Sensitive** button for sensitive work: it
   keeps the primary agent and the dispatcher on on-device or fully LAN-only
-  models and blocks every WAN model and API used by cowcat.ai — cloud,
-  open-network, LM Link, public endpoints, and llama-swap servers with any
-  tunnel or public URL. A LAN model is allowed with a visible warning. It does
-  not block agent tools such as `web_search` or shell commands you approve,
-  and it is not a firewall; read [docs/SENSITIVE.md](docs/SENSITIVE.md).
+  models and blocks every WAN model and API used by cowcat.ai — Gemini, GitHub
+  Copilot, cloud, open-network, LM Link, public endpoints, and llama-swap
+  servers with any tunnel or public URL. A LAN model is allowed with a visible
+  warning. It also disables the agent's `web_search` tool, but does not block
+  shell commands you approve, and it is not a firewall; read
+  [docs/SENSITIVE.md](docs/SENSITIVE.md).
+- Memory is stored separately under `~/Documents/Master-Memory`; workspace
+  stores are private to their workspace, and master access is granted per
+  workspace. No unencrypted PII is stored in any memory store.
 
 ## Troubleshooting
 
@@ -524,7 +584,15 @@ Good to know:
 - **Can't connect to another Mac** — make sure that Mac has Remote Login (SSH)
   enabled and your key is set up.
 - **Cloud models don't appear** — check that your Gemini key is configured
-  in Settings (the dispatcher stores it in a 0600 file outside the app).
+  in Settings (the dispatcher stores it in a 0600 file outside the app), or that
+  `gh auth login` (or `GH_TOKEN` / `GITHUB_TOKEN`) is valid for GitHub Copilot.
+  Copilot models your plan cannot call are hidden; the server-side **Auto**
+  router covers Free/Student auto-only plans.
+- **A local or LAN model times out on a big task** — raise **LAN/local timeout**
+  in Settings → Dispatcher, or pass a per-job timeout; hosted jobs keep their
+  own default.
+- **A long agent task stops after eight tool rounds** — turn on **Unlimited tool
+  rounds** in Settings → Tools (or the tool menu).
 - **Loading a large model takes a long time** — this is normal; keep the panel
   open to watch progress.
 - **Dispatch work seems stuck** — open the Dispatcher dashboard (⇧⌘D) and check the
@@ -607,12 +675,15 @@ apply to a desktop chat app. Nothing here needs a configuration flag.
 - **Transcript style.** Settings → General → Appearance switches between **Soft CRT**
   (warm off-white body, amber headings/links; the default) and **Full amber CRT**
   (the original phosphor body).
-- **Tabs.** Settings is split by section: **General** (workspace, appearance),
-  **Models** (model server, network discovery), **API Keys** (Gemini key entry
-  and a per-provider key list with values masked until **Show key values** is
-  on), **Dispatcher** (behaviour, always-allowed tools), **Workspaces**,
-  **Tools**, **Skills**, and **Version**. The Version tab lists the cowcat.ai version,
-  build stamp and dispatcher core version, each with a Copy button.
+- **Tabs.** Settings is split into seven section tabs: **General** (workspace
+  folder, workspaces list, appearance), **Models** (model server, network
+  discovery, and provider keys — Gemini key entry plus a per-provider key list
+  with values masked until **Show key values** is on), **Dispatcher**
+  (behaviour, LAN/local timeout, finished-job reviews, always-allowed tools),
+  **Tools** (including **Unlimited tool rounds**), **Skills**, **Memory** (store
+  layout, master grant, validation), and **Version**. The Version tab lists the
+  cowcat.ai version, build stamp and dispatcher core version, each with a Copy
+  button.
 - **Contrast.** Body and UI text are at least 4.5:1 on their surface (long-form
   reading text is 7:1 or better). Control borders are at least 3.3:1, so
   controls stay visible without relying on colour alone (WCAG 1.4.3, 1.4.11).
@@ -732,3 +803,20 @@ followed by its hint.
 | 100 | 0.72.9.24 | 2026-12-20 | "Quiet Reviews": the dispatcher (0.14.0) automatically grades every completed queue job's answer with a separate model and records the rating as routing feedback, silently and with no notification. |
 | 101 | 0.72.9.25 | 2026-12-20 | "Short Names": chat titles stay at 20 characters or fewer and get one silent AI naming scan after five turns; the chat dropdown shows short titles; model names drop paths, dashes and quant noise and are capped at 20 characters (Qwen4-35B shows as Qwen 4 35b). |
 | 102 | 0.72.9.26 | 2026-12-20 | "Lean Path": request budgets charge system prefixes and tool specs before trimming history, small local windows reserve reply room, trimmed chats keep a short original-request anchor, dispatcher results and polls are compact, inbox polling stops when no jobs are in flight, skill summaries cap at 120 characters, and silent job reviews read smaller excerpts (dispatcher 0.14.1). |
+| 103 | 0.72.10.06 | 2026-12-20 | In-app master memory: agents reach the shared store through `memory_*` tools; Settings gains a Memory tab (0.72.10.09); memory grants become per workspace and off by default (0.72.10.14). |
+| 104 | 0.72.10.21 | 2026-12-24 | Memory rules move into the agent context; `dispatcher_interact` accepts files and memory by reference, `dispatcher_result` returns a compact digest by default, and memory ballot/promotion hardening lands. |
+| 105 | 0.72.10.24 | 2026-12-24 | Reliability pass: inline Settings errors, visible eight-round tool-cap stop, honest context budgeting, model-check budget fit, duplicate session ids merge, accessibility identifiers. |
+| 106 | 0.72.10.26 | 2026-12-24 | LAN/local models lose the default token cap; Stop cancels routed and LAN calls; Deep Research survives transient provider failures; File menu gains New Chat (⌘N). |
+| 107 | 0.72.10.27 | 2026-12-23 | GitHub Copilot models: list and chat through your existing `gh` login; Auto router and Responses API client follow in 0.72.10.29–.30, with plan-incompatible models hidden. |
+| 108 | 0.72.10.28 | 2026-12-23 | Layered admission bounds: per-family envelopes, rolling minute windows, and a duplicate loop guard; local and LAN tiers stay exempt. |
+| 109 | 0.72.10.32 | 2026-12-24 | Unique, descriptive model names in every dropdown and research role picker (one row per model id). |
+| 110 | 0.72.10.33 | 2026-12-24 | Accurate token accounting for session-managed turns; Dispatcher usage page regrouped into one card per model with real allotments only. |
+| 111 | 0.72.10.36 | 2026-12-24 | Agent told where tools run (This Mac or SSH), so cloud models can see the system again; `invalid request body` tool-call pairing fixed. |
+| 112 | 0.72.10.38 | 2026-12-24 | `run_shell` default timeout raised to 120 s; per-call `timeout_seconds` up to 600 s. |
+| 113 | 0.72.10.40 | 2026-12-24 | **Unlimited tool rounds** toggle removes the eight-round per-message cap for long tasks. |
+| 114 | 0.72.10.41 | 2026-12-24 | LAN/local sessions get a much longer default timeout (dispatcher 0.14.29); the app stream watchdog no longer kills healthy LAN sessions. |
+| 115 | 0.72.10.42 | 2026-12-24 | Dispatcher dashboard updates while open; green pane bars pulse slowly while thinking; built-in agent instructions allow variable verbosity. |
+| 116 | 0.72.10.44 | 2026-12-24 | **LAN/local timeout** setting for very slow servers (default one hour); autoswitch recomputes the timeout per location class. |
+| 117 | 0.72.10.45 | 2026-12-24 | Code dispatches default to thinking off; `interact`, `queue submit`, and `queue batch` accept explicit thinking controls. |
+| 118 | 0.72.10.46 | 2026-12-24 | One Master-Memory root (`~/Documents/Master-Memory`), workspace stores under `workspaces/`, one-time migration, and an unencrypted-PII write guard. |
+| 119 | 0.72.10.47 | 2026-12-24 | Review hardening: checked-only ballots, PII-guarded polls/archive, interprocess memory index lock, queue reads scoped to the owning workspace, bounded queue output drain, and the Settings toggle **Review finished queue jobs** (dispatcher 0.14.34). |

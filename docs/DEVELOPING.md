@@ -36,12 +36,19 @@ Key runtime pieces:
   rasterisation on a background queue. Not a terminal emulator; escapes other
   than colour are stripped.
 - **Chat and streaming** — `LLMClient.swift` (OpenAI-compatible streaming for
-  LM Studio local/LM Link/remote endpoints; Gemini through the dispatcher).
+  LM Studio local/LM Link/remote endpoints; Gemini through the dispatcher;
+  GitHub Copilot via `CopilotAuth.swift` / `CopilotAuto.swift` and the
+  OpenAI-compatible and Responses API client, including the server-side Auto
+  router).
 - **Dispatcher bridge** — `DispatcherClient.swift` shells out to `router.py`
   with JSON contracts. Auto-approved `dispatcher_*` tools let a model delegate
   work and keep going (`DispatcherTools.swift`).
 - **Model control plane** — `LMSServer.swift` wraps `lms` (server start/stop,
   load/unload with context/GPU/TTL options, LM Link device status).
+- **Memory** — `MasterMemory.swift` (store, ballots, PII guard, index lock,
+  `memory_*` tools) and `MemoryAccess.swift` (layout under
+  `~/Documents/Master-Memory`, workspace stores, per-workspace grants,
+  migration). See [MEMORY.md](MEMORY.md).
 
 ## Build and run
 
@@ -106,29 +113,17 @@ flag the app no longer registers.
 
 ## Change policy
 
-**Feature freeze (2026-12-20).** The product is frozen at app 0.72.9.36 /
-dispatcher 0.14.8. Changes are limited to blocking-bug fixes:
+**Pre-release development (2026-12-24).** The app is at 0.72.10.47 and the
+dispatcher at 0.14.34. The 2026-12-20 feature freeze is no longer in force:
+maintainer-directed features, settings, UI, and dispatcher capabilities ship as
+patch-level bumps (0.72.10.xx; dispatcher 0.14.xx) and run the normal tests.
+Anything not directly directed by the maintainer still needs their explicit
+approval first.
 
-- a crash or hang in a core flow,
-- data loss or corruption,
-- a security or privacy escape,
-- spend or quota charged wrongly,
-- the app or queue being unusable.
-
-No new features, settings, UI, dispatcher capabilities, speculative refactors,
-or "while we are here" edits. Maintenance that keeps the project shippable
-(dependency and security updates, CI/release plumbing, corrections to materially
-wrong documentation) is allowed when it fixes something broken. Anything that
-does not clearly meet this bar needs the maintainer's explicit approval first.
-
-Blocking fixes keep patch-level bumps (0.72.9.xx; dispatcher 0.14.x) and run the
-normal tests.
-
-**Deploys are mini-only (since 2026-12-20).** Local app updates are on hold: do
-not rebuild or replace the repo-root `cowcat.ai.app` in place. Build in a
-temporary copy or worktree, rsync that bundle to
-`mini:/Applications/cowcat.ai.app`, and relaunch it there. Commits, tests,
-release packaging, and GitHub pushes are unaffected.
+**Local installs.** Rebuilding the repo-root `cowcat.ai.app` and replacing
+`/Applications/cowcat.ai.app` is allowed when the maintainer asks for a local
+update; quit the running app first, then relaunch after installing. Commits,
+tests, release packaging, and GitHub pushes are unaffected.
 
 ## Versioning
 
@@ -142,17 +137,24 @@ plus release gate enforce that each Swift constant matches its version file.
 | --- | --- |
 | `COWCAT_AI_WORKSPACE` | Default workspace folder |
 | `COWCAT_AI_BASE_URL` | LM Studio server URL |
-| `COWCAT_AI_SHELL_TIMEOUT` | `run_shell` wall clock (default 30 s) |
+| `COWCAT_AI_MEMORY_ROOT` | Override the `~/Documents/Master-Memory` root (tests) |
+| `COWCAT_AI_SHELL_TIMEOUT` | `run_shell` default wall clock (default 120 s, max 600 s per call) |
+| `COWCAT_AI_SENSITIVE` | Force Sensitive mode for a dispatcher subprocess (`1` = on-device/LAN only) |
+| `COWCAT_AI_LAN_TIMEOUT` | Default per-job timeout for local/LAN dispatcher jobs (seconds) |
+| `COWCAT_AI_AUTO_REVIEW` | `0` disables silent post-job quality reviews (same as Settings toggle) |
+| `COWCAT_AI_LAN_PEERS` | `0` disables LAN dispatcher node sharing |
 | `COWCAT_AI_DISABLE_LAN_SCAN` | Skip LAN model-endpoint discovery |
+| `LMS_BIN` | Override the `lms` CLI path used for local model control |
 | `COWCAT_AI_ENABLE_MANAGED_RESEARCH` | Opt in to managed Gemini/OpenAI research adapters |
 | `COWCAT_AI_OPENAI_RESEARCH_MODEL` | Managed research model override |
 | `COWCAT_AI_DEVICE_POLICY` | Dispatcher device policy path |
 | `COWCAT_AI_WAKE_LOCAL_MODELS` | Start the LM Studio server and query local/LM Link models before dispatch (default on; `0` disables) |
 | `MODEL_ROUTER_SCRIPT` / `_PYTHON` / `_HOME` / `_WORKSPACE` | Dispatcher resolution and state |
 
-The legacy `PRE_RENAME_*` / `PRE_RENAME_*` and `PRE_RENAME_*` env names
-have been removed; `COWCAT_AI_*` is authoritative. Persisted contracts that still
-carry historical names are migrated once via `DefaultsMigration`.
+The legacy `PRE_RENAME_*` env names have been removed; `COWCAT_AI_*` is
+authoritative. A few older aliases are still read for compatibility where noted
+in code, but new code and docs use `COWCAT_AI_*` only. Persisted contracts that
+still carry historical names are migrated once via `DefaultsMigration`.
 
 ## On-disk layout
 

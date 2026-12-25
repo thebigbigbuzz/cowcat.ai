@@ -29,9 +29,17 @@ system. The security-relevant surfaces are:
   prompts, and mirrored to the user's Drive; the write path refuses unencrypted
   PII and credential shapes, validation reports existing hits, and master access
   is granted per workspace. See `docs/MEMORY.md`.
-- **The dispatcher’s Gemini API key** — stored in a 0600 file under
-  `~/.cowcat.ai/dispatcher/`, owned by the Python dispatcher; the app never reads
-  it and it never appears in process arguments.
+- **Provider keys** — the dispatcher stores the Gemini key (and any optional
+  open-network provider keys) in a 0600 file under `~/.cowcat.ai/dispatcher/`,
+  owned by the Python dispatcher; the app never reads them and they never appear
+  in process arguments. GitHub Copilot uses the user's `gh` CLI login and stores
+  no key in cowcat.ai.
+- **Dispatcher queue records** — jobs and results belong to the workspace that
+  submitted them: queue reads, waits, updates and watches are restricted to that
+  workspace unless an operator explicitly passes `--force` or sets
+  `COWCAT_AI_OPERATOR=1`. Queue status returns metadata-only rows, inline prompts
+  travel through owner-only files, and queue directories and job bodies are
+  owner-only (0600/0700).
 - **Network fetches** (model discovery, deep research, web search) — outbound;
   research fetches block loopback/private/link-local addresses and re-check every
   redirect hop. Local model discovery is on demand by default; the optional
@@ -55,23 +63,22 @@ system. The security-relevant surfaces are:
 - **Sensitive mode** — the bottom-strip **Sensitive** shield restricts the
   primary agent and every dispatcher subprocess to on-device models or a fully
   LAN-only server (every configured URL is loopback, private-range, or a
-  `.local`/`.lan`/`.home.arpa` name). WAN is never admitted: Gemini, LM Studio
-  Cloud, open-network providers, public endpoints, llama-swap servers with any
-  tunnel or public URL, and LM Link peers (which can relay over the internet)
-  are refused with `privacy_domain`. The app exports `COWCAT_AI_SENSITIVE=1`
+  `.local`/`.lan`/`.home.arpa` name). WAN is never admitted: Gemini, GitHub
+  Copilot, LM Studio Cloud, open-network providers, public endpoints, llama-swap
+  servers with any tunnel or public URL, and LM Link peers (which can relay over
+  the internet) are refused with `privacy_domain`. The app exports `COWCAT_AI_SENSITIVE=1`
   and marks queued jobs sensitive so their workers keep the same boundary; the
   primary agent restricts its picker and streaming paths and warns when a LAN
   model is selected.
 
   **What it does not do:** Sensitive mode is an application-level egress policy
   for cowcat.ai's own model/dispatcher traffic, not a firewall, VPN, or OS
-  sandbox. It does **not** block the agent's `web_search` tool or shell
+  sandbox. It blocks the agent's `web_search` tool, but does **not** block shell
   commands you approve (e.g. `curl`), other apps, or LM Studio itself; it does
   not encrypt LAN traffic or data at rest; and “LAN-only” is a hostname policy
   rather than a verified network path. See
   [`docs/SENSITIVE.md`](docs/SENSITIVE.md) for the complete can/cannot
-  definition; that document is the source for a dedicated GitHub page (planned
-  in [ROADMAP](docs/ROADMAP.md)).
+  definition.
 
 ## Reporting a Vulnerability
 

@@ -32,8 +32,9 @@ Shared model-dispatch layer used by the cowcat.ai app.
 - Durable request queue under `state/queue/` with multi-worker execution,
   retries/backoff, model fallback rotation, attempts, heartbeats, cancellation,
   status/results, retry and purge.
-- `tests/test_router.py` — stdlib regression tests for router hardening and
-  queue concurrency.
+- `tests/` — stdlib regression tests for router hardening, queue concurrency,
+  read isolation, output draining, and the review fixes (`test_router.py`,
+  `test_review_fixes.py`, and related suites).
 - `review/` — the multi-model review, QA evidence and remediation report.
 
 ## API reference
@@ -52,10 +53,9 @@ Script resolution order: `MODEL_ROUTER_SCRIPT`, the app bundle's
 `Resources/Dispatcher/router.py`, `./Dispatcher/router.py` (running from a
 checkout), then any legacy `~/.lmstudio/skills/model-router/` copy.
 
-Runtime state and the API key live *outside* the bundle. Inside an app bundle the
-home is `~/Library/Application Support/cowcat.ai/dispatcher/` (`config.json`,
-`state/`); from a checkout it is this directory. `MODEL_ROUTER_HOME` overrides
-both. Existing state and keys are adopted from a legacy skill copy or the old
+Runtime state and the API key live *outside* the bundle. The canonical home is
+`~/.cowcat.ai/dispatcher/` (`config.json`, `state/`); from a checkout it is
+this directory unless `MODEL_ROUTER_HOME` overrides it. Existing state and keys are adopted from a legacy skill copy or the old
 standalone checkout on first run. The pre-rename `pre-rename/dispatcher` folder
 is merged once — missing files only, the canonical ledger always wins — and then
 archived. The key lives in `config.json` mode 0600 and is written from stdin by
@@ -75,6 +75,25 @@ Jobs are durable files, support priorities, idempotency keys, retries and
 cancellation. The runner is single-owner with a thread pool; restarting it
 requeues interrupted jobs (or fails them after `max_attempts`).
 
+- **Workspace ownership.** Jobs belong to the workspace that submitted them.
+  `queue list/get/wait/updates/watch` are scoped to that workspace unless an
+  operator passes `--force` or sets `COWCAT_AI_OPERATOR=1`; status returns
+  metadata-only rows, and list shows active jobs before newer terminal records.
+- **Bounded worker output.** Child stdout/stderr are drained on reader threads
+  into a 16M-character buffer per stream; excess output is discarded with a
+  visible truncation marker instead of blocking the pipe or filling disk.
+- **Thinking and timeout defaults.** Code dispatches default to thinking off
+  unless `--thinking-budget`/`--no-thinking` says otherwise. Local/LAN jobs use
+  a long default timeout (`COWCAT_AI_LAN_TIMEOUT`, one hour by default) that an
+  explicit `--timeout` overrides.
+- **Optional auto-review.** After a successful job a second model can grade the
+  answer as routing feedback; disable with `COWCAT_AI_AUTO_REVIEW=0`, Settings,
+  or `config.json` → `auto_review: false`. Each job snapshots the setting at
+  submission.
+- **Queue hygiene.** Heartbeats write every 10 s, queue directories/bodies are
+  owner-only (`0700`/`0600`), inline prompts travel through owner-only prompt
+  files, and queue directory permissions are repaired once per process.
+
 ## cowcat.ai control mode
 
 The Router Dashboard exposes **Dispatcher controls routing**. When enabled,
@@ -85,7 +104,7 @@ shows queue counts/jobs with cancel and retry controls.
 
 ```bash
 swift build
-cd tests && python3 -m unittest -v
+cd Dispatcher && python3 -m unittest discover -s tests
 ```
 
 cowcat.ai builds with the full Xcode toolchain:

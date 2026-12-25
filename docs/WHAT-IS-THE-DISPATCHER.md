@@ -8,7 +8,7 @@ In this version, the service runs on your Mac as an internal command-line helper
 
 You control the Dispatcher through the cowcat menu using the **Dispatch controls routing** switch. 
 
-When the switch is off (the default setting), the app talks to your selected model directly. The right pane shows the message "Dispatcher is off". In this mode, your selected model handles every step of the conversation and execution itself.
+When the switch is off, the app talks to your selected model directly. The right pane shows the message "Dispatcher is off". In this mode, your selected model handles every step of the conversation and execution itself.
 
 When you turn the switch on, the right pane updates to show "Dispatcher armed". In this mode, cowcat.ai divides labor between two distinct roles:
 
@@ -24,7 +24,7 @@ When your primary agent delegates a subtask, the request moves through a structu
 The lifecycle of a single request follows these steps:
 
 1.  **Request submission:** The primary agent submits a subtask description and prompt, specifying any technical requirements such as vision or JSON formatting.
-2.  **Model discovery:** The Dispatcher checks available model sources. These include local models in LM Studio on This Mac, connected LM Link devices, local-network llama-swap servers, Gemini, LM Studio Cloud, and any optional open-network endpoints you enabled in Settings.
+2.  **Model discovery:** The Dispatcher checks available model sources. These include local models in LM Studio on This Mac, connected LM Link devices, local-network llama-swap servers, Gemini, GitHub Copilot models (through your `gh` login, including the server-side Auto router), LM Studio Cloud, Hugging Face, and any optional open-network endpoints you enabled in Settings.
 3.  **Hard filtering and scoring:** Unqualified models are filtered out based on rules, context size, and privacy settings. The remaining models are scored, producing one primary choice and up to three ranked fallbacks.
 4.  **Quota admission:** The service checks your limits before making any network call. Quotas track requests and input tokens per minute and per day (resetting at midnight Pacific time). If an admission limit is hit, the request is stopped immediately so you do not burn quota.
 5.  **Execution:** The Dispatcher runs the request through the selected model provider. If the model fails with a temporary error, the Dispatcher automatically retries or switches models.
@@ -42,7 +42,7 @@ A candidate model must pass every filter to remain in consideration. If a model 
 *   **Primary exclusion:** The model currently acting as your primary conversation partner is never chosen for delegation.
 *   **Privacy domain:** The model must satisfy the locality requirement of the request (`this-device`, `trusted-LAN`, or `wan-allowed`).
 *   **Paid toggle:** Paid models are excluded unless the machine-wide paid switch is turned on. For gated Gemini models, billing verification and a recorded approval poll are also required.
-*   **Quotas and limits:** Models that have exhausted their per-minute or daily request or token allowances are removed.
+*   **Quotas and limits:** Models that have exhausted their per-minute or daily request or token allowances are removed. Hosted families have layered hard caps (daily and hourly request envelopes, rolling minute windows, token caps, and a duplicate loop guard); local and LAN tiers are exempt from shared caps.
 *   **Circuit breakers:** A model with three failures in its last five attempts within an hour is benched for a five-minute cooldown.
 *   **Task needs:** The model must support the context length, tools, JSON mode, or vision capabilities required by the job.
 *   **Device exclusions:** Any model or hardware matching your configured device blacklist or exclusion rules is skipped.
@@ -71,7 +71,7 @@ The Dispatcher enforces data boundaries using explicit network domains rather th
 ### Sensitive mode
 When you engage Sensitive mode with the button at the bottom left of the window, the Dispatcher applies a strict privacy boundary. In this mode, work can only run on an on-device LM Studio model or a fully local-network server whose addresses are strictly private (such as loopback, `.local`, or `.lan`). 
 
-Under Sensitive mode, WAN models, Gemini, LM Studio Cloud, open-network endpoints, and any server using an internet tunnel are completely blocked. LM Link devices are also blocked because their communication can relay over the internet. Any request violating this boundary fails with an immediate refusal and makes no outside connections.
+Under Sensitive mode, WAN models, Gemini, GitHub Copilot, LM Studio Cloud, open-network endpoints, and any server using an internet tunnel are completely blocked. LM Link devices are also blocked because their communication can relay over the internet. Any request violating this boundary fails with an immediate refusal and makes no outside connections. Sensitive mode also blocks the primary agent's `web_search` tool, though shell commands you approve can still reach the network.
 
 ### Local network peer sharing
 If you have multiple Macs running cowcat.ai on the same local network, they can share basic performance telemetry over an authenticated SSH connection. 
@@ -88,6 +88,14 @@ When delegated work begins, it becomes a durable job managed by a file-backed qu
 ![One job’s life in the queue](images/dispatcher-queue.svg)
 
 Because jobs are stored on disk, they survive closing your active chat or restarting cowcat.ai entirely. If the app closes while a job is running, the next time the queue runner starts it requeues the interrupted work instead of losing it.
+
+Each job belongs to the workspace that submitted it. A workspace sees only its own queue rows and results; an operator can inspect the whole queue with `--force` or `COWCAT_AI_OPERATOR=1`. Worker output is drained into a bounded buffer, so a runaway reply is truncated with a visible marker rather than stalling the job or filling the disk.
+
+### Thinking and review defaults
+
+- **Code dispatches default to thinking off.** The Dispatcher classifies each job; code tasks run with the thinking budget set to 0 unless the submission asks for reasoning explicitly. Non-code tasks keep the model default.
+- **Silent post-job review is optional.** After a successful queue job, a second model grades the answer and records the rating as routing feedback. Turn off **Review finished queue jobs** in Settings → Dispatcher to save model calls and tokens; explicit feedback and job outcomes still train routing.
+- **LAN/local timeout.** Jobs on This Mac or a LAN host use a long default timeout (one hour) that you can raise in Settings → Dispatcher for slow local servers. Hosted jobs keep their own default, and an explicit per-job timeout always wins.
 
 ### Autoswitch
 The Dispatcher includes an automatic recovery feature called autoswitch, which is enabled by default. If a running model fails with a temporary network error or rate limit, you do not have to restart your work manually. The Dispatcher takes your exact subtask payload and immediately routes it to the next ranked fallback model. 
@@ -113,7 +121,7 @@ When you turn the feature on in the cowcat menu, the pane arms itself and shows 
 
 ![Dispatcher armed](images/dispatcher-on.png)
 
-At the very bottom of the window, a status strip shows the live readiness of your configured providers, including Local, LAN, Gemini, Hugging Face, OpenRouter, NVIDIA, and Groq.
+At the very bottom of the window, a status strip shows the live readiness of your configured providers, including Local, LAN, Gemini, GitHub Copilot, Hugging Face, OpenRouter, NVIDIA, and Groq.
 
 ## Cost and limits
 
@@ -155,4 +163,4 @@ For more controls, provider toggles, and limit settings, open the cowcat menu an
 
 This page is written from the dispatcher's own technical documentation and checked against the source for each release. If a sentence here disagrees with the app, the app is right: open the cowcat menu, choose Settings, and check the current version.
 
-Last checked against the dispatcher core in cowcat.ai 0.72.9.30 (dispatcher 0.14.4), 20 December 2026.
+Last checked against the dispatcher core in cowcat.ai 0.72.10.47 (dispatcher 0.14.34), 24 December 2026.

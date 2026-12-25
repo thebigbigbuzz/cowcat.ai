@@ -1,8 +1,7 @@
 # Sensitive mode — what it does and doesn't do
 
-> This document is the source for the dedicated **Sensitive** page to be
-> generated and published on GitHub (tracked in
-> [ROADMAP.md](ROADMAP.md) and linked from the README).
+> This document is the security definition of Sensitive mode, linked from the
+> README and [SECURITY.md](../SECURITY.md).
 
 **Short version.** Sensitive mode is an **application-level egress policy for
 cowcat.ai's own model and dispatcher traffic**. While it is on, the prompts
@@ -22,6 +21,7 @@ Everything below is refused **before a request is made**; there is no fallback
 to a WAN provider and no CLI flag or explicit model argument can widen it:
 
 - **Gemini** models and API calls (including the Gemini key path).
+- **GitHub Copilot** models and the Copilot API through the `gh` login.
 - **LM Studio Cloud** models.
 - **Open-network** providers and models.
 - **LM Link** devices and workspaces (LM Link can relay over the internet, so a
@@ -56,8 +56,11 @@ to a WAN provider and no CLI flag or explicit model argument can widen it:
     check accepts `::1` only for IPv6
 - **SSH workspaces** — model traffic goes to the loopback server on This Mac;
   file and shell tools run on the SSH host you configured.
-- The agent's **workspace tools and `web_search`** remain available, subject to
-  the normal tool approval policy (see the next section).
+- The agent's **workspace tools** (`list_dir`, `read_file`, `write_file`,
+  `run_shell`) remain available, subject to the normal tool approval policy (see
+  the next section). The **`web_search` tool is blocked** while Sensitive mode
+  is on, because it always dials out to a search engine regardless of the
+  configured model host.
 
 **LAN warning:** a LAN model is still another machine on your network.
 Prompts leave this Mac, traffic to a LAN server is **not encrypted by
@@ -75,14 +78,15 @@ These are guarantees Sensitive mode does **not** make:
    update checks, LM Studio cloud, its logs) are unaffected. cowcat.ai itself
    still performs LAN-scoped discovery/status checks (mDNS/ARP/subnet probes,
    LAN endpoint status) because those are part of finding local servers.
-2. **It does not block agent tools that can use the network.**
+2. **It does not block agent shell commands that can use the network.**
    - `run_shell` executes commands as your macOS user with your full network
      access (`curl`, `ssh`, `git`, `pip`, etc.).
-   - `web_search` sends queries to DuckDuckGo over HTTPS.
-   - Under the default **Ask every time** tool policy both require your
-     approval. If you switch to **Automatic** or choose **always allow** for a
-     tool, they can reach the network without a prompt. Sensitive mode does
+   - Under the default **Ask every time** tool policy it requires your
+     approval. If you switch to **Automatic** or choose **always allow** for
+     `run_shell`, it can reach the network without a prompt. Sensitive mode does
      not change tool approval policy.
+   - The agent's own `web_search` tool *is* blocked while Sensitive mode is on;
+     shell commands you approve are not.
 3. **It does not stop prompts reaching the machine you chose.** On-device
    models still receive the prompt; LM Studio or a LAN server may log it. LAN
    traffic is not encrypted by cowcat.ai.
@@ -97,8 +101,10 @@ These are guarantees Sensitive mode does **not** make:
 5. **It does not protect data at rest.** Conversations are plaintext JSON in
    the workspace's `.cowcat.ai` directory under normal file permissions; the
    dispatcher's Gemini key is an owner-only (`0600`) file under
-   `~/.cowcat.ai/dispatcher/`. There is no encryption at rest, no account, and
-   no multi-user auth.
+   `~/.cowcat.ai/dispatcher/`; memory stores are plain Markdown under
+   `~/Documents/Master-Memory` (the memory write path refuses unencrypted PII
+   and credential shapes, but it is not encryption). There is no encryption at
+   rest, no account, and no multi-user auth.
 6. **It is not tamper-proof.** The setting lives in your macOS UserDefaults for
    your user. Any process or local user that can run the app or the dispatcher
    can turn it off or launch `router.py` without `COWCAT_AI_SENSITIVE`. Think
@@ -130,6 +136,7 @@ the mobile bridge on a trusted network.
 | LM Studio model on This Mac | Yes | Loopback. |
 | LM Studio Cloud model | No | WAN. |
 | Gemini model / Gemini API path | No | WAN. |
+| GitHub Copilot model | No | WAN (GitHub). |
 | Open-network model | No | WAN. |
 | LM Link device or workspace | No | Can relay over the internet. |
 | Remote HTTP on a private/LAN host | Yes, with LAN warning | Prompts leave this Mac for your LAN. |
@@ -137,7 +144,7 @@ the mobile bridge on a trusted network.
 | SSH workspace (model on local loopback) | Yes | Shell/file tools run on the SSH host. |
 | llama-swap server whose every URL is LAN-only | Yes, with LAN warning | Any non-LAN URL blocks the server. |
 | Data Mining web sources / web scope | No | Workspace sources only. |
-| Agent `web_search` tool | Yes (not blocked) | HTTPS to a search engine; approval policy applies. |
+| Agent `web_search` tool | No (blocked) | Would send queries to a search engine over HTTPS. |
 | `run_shell` (`curl`, `ssh`, …) | Yes (not blocked) | Runs as your user; approval policy applies. |
 | Other apps, browser, OS, LM Studio UI | Not affected | This is not a firewall. |
 | Conversation files on disk | Unchanged | Plaintext JSON, normal file permissions. |

@@ -66,7 +66,7 @@ Every exchange uses the same compact shape, short keys, no prose:
 | --- | --- | --- |
 | plan | `{job_types: [..6]}` | one line per type: `pick model [provider/tier/class/privacy ctxN] | also ...` |
 | submit | `{task, prompt?, model?, complexity?, needs?, delivery?}` | `{id, state}` |
-| **batch submit** | `{tasks: [..8 prompts or {prompt|path|ref, instruction?, delivery?}]}` | one `id:state` line per subtask |
+| **batch submit** | `{tasks: [..8 prompts or {prompt|path|ref, instruction?, delivery?}]}` | one `id:state` line per subtask; add `:clipped` when the prompt hit `max_prompt_chars`, and `:fallback:<mode>` when delivery fell back |
 | poll / accept | `{id, max_chars?}` | `{id, state, result?: {reply, reply_chars, truncated}, error?}` |
 | **batch poll** | `{ids: [..16], include_done?: false}` | `id:state[:text]` lines; finished jobs omitted by default, so an all-finished batch returns a notice instead of the replies — pass `include_done: true` or poll one id to read them (`ids[]` ignores `mode`) |
 | list | `{limit?, detail?: false}` | `id:state model` lines |
@@ -74,8 +74,11 @@ Every exchange uses the same compact shape, short keys, no prose:
 | cancel | `{id}` | `{id, state}` |
 
 Prompts are hard-capped at 6,000 characters per packet (marker added when
-cut); split larger inputs across packets. Poll payloads omit job event logs
-unless explicitly requested.
+cut; path and memory references are clipped to the same cap); split larger
+inputs across packets. Clipping is reported back to the dispatching agent — a
+`warnings` entry on a single submit, a `:clipped` marker on a batch line — so a
+partial review is never mistaken for a full one. Poll payloads omit job event
+logs unless explicitly requested.
 
 **Thinking:** code dispatches default to no thinking (`thinking_budget: 0`), so
 coder/reasoning models do not burn the output budget before answering. Pass
@@ -85,8 +88,11 @@ capabilities prompt, tool schema, and `dispatcher_interact` reply carry the
 applied `thinking_budget`.
 
 Every completed job's answer is also reviewed automatically and silently by a
-separate free model; the 1-5 rating feeds dispatcher routing. Nothing about
-the review is shown to the user and it creates no queue entry or notification.
+separate free model when **Review finished queue jobs** is enabled (the default;
+Settings → Dispatcher, `COWCAT_AI_AUTO_REVIEW=0`, or `config.json` →
+`auto_review: false` turns it off); the 1-5 rating feeds dispatcher routing.
+Nothing about the review is shown to the user and it creates no queue entry or
+notification. Each job snapshots the setting at submission.
 
 States: `queued -> running -> succeeded | failed`. `failed` carries `error`;
 `succeeded` carries `result.reply` (truncated to `max_chars`, 800 by default,

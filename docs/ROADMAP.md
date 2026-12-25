@@ -1,14 +1,13 @@
-> **FEATURE FREEZE (2026-12-20).** cowcat.ai is feature-frozen at app
-> 0.72.9.36 / dispatcher 0.14.8. Only blocking-bug fixes are accepted: a crash or
-> hang in a core flow, data loss, a security or privacy escape, wrong spend or
-> quota, or the app/queue being unusable. No new features, settings, UI, or
-> speculative refactors. See `docs/DEVELOPING.md` for the change policy.
+> **Pre-release alpha (2026-12-24).** The latest release is app **0.72.10.47** /
+> dispatcher **0.14.34**. The 2026-12-20 feature freeze is no longer in force;
+> maintainer-directed features and fixes ship as patch-level bumps. See
+> `docs/DEVELOPING.md` for the change policy.
 
 # Status and roadmap
 
-Current version: **0.72.10.26** (dispatcher **0.14.23**); latest published release is
-**v0.72.10.26** (app 0.72.10.26, dispatcher 0.14.23). The release contains the
-Developer ID-signed, notarized, and stapled `.pkg` and `.dmg` installers. The app is
+Current version: **0.72.10.47** (dispatcher **0.14.34**); latest published release is
+**v0.72.10.47** (app 0.72.10.47, dispatcher 0.14.34). The release ships a signed
+app `.zip` (development identity, not notarized) and an unsigned `.pkg`. The app is
 self-contained — it bundles its own Python runtime. LM Studio is optional —
 models can come from any OpenAI-compatible server on the network, found
 through discovery in Settings; LM Link peers require the user-installed
@@ -16,16 +15,21 @@ llmster. LM Link is being replaced by the Tailscale + SSH model fabric below.
 
 ## Working today
 
-Chat (local, LM Link, remote endpoints, Gemini), first-run without LM Studio,
+Chat (local, LM Link, remote endpoints, Gemini, GitHub Copilot including the
+Auto router and Responses API), first-run without LM Studio,
 network model discovery, wake-local-models (server start + JIT queries before
-dispatch), agent tools with approval, a read-only `web_search` agent tool
-(public web results with title, URL and snippet),
-deep research with citations, split transcript panes, per-pane font sizes,
-workspaces (folders, LM Link devices, SSH, remote HTTP), skills, model server
-management for linked devices, dispatcher routing with quota and cost tracking,
-a dispatcher-owned 0600 Gemini key (no Keychain prompts), automatic server
-recovery, and the mobile chat pane (⇧⌘B) that serves one workspace to a phone
-over SSH/screen. The mobile chat runs in a detached `screen` session (it
+dispatch), agent tools with approval and an **Unlimited tool rounds** toggle, a
+read-only `web_search` agent tool (public web results with title, URL and
+snippet; blocked in Sensitive mode), persistent memory under
+`~/Documents/Master-Memory` (per-workspace stores, per-workspace master grants,
+PII guard, ballots), deep research with citations, split transcript panes,
+per-pane font sizes, workspaces (folders, LM Link devices, SSH, remote HTTP),
+skills, model server management for linked devices, dispatcher routing with
+layered per-family bounds and cost tracking, code dispatches defaulting to
+thinking off, a configurable LAN/local job timeout, an optional silent
+post-job review, a dispatcher-owned 0600 Gemini key (no Keychain prompts),
+automatic server recovery, and the mobile chat pane (⇧⌘B) that serves one
+workspace to a phone over SSH/screen. The mobile chat runs in a detached `screen` session (it
 survives quitting the app) and exposes a scripted one-shot mode
 (`Mobile/wsk.py --once`), which is the current external cron/launchd workaround.
 LM Link and linked-device model management are legacy and are removed at T4.
@@ -171,8 +175,8 @@ strict host-key checking; no LAN bind; `tailscale serve` not required.
 
 | Item | State | Notes |
 | --- | --- | --- |
-| Sensitive button GitHub page | Note to generate | Publish [`docs/SENSITIVE.md`](SENSITIVE.md) as a dedicated GitHub page (Pages/wiki) and swap the README's planned-page note for the live link. The page is the canonical statement of what Sensitive mode can and cannot do from a security standpoint. |
-| Notarized distribution | Deferred | Ad-hoc signing; first launch needs right-click Open. Developer ID + notarytool when ready |
+| Sensitive button GitHub page | Pending (docs/SENSITIVE.md is authoritative) | README and SECURITY link [`docs/SENSITIVE.md`](SENSITIVE.md) directly; publishing it as a dedicated GitHub wiki/Pages page is still open if wanted. The document is the canonical statement of what Sensitive mode can and cannot do from a security standpoint. |
+| Notarized distribution | Deferred | Current releases use the project's stable development identity (not notarized); first launch needs right-click Open. Notarization via `COWCAT_AI_NOTARIZE=1` when the notary profile is configured |
 | Peer workspace access | Not started | Read-only browse and chat between cowcat.ai instances over the LAN; design and plan written |
 | Agent-orchestrated workers and research | Future milestone | Primary agents can set up and determine workers with the help of the dispatcher, and initiate deep research jobs directly from the main window. Dispatched jobs are text-only today; tool-enabled workers require the ToolRegistry/ToolPolicy and taint-gate path (see M8) |
 | Always-on / full-time operation | Not started | Launch at login/background agent service, recurring timers and file-change triggers, and headless wake; currently the GUI must stay open, while detached mobile chat plus `Mobile/wsk.py --once` (external cron/launchd) is the only long-running option. Tracked as M9 in `docs/MILESTONES-0.72.md` |
@@ -191,9 +195,11 @@ strict host-key checking; no LAN bind; `tailscale serve` not required.
 
 No inbound LAN/WAN listeners: model servers bind loopback, and remote peers are
 reached outbound (SSH tunnels; Tailscale, when enabled, is ACL-restricted). No
-telemetry, no idle network traffic. State and the dispatcher's key file live
-under `~/Library/Application Support/cowcat.ai` (owner-only 0700/0600); the app
-never reads the key.
+telemetry, no idle network traffic. Secure state and the dispatcher's key file
+live under `~/.cowcat.ai` (owner-only 0700/0600); the app never reads the key.
+Memory lives under `~/Documents/Master-Memory` with an unencrypted-PII write
+guard (see [MEMORY.md](MEMORY.md)), and dispatcher queue reads are scoped to the
+submitting workspace unless an operator overrides explicitly.
 
 **Sensitive mode** is an application-level egress policy for cowcat.ai's own
 model and dispatcher traffic only — not a firewall, VPN, or OS sandbox. It does
