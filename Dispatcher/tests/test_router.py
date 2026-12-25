@@ -632,6 +632,56 @@ class RouterTest(unittest.TestCase):
         self.assertEqual(payload["rejected"].get("models/gemini-flash-latest"),
                          "blacklisted")
 
+    def test_blacklist_keeps_manual_choice_but_blocks_delegation(self):
+        add = self.run_router("blacklist", "--add", "--model",
+                              "models/gemini-3.5-flash")
+        self.assertEqual(add.returncode, 0, add.stderr)
+        # The user-facing catalog still lists it, flagged manual-only.
+        listed = json.loads(self.run_router("list", "--json").stdout)
+        row = next(r for r in listed
+                   if (r["model"].get("name") or r["model"].get("id"))
+                   == "models/gemini-3.5-flash")
+        self.assertTrue(row["manual_only"], row)
+        # Delegated paths refuse it: queue submit and interact.
+        submit = self.run_router("queue", "submit", "--model",
+                                 "models/gemini-3.5-flash", "--prompt", "x",
+                                 "--no-start", "--json")
+        self.assertEqual(submit.returncode, 6, submit.stderr)
+        self.assertEqual(json.loads(submit.stderr)["error"],
+                         "model_blacklisted")
+        inter = self.run_router("interact", "--task", "t", "--model",
+                                "models/gemini-3.5-flash", "--no-start",
+                                "--json")
+        self.assertEqual(inter.returncode, 6, inter.stderr)
+        self.assertEqual(json.loads(inter.stderr)["error"],
+                         "model_blacklisted")
+        # Fallback chains drop the blacklisted candidate silently.
+        ok = self.run_router("queue", "submit", "--model",
+                             "cloud:test/fixture-model",
+                             "--fallback-models", "models/gemini-3.5-flash",
+                             "--prompt", "x", "--no-start", "--json")
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        job = json.loads(ok.stdout)
+        self.assertEqual(job["model_chain"], ["cloud:test/fixture-model"])
+
+    def test_blacklisted_queued_job_fails_instead_of_running(self):
+        submit = self.run_router("queue", "submit", "--model",
+                                 "cloud:test/fixture-model",
+                                 "--prompt", "x", "--no-start",
+                                 "--workspace", "BlkWS", "--json")
+        self.assertEqual(submit.returncode, 0, submit.stderr)
+        job_id = json.loads(submit.stdout)["id"]
+        add = self.run_router("blacklist", "--add", "--model",
+                              "cloud:test/fixture-model")
+        self.assertEqual(add.returncode, 0, add.stderr)
+        self.run_router("queue", "run", "--workers", "1",
+                        "--idle-timeout", "2", timeout=60)
+        got = json.loads(self.run_router(
+            "queue", "get", "--id", job_id, "--json",
+            env={"MODEL_ROUTER_WORKSPACE": "BlkWS"}).stdout)
+        self.assertEqual(got["status"], "failed", got)
+        self.assertIn("dispatcher blacklist", got["error"])
+
     def test_llamaswap_size_classification_uses_boundaries(self):
         spec = importlib.util.spec_from_file_location("router_mod", self.router)
         mod = importlib.util.module_from_spec(spec)
@@ -1252,13 +1302,16 @@ class DevicePolicyTest(unittest.TestCase):
             with open(self.policy, "w") as f:
                 json.dump(data, f)
 
-    def run_router(self, *args):
+    def run_router(self, *args, env=None):
         # Keep the fixture inventory authoritative: without this the router
         # would refresh it from whatever is installed on the host machine.
-        env = dict(os.environ, COWCAT_AI_LOCAL_INVENTORY_FIXTURE="1")
+        run_env = dict(os.environ, COWCAT_AI_LOCAL_INVENTORY_FIXTURE="1")
+        if env:
+            run_env.update(env)
         return subprocess.run(
             [sys.executable, self.router] + list(args),
-            cwd=self.tmp, capture_output=True, text=True, timeout=30, env=env)
+            cwd=self.tmp, capture_output=True, text=True, timeout=30,
+            env=run_env)
 
     def local_rows(self):
         p = self.run_router("list", "--json")

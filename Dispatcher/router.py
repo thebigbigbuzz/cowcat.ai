@@ -1960,6 +1960,30 @@ def save_runtime(rt):
     save_json(RUNTIME_PATH, rt)
 
 
+def blacklist_models(rt=None):
+    """Canonical ids on the dispatcher blacklist (manual-use only)."""
+    rt = rt if isinstance(rt, dict) else load_runtime()
+    return {canonical_model(b.get("model") or "")
+            for b in (rt.get("blacklist") or [])
+            if isinstance(b, dict) and b.get("model")}
+
+
+def blacklist_refusal(selector, rt=None):
+    """Refusal text when `selector` must not receive delegated work.
+
+    The blacklist is a routing gate, not a UI hide: the user may still pick a
+    blacklisted model manually in chat (direct `call`/`openai-call`). It only
+    stops the dispatcher from routing delegated or automatic work (dispatch,
+    interact, queue jobs, retries, autoswitch, auto-review) to it."""
+    key = canonical_model(selector or "")
+    if key and key in blacklist_models(rt):
+        return ("%s is on the dispatcher blacklist (manual user selection only); "
+                "the dispatcher never routes delegated or automatic work to it — "
+                "leave the model unset and let the dispatcher choose another"
+                % selector)
+    return None
+
+
 def add_activity(ws, event, task="", model="", note="", tid=""):
     feed = load_json(ACTIVITY_PATH, [])
     feed.append({"ts": now_iso(), "ws": ws, "event": event, "task": task[:200],
@@ -2208,7 +2232,7 @@ def cmd_list(args):
     reg = load_registry_strict()
     state = load_state()
     rt = load_runtime()
-    blacklisted = {b.get("model") for b in rt.get("blacklist", [])}
+    blacklisted = blacklist_models(rt)
     excluded = excluded_devices(reg)
     rows = []
     live_local = _live_local_models(reg)
@@ -2222,8 +2246,11 @@ def cmd_list(args):
             if provider == "open-net" and not open_net_selectable(reg, m):
                 continue
             ident = m.get("name") or m.get("id")
-            if ident in blacklisted and not getattr(args, "all", False):
-                continue
+            # Blacklist is a routing gate, not a UI filter: the user may still
+            # choose a blacklisted model manually in chat. Keep it listed and
+            # flag it `manual_only` so the picker stays complete while
+            # dispatch/queue/autoswitch keep refusing it.
+            manual_only = canonical_model(ident) in blacklisted
             if m.get("tier") in ("paid", "gated") and not paid_enabled() \
                     and not getattr(args, "all", False):
                 continue
@@ -2257,17 +2284,18 @@ def cmd_list(args):
                 head = "%d/%d rpd" % (used, lim["rpd"])
             elif lim.get("rpd") == 0:
                 head = "paid-only"
-            rows.append((provider, m, fam, head, cls))
+            rows.append((provider, m, fam, head, cls, manual_only))
     if args.json:
         print(json.dumps([{"provider": p, "model": m, "family": f, "quota_today": h,
-                           "class": c}
-                          for p, m, f, h, c in rows], indent=2))
+                           "class": c, "manual_only": mo}
+                          for p, m, f, h, c, mo in rows], indent=2))
         return 0
-    for provider, m, fam, head, _cls in rows:
+    for provider, m, fam, head, _cls, manual_only in rows:
         q = ("  [quota %s]" % head) if head else ""
         note = ("  — %s" % m["note"]) if m.get("note") else ""
-        print("%-15s %-8s %-62s (%s)%s%s"
-              % (provider, m.get("tier", "?"), m.get("name") or m.get("id"), fam, q, note))
+        gate = "  [manual only: not dispatched]" if manual_only else ""
+        print("%-15s %-8s %-62s (%s)%s%s%s"
+              % (provider, m.get("tier", "?"), m.get("name") or m.get("id"), fam, q, note, gate))
     print("\n%d models. Policy: free first; lmstudio-cloud use freely; "
           "gemini-pro only with approval poll." % len(rows))
     return 0
@@ -2671,8 +2699,7 @@ def _model_manifest_entry(reg, state, rt, provider, m, excluded):
     fam = m.get("family") or family_of(ident)
     tier = m.get("tier", "free")
     caps = m.get("capabilities") or {"text": True}
-    blacklisted = {canonical_model(b.get("model"))
-                   for b in rt.get("blacklist", []) if b.get("model")}
+    blacklisted = blacklist_models(rt)
     circuit = circuit_open(ident)
     reasons = []
     if canonical_model(ident) in blacklisted:
@@ -2851,7 +2878,7 @@ def cmd_blacklist(args):
                            "reason": args.reason or "workspace-self model",
                            "ts": now_iso()})
             save_runtime(rt)
-            print("blacklisted %s (never select for delegated tasks)" % model)
+            print("blacklisted %s (never selected for delegated tasks; manual chat allowed)" % model)
         else:
             if not bl:
                 print("blacklist empty")
@@ -5081,8 +5108,7 @@ def cmd_dispatch(args):
     # Blacklist entries are written in whatever form the caller used (often a
     # bare name); registry ids carry `models/`. Canonicalize both sides or a
     # blacklisted model stays selectable.
-    blacklisted = {canonical_model(b.get("model"))
-                   for b in rt.get("blacklist", []) if b.get("model")}
+    blacklisted = blacklist_models(rt)
     # Autoswitch passes the models a job has already tried; they must never win
     # the re-rank that picks the replacement.
     excluded_models = {canonical_model(part.strip())
@@ -5769,9 +5795,7 @@ def auto_review_pick(reg, job, primary=None):
     if primary is None:
         primary = _primary_model_ident()
     runtime = load_runtime()
-    blacklisted = {canonical_model(b.get("model") or "")
-                   for b in (runtime.get("blacklist") or [])
-                   if isinstance(b, dict)}
+    blacklisted = blacklist_models(runtime)
     live_local = _live_local_models(reg)
     ranked = []
     for provider in ("lmstudio-local", "llamaswap", "gemini", "open-net"):
@@ -6286,9 +6310,11 @@ def _assist_candidates(reg, probes, hint, extra=()):
     def flash_non_lite(name):
         return "flash" in name and "lite" not in name
 
+    blacklisted = blacklist_models()
     cands = [m.get("name", "") for m in (reg.get("gemini") or {}).get("models", [])
              if m.get("tier") == "free" and flash_non_lite(m.get("name", ""))
-             and usable(m.get("name", ""))]
+             and usable(m.get("name", ""))
+             and canonical_model(m.get("name", "")) not in blacklisted]
     fresh = [m["name"] for m in extra
              if _registry_eligible(m["name"]) and usable(m["name"])
              and flash_non_lite(m["name"])]
@@ -7918,7 +7944,7 @@ def _autoswitch_privacy(job):
 def _autoswitch_eligible(job, model, provider, entry):
     if not provider or not isinstance(entry, dict):
         return False
-    if circuit_open(model):
+    if circuit_open(model) or blacklist_refusal(model):
         return False
     # Never autoswitch a worker onto the primary's llama-swap server: the
     # swap would evict the conversation model it is sharing the box with.
@@ -8237,6 +8263,13 @@ def _drain_capped(stream, limit):
 
 def _queue_run_job(job):
     job_id = job["id"]
+    # A job queued before its model was blacklisted must not run as delegated
+    # work either: the user picks blacklisted models manually, never the queue.
+    refusal = blacklist_refusal(job.get("model"))
+    if refusal:
+        _queue_update(job_id, status="failed", error=refusal,
+                      finished=now_iso(), pid=None, heartbeat=None)
+        return
     job_env = worker_env(workspace=job.get("workspace") or workspace_label(),
                          sensitive=bool(job.get("sensitive")))
     # Drain child stdout/stderr concurrently on reader threads with a bounded
@@ -8412,26 +8445,31 @@ def _queue_run_job(job):
                        % (switches, job.get("model"), (detail or "")[:120],
                           next_model)))
             return
+        blacklisted = blacklist_models()
         chain = job.get("model_chain") or [job.get("model")]
-        index = min(int(job.get("model_index", 0)) + 1, len(chain) - 1)
-        next_model = chain[index]
-        reg = load_registry_strict()
-        next_provider, next_entry = _registry_model(reg, next_model)
-        fields = {"status": "queued", "error": detail,
-                  "model": next_model, "model_index": index,
-                  "tried_models": tried,
-                  "run_after": (datetime.now(PACIFIC)
-                                + timedelta(seconds=delay)).isoformat(),
-                  "pid": None, "heartbeat": None}
-        if next_entry:
-            fields["provider"] = next_provider
-            fields["family"] = next_entry.get("family") or next_provider
-        if not job.get("timeout_explicit"):
-            fields["timeout"] = default_model_timeout(
-                next_model, next_provider,
-                (next_entry or {}).get("family") or next_provider)
-        _queue_update(job_id, expected_pid=proc.pid, **fields)
-        return
+        start = int(job.get("model_index", 0)) + 1
+        # Skip blacklisted (manual-only) fallbacks; they are never delegated.
+        next_model = next((m for m in chain[start:]
+                           if m and canonical_model(m) not in blacklisted), None)
+        if next_model:
+            index = chain.index(next_model)
+            reg = load_registry_strict()
+            next_provider, next_entry = _registry_model(reg, next_model)
+            fields = {"status": "queued", "error": detail,
+                      "model": next_model, "model_index": index,
+                      "tried_models": tried,
+                      "run_after": (datetime.now(PACIFIC)
+                                    + timedelta(seconds=delay)).isoformat(),
+                      "pid": None, "heartbeat": None}
+            if next_entry:
+                fields["provider"] = next_provider
+                fields["family"] = next_entry.get("family") or next_provider
+            if not job.get("timeout_explicit"):
+                fields["timeout"] = default_model_timeout(
+                    next_model, next_provider,
+                    (next_entry or {}).get("family") or next_provider)
+            _queue_update(job_id, expected_pid=proc.pid, **fields)
+            return
     _queue_update(job_id, status="failed", error=detail,
                   finished=now_iso(), pid=None, heartbeat=None,
                   expected_pid=proc.pid)
@@ -8755,6 +8793,9 @@ def cmd_queue_submit(args):
     refusal = _primary_server_refusal(reg, args.model)
     if refusal:
         fail(EXIT_POLICY, "model_reserved", refusal, model=args.model)
+    refusal = blacklist_refusal(args.model)
+    if refusal:
+        fail(EXIT_POLICY, "model_blacklisted", refusal, model=args.model)
     fam = entry.get("family") or provider
     fallback_models = [x.strip() for x in
                        (getattr(args, "fallback_models", "") or "").split(",")
@@ -8764,9 +8805,11 @@ def cmd_queue_submit(args):
             fail(EXIT_POLICY, "unknown_model",
                  "fallback model '%s' is not in the registry" % fb)
     # Fallbacks must not put a worker back on the primary's llama-swap server
-    # either; the chain is advisory, so reserved candidates are dropped.
+    # or on a blacklisted (manual-only) model; the chain is advisory, so those
+    # candidates are dropped.
     fallback_models = [fb for fb in fallback_models
-                       if not _primary_server_refusal(reg, fb)]
+                       if not _primary_server_refusal(reg, fb)
+                       and not blacklist_refusal(fb)]
     sensitive = sensitive_mode()
     if sensitive:
         for candidate in [args.model] + fallback_models:
@@ -8952,6 +8995,9 @@ def cmd_queue_batch(args):
         refusal = _primary_server_refusal(reg, model)
         if refusal:
             fail(EXIT_POLICY, "model_reserved", refusal, model=model)
+        refusal = blacklist_refusal(model)
+        if refusal:
+            fail(EXIT_POLICY, "model_blacklisted", refusal, model=model)
     created = []
     first = True
     for model in models:
@@ -9498,6 +9544,10 @@ def cmd_queue_retry(args):
                                           job.get("model"))
         if refusal:
             fail(EXIT_POLICY, "model_reserved", refusal, model=job.get("model"))
+        refusal = blacklist_refusal(job.get("model"))
+        if refusal:
+            fail(EXIT_POLICY, "model_blacklisted", refusal,
+                 model=job.get("model"))
         if job.get("status") not in ("failed", "cancelled"):
             fail(EXIT_FAIL, "queue", "only failed/cancelled jobs can be retried")
         handoff = job.get("handoff")
@@ -9645,6 +9695,9 @@ def cmd_interact(args):
         refusal = _primary_server_refusal(load_registry_strict(), args.model)
         if refusal:
             fail(EXIT_POLICY, "model_reserved", refusal, model=args.model)
+        refusal = blacklist_refusal(args.model)
+        if refusal:
+            fail(EXIT_POLICY, "model_blacklisted", refusal, model=args.model)
         if sensitive or privacy_domain != "wan-allowed":
             provider, _entry = _registry_model(load_registry_strict(), args.model)
             if not provider or not _entry:
@@ -11627,7 +11680,8 @@ def main():
                          "huggingface, openrouter, nvidia, groq, ...)")
     sp.add_argument("--tier", choices=["free", "paid", "gated"])
     sp.add_argument("--name")
-    sp.add_argument("--all", action="store_true", help="include blacklisted models")
+    sp.add_argument("--all", action="store_true",
+                    help="include paid, excluded-device, and offline models")
     sp.add_argument("--json", action="store_true")
     sp.set_defaults(func=cmd_list)
 
@@ -11644,7 +11698,8 @@ def main():
     sp.add_argument("--json", action="store_true")
     sp.set_defaults(func=cmd_link)
 
-    sp = sub.add_parser("blacklist", help="manage workspace-self model blacklist")
+    sp = sub.add_parser("blacklist",
+                        help="models excluded from dispatcher routing (manual chat still allowed)")
     sp.add_argument("--add", action="store_true")
     sp.add_argument("--remove", action="store_true")
     sp.add_argument("--model")

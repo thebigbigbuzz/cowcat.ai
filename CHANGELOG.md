@@ -6,6 +6,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
 ## Unreleased
 ### Fixed
+- **Blacklisted models stay selectable by the user without being dispatched.**
+  The dispatcher blacklist is now a routing gate instead of a picker filter:
+  `router.py list` still lists blacklisted models (flagged `manual_only`), so
+  the app's model menu keeps them for manual chat. Delegated work still never
+  reaches them: `dispatch`, `interact`, `queue submit`/`batch`/`retry`,
+  fallback chains, autoswitch, auto-review, and jobs queued before the change
+  all refuse a blacklisted model (error `model_blacklisted`, telling the agent
+  to leave the model unset), and the Router Dashboard labels the list as
+  manual-only.
 - **Thinking & tools pane bottom no longer clips.** The transcript viewport is
   now measured from the pane's visible bounds (backing pixels) instead of the
   Metal drawable, so a layout/resize can never make the scroll window taller

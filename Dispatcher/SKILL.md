@@ -116,6 +116,7 @@ router.py log --model M [--family F] [--tokens-in N --tokens-out N --requests N]
               [--duration-s S] [--workspace W] [--json]
 router.py list [--provider …] [--tier free|paid|gated] [--name S] [--all] [--json]
               # --provider accepts a family or a provider class (huggingface, gemini, …)
+              # blacklisted rows carry "manual_only": true; --all adds paid/excluded/offline
 router.py connector-status [--json]  # uniform per-provider availability (schema 2)
 router.py status [--workspace W] [--json]  # usage, totals, feed, open tasks, reservations
 router.py cost [--days N] [--json]         # actual vs notional spend, cache hits, unpriced markers
@@ -311,7 +312,7 @@ model polls `dispatcher_result` / `dispatcher_updates` and synthesises.
 ## Runtime awareness (user directives)
 
 - **Note running models:** record any model observed running/loaded at request time: `note-running --model ID [--device D]`. Shows in `status`.
-- **Blacklist the workspace-self model:** `blacklist --add --model ID --workspace W`; `list`/`dispatch` hide it automatically (`list --all` to inspect).
+- **Blacklist the workspace-self model:** `blacklist --add --model ID --workspace W`. The blacklist is a routing gate, not a UI hide: `list` still shows blacklisted models flagged `"manual_only": true` so the user can pick them manually in chat, while `dispatch`, `interact`, `queue submit`/`batch`/`retry`, fallback chains, autoswitch, auto-review and queued jobs never delegate work to them.
 
 ## Quota facts (reported free-tier readings; verify in AI Studio)
 

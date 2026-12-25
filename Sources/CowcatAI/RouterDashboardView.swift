@@ -552,7 +552,7 @@ struct RouterDashboardView: View {
     private var blacklistSection: some View {
         let rows = model.status["blacklist"] as? [[String: Any]] ?? []
         return VStack(alignment: .leading, spacing: 8) {
-            Text("BLACKLIST (HIDDEN FROM DISPATCH)").sectionHeader()
+            Text("BLACKLIST (MANUAL-ONLY: NEVER ROUTED BY DISPATCH)").sectionHeader()
             if rows.isEmpty {
                 Text("No blacklisted models.").muted()
             } else {

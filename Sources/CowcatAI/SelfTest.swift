@@ -2870,7 +2870,7 @@ enum SelfTest {
                 && !routedLAN.isOnDevice
             let routedJSON = """
             [
-              {"provider":"llamaswap","class":"lan","model":{"id":"llamaswap:jaspurr:flint-1.1","api_model":"flint-1.1","server":"jaspurr","context":65536}},
+              {"provider":"llamaswap","class":"lan","model":{"id":"llamaswap:jaspurr:flint-1.1","api_model":"flint-1.1","server":"jaspurr","context":65536},"manual_only":true},
               {"provider":"llamaswap","class":"lan","model":{"id":"llamaswap:fatbob:/models/gguf/Qwen3-Coder.gguf","api_model":"/models/gguf/Qwen3-Coder.gguf","server":"fatbob"}},
               {"provider":"lmstudio-local","class":"local","model":{"id":"local:lmstudio-community/Qwen3-14B-MLX-4bit","api_model":"qwen3-14b-mlx"}},
               {"provider":"lmstudio-local","class":"lan","model":{"id":"local:devicea:google/gemma-4-e4b","api_model":"google/gemma-4-e4b"}},
@@ -2893,6 +2893,12 @@ enum SelfTest {
                 "llamaswap:fatbob:/models/gguf/Qwen3-Coder.gguf",
                 "local:devicea:google/gemma-4-e4b",
             ])
+            // Blacklisted models arrive flagged manual_only; the picker still
+            // offers them (the user may choose them manually) — only delegated
+            // routing skips them.
+            checks["routed_catalog_manual_only_stays_selectable"] =
+                routedEntries.contains { $0.id == "llamaswap:jaspurr:flint-1.1" }
+                && merged.contains { $0.id == "llamaswap:jaspurr:flint-1.1" }
             checks["routed_catalog_labels"] =
                 merged.first(where: { $0.id.hasPrefix("llamaswap:fatbob") })?
                     .name == "Qwen3-Coder.gguf"

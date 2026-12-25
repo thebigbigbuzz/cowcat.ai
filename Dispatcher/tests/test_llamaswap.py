@@ -408,6 +408,30 @@ class CliTest(unittest.TestCase):
             self.assertEqual(len(json.loads(p.stdout)), 4)
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_blacklisted_model_stays_listed_manual_only(self):
+        with Stub() as s:
+            tmp = make_home({"servers": [{"id": "jaspurr",
+                                           "base_url": s.base()}],
+                             "llamaswap_keys": {"jaspurr": "sekret"}})
+            run_cli(tmp, "llamaswap", "sync", "--json")
+            add = run_cli(tmp, "blacklist", "--add", "--model",
+                          "llamaswap:jaspurr:qwen4-35b")
+            self.assertEqual(add.returncode, 0, add.stderr)
+            p = run_cli(tmp, "list", "--provider", "llamaswap", "--json")
+            self.assertEqual(p.returncode, 0, p.stderr)
+            by_id = {r["model"]["name"]: r for r in json.loads(p.stdout)}
+            self.assertIn("llamaswap:jaspurr:qwen4-35b", by_id)
+            self.assertTrue(by_id["llamaswap:jaspurr:qwen4-35b"]["manual_only"])
+            self.assertFalse(by_id["llamaswap:jaspurr:flint-1.1"]["manual_only"])
+            # The blacklist still stops delegated routing to it.
+            sub = run_cli(tmp, "queue", "submit", "--model",
+                          "llamaswap:jaspurr:qwen4-35b", "--prompt", "hi",
+                          "--no-start", "--json")
+            self.assertEqual(sub.returncode, 6, sub.stderr)
+            self.assertEqual(json.loads(sub.stderr)["error"],
+                             "model_blacklisted")
+            shutil.rmtree(tmp, ignore_errors=True)
+
     def test_load_command_manual_override(self):
         with Stub() as s:
             tmp = make_home({"servers": [{"id": "jaspurr", "base_url": s.base()}],
