@@ -41,8 +41,9 @@ enforcement; this document explains the contract.
 - No memory store lives inside a workspace checkout or a repository. A legacy
   `<workspace>/.cowcat-memory` or `~/Documents/cowcat.ai/Master-Memory` store is
   migrated automatically (at launch and on first workspace access), moved — never
-  copied — into the new layout. Migration is idempotent and skipped when
-  `COWCAT_AI_MEMORY_ROOT` is set.
+  copied — into the new layout. A store created by an earlier build under a
+  symlinked (unresolved) path hash is migrated to the canonical folder the same
+  way. Migration is idempotent and skipped when `COWCAT_AI_MEMORY_ROOT` is set.
 
 ## Tiers and access
 
@@ -79,7 +80,9 @@ and `polls/`:
 - payment card numbers (13–19 digits, confirmed by Luhn),
 - private key blocks,
 - API keys (`ghp_…`, `github_pat_…`, `sk-…`, `AIza…`, `AKIA…`, `xox…`),
-- explicitly labeled personal names (`full name: …`, `my name is …`),
+- explicitly labeled personal names (`full name: …`, `my name is …`;
+  `user name:` is deliberately not a label because it is a common field in
+  technical notes),
 - numbered street addresses (`123 Main Street`).
 
 Refusals name only the category, never the matched value. Generic names,

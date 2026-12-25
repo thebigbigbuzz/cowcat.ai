@@ -14,19 +14,23 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 - **Memory migration safety.** Destination collisions or move failures leave
   legacy source files in place instead of deleting unmoved notes.
 - **Memory consistency.** Unknown scopes are refused; symlinked workspaces share
-  one canonical store folder; index transactions use an interprocess file lock;
-  PII detection adds labeled names and numbered street addresses.
+  one canonical store folder and a store created under the earlier unresolved
+  path hash is migrated to it; index transactions use an interprocess file
+  lock; PII detection adds labeled names and numbered street addresses.
 - **Queue read isolation.** Reads, updates, waits and watches are restricted to
   the submitting workspace unless an operator explicitly uses `--force`; queue
-  status returns metadata only, and active jobs stay visible ahead of newer
-  terminal records.
-- **Dispatcher process reliability.** Queue workers spool child output to
-  temporary files, preventing large replies from blocking until timeout;
-  Gemini streaming drains stderr concurrently; inline prompts use owner-only
-  files instead of process arguments.
+  status returns metadata only, queue counts match the visible workspace rows,
+  and active jobs stay visible ahead of newer terminal records.
+- **Dispatcher process reliability.** Queue workers drain child stdout/stderr
+  concurrently into a bounded buffer (16M characters per stream), preventing
+  both the pipe-full deadlock and unbounded disk spooling; Gemini streaming
+  drains stderr concurrently; inline prompts use owner-only files instead of
+  process arguments.
 - **Referenced prompt caps.** Path/memory references now obey
   `max_prompt_chars`, including batch items; oversized notes are checked before
-  a truncated read.
+  a truncated read; clipping is reported back to the dispatcher (`:clipped`
+  batch marker or `warnings` entry) so a partial review is never mistaken for
+  a full one.
 
 ### Changed
 - **Dispatcher efficiency.** Queue heartbeats write every 10 s, permission

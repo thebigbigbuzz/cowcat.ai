@@ -291,8 +291,10 @@ enum MasterMemory {
 
     /// Names cannot be detected generically without false positives, so this
     /// guards explicit personal-name labels; the prompt carries the full rule.
+    /// `user name` is deliberately not a label: it is a common field name in
+    /// technical notes (`user name: root`) and would flag benign prose.
     private static func containsLabeledName(_ text: String) -> Bool {
-        let pattern = #"(?i)\b(?:(?:full|real|legal|first|last|user|customer) name\s*[:=]\s*|my name is\s+)[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?"#
+        let pattern = #"(?i)\b(?:(?:full|real|legal|first|last|customer) name\s*[:=]\s*|my name is\s+)[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?"#
         return matchesPattern(text, pattern)
     }
 

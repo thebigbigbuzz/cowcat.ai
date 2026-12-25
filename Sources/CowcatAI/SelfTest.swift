@@ -5196,6 +5196,23 @@ extension SelfTest {
         fallbackSem.wait()
         checks["fallback_marker"] = fallbackBox.text == "q9:queued:fallback:push"
 
+        // A prompt clipped to the cap is visible to the dispatching agent,
+        // not only to the worker that receives the truncation marker.
+        final class ClipBox: @unchecked Sendable { var text = "" }
+        let clipBox = ClipBox()
+        let clipSem = DispatchSemaphore(value: 0)
+        let longPrompt = String(repeating: "a", count: 6_100)
+        Task {
+            clipBox.text = await DispatcherTools.runDispatcherBatch(
+                [longPrompt, "short"], maxOutputTokens: nil) { _, _, _, _, _ in
+                ["job_id": "q10", "status": "queued"]
+            }
+            clipSem.signal()
+        }
+        clipSem.wait()
+        checks["batch_clipped_marker"] =
+            clipBox.text == "q10:queued:clipped\nq10:queued"
+
         // dispatcher_result batch formatting (Task 7): terminal jobs are
         // omitted unless include_done; a missing job renders <id>:unknown.
         let entries: [(id: String, job: [String: Any]?)] = [

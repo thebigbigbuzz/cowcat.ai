@@ -71,7 +71,7 @@ enum DispatcherTools {
                  reasoning, or 0 to disable thinking for any task.
                  """,
                  ["tasks": ["type": "array",
-                            "description": "Up to 8 self-contained tasks in one call; returns one id line per item. An item is a string, or an object with exactly one of prompt (inline text), path (a file in this workspace, its memory store, or dispatcher state), or ref (memory:<slug>). Path/ref content is read by the dispatcher and never enters this conversation: prefer it for anything longer than a couple of paragraphs. Keep an inline prompt within max_prompt_chars (default 6000); split larger input.",
+                            "description": "Up to 8 self-contained tasks in one call; returns one id line per item (id:state, plus :clipped if the prompt was cut to max_prompt_chars and :fallback:<mode> if delivery fell back). An item is a string, or an object with exactly one of prompt (inline text), path (a file in this workspace, its memory store, or dispatcher state), or ref (memory:<slug>). Path/ref content is read by the dispatcher and never enters this conversation: prefer it for anything longer than a couple of paragraphs. Keep an inline prompt within max_prompt_chars (default 6000); split larger input.",
                             "items": ["anyOf": [
                                 ["type": "string"],
                                 ["type": "object",
@@ -277,6 +277,7 @@ enum DispatcherTools {
                 var promptFile: URL?
                 defer { if let promptFile { DispatcherTools.removePromptFile(promptFile) } }
                 let promptCap = min(max(int(args["max_prompt_chars"]) ?? 6_000, 400), 100_000)
+                var clippedNote: String?
                 do {
                     // Non-token channel: a path or memory ref is read here and
                     // handed to the router as a file, so its bytes never enter
@@ -286,9 +287,11 @@ enum DispatcherTools {
                         from: args, workspace: context) {
                         let instruction = nonEmpty(args["instruction"])
                             ?? (task.isEmpty ? "Review the referenced file." : task)
-                        let body = DispatcherTools.boundedPrompt(
-                            [instruction, reference.text].joined(separator: "\n\n"),
-                            cap: promptCap)
+                        let full = [instruction, reference.text].joined(separator: "\n\n")
+                        if full.count > promptCap {
+                            clippedNote = DispatcherTools.clippedNote(full.count, cap: promptCap)
+                        }
+                        let body = DispatcherTools.boundedPrompt(full, cap: promptCap)
                         promptFile = try DispatcherTools.writePromptFile(body)
                         task = String(instruction.prefix(200))
                         inlinePrompt = nil
@@ -301,6 +304,9 @@ enum DispatcherTools {
                 }
                 // Hard prompt cap: a pasted file must not blow the budget.
                 let rawPrompt = inlinePrompt ?? task
+                if promptFile == nil, rawPrompt.count > promptCap {
+                    clippedNote = DispatcherTools.clippedNote(rawPrompt.count, cap: promptCap)
+                }
                 let prompt = DispatcherTools.boundedPrompt(rawPrompt, cap: promptCap)
                 // The task line is routing metadata, not a payload: keep it short.
                 task = String(task.prefix(200))
@@ -330,8 +336,9 @@ enum DispatcherTools {
                 if let budget = payload["thinking_budget"] {
                     compact["thinking_budget"] = budget
                 }
-                if let warnings = payload["warnings"] as? [String],
-                   !warnings.isEmpty { compact["warnings"] = warnings }
+                var warnings = (payload["warnings"] as? [String]) ?? []
+                if let clippedNote { warnings.append(clippedNote) }
+                if !warnings.isEmpty { compact["warnings"] = warnings }
                 compact["next"] = "Report the id; end your turn; accept the "
                     + "DISPATCHER notice with dispatcher_result."
                 return .ok(jsonText(compact))
@@ -1091,6 +1098,7 @@ enum DispatcherTools {
 
     /// Submit decoded batch items through `submit`, returning exactly one
     /// result line per input item in order: "<id>:<state>" on success (with a
+    /// ":clipped" marker when the prompt hit max_prompt_chars and a
     /// ":fallback:<mode>" marker when the core recorded an unavailable-mode
     /// fallback), "error:<index>:<kind>" on failure. Injectable so the offline
     /// selftest exercises the real pipeline.
@@ -1124,9 +1132,10 @@ enum DispatcherTools {
                         }
                         defer { if let file = decoded.file { removePromptFile(file) } }
                         do {
-                            let clipped = boundedPrompt(decoded.prompt, cap: copy)
+                            let clipped = decoded.prompt.count > copy
+                            let bounded = boundedPrompt(decoded.prompt, cap: copy)
                             let payload = try await submit(
-                                clipped, decoded.file?.path, decoded.delivery,
+                                bounded, decoded.file?.path, decoded.delivery,
                                 maxOutputTokens,
                                 decoded.thinkingBudget ?? thinkingBudget)
                             let id = payload["interaction_id"] as? String
@@ -1134,6 +1143,7 @@ enum DispatcherTools {
                                 ?? payload["id"] as? String ?? "?"
                             let state = (payload["status"] as? String) ?? "queued"
                             var line = "\(id):\(state)"
+                            if clipped { line += ":clipped" }
                             if let handoff = payload["handoff"] as? [String: Any],
                                let events = handoff["events"] as? [[String: Any]],
                                events.contains(where: {
@@ -1471,6 +1481,13 @@ enum DispatcherTools {
         if hasRef { return try resolveRef(ref ?? "", workspace: workspace) }
         if hasPath { return try resolvePath(path ?? "", workspace: workspace) }
         return nil
+    }
+
+    /// Note for the caller when the prompt was clipped. The truncation marker
+    /// inside the prompt is seen by the worker, not by the agent that
+    /// dispatched it; this makes sure the dispatcher knows the input was cut.
+    static func clippedNote(_ total: Int, cap: Int) -> String {
+        "prompt clipped to \(cap) of \(total) chars; raise max_prompt_chars or split input"
     }
 
     /// Applies the advertised prompt cap once, with a visible truncation marker.

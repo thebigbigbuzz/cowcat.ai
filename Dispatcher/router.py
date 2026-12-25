@@ -8201,29 +8201,80 @@ def _is_unreachable_error(detail):
 
 
 QUEUE_HEARTBEAT_SECONDS = 10
+# Characters retained per child stream. Excess output is drained and discarded.
+QUEUE_OUTPUT_CAP = 16 * 1024 * 1024
+
+
+def _drain_capped(stream, limit):
+    """Drain a child stream to EOF, keeping at most `limit` characters.
+
+    Always reads to EOF so the child never blocks on a full pipe; output past
+    the cap is discarded rather than spooled without bound."""
+    chunks = []
+    size = 0
+    truncated = False
+    while True:
+        try:
+            chunk = stream.read(65536)
+        except Exception:  # noqa: BLE001
+            break
+        if not chunk:
+            break
+        if size < limit:
+            keep = chunk[:limit - size]
+            chunks.append(keep)
+            size += len(keep)
+            if len(keep) < len(chunk):
+                truncated = True
+        else:
+            truncated = True
+    try:
+        stream.close()
+    except Exception:  # noqa: BLE001
+        pass
+    return "".join(chunks), truncated
 
 
 def _queue_run_job(job):
     job_id = job["id"]
     job_env = worker_env(workspace=job.get("workspace") or workspace_label(),
                          sensitive=bool(job.get("sensitive")))
-    # Spool child output to unlinked temporary files. Pipes were drained only
-    # after the child exited, so a reply larger than the pipe buffer blocked the
-    # child and the runner waited until the job timeout.
+    # Drain child stdout/stderr concurrently on reader threads with a bounded
+    # buffer. Reading only after exit deadlocked on a full pipe; spooling to
+    # temporary files fixed the deadlock but let runaway output fill the disk.
     try:
-        out_file = tempfile.TemporaryFile(mode="w+", encoding="utf-8")
-        err_file = tempfile.TemporaryFile(mode="w+", encoding="utf-8")
-        try:
-            proc = subprocess.Popen(
-                _queue_job_command(job), stdout=out_file,
-                stderr=err_file, text=True, env=job_env)
-        except Exception:
-            out_file.close()
-            err_file.close()
-            raise
+        proc = subprocess.Popen(
+            _queue_job_command(job), stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True, env=job_env)
     except Exception as e:  # noqa: BLE001
         _queue_update(job_id, status="failed", error=str(e), finished=now_iso())
         return
+    captured = {"out": ("", False), "err": ("", False)}
+
+    def _collect(key, stream):
+        try:
+            captured[key] = _drain_capped(stream, QUEUE_OUTPUT_CAP)
+        except Exception:  # noqa: BLE001
+            captured[key] = ("", False)
+
+    readers = [
+        threading.Thread(target=_collect, args=("out", proc.stdout), daemon=True),
+        threading.Thread(target=_collect, args=("err", proc.stderr), daemon=True),
+    ]
+    for reader in readers:
+        reader.start()
+
+    def _collect_output():
+        for reader in readers:
+            reader.join(timeout=10)
+        out, out_cut = captured["out"]
+        err, err_cut = captured["err"]
+        if out_cut:
+            out += "\n[...output truncated at %d chars]" % QUEUE_OUTPUT_CAP
+        if err_cut:
+            err += "\n[...stderr truncated at %d chars]" % QUEUE_OUTPUT_CAP
+        return out, err
+
     _register_worker(proc)
     _queue_update(job_id, pid=proc.pid, heartbeat=now_iso())
     started = time.time()
@@ -8242,8 +8293,7 @@ def _queue_run_job(job):
                 proc.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 proc.kill()
-            out_file.close()
-            err_file.close()
+            _collect_output()
             _queue_update(job_id, status="cancelled", finished=now_iso(),
                           pid=None, expected_pid=proc.pid)
             return
@@ -8259,12 +8309,7 @@ def _queue_run_job(job):
             last_heartbeat = time.time()
             _queue_update(job_id, heartbeat=now_iso(), expected_pid=proc.pid)
     proc.wait()
-    out_file.seek(0)
-    err_file.seek(0)
-    out = out_file.read()
-    err = err_file.read()
-    out_file.close()
-    err_file.close()
+    out, err = _collect_output()
     current = queue_load(job_id) or {}
     if current.get("cancel_requested"):
         _queue_update(job_id, status="cancelled", finished=now_iso(),
@@ -8398,8 +8443,12 @@ def _queue_run_job(job):
         pass
 
 
-def queue_summary():
-    jobs = queue_all()
+def queue_summary(jobs=None):
+    """Status counts. Pass `jobs` to count a visible (workspace-scoped) view
+    so header totals always agree with the rows the caller can see; without
+    it the counts cover the whole queue."""
+    if jobs is None:
+        jobs = queue_all()
     counts = {"queued": 0, "running": 0, "succeeded": 0,
               "failed": 0, "cancelled": 0}
     for job in jobs:
@@ -8958,7 +9007,7 @@ def cmd_queue_batch(args):
 
 def cmd_queue_list(args):
     jobs = [job for job in queue_all() if _queue_readable(job, args)]
-    counts = queue_summary()
+    counts = queue_summary(jobs)
     # Active work first (so a burst of newer terminal jobs cannot push it out
     # of the activity/tool window), then newest terminal records.
     active = [j for j in jobs if j.get("status") in ("running", "queued")]
@@ -9417,7 +9466,7 @@ def cmd_queue_run(args):
 
 def cmd_queue_status(args):
     jobs = [job for job in queue_all() if _queue_readable(job, args)]
-    counts = queue_summary()
+    counts = queue_summary(jobs)
     recent_jobs = sorted(jobs, key=lambda j: j.get("updated", ""), reverse=True)[:10]
     recent = [_queue_summary_row(job) for job in recent_jobs]
     if args.json:

@@ -612,6 +612,7 @@ extension SelfTest {
             ("api key", "ghp_" + String(repeating: "a", count: 30), true),
             ("labeled name", "full name: Jane Doe", true),
             ("postal address", "deliver to 123 Main Street", true),
+            ("technical user label", "user name: root", false),
             ("git remote", "git" + at + "github.com:thebigbigbuzz/cowcat.ai.git", false),
             ("machine host", "ssh bunger" + at + "Benjamins-MacBook-Air.local", false),
             ("plain prose", "Evidence before assertions.", false),
@@ -876,6 +877,29 @@ extension SelfTest {
         checks["symlinked workspace uses one memory folder"] =
             MemoryAccess.workspaceFolderName(for: symlinkWS)
                 == MemoryAccess.workspaceFolderName(for: symlinkAlias)
+        // A store earlier builds created under the symlink path's own folder
+        // name (unresolved path hash) moves to the canonical folder on access.
+        let legacyDigest = SHA256.hash(data: Data(symlinkAlias.standardizedFileURL.path.utf8))
+        let legacyHash = legacyDigest.prefix(4)
+            .map { String(format: "%02x", $0) }.joined()
+        let legacyHashFolder = MemoryAccess.workspacesRoot.appendingPathComponent(
+            "alias-workspace-\(legacyHash)", isDirectory: true)
+        let canonicalFolder = MemoryAccess.workspaceStoreURL(symlinkAlias)
+        if legacyHashFolder.lastPathComponent != canonicalFolder.lastPathComponent {
+            try? fm.createDirectory(at: legacyHashFolder, withIntermediateDirectories: true)
+            try? "# Memory Index\n\n- [old-note](old-note.md) — old\n"
+                .write(to: legacyHashFolder.appendingPathComponent("MEMORY.md"),
+                       atomically: true, encoding: .utf8)
+            try? "old body".write(
+                to: legacyHashFolder.appendingPathComponent("old-note.md"),
+                atomically: true, encoding: .utf8)
+            let canonical = MemoryAccess.workspaceStore(symlinkAlias)
+            checks["legacy hashed store migrates to canonical folder"] =
+                fm.fileExists(atPath: canonical.appendingPathComponent("old-note.md").path)
+                && !fm.fileExists(atPath: legacyHashFolder.path)
+        } else {
+            checks["legacy hashed store migrates to canonical folder"] = true
+        }
         // memory_read modes: digest is bounded, path is the file, full is the body.
         let modeNote = wsStore.appendingPathComponent("mode-note.md")
         try? ("---\nname: mode-note\ndescription: mode test\ntype: reference\n---\n"

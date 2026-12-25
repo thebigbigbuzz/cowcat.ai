@@ -62,9 +62,19 @@ enum MemoryAccess {
     /// Readable, stable, collision-free folder name for a workspace:
     /// `<sanitized-name>-<8 hex of sha256(canonical path)>`.
     static func workspaceFolderName(for workspace: URL) -> String {
-        let canonical = URL(fileURLWithPath: key(for: workspace))
+        folderName(for: URL(fileURLWithPath: key(for: workspace)))
+    }
+
+    /// The folder name earlier builds used: the unified path without resolving
+    /// symlinks. Kept only so a store created under it can be migrated to the
+    /// canonical name instead of being orphaned.
+    private static func legacyWorkspaceFolderName(for workspace: URL) -> String {
+        folderName(for: resolve(workspace))
+    }
+
+    private static func folderName(for pathSource: URL) -> String {
         var slug = ""
-        for scalar in canonical.lastPathComponent.lowercased() {
+        for scalar in pathSource.lastPathComponent.lowercased() {
             if scalar.isLetter || scalar.isNumber {
                 slug.append(scalar)
             } else if !slug.isEmpty, !slug.hasSuffix("-") {
@@ -75,7 +85,7 @@ enum MemoryAccess {
         if slug.count > 40 { slug = String(slug.prefix(40)) }
         slug = slug.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
         if slug.isEmpty { slug = "workspace" }
-        let digest = SHA256.hash(data: Data(canonical.path.utf8))
+        let digest = SHA256.hash(data: Data(pathSource.path.utf8))
         let hash = digest.prefix(4).map { String(format: "%02x", $0) }.joined()
         return "\(slug)-\(hash)"
     }
@@ -147,18 +157,34 @@ enum MemoryAccess {
         }
     }
 
-    /// Moves a legacy `<workspace>/.cowcat-memory` store under the memory root.
-    /// Idempotent; never overwrites an existing new-layout store.
+    /// Moves a legacy store under the memory root into this workspace's
+    /// canonical store folder. Two legacy shapes are handled, both idempotent
+    /// and never overwriting an existing canonical store:
+    /// - `<workspace>/.cowcat-memory` (pre-mandate in-workspace store);
+    /// - `workspaces/<legacy name>`, hashed from a symlinked path before folder
+    ///   names were derived from the canonical path.
     static func migrateLegacyWorkspaceStoreIfNeeded(_ workspace: URL? = nil) {
         let ws = resolve(workspace)
         let fm = FileManager.default
-        let legacy = ws.appendingPathComponent(legacyWorkspaceFolder, isDirectory: true)
-        guard fm.fileExists(atPath: legacy.appendingPathComponent(MasterMemory.indexName).path)
-        else { return }
         let destination = workspaceStoreURL(ws)
-        if fm.fileExists(atPath: destination.appendingPathComponent(MasterMemory.indexName).path) {
-            return
+        let marker = MasterMemory.indexName
+        let canonicalExists = fm.fileExists(
+            atPath: destination.appendingPathComponent(marker).path)
+        if !canonicalExists {
+            let legacyHashed = workspacesRoot.appendingPathComponent(
+                legacyWorkspaceFolderName(for: ws), isDirectory: true)
+            if legacyHashed.lastPathComponent != workspaceFolderName(for: ws),
+               fm.fileExists(atPath: legacyHashed.appendingPathComponent(marker).path) {
+                try? fm.createDirectory(at: workspacesRoot, withIntermediateDirectories: true)
+                if moveContents(of: legacyHashed, into: destination) {
+                    try? fm.removeItem(at: legacyHashed)
+                }
+            }
         }
+        let legacy = ws.appendingPathComponent(legacyWorkspaceFolder, isDirectory: true)
+        guard fm.fileExists(atPath: legacy.appendingPathComponent(marker).path),
+              !fm.fileExists(atPath: destination.appendingPathComponent(marker).path)
+        else { return }
         try? fm.createDirectory(at: workspacesRoot, withIntermediateDirectories: true)
         if moveContents(of: legacy, into: destination) {
             try? fm.removeItem(at: legacy)

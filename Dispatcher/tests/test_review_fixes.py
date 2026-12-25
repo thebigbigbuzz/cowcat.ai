@@ -256,6 +256,31 @@ class QueueReadIsolationTest(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_counts_match_the_visible_workspace_rows(self):
+        mod, tmp = fresh_router()
+        try:
+            now = mod.now_iso()
+            mod.queue_save({"id": "qalpha", "status": "queued", "model": "m",
+                            "workspace": "alpha", "created": now, "updated": now})
+            for n in range(3):
+                mod.queue_save({"id": "qbeta%d" % n, "status": "succeeded",
+                                "model": "m", "workspace": "beta",
+                                "created": now, "updated": now})
+            p = self.cli(tmp, "alpha", "queue", "list", "--json")
+            self.assertEqual(p.returncode, 0, p.stderr)
+            payload = json.loads(p.stdout)
+            self.assertEqual([j["id"] for j in payload["jobs"]], ["qalpha"])
+            self.assertEqual(payload["counts"]["total"], 1)
+            self.assertEqual(payload["counts"]["queued"], 1)
+            self.assertEqual(payload["counts"]["succeeded"], 0)
+            s = self.cli(tmp, "alpha", "queue", "status", "--json")
+            self.assertEqual(json.loads(s.stdout)["counts"]["total"], 1)
+            # An operator still sees the whole queue.
+            op = self.cli(tmp, "alpha", "queue", "list", "--force", "--json")
+            self.assertEqual(json.loads(op.stdout)["counts"]["total"], 4)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
 
 class AutoReviewPerJobTest(unittest.TestCase):
     def tearDown(self):
@@ -325,6 +350,44 @@ class QueueLargeOutputTest(unittest.TestCase):
             self.assertEqual(done.get("status"), "succeeded", done.get("error"))
             self.assertEqual(len(done["result"]["reply"]), 200000)
             self.assertLess(elapsed, 1.5)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_output_past_the_cap_is_discarded_with_a_marker(self):
+        mod, tmp = fresh_router()
+        try:
+            jid = "qcappedoutput"
+            mod.QUEUE_OUTPUT_CAP = 1000
+            mod.queue_save({"id": jid, "status": "queued", "model": "m",
+                            "provider": "lmstudio-local", "workspace": "alpha",
+                            "attempts": 0, "max_attempts": 1, "timeout": 10,
+                            "prompt_file": None, "body_file": None})
+            mod._queue_job_command = lambda job: [
+                sys.executable, "-c",
+                "import json; print(json.dumps({'reply': 'x' * 200000}))"]
+            mod._auto_review_launch = lambda *a, **k: False
+            mod._queue_run_job(mod.queue_load(jid))
+            done = mod.queue_load(jid)
+            self.assertEqual(done.get("status"), "succeeded", done.get("error"))
+            reply = done["result"]["reply"]
+            self.assertIn("output truncated", reply)
+            self.assertLess(len(reply), 1200)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_drain_capped_reads_to_eof_and_keeps_prefix(self):
+        mod, tmp = fresh_router()
+        try:
+            import io
+            stream = io.StringIO("a" * 500 + "b" * 500)
+            kept, truncated = mod._drain_capped(stream, 100)
+            self.assertEqual(kept, "a" * 100)
+            self.assertTrue(truncated)
+            self.assertTrue(stream.closed)
+            small = io.StringIO("short")
+            kept, truncated = mod._drain_capped(small, 100)
+            self.assertEqual(kept, "short")
+            self.assertFalse(truncated)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
