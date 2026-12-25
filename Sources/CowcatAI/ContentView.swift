@@ -1864,6 +1864,7 @@ private struct SettingsView: View {
     private func applyDailyTokenCap(_ target: String, enabled: Bool) {
         dailyTokenCaps.set(target, enabled: enabled)
         guard let client = RouterClient() else {
+            dailyTokenCapsAvailable = false
             dailyTokenCapsNote = "Dispatcher unavailable."
             return
         }
@@ -1877,8 +1878,12 @@ private struct SettingsView: View {
                     dailyTokenCapsNote = ""
                 }
             } catch {
-                dailyTokenCapsNote = "Could not update daily token caps: \(error.localizedDescription)"
+                let message = "Could not update daily token caps: \(error.localizedDescription)"
+                // Reload the stored values after a failed optimistic update,
+                // but preserve the error: loadDailyTokenCaps clears notes on
+                // success, which otherwise hid why the toggle snapped back.
                 await loadDailyTokenCaps()
+                dailyTokenCapsNote = message
             }
         }
     }

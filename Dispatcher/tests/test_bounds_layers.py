@@ -307,6 +307,19 @@ class DailyTokenCapToggleTest(_TempHome):
         self.assertFalse(ok_on)
         self.assertIn("Tokens exhausted", reason_on)
 
+    def test_mixed_family_status_is_not_wholly_off_when_one_class_remains(self):
+        self.write_config({"daily_token_caps": {"huggingface": False}})
+        fe = {"by_class": {
+            "huggingface": {"requests": 1, "in": 100, "out": 0},
+            "groq": {"requests": 1, "in": 100, "out": 0},
+        }}
+        self.assertTrue(router._family_daily_token_cap_enabled(
+            router.bounds_config(), "open-net", fe))
+        self.write_config({"daily_token_caps": {"huggingface": False,
+                                                 "groq": False}})
+        self.assertFalse(router._family_daily_token_cap_enabled(
+            router.bounds_config(), "open-net", fe))
+
     def test_master_switch_preserves_per_class_values(self):
         self.write_config({"daily_token_caps": {"all": False,
                                                  "gemini": False}})

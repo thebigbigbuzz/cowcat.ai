@@ -10091,11 +10091,15 @@ def _capped_family_input_tokens(f, bounds, family):
 
 
 def _family_daily_token_cap_enabled(bounds, family, fe):
-    """True when every bounded class recorded for the family still has a cap."""
+    """True while at least one bounded class in the family still has a cap.
+
+    A mixed family (for example open-net with Hugging Face off and Groq on)
+    must not be reported as wholly uncapped: its capped classes still count
+    toward the strict daily-token bound."""
     by_class = fe.get("by_class") or {}
     bounded = [name for name in by_class if name not in EXEMPT_CLASSES]
     if bounded:
-        return all(daily_token_cap_enabled(bounds, family, name)
+        return any(daily_token_cap_enabled(bounds, family, name)
                    for name in bounded)
     return daily_token_cap_enabled(bounds, family, None)
 

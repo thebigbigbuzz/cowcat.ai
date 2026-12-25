@@ -26,6 +26,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
   stays under its 1,200-character cap.
 
 ### Fixed
+- **Daily token cap status and Settings errors.** A mixed `open-net` family no
+  longer reports its cap as wholly off when only one class is disabled; the
+  remaining capped classes still count. A failed Settings toggle now restores
+  the stored value without losing the error that explains the rollback.
 - **PII validation no longer matches across line breaks.** Postal-address and
   phone patterns now stay on one line, so a date or count ending a line cannot
   pair with a following word like Drive and raise a false positive. The

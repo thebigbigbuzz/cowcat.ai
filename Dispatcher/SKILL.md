@@ -616,8 +616,8 @@ cowcat.ai must use `RouterClient.swift`, which launches this CLI with `MODEL_ROU
   force. Local/LAN are always exempt. `router.py bounds --daily-token-cap
   CLASS=on|off` (repeatable, `all=on|off` for the master) writes it;
   `bounds --json` and `status --json` expose `daily_token_caps` and each
-  family's `daily_token_cap_enabled`. Mixed `open-net` usage counts only
-  classes whose cap is enabled.
+  family's `daily_token_cap_enabled` (true while any bounded class remains
+  capped). Mixed `open-net` usage counts only classes whose cap is enabled.
 - Every dispatch names the chosen model and why: `queue submit` returns a
   `dispatch` block (`model`, `why`, `fallbacks`, `provider`), `interact` returns
   `why` alongside the model, and `dispatch` returns per-candidate rationale.
