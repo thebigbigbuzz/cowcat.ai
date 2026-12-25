@@ -13,6 +13,10 @@ struct AppModel: Identifiable, Hashable {
     let label: String
     var origin: ModelOrigin = .unknown
     var contextLength: Int? = nil
+    /// Provider-published reply ceiling when the catalog carries one (Copilot
+    /// `/models` does). Used to reserve enough room for the answer inside the
+    /// model's context window.
+    var maxOutputTokens: Int? = nil
     /// Provider API model key when it differs from `name` (dispatcher registry
     /// rows keep a path-qualified id but LM Studio serves the short key).
     var apiModel: String? = nil
@@ -29,13 +33,15 @@ struct AppModel: Identifiable, Hashable {
 
     init(id: String, provider: Provider, name: String, label: String,
          origin: ModelOrigin = .unknown, contextLength: Int? = nil,
-         apiModel: String? = nil, copilotResponsesOnly: Bool = false) {
+         maxOutputTokens: Int? = nil, apiModel: String? = nil,
+         copilotResponsesOnly: Bool = false) {
         self.id = id
         self.provider = provider
         self.name = name
         self.label = label
         self.origin = origin
         self.contextLength = contextLength
+        self.maxOutputTokens = maxOutputTokens
         self.apiModel = apiModel
         self.copilotResponsesOnly = copilotResponsesOnly
     }
@@ -737,10 +743,12 @@ enum ModelCatalog {
             if autoOnlyPlan, !isFreeCallableCopilotRow(row) { continue }
             let limits = caps?["limits"] as? [String: Any]
             let context = limits?["max_context_window_tokens"] as? Int
+            let maxOutput = limits?["max_output_tokens"] as? Int
             out.append(AppModel(id: AppModel.qualify(provider: .copilot, name: id),
                                 provider: .copilot, name: id,
                                 label: ModelName.descriptive(id),
                                 contextLength: context,
+                                maxOutputTokens: maxOutput,
                                 copilotResponsesOnly: responsesOnly))
         }
         if autoOnlyPlan {

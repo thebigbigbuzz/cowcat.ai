@@ -62,7 +62,7 @@ enum SelfTest {
         // context window captured from the API row.
         let copilotFixture = """
         {"data":[
-          {"id":"gpt-4o-mini","policy":{"state":"enabled"},"capabilities":{"limits":{"max_context_window_tokens":128000}}},
+          {"id":"gpt-4o-mini","policy":{"state":"enabled"},"capabilities":{"limits":{"max_context_window_tokens":128000,"max_output_tokens":4096}}},
           {"id":"claude-sonnet-5","policy":{"state":"disabled"}},
           {"id":"text-embedding-3-small","policy":{"state":"enabled"}},
           {"id":"gpt-6-sol","policy":{"state":"enabled"},"supported_endpoints":["/responses"]},
@@ -109,6 +109,7 @@ enum SelfTest {
             && copilotRows.first { $0.name == "gpt-4o-mini" }?.copilotResponsesOnly == false
             && copilotRows.allSatisfy { $0.provider == .copilot && $0.isCloud }
             && copilotRows.first { $0.name == "gpt-4o-mini" }?.contextLength == 128000
+            && copilotRows.first { $0.name == "gpt-4o-mini" }?.maxOutputTokens == 4096
             && copilotFreeOK
             && CopilotAuth.token(environment: ["GH_TOKEN": "gho_selftest"]) == "gho_selftest"
             && ModelTaxonomy.classify(provider: .copilot, name: "gpt-4.1",
@@ -166,13 +167,14 @@ enum SelfTest {
         let autoSel = CopilotAuto.parseSelection(Data("""
         {"session_token":"tok","expires_at":1798171011,
          "selected_model":{"id":"mai-code-2-flash","supported_endpoints":["/responses"],
-           "capabilities":{"limits":{"max_context_window_tokens":1050000}}}}
+           "capabilities":{"limits":{"max_context_window_tokens":1050000,"max_output_tokens":128000}}}}
         """.utf8))
         let autoSelOK = autoSel?.modelID == "mai-code-2-flash"
             && autoSel?.sessionToken == "tok"
             && autoSel?.usesResponses == true
             && autoSel?.usesChatCompletions == false
             && autoSel?.contextLength == 1050000
+            && autoSel?.maxOutputTokens == 128000
             && autoSel?.expiresAt.timeIntervalSince1970 == 1798171011
         let copilotResponsesOK = responsesBodyOK && responsesEventOK && autoSelOK
 
@@ -2690,8 +2692,16 @@ enum SelfTest {
             let openModel = AppModel.openNetwork(id: "open:huggingface:foo/bar",
                                                  endpoint: "huggingface", name: "foo/bar")
             let cloudModel = AppModel.lmStudio(name: "cloud:vendor/model", origin: .local)
+            let copilotSmall = AppModel(id: "copilot:gpt-3.5-turbo-0613",
+                                        provider: .copilot, name: "gpt-3.5-turbo-0613",
+                                        label: "GPT-3.5", contextLength: 16_384,
+                                        maxOutputTokens: 4_096)
+            let copilotLarge = AppModel(id: "copilot:gpt-5.4-nano",
+                                        provider: .copilot, name: "gpt-5.4-nano",
+                                        label: "GPT-5.4 Nano", contextLength: 400_000,
+                                        maxOutputTokens: 128_000)
             let catalog = [localModel, linkModel, lanModel, geminiModel,
-                           openModel, cloudModel]
+                           openModel, cloudModel, copilotSmall, copilotLarge]
             let loopback = URL(string: "http://127.0.0.1:1234/v1")
             let lanBase = URL(string: "http://192.168.1.20:8080/v1")
             let remote = URL(string: "https://example.invalid/v1")
@@ -2788,6 +2798,17 @@ enum SelfTest {
                 auto: 20_000, limit: 128_000, modelWindow: 32_768)
             checks["cloud_limit_window_bound"] =
                 windowBound == 32_768 - CloudContextLimit.outputReserve(for: 32_768)
+            checks["cloud_limit_auto_bound_by_small_window"] =
+                CloudContextLimit.cloudBudget(auto: 20_000, limit: 0,
+                                              modelWindow: 16_384,
+                                              maxOutputTokens: 4_096) == 12_288
+            checks["copilot_budget_uses_model_window"] =
+                model.promptBudget(for: copilotSmall.id) == 12_288
+                && model.promptBudget(for: copilotLarge.id) == 200_000
+            CloudContextLimit.set(8_000)
+            checks["copilot_budget_obeys_cloud_limit"] =
+                model.promptBudget(for: copilotLarge.id) == 8_000
+            CloudContextLimit.set(0)
             // A small local window must reserve room for its reply instead of
             // accepting the blanket 20k request budget.
             let smallLocal = AppModel.lmStudio(name: "small-local",

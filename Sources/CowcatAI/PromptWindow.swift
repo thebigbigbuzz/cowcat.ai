@@ -39,20 +39,37 @@ enum CloudContextLimit {
 
     /// Tokens kept back from a window for the model's own reply. A request
     /// that consumes the entire window has no room to answer (the provider
-    /// rejects it or returns an empty completion).
-    static func outputReserve(for window: Int) -> Int {
-        guard window > 0 else { return 2_048 }
-        return min(8_192, max(2_048, window / 5))
+    /// rejects it or returns an empty completion). `maxOutputTokens` is the
+    /// model's published reply ceiling when known (Copilot publishes one per
+    /// model); the reserve must cover it or a full-window prompt still
+    /// overflows once the model answers.
+    static func outputReserve(for window: Int, maxOutputTokens: Int? = nil) -> Int {
+        let base: Int
+        if window > 0 {
+            base = min(8_192, max(2_048, window / 5))
+        } else {
+            base = 2_048
+        }
+        guard let maxOutput = maxOutputTokens, maxOutput > 0 else { return base }
+        let ceiling = window > 0 ? max(1_024, window / 2) : maxOutput
+        return min(ceiling, max(base, maxOutput))
     }
 
     /// The prompt budget a cloud request may use. `auto` is the provider's
-    /// built-in budget; an explicit limit replaces it but is still bounded by
-    /// the model's own window (with an output reserve) so a small-window model
-    /// is never overfilled.
-    static func cloudBudget(auto: Int, limit: Int, modelWindow: Int) -> Int {
-        guard limit > 0 else { return auto }
+    /// built-in budget; even Auto must fit the model's own window (with an
+    /// output reserve), because a 16k Copilot model cannot take a 20k default.
+    /// An explicit limit caps it further.
+    static func cloudBudget(auto: Int, limit: Int, modelWindow: Int,
+                            maxOutputTokens: Int? = nil) -> Int {
         let window = modelWindow > 0 ? modelWindow : limit
-        let usable = max(1_024, window - outputReserve(for: window))
+        let usable: Int
+        if window > 0 {
+            usable = max(1_024, window - outputReserve(
+                for: window, maxOutputTokens: maxOutputTokens))
+        } else {
+            usable = auto
+        }
+        guard limit > 0 else { return min(auto, usable) }
         return min(limit, usable)
     }
 }

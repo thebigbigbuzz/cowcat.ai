@@ -1176,6 +1176,13 @@ final class ChatModel: ObservableObject {
         contextMessageTokens + (input.isEmpty ? 0 : max(1, input.count / 4))
     }
 
+    /// The latest user text, matching how Copilot Auto keys its selection
+    /// cache (`LLMClient.streamCopilotAuto`). Used only to look up the cached
+    /// selection's real context metadata.
+    private var copilotAutoPrompt: String {
+        messages.last(where: { $0.role == .user })?.text ?? ""
+    }
+
     /// Context window reported for one model id, when known. Falls back to a
     /// conservative local window or the Gemini window.
     func modelContextLength(for modelID: String) -> Int {
@@ -1184,10 +1191,31 @@ final class ChatModel: ObservableObject {
             return context
         }
         let (provider, name) = AppModel.parse(modelID)
+        if provider == .copilot, name.caseInsensitiveCompare("auto") == .orderedSame,
+           let selection = CopilotAuto.cachedSelection(forPrompt: copilotAutoPrompt),
+           let context = selection.contextLength, context > 0 {
+            return context
+        }
         if provider == .gemini { return 1_000_000 }
         if provider == .copilot { return 128_000 }
         if name.hasPrefix("cloud:") { return 131_072 }
         return 40_960
+    }
+
+    /// Provider-published reply ceiling for one model id, when the catalog or
+    /// a cached Copilot Auto selection carries one.
+    private func modelMaxOutputTokens(for modelID: String) -> Int? {
+        if let model = models.first(where: { $0.id == modelID }),
+           let maxOut = model.maxOutputTokens, maxOut > 0 {
+            return maxOut
+        }
+        let (provider, name) = AppModel.parse(modelID)
+        if provider == .copilot, name.caseInsensitiveCompare("auto") == .orderedSame,
+           let selection = CopilotAuto.cachedSelection(forPrompt: copilotAutoPrompt),
+           let maxOut = selection.maxOutputTokens, maxOut > 0 {
+            return maxOut
+        }
+        return nil
     }
 
     /// True for hosted providers (Gemini, LM Studio Cloud, HF, OpenRouter,
@@ -1207,16 +1235,26 @@ final class ChatModel: ObservableObject {
 
     /// Prompt-token budget for one request. Cloud models obey the context-limit
     /// pulldown (bounded by the model window); Auto and local/LAN models keep
-    /// the built-in defaults.
+    /// the built-in defaults. Copilot's catalog publishes real per-model
+    /// windows and output ceilings, so its Auto budget follows the model
+    /// window instead of inheriting the 20k local fallback.
     func promptBudget(for modelID: String) -> Int {
         let (provider, _) = AppModel.parse(modelID)
-        let auto = provider == .gemini
-            ? AgentTuning.geminiPromptBudget : Self.localPromptBudget
         let window = modelContextLength(for: modelID)
+        let maxOutput = modelMaxOutputTokens(for: modelID)
+        let auto: Int
+        switch provider {
+        case .gemini:
+            auto = AgentTuning.geminiPromptBudget
+        case .copilot:
+            auto = min(AgentTuning.geminiPromptBudget, max(1_024, window))
+        case .lmstudio:
+            auto = Self.localPromptBudget
+        }
         if isCloudModel(modelID) {
             return CloudContextLimit.cloudBudget(
                 auto: auto, limit: CloudContextLimit.stored(),
-                modelWindow: window)
+                modelWindow: window, maxOutputTokens: maxOutput)
         }
         // Own hardware: the only cap that should apply is a window we actually
         // know. Fill it, minus room for the model's reply, so a normal turn's
@@ -1227,7 +1265,8 @@ final class ChatModel: ObservableObject {
         // External models keep their provider budget and pulldown.
         guard let known = models.first(where: { $0.id == modelID })?.contextLength,
               known > 0 else { return auto }
-        return max(1_024, known - CloudContextLimit.outputReserve(for: known))
+        return max(1_024, known - CloudContextLimit.outputReserve(
+            for: known, maxOutputTokens: maxOutput))
     }
 
     /// Denominator of the context meter: the tokens a request may actually
@@ -2077,6 +2116,17 @@ final class ChatModel: ObservableObject {
         guard token == runToken else { return [] }
         messages.append(Message(role: .assistant, text: ""))
         refreshTranscript()
+        // Copilot Auto picks the model server-side. Resolve the selection before
+        // budgeting the prompt so the chosen model's window and output ceiling
+        // size this request; streamCopilotAuto then reuses the cached selection.
+        if provider == .copilot,
+           modelName.caseInsensitiveCompare("auto") == .orderedSame,
+           let copilotToken = CopilotAuth.token() {
+            let prompt = messages.last(where: { $0.role == .user })?.text ?? ""
+            if !prompt.isEmpty {
+                _ = try? await CopilotAuto.select(token: copilotToken, prompt: prompt)
+            }
+        }
         var calls: [ToolCall] = []
         // Claims for notifications carried by this request; acknowledged only
         // after the stream completes successfully (see finishDelivery).

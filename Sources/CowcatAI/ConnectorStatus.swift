@@ -449,7 +449,7 @@ struct StatusStripView: View {
         .capsuleChrome()
         .fixedSize()
         .help("Cloud context limit: caps how many prompt tokens are sent to "
-              + "cloud models (Gemini, LM Studio Cloud, HF, OpenRouter…). "
+              + "cloud models (Gemini, Copilot, LM Studio Cloud, HF, OpenRouter…). "
               + "Older messages are trimmed to fit. Local and LAN models are "
               + "unaffected.")
         .accessibilityLabel("Cloud context limit")

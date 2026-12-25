@@ -652,6 +652,7 @@ chip per provider — all providers stay visible, and the strip scrolls
 horizontally only when the window is too narrow. The right side groups
 **context meter**, **cloud ctx** (the cloud context-limit pulldown:
 Auto / 8k / 16k / 32k / 64k / 128k; caps prompt tokens sent to cloud models,
+including Copilot models with their own published windows and answer reserves;
 local and LAN models are unaffected), **MDL** (memory the loaded models occupy, from
 `lms ps`: this Mac first, then `+N GB LAN` for a load on a linked device —
 hover for a per-model breakdown); on a narrow window those stats move offside

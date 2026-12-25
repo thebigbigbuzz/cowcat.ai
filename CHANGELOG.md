@@ -26,6 +26,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
   stays under its 1,200-character cap.
 
 ### Fixed
+- **Copilot context windows and reply reserves.** Copilot models now use the
+  per-model context window and `max_output_tokens` published by GitHub's
+  catalog instead of the 20k local fallback. Cloud Auto budgets are bounded by
+  the model window even without an explicit cloud limit, so a 16k Copilot model
+  is no longer overfilled and a 400k/1M model is not artificially capped at
+  20k. Copilot Auto resolves its selection before sizing the request, and the
+  cached selection's window/reply ceiling drives the context meter too.
 - **Daily token cap status and Settings errors.** A mixed `open-net` family no
   longer reports its cap as wholly off when only one class is disabled; the
   remaining capped classes still count. A failed Settings toggle now restores

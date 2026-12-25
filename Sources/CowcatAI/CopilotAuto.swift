@@ -12,6 +12,7 @@ struct CopilotAutoSelection {
     let endpoints: [String]
     let expiresAt: Date
     let contextLength: Int?
+    let maxOutputTokens: Int?
 
     var usesResponses: Bool { endpoints.contains("/responses") }
     var usesChatCompletions: Bool {
@@ -42,6 +43,20 @@ enum CopilotAuto {
         lock.unlock()
     }
 
+    /// Context metadata for the cached Auto selection matching this prompt.
+    /// Chat uses it to size the request and the context meter from the model
+    /// Copilot actually chose, instead of the generic Copilot fallback.
+    static func cachedSelection(forPrompt prompt: String) -> CopilotAutoSelection? {
+        let keyPrompt = String(prompt.suffix(4_000))
+        let now = Date()
+        lock.lock()
+        defer { lock.unlock() }
+        guard let c = cached, c.prompt == keyPrompt,
+              now < c.selection.expiresAt.addingTimeInterval(-60),
+              now.timeIntervalSince(c.at) < maxCacheAge else { return nil }
+        return c.selection
+    }
+
     /// Parse a `POST /auto` response. Pure so the selftest can cover it.
     static func parseSelection(_ data: Data) -> CopilotAutoSelection? {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -54,6 +69,7 @@ enum CopilotAuto {
         let endpoints = model["supported_endpoints"] as? [String] ?? []
         let limits = (model["capabilities"] as? [String: Any])?["limits"] as? [String: Any]
         let context = limits?["max_context_window_tokens"] as? Int
+        let maxOutput = limits?["max_output_tokens"] as? Int
         let expires = (obj["expires_at"] as? NSNumber)?.doubleValue
         let expiresAt = expires.map { Date(timeIntervalSince1970: $0) }
             ?? Date().addingTimeInterval(maxCacheAge)
@@ -61,7 +77,8 @@ enum CopilotAuto {
                                     sessionToken: sessionToken,
                                     endpoints: endpoints,
                                     expiresAt: expiresAt,
-                                    contextLength: context)
+                                    contextLength: context,
+                                    maxOutputTokens: maxOutput)
     }
 
     /// Ask Copilot's Auto router which model should answer `prompt`.
