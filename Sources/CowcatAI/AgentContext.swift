@@ -19,9 +19,9 @@ enum AgentContext {
     /// the activity pane.
     static let communicationGuidance = """
     Communication while working:
-    - Match detail to the task: a quick question gets a short answer; a multi-step task or anything touching files, commands or other systems gets a working account the user can follow.
-    - Before a significant step, say in a line what you are about to do and why; after it, say what came back and what is next. Do not go silent through a long tool sequence.
-    - Skip narration of trivial mechanics and do not repeat output the user can already see; summarise what matters and state failures, surprises and blockers plainly.
+    - Match detail to the task: brief for a quick question; a working account for multi-step or system-touching work.
+    - Before a significant step, say what you will do and why; after it, say what came back and what is next. Do not go silent through a long tool sequence.
+    - Skip trivial mechanics and output already visible; state failures, surprises and blockers plainly.
     - The user may ask for more or less detail at any time; follow that preference for the rest of the task.
     """
 
@@ -32,13 +32,13 @@ enum AgentContext {
     /// they are built from the same constants the tools enforce.
     static let memoryGuidance = """
     Memory rules:
-    - Storage: all memory lives under ~/Documents/Master-Memory. Master notes and MEMORY.md sit at its root; each workspace's private store is a folder under workspaces/. Never put a memory store inside a workspace or a repo.
-    - Recall first: memory_search on the task's terms, then memory_read the note. An index line is a pointer, not the fact.
-    - Record when done: one durable fact per note, with a description that makes future-you open it. No file contents, no keys, no transcripts.
-    - No unencrypted PII, ever: names, emails, phone numbers, postal addresses, government or financial IDs, private keys and API keys stay out of every note. Store a pointer or an encrypted form instead; matching writes are refused.
-    - Scope: tools default to this workspace's private store. When this workspace is allowed master memory, reads and searches also see the shared master store (scope=master pins it; scope=workspace pins the private store). Master writes without a grant return \(MemoryAccess.approvalMarker); ask the user once, do not retry.
-    - Placement: project state, drafts and session detail stay in the workspace; general rules, preferences and shared-hardware facts belong in master, moved with memory_promote after a poll. Operational references (machines, network, access) may live in master only when they stay general across workspaces and carry a `review:` date. Master notes mirror to Google Drive, one .md per note.
-    - Curate: one fact per note, under \(MasterMemory.noteByteLimit / 1000) KB, split rather than grow it; the index is capped. memory_due lists reviews that have come round; memory_validate before trusting the index. Promotion and deletion are poll-gated.
+    - Storage: all memory under ~/Documents/Master-Memory — master notes and MEMORY.md at root, each workspace's private store under workspaces/. Never inside a workspace or repo.
+    - Recall first: memory_search the task's terms, then memory_read the note; index lines are pointers, not facts.
+    - Record one durable fact per note when done, with a description that makes future-you open it. No file contents, keys or transcripts.
+    - No unencrypted PII, ever: names, emails, phones, postal addresses, government/financial IDs, private/API keys never enter a note; store a pointer or encrypted form. Matching writes are refused.
+    - Scope: default is this workspace's store; with master allowed, reads/searches include master (scope=workspace|master pins one). Ungranted master writes return \(MemoryAccess.approvalMarker); ask once, do not retry.
+    - Placement: project state, drafts, session detail stay in the workspace; general rules, preferences, shared-hardware facts go to master via memory_promote after a poll. Operational references (machines, network, access) in master must stay general and carry a `review:` date. Master notes mirror to Google Drive, one .md per note.
+    - Curate: one fact per note, under \(MasterMemory.noteByteLimit / 1000) KB; split rather than grow; the index is capped. memory_due lists due reviews; memory_validate before trusting the index. Promotion/deletion are poll-gated.
     """
 
 
@@ -92,25 +92,23 @@ enum AgentContext {
     /// the shell can inspect it.
     nonisolated static func workspaceBlock(workspacePath: String,
                                            remoteRoot: String? = nil) -> String {
-        let shellRule = "run_shell executes the command text verbatim, so it must be valid "
-            + "shell exactly as written. Never replace command substitutions like $(...), "
-            + "variables, or arguments with placeholder text such as *** or …; keep secrets in "
-            + "variables or files instead of breaking the command."
+        let shellRule = "run_shell executes command text verbatim as valid shell. "
+            + "Never replace command substitutions like $(...), variables, or arguments with "
+            + "placeholders such as *** or …; keep secrets in variables or files."
         if let remoteRoot {
             return "Workspace: \(remoteRoot) on the SSH host.\n"
                 + "list_dir, read_file and write_file stay inside that folder. "
-                + "run_shell runs a normal shell on the SSH host as your user and is "
-                + "not confined to the folder: use it to inspect paths outside the workspace. "
+                + "run_shell runs a normal shell on the SSH host as your user and is not "
+                + "confined to the folder: use it to inspect paths outside the workspace. "
                 + shellRule
         }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         return "Workspace folder: \(workspacePath) on this Mac (home \(home); "
             + "external drives mount under /Volumes).\n"
             + "list_dir, read_file and write_file are confined to that folder. "
-            + "run_shell runs a normal shell on this Mac as your user, starting in the folder, "
-            + "and is not confined to the workspace: use it to inspect anything else on the "
-            + "system (the home folder, /Applications, /Volumes) when a task needs a path "
-            + "outside the workspace. "
+            + "run_shell runs a normal user shell on this Mac, starting in the folder, and "
+            + "is not confined to the workspace: use it to inspect the rest of the system "
+            + "(home, /Applications, /Volumes) when a task needs a path outside it. "
             + shellRule
     }
 
@@ -212,7 +210,10 @@ enum AgentContext {
         }
         let description = String(rest)
         if !hook.isEmpty, hookAddsWords(hook, slug: slug, description: description) {
-            return trimmed
+            // Keep the distinctive cue, but drop Markdown link syntax.
+            let target = target.trimmingCharacters(in: .whitespaces)
+            if description.isEmpty { return "\(target) — \(hook)" }
+            return "\(target) — \(hook) — \(description)"
         }
         return description.isEmpty ? slug : "\(slug) — \(description)"
     }

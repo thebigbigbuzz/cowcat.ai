@@ -37,47 +37,44 @@ enum DispatcherTools {
         [
             spec("dispatcher_plan",
                  """
-                 Declare job types (code, research, vision, tools, json, \
-                 long-context, summarization, extraction). Returns the model \
-                 available now for each type, plus alternatives. Call before \
-                 dispatcher_interact; then name a listed model or omit model.
+                 Declare job types; returns the current model for each plus \
+                 alternatives. Call before dispatcher_interact, then name a \
+                 listed model or omit model.
                  """,
                  ["job_types": ["type": "array", "items": ["type": "string"],
-                                "description": "Job types needed (up to 6): a type keyword such as code or research, or a short description such as \"research: compare sources\"."],
+                                "description": "Up to 6: keyword (code, research, vision, tools, json, long-context, summarization, extraction) or short description like \"research: compare sources\"."],
                   "task": ["type": "string",
-                           "description": "Optional short description of the overall job."],
+                           "description": "Optional overall job description."],
                   "policy": ["type": "string",
                              "enum": ["balanced", "fastest", "cheapest", "best_quality", "private", "high_stakes"],
-                             "description": "Selection policy. Default balanced."],
+                             "description": "Selection policy (default balanced)."],
                   "complexity": ["type": "string", "enum": ["low", "medium", "high"],
-                                 "description": "Task complexity. Default medium."],
+                                 "description": "Task complexity (default medium)."],
                   "private_only": ["type": "boolean",
                                    "description": "Only on-device models (nothing leaves the machine)."]],
                  ["job_types"]),
             spec("dispatcher_interact",
                  """
-                 Send sized packets to the dispatcher; it routes and runs them \
-                 in the background and returns job ids immediately. Report the \
-                 ids and end your turn; never wait or poll. A DISPATCHER \
-                 completion notice arrives later; accept it with \
-                 dispatcher_result. tasks[] sends up to 8 packets in one call.
+                 Send sized packets; the dispatcher routes and runs them in the \
+                 background and returns job ids. Report ids and end your turn; \
+                 never wait or poll. A DISPATCHER notice arrives on completion; \
+                 accept with dispatcher_result. tasks[] sends up to 8 packets. \
                  Workers are plain model calls: no tools, shell or filesystem — \
-                 the prompt text is all they see. Never tell a worker to open a \
-                 path. Prefer path/ref over pasting text: the dispatcher reads \
-                 the file and sends its contents, so its bytes never enter this \
-                 conversation. timeout_seconds extends slow local/LAN jobs \
-                 (default 1 h for LAN/local; max 7 days). Code work runs with \
-                 thinking off by default; set thinking_budget > 0 to allow \
-                 reasoning, or 0 to disable thinking for any task.
+                 the prompt text is all they see; never tell a worker to open a \
+                 path. Prefer path/ref over pasting: the dispatcher embeds the \
+                 file, so its bytes never enter this conversation. \
+                 timeout_seconds extends slow LAN/local jobs (default 1 h; max \
+                 7 days). Code work defaults to thinking off; thinking_budget \
+                 > 0 allows reasoning, 0 disables it for any task.
                  """,
                  ["tasks": ["type": "array",
-                            "description": "Up to 8 self-contained tasks in one call; returns one id line per item (id:state, plus :clipped if the prompt was cut to max_prompt_chars and :fallback:<mode> if delivery fell back). An item is a string, or an object with exactly one of prompt (inline text), path (a file in this workspace, its memory store, or dispatcher state), or ref (memory:<slug>). Path/ref content is read by the dispatcher and never enters this conversation: prefer it for anything longer than a couple of paragraphs. Keep an inline prompt within max_prompt_chars (default 6000); split larger input.",
+                            "description": "Up to 8 self-contained tasks; returns one id line each (id:state, :clipped if cut to max_prompt_chars, :fallback:<mode> if delivery fell back). Item: string, or object with exactly one of prompt, path (workspace/memory/dispatcher-state file), or ref (memory:<slug>). Path/ref content never enters this conversation; prefer it for long input and keep inline prompts within max_prompt_chars (default 6000).",
                             "items": ["anyOf": [
                                 ["type": "string"],
                                 ["type": "object",
                                  "properties": [
                                      "prompt": ["type": "string", "description": "Inline prompt text."],
-                                     "path": ["type": "string", "description": "Workspace-relative (or absolute, inside the workspace folder) file to read as the prompt body. Paths outside the workspace folder and its memory stores are refused; raise max_prompt_chars to fit the file (path content is clipped to it too)."],
+                                     "path": ["type": "string", "description": "Workspace file (relative or absolute) to embed as prompt body; outside the workspace/memory stores is refused; clipped to max_prompt_chars."],
                                      "ref": ["type": "string", "description": "memory:<slug> for this workspace's store, memory:master:<slug> for the shared store."],
                                      "instruction": ["type": "string", "description": "What to do with the referenced file; becomes the first line of the prompt."],
                                      "delivery": ["type": "string", "enum": ["push", "inject", "notify"]],
@@ -85,90 +82,86 @@ enum DispatcherTools {
                                  ],
                                  "required": []]]]],
                   "max_prompt_chars": ["type": "integer",
-                                       "description": "Per-packet prompt cap (default 6000, max 100000). Longer prompts (and path/ref file contents) are truncated with a marker; raise it for a referenced file or split the input across packets."],
+                                       "description": "Per-packet prompt cap (default 6000, max 100000); longer prompts/path content are clipped with a marker — raise for a referenced file or split packets."],
                   "task": ["type": "string",
-                           "description": "Short description of the work; used for model selection."],
+                           "description": "Short work description; used for model selection."],
                   "prompt": ["type": "string",
-                             "description": "Full instruction for the model. Defaults to the task text."],
+                             "description": "Full instruction for the model (defaults to task)."],
                   "model": ["type": "string",
-                            "description": "Force a model id from dispatcher_plan (e.g. models/..., local:..., llamaswap:...). Omit to let the dispatcher choose."],
+                            "description": "Force a model id from dispatcher_plan (models/..., local:..., llamaswap:...); omit to let the dispatcher choose."],
                   "policy": ["type": "string",
                              "enum": ["balanced", "fastest", "cheapest", "best_quality", "private", "high_stakes"],
-                             "description": "Selection policy. Default balanced."],
+                             "description": "Selection policy (default balanced)."],
                   "complexity": ["type": "string", "enum": ["low", "medium", "high"],
                                  "description": "Task complexity; high enforces a capability floor."],
                   "priority": ["type": "string", "enum": ["normal", "high"]],
                   "needs": ["type": "string",
-                            "description": "Comma-separated required capabilities, e.g. code,reasoning,research,vision,tools,summarization,extraction,polling,private."],
+                            "description": "Comma-separated capabilities: code,reasoning,research,vision,tools,summarization,extraction,polling,private."],
                   "private_only": ["type": "boolean",
-                                   "description": "Restrict to on-device models (nothing leaves the machine)."],
+                                   "description": "Restrict to on-device models."],
                   "max_output_tokens": ["type": "integer"],
                   "thinking_budget": ["type": "integer",
-                                      "description": "0 disables thinking; > 0 allows reasoning. Omit for the default: off for code tasks, model default otherwise. Inherited by tasks[] items that omit it."],
+                                      "description": "0 disables thinking; > 0 allows reasoning; omit for default (off for code, model default otherwise). Inherited by tasks[] items that omit it."],
                   "max_attempts": ["type": "integer",
-                                   "description": "Retries with fallback models on failure. Default 3."],
+                                   "description": "Retries with fallback models on failure (default 3)."],
                   "timeout_seconds": ["type": "integer",
-                                      "description": "Per-job timeout in seconds (10-604800). Omit for the default: 600 s hosted, 3600 s LAN/local or the app's LAN/local timeout setting. Raise it for very slow local servers."],
+                                      "description": "Per-job timeout seconds (10-604800); default 600 hosted, 3600 LAN/local or app LAN/local setting."],
                   "delivery": ["type": "string", "enum": ["push", "inject", "notify"],
-                               "description": "push (default): a DISPATCHER notice is added to this conversation and wakes the primary when idle; inject: the notice waits for the next turn; notify: collect with dispatcher_result yourself."]],
+                               "description": "push (default): DISPATCHER notice added to this conversation, wakes primary when idle; inject: waits for next turn; notify: collect with dispatcher_result."]],
                  ["task"]),
             spec("dispatcher_updates",
                  """
-                 Progress events for one job; wait_seconds blocks briefly for the \
-                 next event.
+                 Progress events for one job; wait_seconds blocks briefly.
                  """,
                  ["id": ["type": "string", "description": "Interaction id from dispatcher_interact."],
-                  "since": ["type": "integer", "description": "Index of the first event to return. Default 0."],
+                  "since": ["type": "integer", "description": "First event index (default 0)."],
                   "wait_seconds": ["type": "number",
-                                   "description": "Block up to this long (0-60) for a new event. Default 0."]],
+                                   "description": "Block up to 0-60 s for a new event (default 0)."]],
                  ["id"]),
             spec("dispatcher_result",
                  """
-                 Job state and reply. Pass an id to accept and read a finished \
-                 job (this acknowledges its completion notice). Never wait \
-                 in-turn for a running job; timeout_seconds (0-30) is only for \
-                 a result the user is waiting on. ids[] polls several, one \
-                 compact line each; finished jobs are omitted unless \
-                 include_done:true, so an all-finished batch returns a notice \
-                 instead of the replies — pass include_done:true or read one id \
-                 to see them. ids[] ignores mode. mode=digest (default) gives \
-                 state, size, hash, record path and a short head; page the rest \
-                 with dispatcher_slice. mode=inline returns more text now.
+                 Job state/reply. id accepts and reads a finished job \
+                 (acknowledges its notice); never wait in-turn on a running job \
+                 (timeout_seconds 0-30 only when the user awaits this result). \
+                 ids[] polls several, one compact line each; finished jobs are \
+                 omitted unless include_done:true (pass it or read one id). \
+                 ids[] ignores mode. mode=digest (default): state, size, hash, \
+                 record path, short head — page with dispatcher_slice; inline: \
+                 more text now; handle: metadata only.
                  """,
                  ["mode": ["type": "string", "enum": ["digest", "inline", "handle"],
-                           "description": "digest (default): metadata plus a short head. inline: the reply truncated to max_chars. handle: metadata only."],
+                           "description": "digest (default): metadata + short head; inline: reply up to max_chars; handle: metadata only."],
                   "ids": ["type": "array", "items": ["type": "string"],
-                          "description": "Batch form: poll several ids in one call."],
+                          "description": "Batch ids to poll in one call."],
                   "include_done": ["type": "boolean",
-                                   "description": "Include finished jobs in a batch poll. Default false."],
+                                   "description": "Include finished jobs in a batch (default false)."],
                   "max_chars": ["type": "integer",
-                                "description": "Reply cap in characters. Default 400 (batch 200)."],
+                                "description": "Reply cap in characters (default 400; batch 200)."],
                   "id": ["type": "string"],
                   "timeout_seconds": ["type": "number",
-                                      "description": "Brief wait (0-30) when the user is waiting on this exact result; never for a background job. In the ids[] batch form it is one overall deadline. Default 0."]],
+                                      "description": "Brief wait (0-30) only when the user awaits this result; overall deadline for ids[]. Default 0."]],
                  []),
             spec("dispatcher_slice",
                  """
-                 Read a slice of a finished job's reply. Use it when the digest's
-                 head is not enough; page with offset/limit instead of re-reading
-                 the whole reply.
+                 Read a slice of a finished reply; page with offset/limit \
+                 instead of re-reading the whole reply.
                  """,
                  ["id": ["type": "string", "description": "Job id from dispatcher_interact."],
-                  "offset": ["type": "integer", "description": "Characters to skip. Default 0."],
-                  "limit": ["type": "integer", "description": "Characters to return (100-8000). Default 2000."]],
+                  "offset": ["type": "integer", "description": "Characters to skip (default 0)."],
+                  "limit": ["type": "integer", "description": "Characters to return (100-8000; default 2000)."]],
                  ["id"]),
             spec("dispatcher_jobs",
                  """
-                 This workspace's dispatched jobs, active first then newest finished.
+                 This workspace's jobs, active first then newest finished.
                  """,
-                 ["limit": ["type": "integer", "description": "Maximum jobs to return. Default 20."],
-                  "detail": ["type": "boolean", "description": "Raw job records for this workspace. Default false."]],
+                 ["limit": ["type": "integer", "description": "Max jobs (default 20)."],
+                  "detail": ["type": "boolean", "description": "Raw job records for this workspace (default false)."]],
                  []),
             spec("dispatcher_inbox",
                  """
-                 Completions since you last checked; marks them read.
+                 Completions since your last check; marks them read.
                  """,
-                 ["mark_read": ["type": "boolean", "description": "Clear the notification list. Default true."]],
+                 ["mark_read": ["type": "boolean", "description": "Clear notifications (default true)."]],
                  []),
             spec("dispatcher_cancel",
                  """
@@ -178,14 +171,13 @@ enum DispatcherTools {
                  ["id"]),
             spec("dispatcher_refresh_registry",
                  """
-                 Reconcile the model catalog (only when the user asks). Returns \
-                 added and removed \
-                 models plus counts; relay the summary briefly.
+                 Reconcile the model catalog (only when the user asks); returns \
+                 added/removed models and counts — relay briefly.
                  """,
                  ["probe": ["type": "boolean",
-                            "description": "Also make one minimal live call per model to confirm access (slower). Default false."],
+                            "description": "Also make one minimal live call per model to confirm access (slower; default false)."],
                   "assist": ["type": "boolean",
-                             "description": "Let an active free model classify newly added entries. Default true."]],
+                             "description": "Let an active free model classify newly added entries (default true)."]],
                  []),
         ]
     }
@@ -689,12 +681,9 @@ enum DispatcherTools {
     /// One-line hint appended to the capability prompt so a routed model knows
     /// the broker is available natively rather than through a shell.
     static let usageHint = """
-    Dispatch: dispatcher_plan(job_types) -> dispatcher_interact(tasks[]) -> \
-    report ids -> end turn. Never poll; a DISPATCHER notice carries each \
-    completion, and dispatcher_result accepts and reads it. Workers have no \
-    tools or filesystem: for files pass a {path, instruction} task \
-    (inside this workspace; raise max_prompt_chars). Code tasks run with \
-    thinking off (thinking_budget > 0 allows it).
+    Dispatch: dispatcher_plan -> dispatcher_interact -> report ids -> end turn; \
+    never poll — accept DISPATCHER completion notices with dispatcher_result. \
+    Files go as {path, instruction} tasks; code work defaults to thinking off.
     """
 
     // MARK: - Job-type planning

@@ -5,7 +5,20 @@ v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
 ## Unreleased
+### Changed
+- **Leaner standing context and tool schemas.** Tool descriptions, memory and
+  communication guidance, the workspace block, dispatcher guidance and the
+  compact memory index were tightened without dropping tools, parameters,
+  defaults, enums, ranges or memory notes/slugs. Tool specs drop from ~5,480
+  to ~5,140 estimated tokens per request, and the dispatcher protocol prompt
+  stays under its 1,200-character cap.
+
 ### Fixed
+- **PII validation no longer matches across line breaks.** Postal-address and
+  phone patterns now stay on one line, so a date or count ending a line cannot
+  pair with a following word like Drive and raise a false positive. The
+  personal Google Drive sibling note was reworded to point at
+  `[[google-drive-local-mount]]`, and `memory_validate` now reports clean.
 - **Dispatcher token-rate bound raised to 250,000 tokens/min.** The strict
   bounds `tokens_per_minute` default is now 250000 (was 100000), and the live
   dispatcher `config.json` sets the same value explicitly, so a burst of large

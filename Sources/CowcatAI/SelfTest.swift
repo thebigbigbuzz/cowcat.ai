@@ -4323,10 +4323,11 @@ enum SelfTest {
             ToolRegistry.specs(includeWorkspace: true, includeDispatcher: true))
         // The memory tools (11 schemas) added real context; the guard is about
         // silent bloat, not a byte budget, so it tracks the new surface.
-        checks["tool_spec_tokens_bounded"] = specTokens > 0 && specTokens < 5_500
+        // Compact spec prose brought this to ~5150 tokens.
+        checks["tool_spec_tokens_bounded"] = specTokens > 0 && specTokens < 5_300
 
         emit(["status": checks.values.allSatisfy { $0 } ? "ok" : "error",
-              "checks": checks])
+              "checks": checks, "tool_spec_tokens": specTokens])
         exit(checks.values.allSatisfy { $0 } ? 0 : 1)
     }
 

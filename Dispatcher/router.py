@@ -2818,16 +2818,9 @@ def _manifest_prompt(manifest, selected_model=None):
     lines = [
         "## cowcat.ai dispatcher protocol",
         "Dispatcher picks models and queues work; you own the plan.",
-        "- Match verbosity to the task: brief for simple questions; while working ",
-        "say in a line what you are doing, what came back and what is next so the ",
-        "user can follow along.",
-        "- Hand off: dispatcher_interact {\"tasks\":[...]} (<=8, returns ids). "
-        "Code tasks default to no thinking; thinking_budget > 0 allows it.",
-        "- Workers see only the prompt: no tools, shell or filesystem. Never tell ",
-        "a worker to open a path. For files use "
-        "{\"path\":\"<file inside this workspace folder>\",\"instruction\":\"...\"} "
-        "(<=256KB; raise max_prompt_chars, default 6000, max 100000) or "
-        "{\"ref\":\"memory:<slug>\"}: dispatcher embeds it.",
+        "- Match verbosity to the task: brief for simple questions; while working, say in a line what you are doing, what came back and what is next so the user can follow along.",
+        "- Hand off: dispatcher_interact {\"tasks\":[...]} (<=8, returns ids). Code tasks default to no thinking; thinking_budget > 0 allows it.",
+        "- Workers see only the prompt: no tools, shell or filesystem. Never tell a worker to open a path. For files use {\"path\":\"<file inside this workspace folder>\",\"instruction\":\"...\"} (<=256KB; raise max_prompt_chars, default 6000, max 100000) or {\"ref\":\"memory:<slug>\"}: dispatcher embeds it.",
         "- Collect: dispatcher_result {\"ids\":[...]}, dispatcher_inbox, "
         "dispatcher_jobs; dispatcher_cancel stops one.",
         "- Name the model that got delegated work; never discuss routing or models ",

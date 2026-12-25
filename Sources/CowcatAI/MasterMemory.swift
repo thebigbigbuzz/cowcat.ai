@@ -283,9 +283,10 @@ enum MasterMemory {
 
     /// High-confidence street addresses. Free-form address detection cannot be
     /// exhaustive; this catches the common numbered-street form and the model
-    /// rules forbid every other form.
+    /// rules forbid every other form. Whitespace stays on one line so a date
+    /// or count ending one line cannot pair with a word like Drive on the next.
     private static func containsPostalAddress(_ text: String) -> Bool {
-        let pattern = #"\b\d{1,6}\s+(?:[A-Za-z0-9.'-]+\s+){0,5}(?:Street|St|Road|Rd|Avenue|Ave|Boulevard|Blvd|Lane|Ln|Drive|Dr|Court|Ct|Terrace|Way)\b"#
+        let pattern = #"\b\d{1,6}[ \t]+(?:[A-Za-z0-9.'-]+[ \t]+){0,5}(?:Street|St|Road|Rd|Avenue|Ave|Boulevard|Blvd|Lane|Ln|Drive|Dr|Court|Ct|Terrace|Way)\b"#
         return matchesPattern(text, pattern)
     }
 
@@ -326,7 +327,7 @@ enum MasterMemory {
     }
 
     private static func containsPhoneNumber(_ text: String) -> Bool {
-        let pattern = #"(?<![\w.-])(?:\+?1[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]\d{3}[\s.-]\d{4}(?![\w.-])"#
+        let pattern = #"(?<![\w.-])(?:\+?1[ \t.-]?)?(?:\(\d{3}\)|\d{3})[ \t.-]\d{3}[ \t.-]\d{4}(?![\w.-])"#
         return matchesPattern(text, pattern)
     }
 
@@ -861,13 +862,13 @@ enum MasterMemoryTools {
         [
             ["type": "function", "function": [
                 "name": "memory_index",
-                "description": "Memory index. Without scope, returns this workspace's index plus master's when allowed. scope=workspace|master pins one store (master needs the grant).",
+                "description": "Workspace index, plus master's when allowed. scope=workspace|master pins one store (master needs the grant).",
                 "parameters": ["type": "object", "properties": [
                     "scope": ["type": "string", "description": "workspace (default) or master"]],
                     "required": []]]],
             ["type": "function", "function": [
                 "name": "memory_search",
-                "description": "Search notes by name, description or body. Without scope, searches this workspace's store plus master when allowed.",
+                "description": "Search notes by name, description, or body (workspace, plus master when allowed).",
                 "parameters": ["type": "object", "properties": [
                     "query": ["type": "string", "description": "words to find"],
                     "limit": ["type": "integer", "description": "max notes (default 8)"],
@@ -875,47 +876,47 @@ enum MasterMemoryTools {
                     "required": ["query"]]]],
             ["type": "function", "function": [
                 "name": "memory_read",
-                "description": "Read one note by slug (filename without .md). Without scope, reads this workspace's store and falls back to master when allowed. mode=digest (default: 600-char head + size), full, or path.",
+                "description": "Read a note by slug (.md omitted); falls back to master when allowed. mode=digest (default: 600-char head + size), full, or path.",
                 "parameters": ["type": "object", "properties": [
                     "name": ["type": "string", "description": "note slug, e.g. delegation-cost-policy"],
                     "scope": ["type": "string", "description": "workspace (default) or master"],
                     "mode": ["type": "string", "enum": ["digest", "full", "path"],
-                             "description": "digest (default): head plus size. full: the whole note. path: the file path only."]],
+                             "description": "digest (default): head + size; full: whole note; path: file path only."]],
                     "required": ["name"]]]],
             ["type": "function", "function": [
                 "name": "memory_write",
-                "description": "Record one durable fact (one fact per note; frontmatter and index pointer are added). scope=workspace (default) writes this workspace's store; scope=master writes the shared root store and needs the grant for this workspace. No unencrypted PII. Promotion and deletion are poll-gated.",
+                "description": "Write one durable fact per note (frontmatter and index pointer added). scope=master writes the shared root and needs this workspace's grant. No unencrypted PII. Promotion and deletion are poll-gated.",
                 "parameters": ["type": "object", "properties": [
                     "name": ["type": "string", "description": "kebab-case slug, <=60 chars"],
                     "type": ["type": "string", "description": "user | feedback | project | reference"],
                     "description": ["type": "string", "description": "one line that makes future you open it"],
                     "body": ["type": "string", "description": "the fact, plain prose"],
-                    "note_scope": ["type": "string", "description": "optional frontmatter label: global or repo (does not choose the store; use scope for that)"],
+                    "note_scope": ["type": "string", "description": "frontmatter label: global|repo (store is chosen by scope)"],
                     "replace": ["type": "boolean", "description": "true to update an existing note"],
                     "scope": ["type": "string", "description": "workspace (default) or master (approval required)"]],
                     "required": ["name", "type", "description", "body"]]]],
             ["type": "function", "function": [
                 "name": "memory_validate",
-                "description": "Lint master memory: frontmatter, duplicate descriptions, missing/dangling pointers, size and index caps, [[links]], PII. Needs the master grant.",
+                "description": "Lint master memory: frontmatter, duplicate descriptions, missing/dangling pointers, size/index caps, [[links]], PII. Needs master grant.",
                 "parameters": ["type": "object", "properties": [:], "required": []]]],
             ["type": "function", "function": [
                 "name": "memory_due",
-                "description": "List notes whose review: date is due or past. Needs the master grant.",
+                "description": "Notes whose review: date is due or past. Needs master grant.",
                 "parameters": ["type": "object", "properties": [:], "required": []]]],
             ["type": "function", "function": [
                 "name": "memory_compact",
-                "description": "Report compaction findings (prose index lines, duplicates, orphans, oversized or 90+-day-stale notes); read-only. Needs the master grant.",
+                "description": "Report compaction findings (prose index lines, duplicates, orphans, oversized or 90+-day-stale notes); read-only. Needs master grant.",
                 "parameters": ["type": "object", "properties": [:], "required": []]]],
             ["type": "function", "function": [
                 "name": "memory_archive",
-                "description": "Retire a note: move to archive/, drop its pointer, repoint inbound links, record why. Kept, never deleted. Needs the master grant.",
+                "description": "Retire a note: move to archive/, drop pointer, repoint inbound links, record why; never deleted. Needs master grant.",
                 "parameters": ["type": "object", "properties": [
                     "name": ["type": "string", "description": "note slug"],
                     "reason": ["type": "string", "description": "why it is retired (one line)"]],
                     "required": ["name", "reason"]]]],
             ["type": "function", "function": [
                 "name": "memory_poll",
-                "description": "Write a ballot for a poll-gated change (deletion or promotion). Nothing applies until the user answers. Needs the master grant.",
+                "description": "Write a ballot for a poll-gated change (deletion or promotion); nothing applies until the user answers. Needs master grant.",
                 "parameters": ["type": "object", "properties": [
                     "topic": ["type": "string", "description": "short topic for the file name"],
                     "action": ["type": "string", "description": "delete or promote"],
@@ -924,7 +925,7 @@ enum MasterMemoryTools {
                     "required": ["topic", "action", "names"]]]],
             ["type": "function", "function": [
                 "name": "memory_promote",
-                "description": "Copy a workspace note into master once a ballot approves it. Never moves the source; refuses without a matching poll.",
+                "description": "Copy a workspace note into master once a ballot approves; never moves the source; refuses without a matching poll.",
                 "parameters": ["type": "object", "properties": [
                     "name": ["type": "string", "description": "note slug"],
                     "source": ["type": "string", "description": "this workspace's store path"],
@@ -932,7 +933,7 @@ enum MasterMemoryTools {
                     "required": ["name", "source", "poll"]]]],
             ["type": "function", "function": [
                 "name": "memory_delete",
-                "description": "Delete a master note only when a written poll approves it. Refuses without a matching ballot.",
+                "description": "Delete a master note only when a written poll approves it; refuses without a matching ballot.",
                 "parameters": ["type": "object", "properties": [
                     "name": ["type": "string", "description": "note slug"],
                     "poll": ["type": "string", "description": "ballot file name without .md"]],

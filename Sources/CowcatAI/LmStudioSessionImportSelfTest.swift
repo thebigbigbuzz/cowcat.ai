@@ -616,6 +616,9 @@ extension SelfTest {
             ("git remote", "git" + at + "github.com:thebigbigbuzz/cowcat.ai.git", false),
             ("machine host", "ssh bunger" + at + "Benjamins-MacBook-Air.local", false),
             ("plain prose", "Evidence before assertions.", false),
+            ("date then drive prose", "updated: 2026" + dash + "12" + dash + "24\n"
+                + "---\n\nThe personal Google Drive is mounted nearby.", false),
+            ("multiline digits prose", "port 123\n" + "500 1234 is not a phone", false),
         ]
         checks["pii detector classifies shapes"] = piiCases.allSatisfy {
             MasterMemory.piiFindings(in: $0.1).isEmpty != $0.2
