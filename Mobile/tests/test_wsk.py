@@ -115,6 +115,10 @@ class ToolTests(Sandbox):
         self.assertNotIn(".env", search)
         self.assertNotIn("credentials.json", search)
         self.assertNotIn("id_ed25519", search)
+        listing = self.ws.tool_list_dir({"path": ".", "depth": 4})
+        for name in (".env", "credentials.json", "id_ed25519", ".ssh", "id_rsa"):
+            self.assertNotIn(name, listing)
+        self.assertIn("D", listing)
 
     def test_env_example_is_allowed_but_env_variants_denied(self):
         for rel, denied in ((".env.example", False), (".env", True),

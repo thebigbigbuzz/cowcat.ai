@@ -27,7 +27,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "2.9.3"
+VERSION = "2.9.4"
 SCREEN_NAME = "wsk-mobile"  # the one allowed screen session; not configurable
 DEFAULT_MODEL = "qwen4-35b-a3b-unsloth-abliterated"  # when nothing else is chosen
 
@@ -815,11 +815,17 @@ class Workspace:
             level = 0 if rel == "." else rel.count(os.sep) + 1
             if level >= depth:
                 dirnames[:] = []
-            dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+            # Same sensitive-path filter as tool_search: a denied directory
+            # is neither listed nor descended into, and denied files are
+            # hidden by name (they stay readable only via the allowlist).
+            dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS
+                                 and not self.denied_path(os.path.join(dirpath, d)))
             prefix = "" if rel == "." else rel + os.sep
             out.append(f"D {prefix}".rstrip())
             for name in sorted(filenames):
                 if name in SKIP_DIRS:
+                    continue
+                if self.denied_path(os.path.join(dirpath, name)):
                     continue
                 count += 1
                 if count > 500:

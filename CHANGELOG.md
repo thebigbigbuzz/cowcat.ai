@@ -5,7 +5,18 @@ v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
 ## Unreleased
+
+## v0.72.10.48 — 2026-12-25
+### Fixed
+- **Mobile `list_dir` no longer names secrets.** The listing tool now applies
+  the same sensitive-path filter as `search` and the read/write/edit tools:
+  denied directories (`.ssh`, `.gnupg`, `.aws`, `.config/gcloud`) are neither
+  listed nor descended into, and denied file names (`.env`, `credentials.json`,
+  `id_ed25519`, `secrets.json`, …) are hidden. They remain readable only where
+  the allowlist permits (`.env.example`).
+
 ### Changed
+- **Mobile client 2.9.4.**
 - **Daily token caps can be switched off per model class or for all.**
   Settings → Dispatcher now has an **Enforce daily token caps** master switch
   and per-class checkboxes for Gemini, Copilot, LM Studio Cloud, HF,
