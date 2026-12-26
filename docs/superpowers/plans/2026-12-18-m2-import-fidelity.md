@@ -1,5 +1,7 @@
 # M2 Import Fidelity Implementation Plan
 
+> **Status: SHIPPED — the implementation is in the tree; this plan is an audit record.**
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Imported Bionic sessions round-trip faithfully (reasoning, hidden entries, tool stdout/stderr/exit/cancel, source ordering) and resume cleanly.

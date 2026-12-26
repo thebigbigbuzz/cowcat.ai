@@ -575,7 +575,34 @@ def active_device_ids():
     snapshot = _link_snapshot()
     if snapshot is None:
         return None
-    return set(snapshot.get("active") or [])
+    peers = snapshot.get("peers")
+    active = snapshot.get("active")
+    if not isinstance(active, list):
+        return None
+
+    # Normalize both live lms shapes (dict keyed by id, or list of peer rows).
+    peer_rows = []
+    if isinstance(peers, dict):
+        peer_rows = [dict(v, deviceIdentifier=k) if isinstance(v, dict) else {}
+                     for k, v in peers.items()]
+    elif isinstance(peers, list):
+        peer_rows = [p for p in peers if isinstance(p, dict)]
+
+    if active:
+        return set(active)
+
+    # Empty peers are ambiguous: preserve registry history unless the snapshot
+    # explicitly reports one or more disconnected peers.
+    if not peer_rows:
+        return None
+    has_explicit_disconnect = any(
+        str(p.get("status") or "").lower() in ("disconnected", "offline")
+        or p.get("connected") is False
+        for p in peer_rows
+    )
+    if not has_explicit_disconnect:
+        return None
+    return set()
 
 
 def clear_link_clients():
@@ -9893,7 +9920,10 @@ DEFAULT_BOUNDS = {
     "hourly_requests": 80,
     "requests_per_minute": 30,
     "daily_tokens": 400000,
-    "tokens_per_minute": 250000,
+    # No generic token-throughput ceiling: this process routes calls to
+    # providers with different capacities. Set an explicit global or family
+    # value only when it is grounded in the deployment's measured capacity.
+    "tokens_per_minute": None,
     "monthly_spend_usd": 2.0,
     "duplicate_limit": 3,
     "duplicate_window_s": 120,

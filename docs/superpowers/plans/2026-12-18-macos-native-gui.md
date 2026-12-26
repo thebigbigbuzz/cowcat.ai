@@ -1,5 +1,7 @@
 # macOS Native GUI Implementation Plan
 
+> **Status: SHIPPED — the implementation is in the tree; this plan is an audit record.**
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Replace cowcat.ai' custom dark chrome with a fully macOS-compliant interface — system window chrome, a real toolbar, sidebar, inspector, Settings window, menu-bar command coverage, semantic colors/type, standard controls, and accessible content — without changing chat, tool, dispatcher, or workspace behavior.
@@ -23,6 +25,30 @@
 - **Docs before completion:** `GUIDE.md`, `README.md`, `docs/ROADMAP.md`, and `CHANGELOG.md` (Unreleased) are updated in Task 19. Do not bump `VERSION` or publish.
 - **Evidence over assertions:** each UI task ends with a build and, where stated, a screenshot/Accessibility Inspector check recorded in the task notes. A task is not done because it compiles.
 - **Execution order:** Tasks 1–2, then **Task 15's transcript spike**, then Tasks 3–14 and 16–19. Task 15 is documented in Phase 4 for grouping, but its decision gates Task 5 (content layout) and Task 16 (content behavior); do not build the composer/inspector around an unverified renderer.
+
+### 2026-12-25 review integration (technical/UI only)
+
+The roadmap review added three implementation gates to this existing plan. They
+do not change provider, dispatcher, memory, or mobile behavior.
+
+- **Decomposition gate (U1/U4):** before replacing the shell, record the current
+  responsibility boundaries in `ContentView`, `ChatModel`, composer, inspector,
+  tool-approval, and transcript views. Extract each boundary into a testable
+  state/view-model type only when it can be verified independently. Do not split
+  files solely to reduce line count.
+- **Concurrency inventory gate (U0/U4):** inventory every global cache and
+  `NSLock`/`@unchecked Sendable` mutable state touched by the migration. For each
+  entry record the owning actor/queue, lifecycle, and reason a lock is still
+  required. New shared mutable state must not be `@unchecked Sendable` without a
+  documented owner and invariant.
+- **Onboarding/status-clarity gate (U2/U3/U5):** improve the visible state of
+  workspace, model, active dispatch, approval, empty/loading/error conditions,
+  and help/shortcuts without changing dispatcher semantics. Generate Help and
+  Keyboard Shortcuts from the same `CommandCatalog` used by the menu bar.
+
+These gates are acceptance criteria for the existing U0–U5 tasks, not separate
+milestones. The existing execution order and hard transcript gate remain
+unchanged.
 
 ## Review Focus
 

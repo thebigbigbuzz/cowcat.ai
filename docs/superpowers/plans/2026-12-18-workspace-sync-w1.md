@@ -1,5 +1,9 @@
 # W1 Workspace Sync Implementation Plan
 
+> **Status: NOT SHIPPED — historical; do not re-run.** The files and flags it
+> describes (e.g. `WorkspaceSync*.swift`, `--workspace-sync-test`) are not in
+> the tree; it predates the current code and is kept for the audit trail only.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Ship per-workspace, opt-in, bidirectional file sync between the active local workspace folder and any explicitly selected SSH workspace over the existing OpenSSH setup, with three-way conflict handling, secret exclusions, and deletion tombstones.

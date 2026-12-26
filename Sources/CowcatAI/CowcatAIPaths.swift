@@ -20,6 +20,9 @@ enum CowcatAIPaths {
             .appendingPathComponent("Documents/cowcat.ai", isDirectory: true)
     }
 
+    /// Canonical per-workspace state folder name.
+    static let workspaceStateFolderName = ".cowcat.ai"
+
     static var secureRoot: URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".cowcat.ai", isDirectory: true)

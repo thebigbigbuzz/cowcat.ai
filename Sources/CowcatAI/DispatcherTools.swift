@@ -122,7 +122,7 @@ enum DispatcherTools {
                  """
                  Job state/reply. id accepts and reads a finished job \
                  (acknowledges its notice); never wait in-turn on a running job \
-                 (timeout_seconds 0-30 only when the user awaits this result). \
+                 (timeout_seconds 0-600 only when the user explicitly awaits this result). \
                  ids[] polls several, one compact line each; finished jobs are \
                  omitted unless include_done:true (pass it or read one id). \
                  ids[] ignores mode. mode=digest (default): state, size, hash, \
@@ -139,7 +139,7 @@ enum DispatcherTools {
                                 "description": "Reply cap in characters (default 400; batch 200)."],
                   "id": ["type": "string"],
                   "timeout_seconds": ["type": "number",
-                                      "description": "Brief wait (0-30) only when the user awaits this result; overall deadline for ids[]. Default 0."]],
+                                      "description": "Wait up to 600 s (10 minutes) only when the user explicitly awaits this result; overall deadline for ids[]. Default 0."]],
                  []),
             spec("dispatcher_slice",
                  """
@@ -866,10 +866,10 @@ enum DispatcherTools {
         return ids
     }
 
-    /// Upper bound for a `dispatcher_result` wait. A long in-turn wait parks
-    /// the whole conversation (Send is disabled while streaming), so the
-    /// primary must never block on a background job.
-    static let maxResultWait: TimeInterval = 30
+    /// Upper bound for an explicitly requested `dispatcher_result` wait. The
+    /// default remains zero so background jobs never park the conversation;
+    /// 10 minutes matches the batch-wait ceiling without blocking for days.
+    static let maxResultWait: TimeInterval = 600
 
     static func clampResultWait(_ value: Double?) -> TimeInterval {
         min(max(value ?? 0, 0), maxResultWait)
@@ -1211,7 +1211,7 @@ enum DispatcherTools {
         _ ids: [String], timeoutSeconds: Double, includeDone: Bool, cap: Int,
         fetch: @escaping @Sendable (_ id: String) async throws -> [String: Any]
     ) async -> String {
-        let deadline = Date().addingTimeInterval(max(0, min(timeoutSeconds, 600)))
+        let deadline = Date().addingTimeInterval(max(0, min(timeoutSeconds, maxResultWait)))
         var latest: [(id: String, job: [String: Any]?)] = ids.map { ($0, nil) }
         var misses = [Int](repeating: 0, count: ids.count)
         while true {

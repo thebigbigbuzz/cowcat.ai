@@ -1,5 +1,7 @@
 # Session Memory & Skills Continuity (M1) — Implementation Plan
 
+> **Status: SHIPPED — the implementation is in the tree; this plan is an audit record.**
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A cowcat.ai chat session in a workspace that carries `.engramory-memory/`

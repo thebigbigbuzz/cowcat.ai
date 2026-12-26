@@ -26,6 +26,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
   stays under its 1,200-character cap.
 
 ### Fixed
+- **Capacity-aligned token/context limits and long waits.** The router no longer
+  imposes a generic tokens/minute default: its throughput depends on the
+  destination provider and model. Explicit global or per-family TPM settings
+  still enforce when configured. Removed the live 250,000 TPM override while
+  preserving the other live bounds. Copilot Auto now sizes to the model's
+  advertised context window (up to 1.05M in the current catalog), and cloud
+  context choices now include 256k, 512k and 1M. Explicit `dispatcher_result`
+  waits may run up to 10 minutes, matching the batch wait ceiling, but still
+  default to zero; background jobs may run for up to 7 days and use push
+  delivery rather than parking the conversation.
 - **Copilot context windows and reply reserves.** Copilot models now use the
   per-model context window and `max_output_tokens` published by GitHub's
   catalog instead of the 20k local fallback. Cloud Auto budgets are bounded by
@@ -42,11 +52,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
   pair with a following word like Drive and raise a false positive. The
   personal Google Drive sibling note was reworded to point at
   `[[google-drive-local-mount]]`, and `memory_validate` now reports clean.
-- **Dispatcher token-rate bound raised to 250,000 tokens/min.** The strict
-  bounds `tokens_per_minute` default is now 250000 (was 100000), and the live
-  dispatcher `config.json` sets the same value explicitly, so a burst of large
-  prompts or a batch fan-out is not refused by the runaway token cap. The
-  hourly/daily request, daily-token, loop-guard and spend caps still apply.
+- **Generic dispatcher token-rate default removed.** Supersedes the earlier 250,000 TPM default:
+  the router now leaves global TPM unset by default because it has no single
+  inference-throughput capacity; operators can configure a measured global or
+  per-family limit. Request, hourly/daily, spend and loop-guard bounds remain.
 - **Blacklisted models stay selectable by the user without being dispatched.**
   The dispatcher blacklist is now a routing gate instead of a picker filter:
   `router.py list` still lists blacklisted models (flagged `manual_only`), so

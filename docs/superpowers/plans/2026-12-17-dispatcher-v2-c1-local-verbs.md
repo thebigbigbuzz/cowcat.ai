@@ -1,5 +1,7 @@
 # Dispatcher v2 — C1: local requirements-first verbs — Implementation Plan
 
+> **Status: SHIPPED — the implementation is in the tree; this plan is an audit record.**
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Add the local agent-control verbs defined in the v2 spec's §C ("job verbs") to the Python core: a `schedule`/hold verb (exposing the existing `run_after`), an explicit `privacy` domain (`this-device | trusted-LAN | wan-allowed`), a formalized `priority` cost-ladder override gated by the hard safety gates, and a stdin/file path for large `interact` payloads so argv is not the transport. This is plan #2 of the v2 sequence; **B1 (Gemini tool transport, Swift)** is plan #3 and carries the app-side `dispatcher_interact` schema wiring.

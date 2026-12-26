@@ -290,7 +290,7 @@ enum LmStudioImporter {
             throw LmStudioImportError.workspaceNotWritable(workspaceURL)
         }
 
-        let stateDir = workspaceURL.appendingPathComponent(".cowcat.ai", isDirectory: true)
+        let stateDir = workspaceURL.appendingPathComponent(CowcatAIPaths.workspaceStateFolderName, isDirectory: true)
             .appendingPathComponent("workspaces/\(workspaceID)", isDirectory: true)
         let sessionsDir = stateDir.appendingPathComponent("sessions", isDirectory: true)
         let indexURL = stateDir.appendingPathComponent("index.json")
@@ -700,7 +700,7 @@ enum LmStudioImporter {
     private static func writeSidecar(_ candidate: LmStudioImportCandidate,
                                      workspaceURL: URL) throws {
         let fm = FileManager.default
-        let dir = workspaceURL.appendingPathComponent(".cowcat.ai/import/lmstudio",
+        let dir = workspaceURL.appendingPathComponent(CowcatAIPaths.workspaceStateFolderName + "/import/lmstudio",
                                                       isDirectory: true)
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)

@@ -69,6 +69,39 @@ GENEROUS = {
 }
 
 
+class TokenRateCapacityTest(_TempHome):
+    def test_global_token_rate_has_no_arbitrary_default_cap(self):
+        # The dispatcher is a router, not an inference engine with a fixed
+        # token throughput. Large-context requests must not inherit a generic
+        # TPM ceiling; request/daily/spend bounds remain independent.
+        self.write_config({"daily_tokens": 2000000})
+        bounds = router.bounds_config()
+        self.assertIsNone(bounds["tokens_per_minute"])
+        state = {"days": {router.pacific_today(): {"families": {}}}}
+        for family in ("copilot", "gemini-flash", "open-net"):
+            snap = router.bounds_snapshot(state, family, est_tokens=500000)
+            self.assertTrue(snap["ok"], (family, snap["reason"]))
+
+    def test_known_provider_family_tpm_override_still_enforces_limit(self):
+        self.write_config({"daily_tokens": 2000000,
+                           "families": {"copilot": {
+                               "tokens_per_minute": 800000}}})
+        state = {"days": {router.pacific_today(): {"families": {}}}}
+        fits = router.bounds_snapshot(state, "copilot", est_tokens=700000)
+        blocked = router.bounds_snapshot(state, "copilot", est_tokens=900000)
+        self.assertTrue(fits["ok"], fits["reason"])
+        self.assertFalse(blocked["ok"])
+        self.assertIn("token rate limit reached", blocked["reason"])
+
+    def test_explicit_global_token_rate_bound_still_applies(self):
+        self.write_config({"tokens_per_minute": 250000,
+                           "daily_tokens": 2000000})
+        state = {"days": {router.pacific_today(): {"families": {}}}}
+        snap = router.bounds_snapshot(state, "gemini-flash", est_tokens=500000)
+        self.assertFalse(snap["ok"])
+        self.assertIn("token rate limit reached", snap["reason"])
+
+
 class PerFamilyEnvelopeTest(_TempHome):
     def test_one_family_burn_does_not_lock_out_another(self):
         self.write_config(GENEROUS)

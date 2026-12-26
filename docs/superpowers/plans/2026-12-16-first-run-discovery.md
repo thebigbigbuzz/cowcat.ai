@@ -1,5 +1,7 @@
 # First-Run Without LM Studio: Implementation Plan
 
+> **Status: SHIPPED — the implementation is in the tree; this plan is an audit record.**
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** cowcat.ai starts and is usable without LM Studio installed: no blocking modal, LAN model discovery on standard OpenAI-compatible ports, LM Link peers when `lms`/llmster is present, one-click workspace creation from Settings.

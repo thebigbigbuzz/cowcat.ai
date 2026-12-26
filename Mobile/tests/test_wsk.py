@@ -102,6 +102,83 @@ class ToolTests(Sandbox):
         self.assertEqual(self.ws.safe_path("note.txt"),
                          os.path.join(os.path.realpath(self.root), "note.txt"))
 
+    def test_sensitive_files_are_denied_by_file_tools(self):
+        for rel in (".env", "credentials.json", "id_ed25519", "secrets.json", "nested/.ssh/id_rsa"):
+            path = os.path.join(self.root, *rel.split("/"))
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write("secret")
+            self.assertIn("access denied", self.ws.tool_read_file({"path": rel}))
+            self.assertIn("access denied", self.ws.tool_write_file({"path": rel, "content": "bad"}))
+            self.assertIn("access denied", self.ws.tool_edit_file({"old_text": "secret", "new_text": "bad", "path": rel}))
+        search = self.ws.tool_search({"pattern": "secret", "path":"."})
+        self.assertNotIn(".env", search)
+        self.assertNotIn("credentials.json", search)
+        self.assertNotIn("id_ed25519", search)
+
+    def test_env_example_is_allowed_but_env_variants_denied(self):
+        for rel, denied in ((".env.example", False), (".env", True),
+                            (".env.local", True), (".env.production", True)):
+            path = os.path.join(self.root, *rel.split("/"))
+            os.makedirs(os.path.dirname(path) or self.root, exist_ok=True)
+            with open(path, "w") as f:
+                f.write("secret")
+            result = self.ws.tool_read_file({"path": rel})
+            if denied:
+                self.assertIn("access denied", result, rel)
+            else:
+                self.assertNotIn("access denied", result, rel)
+
+    def test_gcloud_config_directory_is_denied(self):
+        rel = ".config/gcloud/credentials.db"
+        path = os.path.join(self.root, *rel.split("/"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write("secret")
+        self.assertIn("access denied", self.ws.tool_read_file({"path": rel}))
+        # A sibling under .config that is not gcloud stays readable.
+        other = os.path.join(self.root, ".config", "other.txt")
+        os.makedirs(os.path.dirname(other), exist_ok=True)
+        with open(other, "w") as f:
+            f.write("fine")
+        self.assertNotIn("access denied", self.ws.tool_read_file(
+            {"path": ".config/other.txt"}))
+
+    def test_denied_dir_names_match_case_insensitively(self):
+        rel = ".SSH/config"
+        path = os.path.join(self.root, *rel.split("/"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write("secret")
+        self.assertIn("access denied", self.ws.tool_read_file({"path": rel}))
+
+    def test_denied_dirs_are_skipped_in_search_walk(self):
+        for rel in (".ssh/config", ".gnupg/pubring.kbx", ".aws/credentials",
+                    ".config/gcloud/app_default.crt"):
+            path = os.path.join(self.root, *rel.split("/"))
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write("secret")
+        search = self.ws.tool_search({"pattern": "secret", "path": "."})
+        self.assertNotIn(".ssh", search)
+        self.assertNotIn(".gnupg", search)
+        self.assertNotIn(".aws", search)
+        self.assertNotIn("gcloud", search)
+
+    def test_sensitive_directory_variants_are_denied(self):
+        for rel in (".config/gcloud/config", ".SSH/id_ed25519", ".GNUPG/secring.gpg", ".AWS/credentials"):
+            path = os.path.join(self.root, *rel.split("/"))
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write("secret")
+            self.assertIn("access denied", self.ws.tool_read_file({"path": rel}))
+
+    def test_env_example_is_not_sensitive(self):
+        path = os.path.join(self.root, ".env.example")
+        with open(path, "w") as f:
+            f.write("TEMPLATE=true")
+        self.assertIn("TEMPLATE=true", self.ws.tool_read_file({"path": ".env.example"}))
+
     def test_symlinks_that_leave_the_workspace_are_refused(self):
         os.symlink("/etc/passwd", os.path.join(self.root, "leak"))
         result = self.ws.tool_read_file({"path": "leak"})

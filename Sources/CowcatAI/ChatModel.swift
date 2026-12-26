@@ -1247,7 +1247,10 @@ final class ChatModel: ObservableObject {
         case .gemini:
             auto = AgentTuning.geminiPromptBudget
         case .copilot:
-            auto = min(AgentTuning.geminiPromptBudget, max(1_024, window))
+            // Copilot publishes per-model context windows up to 1M tokens.
+            // Auto means use that advertised window, minus the output reserve;
+            // an explicit cloud context choice can still cap it below.
+            auto = max(1_024, window)
         case .lmstudio:
             auto = Self.localPromptBudget
         }
@@ -2636,7 +2639,7 @@ final class ChatModel: ObservableObject {
     // MARK: - Sessions (workspace-local persistence)
 
     private var baseStateDir: URL {
-        workspaceURL.appendingPathComponent(".cowcat.ai", isDirectory: true)
+        workspaceURL.appendingPathComponent(CowcatAIPaths.workspaceStateFolderName, isDirectory: true)
     }
 
     private func stateDir(workspaceID: String) -> URL {
@@ -2663,7 +2666,7 @@ final class ChatModel: ObservableObject {
     /// `.cowcat.ai`) so existing sessions survive the rename.
     private func migrateLegacyBaseDirectoryIfNeeded() {
         let fm = FileManager.default
-        let legacy = workspaceURL.appendingPathComponent(".cowcat.ai", isDirectory: true)
+        let legacy = workspaceURL.appendingPathComponent(CowcatAIPaths.workspaceStateFolderName, isDirectory: true)
         let current = baseStateDir
         guard fm.fileExists(atPath: legacy.path),
               !fm.fileExists(atPath: current.path) else { return }

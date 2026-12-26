@@ -94,6 +94,73 @@ class DisconnectedPeerTest(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_empty_peer_list_is_ambiguous_and_preserves_history(self):
+        """H5: a successful-but-empty peer list (`lms link status` returning
+        {} under a busy LM Studio) must not prune or relabel device rows.
+        Only an explicit disconnected/offline peer entry prunes."""
+        mod, tmp = fresh_router()
+        try:
+            self._write_overlay(mod)
+            # Empty peers, empty active: ambiguous -> keep the historical view.
+            mod._LINK_CLIENTS.update(at=mod.time.time(), snapshot={
+                "peers": {}, "active": []})
+            reg = mod.registry_with_local({"lmstudio-local": {"models": []}})
+            self.assertEqual(len(reg["lmstudio-local"]["models"]), 1)
+            self.assertEqual(reg["lmstudio-local"]["models"][0]["privacy"],
+                             "cloud")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_mixed_peer_rows_with_explicit_disconnect_prune_all(self):
+        """Shipped semantics: when `active` is empty and any peer row is
+        explicitly disconnected, active_device_ids() returns the empty set —
+        every device row leaves the read, including connected ones. The
+        all-or-nothing behaviour is a known limitation (one stale disconnected
+        peer hides every device model until the next snapshot); this test
+        pins it so a future per-row fix must update it.
+
+        Note: registry_with_local() does NOT drop device rows on its own — it
+        attributes link-served rows and leaves pruning to
+        prune_inactive_link_models(), which load_registry_strict() applies."""
+        mod, tmp = fresh_router()
+        try:
+            self._write_overlay(mod)
+            mod._LINK_CLIENTS.update(at=mod.time.time(), snapshot={
+                "peers": {
+                    "devicea": {"deviceName": "BoxA", "connected": True,
+                                "status": "connected"},
+                    "deviceb": {"deviceName": "BoxB", "connected": False,
+                                "status": "disconnected"}},
+                "active": []})
+            ids = mod.active_device_ids()
+            self.assertEqual(ids, set(),
+                             "explicit disconnect with empty active must "
+                             "prune all device rows")
+            # The pruning path is load_registry_strict -> prune_inactive_link_models.
+            reg = {"lmstudio-local": {"models": [
+                dict(LINK_ENTRY, id="local:devicea:org/model"),
+                dict(LINK_ENTRY, id="local:deviceb:org/model")]}}
+            pruned = mod.prune_inactive_link_models(reg)
+            self.assertEqual([m.get("id")
+                              for m in pruned["lmstudio-local"]["models"]], [])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_explicit_disconnected_peer_prunes_the_device_row(self):
+        """The same fixture with an explicit disconnected peer: the row is
+        pruned (it cannot serve the model)."""
+        mod, tmp = fresh_router()
+        try:
+            self._write_overlay(mod)
+            mod._LINK_CLIENTS.update(at=mod.time.time(), snapshot={
+                "peers": {"devicea": {"deviceName": "Box", "connected": False,
+                                       "status": "disconnected"}},
+                "active": []})
+            reg = mod.registry_with_local({"lmstudio-local": {"models": []}})
+            self.assertEqual(reg["lmstudio-local"]["models"], [])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
     def test_unknown_link_state_keeps_historical_view(self):
         mod, tmp = fresh_router()
         try:

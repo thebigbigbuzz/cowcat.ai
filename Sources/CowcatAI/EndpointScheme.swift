@@ -74,8 +74,8 @@ enum EndpointSchemeResolver {
     private static func isPrivateIPv6(_ host: String) -> Bool {
         guard let first = host.split(separator: ":").first,
               let hextet = Int(first, radix: 16) else { return false }
-        // Unique-local fd00::/8 and link-local fe80::/10.
-        return (hextet & 0xfe00) == 0xfd00 || (hextet & 0xffc0) == 0xfe80
+        // Unique-local fc00::/7 and link-local fe80::/10.
+        return (hextet & 0xfe00) == 0xfc00 || (hextet & 0xffc0) == 0xfe80
     }
 }
 

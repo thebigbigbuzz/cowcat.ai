@@ -3,7 +3,8 @@ import Foundation
 /// User-selectable ceiling on the context sent to cloud models.
 ///
 /// `0` means Auto: each provider's built-in prompt budget is used (200k for
-/// Gemini, 20k for the other hosted routes). Any other value caps the prompt
+/// Gemini, the advertised model window for Copilot, 20k for other hosted routes).
+/// Any other value caps the prompt
 /// budget for cloud requests at that many tokens (never above the model's own
 /// window). Local and LAN models are unaffected.
 enum CloudContextLimit {
@@ -17,6 +18,9 @@ enum CloudContextLimit {
         ("32k", 32_000),
         ("64k", 64_000),
         ("128k", 128_000),
+        ("256k", 256_000),
+        ("512k", 512_000),
+        ("1M", 1_000_000),
     ]
 
     static func stored(defaults: UserDefaults = .standard) -> Int {

@@ -1,5 +1,7 @@
 # Wake Local Models Before Dispatch — Implementation Plan
 
+> **Status: SHIPPED — the implementation is in the tree; this plan is an audit record.**
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Before any dispatch action, the dispatcher ensures the LM Studio server answers so local and LM Link models are visible and JIT-loadable; cowcat.ai exposes a "Wake local models" switch, on by default, that controls it.

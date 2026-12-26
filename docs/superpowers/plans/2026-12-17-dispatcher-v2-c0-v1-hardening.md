@@ -1,5 +1,7 @@
 # Dispatcher v2 — C0: v1 Critical hardening — Implementation Plan
 
+> **Status: SHIPPED — the implementation is in the tree; this plan is an audit record.**
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Land the three v1 Critical correctness fixes that the mesh broker's SSH/idempotency/retry design depends on: atomic queue idempotency, never mutating the signed bundled registry during refresh/probe, and locked + fenced runner recovery. This is plan #1 of the dispatcher v2 workstream; later plans cover B1∥C1, B2a, A1, B2b, B3.

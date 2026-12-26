@@ -353,6 +353,9 @@ enum SelfTest {
             ("172.32.0.9", "https"),
             ("10.0.0.4", "http"),
             ("[::1]:1234", "http"),
+            ("[fc00::1]:1234", "http"),
+            ("[fdff::1]:1234", "http"),
+            ("[fbff::1]:1234", "https"),
             ("api.openai.com/v1", "https"),
             ("example.com", "https"),
             ("https://my.server:8443/v1", "https"),
@@ -2698,7 +2701,7 @@ enum SelfTest {
                                         maxOutputTokens: 4_096)
             let copilotLarge = AppModel(id: "copilot:gpt-5.4-nano",
                                         provider: .copilot, name: "gpt-5.4-nano",
-                                        label: "GPT-5.4 Nano", contextLength: 400_000,
+                                        label: "GPT-5.4 Nano", contextLength: 1_050_000,
                                         maxOutputTokens: 128_000)
             let catalog = [localModel, linkModel, lanModel, geminiModel,
                            openModel, cloudModel, copilotSmall, copilotLarge]
@@ -2804,7 +2807,16 @@ enum SelfTest {
                                               maxOutputTokens: 4_096) == 12_288
             checks["copilot_budget_uses_model_window"] =
                 model.promptBudget(for: copilotSmall.id) == 12_288
-                && model.promptBudget(for: copilotLarge.id) == 200_000
+                && model.promptBudget(for: copilotLarge.id)
+                    == 1_050_000 - CloudContextLimit.outputReserve(
+                        for: 1_050_000, maxOutputTokens: 128_000)
+            checks["cloud_context_choices_include_large_windows"] =
+                CloudContextLimit.options.contains { $0.tokens == 1_000_000 }
+            CloudContextLimit.set(1_000_000)
+            checks["copilot_budget_obeys_large_cloud_limit"] =
+                model.promptBudget(for: copilotLarge.id)
+                    == 1_050_000 - CloudContextLimit.outputReserve(
+                        for: 1_050_000, maxOutputTokens: 128_000)
             CloudContextLimit.set(8_000)
             checks["copilot_budget_obeys_cloud_limit"] =
                 model.promptBudget(for: copilotLarge.id) == 8_000
@@ -5922,7 +5934,9 @@ else:
             DispatcherTools.clampResultWait(600) == DispatcherTools.maxResultWait
             && DispatcherTools.clampResultWait(nil) == 0
             && DispatcherTools.clampResultWait(5) == 5
-            && DispatcherTools.maxResultWait <= 30
+            && DispatcherTools.clampResultWait(3_600)
+                == DispatcherTools.maxResultWait
+            && DispatcherTools.maxResultWait == 600
 
         // Delivery consumer flags: the app advertises inject + push now.
         let deliveryEnv = RouterClient.subprocessEnvironment(

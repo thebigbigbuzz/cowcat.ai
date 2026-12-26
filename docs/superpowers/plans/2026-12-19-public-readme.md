@@ -1,5 +1,7 @@
 # cowcat.ai Public README Implementation Plan
 
+> **Status: SHIPPED — the implementation is in the tree; this plan is an audit record.**
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Publish a persuasive, accurate, privacy-safe cowcat.ai introduction with six fresh app screenshots.

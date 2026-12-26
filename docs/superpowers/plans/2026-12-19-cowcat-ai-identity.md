@@ -1,5 +1,7 @@
 # cowcat.ai Identity Rename Implementation Plan
 
+> **Status: SHIPPED — the implementation is in the tree; this plan is an audit record.**
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Eliminate the retired identity from every reachable repository object and the live GitHub project while shipping a tested cowcat.ai tree.

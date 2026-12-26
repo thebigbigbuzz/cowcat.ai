@@ -1,5 +1,7 @@
 # Data Mining Panel Implementation Plan
 
+> **Status: SHIPPED — the implementation is in the tree; this plan is an audit record.**
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Keep cowcat.ai' existing multi-agent deep-research workflow unchanged in behavior, rename its user-facing identity to **Data Mining**, and rewire it onto the newer machinery that has shipped since it was designed — the dispatcher's privacy-domain/priority controls and the per-request standing-context (`AgentContext`) feature.
@@ -95,7 +97,7 @@ git commit -m "feat(ui): rename deep research panel to Data Mining (display stri
 - Test: `Sources/CowcatAI/SelfTest.swift` — extend `--research-test`
 
 **Interfaces:**
-- Consumes: `AgentContext.build(workspaceURL:skills:memoryBudgetBytes:skillLimit:) -> String` (existing, `AgentContext.swift`); `SkillStore.discover(workspaceURL:)` reachable through the default `skills: nil` path; `ResearchStore.workspaceURL`, `.backend`.
+- Consumes: `AgentContext.build(workspaceURL:skills:skillLimit:toolsEnabled:remoteWorkspaceRoot:) -> String` (existing, `AgentContext.swift`; the original plan's `memoryBudgetBytes:` parameter was later removed — each memory block now carries its own budget via `workspaceMemoryBlock`/`masterMemoryBlock`); `SkillStore.discover(workspaceURL:)` reachable through the default `skills: nil` path; `ResearchStore.workspaceURL`, `.backend`.
 - Produces: a private helper on `ResearchStore`:
   `private func standingContextBlock() -> String`
   returning `AgentContext.build(workspaceURL: workspaceURL)` (empty string when the workspace has neither memory nor skills). Threaded as: planner system = existing lead system + block; worker system = existing worker system + block; verifier and synthesizer systems likewise. The block rides the already-gated gateway, so it is still excluded at source for untrusted endpoints via `isUsable(...)`.

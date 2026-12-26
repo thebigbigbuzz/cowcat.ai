@@ -114,3 +114,84 @@ class QueueOwnershipTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class QueueReadIsolationTest(unittest.TestCase):
+    """Cross-workspace READS obey the same ownership boundary as mutations.
+
+    A job belongs to the workspace that submitted it. Another workspace may
+    list/get/wait/updates it only with an explicit operator override
+    (`--force` or `COWCAT_AI_OPERATOR=1`); legacy jobs without an owner
+    remain readable for compatibility."""
+
+    def setUp(self):
+        self.tmp = make_home()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_another_workspace_cannot_read_the_payload(self):
+        jid = submit(self.tmp, "alpha")
+        proc = cli(self.tmp, "queue", "get", "--id", jid, workspace="beta")
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        payload = json.loads(proc.stderr.strip().splitlines()[-1])
+        self.assertEqual(payload["error"], "queue_not_owner")
+        self.assertEqual(payload["owner"], "alpha")
+        self.assertEqual(payload["caller"], "beta")
+
+    def test_list_hides_other_workspaces_jobs(self):
+        jid_alpha = submit(self.tmp, "alpha")
+        jid_beta = submit(self.tmp, "beta")
+        proc = cli(self.tmp, "queue", "list", "--json", workspace="alpha")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ids = [row["id"] for row in json.loads(proc.stdout)["jobs"]]
+        self.assertIn(jid_alpha, ids)
+        self.assertNotIn(jid_beta, ids)
+        # Every visible row belongs to alpha.
+        for row_id in ids:
+            record = job(self.tmp, row_id)
+            self.assertEqual(record.get("workspace"), "alpha")
+
+    def test_operator_force_opens_the_read_view(self):
+        jid = submit(self.tmp, "alpha")
+        proc = cli(self.tmp, "queue", "get", "--id", jid, "--force",
+                   workspace="beta")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn(jid, proc.stdout)
+
+    def test_operator_env_override_opens_the_read_view(self):
+        jid = submit(self.tmp, "alpha")
+        proc = cli(self.tmp, "queue", "get", "--id", jid, workspace="beta",
+                   env_extra={"COWCAT_AI_OPERATOR": "1"})
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn(jid, proc.stdout)
+
+    def test_status_hides_other_workspaces_jobs(self):
+        submit(self.tmp, "alpha")
+        submit(self.tmp, "beta")
+        proc = cli(self.tmp, "queue", "status", "--json", workspace="alpha")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        payload = json.loads(proc.stdout)
+        self.assertTrue(payload["recent"])
+        for row in payload["recent"]:
+            self.assertEqual(row.get("workspace"), "alpha")
+
+    def test_legacy_unowned_job_stays_readable(self):
+        jid = submit(self.tmp, "alpha")
+        path = os.path.join(self.tmp, "state", "queue", "jobs", jid + ".json")
+        with open(path, encoding="utf-8") as fh:
+            record = json.load(fh)
+        record.pop("workspace", None)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(record, fh)
+        proc = cli(self.tmp, "queue", "get", "--id", jid, workspace="beta")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_wait_and_updates_respect_the_boundary(self):
+        jid = submit(self.tmp, "alpha")
+        proc = cli(self.tmp, "queue", "wait", "--id", jid, "--timeout", "1",
+                   workspace="beta")
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        proc = cli(self.tmp, "queue", "updates", "--id", jid, "--wait", "0",
+                   workspace="beta")
+        self.assertEqual(proc.returncode, 3, proc.stderr)

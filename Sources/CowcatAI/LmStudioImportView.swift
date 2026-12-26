@@ -191,7 +191,7 @@ struct LmStudioImportView: View {
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Reads LmStudio databases read-only; writes only to <workspace>/.cowcat.ai. "
+            Text("Reads LmStudio databases read-only; writes only to the workspace state folder. "
                  + "Skips already-imported sessions; deletes nothing.")
                 .font(AppTheme.Text.micro)
                 .foregroundStyle(AppTheme.textSecondary)

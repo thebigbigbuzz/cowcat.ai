@@ -683,6 +683,17 @@ class ThinkingStream:
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv",
              ".DS_Store", "dist", "build", ".next", "target"}
 
+# Files and directories that must never be exposed by the model file tools.
+# Shell commands remain approval-gated and are intentionally not subject to this list.
+DENIED_BASENAME_PARTS = (".env", "credentials.json", "id_rsa", "id_ed25519",
+                        "id_ecdsa", "id_dsa", "secrets.json", "service-account")
+# Basenames that start with a denied part but stay readable (`.env.example`).
+ALLOWED_BASENAME_EXCEPTIONS = (".env.example",)
+# Single path components; `.config/gcloud` is matched as a two-component
+# sequence in denied_path() because a split path never contains a separator.
+DENIED_DIR_NAMES = {".ssh", ".gnupg", ".aws"}
+DENIED_DIR_SEQUENCES = ((".config", "gcloud"),)
+
 
 class Workspace:
     """File/shell tools confined to a root directory."""
@@ -699,12 +710,31 @@ class Workspace:
             return None
         return full
 
+    def denied_path(self, path):
+        rel = os.path.relpath(path, self.root)
+        if rel == ".":
+            return False
+        parts = [p.lower() for p in rel.split(os.sep)]
+        if any(part in DENIED_DIR_NAMES for part in parts):
+            return True
+        if any(tuple(parts[j:j + len(seq)]) == seq
+               for seq in DENIED_DIR_SEQUENCES
+               for j in range(len(parts) - len(seq) + 1)):
+            return True
+        name = os.path.basename(path).lower()
+        if any(name == exc or name.startswith(exc + ".")
+               for exc in ALLOWED_BASENAME_EXCEPTIONS):
+            return False
+        return any(part in name for part in DENIED_BASENAME_PARTS)
+
     # -- individual tools ---------------------------------------------------
 
     def tool_read_file(self, args):
         path = self.safe_path(args.get("path", ""))
         if path is None:
             return "error: path outside workspace"
+        if self.denied_path(path):
+            return "error: access denied for sensitive path"
         if not os.path.isfile(path):
             return f"error: no such file: {args['path']}"
         try:
@@ -729,6 +759,8 @@ class Workspace:
         path = self.safe_path(args.get("path", ""))
         if path is None:
             return "error: path outside workspace"
+        if self.denied_path(path):
+            return "error: access denied for sensitive path"
         content = args.get("content", "")
         try:
             os.makedirs(os.path.dirname(path) or self.root, exist_ok=True)
@@ -745,6 +777,8 @@ class Workspace:
         path = self.safe_path(args.get("path", ""))
         if path is None:
             return "error: path outside workspace"
+        if self.denied_path(path):
+            return "error: access denied for sensitive path"
         old, new = args.get("old_text", ""), args.get("new_text", "")
         if not old:
             return "error: old_text is empty"
@@ -810,10 +844,10 @@ class Workspace:
             return f"error: no such path: {args.get('path') or '.'}"
         hits, scanned = [], 0
         for dirpath, dirnames, filenames in os.walk(where):
-            dirnames[:] = [d for d in sorted(dirnames) if d not in SKIP_DIRS]
+            dirnames[:] = [d for d in sorted(dirnames) if d not in SKIP_DIRS and not self.denied_path(os.path.join(dirpath, d))]
             for name in sorted(filenames):
                 full = os.path.join(dirpath, name)
-                if self.safe_path(full) is None:
+                if self.safe_path(full) is None or self.denied_path(full):
                     continue  # symlink or path escaping the workspace
                 try:
                     if os.path.getsize(full) > 1_000_000:

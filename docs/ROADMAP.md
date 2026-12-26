@@ -144,6 +144,32 @@ changes, and new third-party dependencies. The deployment floor stays macOS 14;
 Liquid Glass appears automatically on macOS 26+ through standard components,
 with classic chrome on 14–15.
 
+### UI/code review integration (2026-12-25)
+
+The 2026-12-25 review rated the architecture and code value highly but identified
+the near-term risks as complexity, UI maturity, and operational friction. Only the
+technical/UI findings below are integrated here; provider, memory, pricing, and
+market work are deliberately excluded.
+
+| Review finding | Roadmap integration | Acceptance / evidence |
+| --- | --- | --- |
+| Monolithic Swift shell (`ContentView.swift`, `ChatModel.swift`) | U1/U4 split the shell, composer, inspector, and chat state into independently testable view-model/state types. Split by responsibility, not only by line count. | System `NavigationSplitView`, toolbar, inspector, and composer; focused shell-state tests; unchanged chat/dispatcher behavior; UI lint baseline does not grow. |
+| Oversized aggregate selftest surface | U0/U4/U5 move assertions into UI compliance, shell-state, transcript, and accessibility selftests; keep a thin compatibility entry point while CI still expects the aggregate flag. | Assertions have owner modules; every registered selftest still runs; `release_check.sh` passes. |
+| Global caches and `NSLock`/`@unchecked Sendable` concurrency risk | U0/U4 add a concurrency inventory before shell/content migration. Each shared mutable state object names its owner, actor/queue, and lock rationale. | Inventory exists in the plan/spec; no new unowned `@unchecked Sendable` mutable state without a documented reason. |
+| Custom dark/amber chrome limits native usability | U1–U5 remain the path to system chrome, semantic colors/type, standard controls, and native window behavior. Amber remains only as the accent and optional transcript theme. | R1–R12 matrix passes; light/dark/Increase Contrast/Reduce Transparency evidence is recorded; forced appearance is removed from chrome. |
+| Transcript lacks selection/copy/find/VoiceOver | Task 15 remains the hard gate for U4. The migration cannot claim R11.4 until standard text behavior works. | Benchmark records CPU/frames; TextKit 2 migration occurs if it meets the floor; otherwise Metal implements the missing behaviors before U5. |
+| Long-lived tools are sheets rather than durable windows | U2/U3 move Settings and long-lived tools to a real Settings scene, command catalog, single-instance tool windows, workspace-targeted windows, and standard modality. | Former sheet tools are menu-reachable; only short scoped tasks remain sheets; tool windows name their workspace; no duplicate shortcuts. |
+| Dense status surfaces make setup/state hard to read | U2/U3/U5 improve onboarding and status clarity without changing dispatcher semantics: clearer workspace/model/dispatch/approval states, better empty/loading/error states, and Help/Shortcuts generated from the command catalog. | A new user can identify workspace, model, active dispatch, and approval state without reading the protocol trace; screenshots cover empty, loading, error, and active states. |
+| Release/self-update friction compounds UI complexity | M3/M4 keep build → dist → install → relaunch and rollback ownership; UI work supplies the command/settings surfaces those steps use. | One self-hosted build/install/relaunch cycle completes; rollback is documented; no silent self-update; privilege/TCC handoffs remain explicit. |
+
+**Review integration constraints:**
+
+- Technical/UI only: no new provider, memory, pricing, account, or market-entry milestones.
+- Preserve behavior: chat, dispatcher, workspace, memory, skills, and mobile semantics stay unchanged.
+- Decompose, do not merely delete: each extracted type needs a clear responsibility and test path.
+- Keep macOS 14 as the deployment floor and avoid new third-party UI dependencies.
+- Every phase leaves the app buildable and the current test suite green.
+
 ## Next up: Tailscale + SSH model fabric (replaces LM Link)
 
 Direction chosen 2026-12-18 (Option 1): keep the runtime external — LM Studio or
@@ -181,7 +207,7 @@ strict host-key checking; no LAN bind; `tailscale serve` not required.
 | Agent-orchestrated workers and research | Future milestone | Primary agents can set up and determine workers with the help of the dispatcher, and initiate deep research jobs directly from the main window. Dispatched jobs are text-only today; tool-enabled workers require the ToolRegistry/ToolPolicy and taint-gate path (see M8) |
 | Always-on / full-time operation | Not started | Launch at login/background agent service, recurring timers and file-change triggers, and headless wake; currently the GUI must stay open, while detached mobile chat plus `Mobile/wsk.py --once` (external cron/launchd) is the only long-running option. Tracked as M9 in `docs/MILESTONES-0.72.md` |
 | Self-update / local install loop | Partially covered by M3 | Build script produces the app locally, but there is no in-app auto-update or self-relaunch; replacing a root-owned bundle, granting Accessibility/TCC permissions, and System Settings changes remain user actions. The desktop shell timeout is 120 s by default, with up to 600 s per call via `timeout_seconds` |
-| Native macOS UI | Spec + plan written; U0 ready | U0–U5 replace the custom shell with a native toolbar/sidebar/inspector, Settings window, tool windows, and accessible content; plan `docs/superpowers/plans/2026-12-18-macos-native-gui.md` |
+| Native macOS UI | Spec + plan written; U0 ready; 2026-12-25 review integrated | U0–U5 replace the custom shell with a native toolbar/sidebar/inspector, Settings window, tool windows, and accessible content; the review adds explicit decomposition, concurrency-inventory, onboarding/status-clarity, and transcript accessibility gates; plan `docs/superpowers/plans/2026-12-18-macos-native-gui.md` |
 | Tailscale + SSH model fabric | Design written | Replaces LM Link with tailnet topology + SSH-forwarded loopback `/v1` endpoints; spec `docs/superpowers/specs/2026-12-18-tailnet-ssh-design.md` |
 | CI coverage for new selftests | **Enforced** | Release gate `scripts/release_check.sh` (a CI step) fails any release whose registered selftests are not run by CI |
 | LmStudio parity milestones | Partially superseded | Migration and capability parity now tracked as M0–M4 above; the remaining workflow-parity list stays open |

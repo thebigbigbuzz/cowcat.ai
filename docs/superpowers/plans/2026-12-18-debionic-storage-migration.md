@@ -1,5 +1,7 @@
 # De-Bionic + Storage-Relocation Implementation Plan
 
+> **Status: SHIPPED — the implementation is in the tree; this plan is an audit record.**
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Migrate cowcat.ai from the legacy "Bionic/pre-rename" naming and Application-Support storage to a cowcat.ai-native layout: non-secure data defaults to `~/Documents/cowcat.ai/`, secure credentials live only in `~/.cowcat.ai/` under the user's home, and every `bionic`/`pre-rename`/`pre-rename` reference is removed from the codebase.
