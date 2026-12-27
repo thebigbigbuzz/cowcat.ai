@@ -45,7 +45,7 @@ struct GoogleDriveClient: Sendable {
 
     init(auth: GoogleDriveAuth = .shared,
          transport: @escaping GoogleHTTPTransport = GoogleHTTP.live,
-         sleeper: @escaping @Sendable (TimeInterval) async -> Void = GoogleDriveAuth.sleep,
+         sleeper: @escaping @Sendable (TimeInterval) async -> Void = { await GoogleDriveAuth.sleep($0) },
          maxAttempts: Int = 5) {
         self.auth = auth
         self.transport = transport
@@ -68,6 +68,35 @@ struct GoogleDriveClient: Sendable {
     static func escapeQueryValue(_ value: String) -> String {
         value.replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "'", with: "\\'")
+    }
+
+    /// True when a Drive query already contains a `trashed = …` clause
+    /// outside quoted string literals. A name such as
+    /// `name contains 'trashed'` must not count: the connector's default
+    /// live-files filter still applies to it.
+    static func queryConstrainsTrashed(_ query: String) -> Bool {
+        var outside = ""
+        var inQuote = false
+        var escaped = false
+        for character in query {
+            if inQuote {
+                if escaped {
+                    escaped = false
+                } else if character == "\\" {
+                    escaped = true
+                } else if character == "'" {
+                    inQuote = false
+                }
+                outside.append(" ")
+            } else if character == "'" {
+                inQuote = true
+                outside.append(" ")
+            } else {
+                outside.append(character)
+            }
+        }
+        return outside.range(of: #"(?i)(^|[^a-z0-9_])trashed\s*="#,
+                             options: .regularExpression) != nil
     }
 
     /// Google Workspace documents (Docs, Sheets, Slides, Drawings, Scripts,
@@ -216,7 +245,7 @@ struct GoogleDriveClient: Sendable {
             // a burst of callers still spreads out.
             delay += Double.random(in: 0...(0.25 * exponential))
         }
-        try await sleeper(delay)
+        await sleeper(delay)
     }
 
     /// A request to a resumable session URI: `PUT`, no bearer header (the
@@ -294,7 +323,7 @@ struct GoogleDriveClient: Sendable {
             let clause = "'\(Self.escapeQueryValue(folderID))' in parents"
             effective = effective.isEmpty ? clause : "(\(effective)) and \(clause)"
         }
-        if !includeTrashed, !effective.lowercased().contains("trashed") {
+        if !includeTrashed, !Self.queryConstrainsTrashed(effective) {
             effective = effective.isEmpty ? "trashed = false" : "(\(effective)) and trashed = false"
         }
         let limit = min(max(pageSize ?? 50, 1), 1000)
@@ -553,7 +582,7 @@ struct GoogleDriveClient: Sendable {
                 // many bytes it has, then continue from there.
                 failures += 1
                 if failures > maxAttempts { throw error }
-                try await sleeper(min(32, pow(2, Double(failures - 1))))
+                await sleeper(min(32, pow(2, Double(failures - 1))))
                 let status = try await resumableStatus(sessionURL: sessionURL, total: total)
                 if let final = status.final { return final }
                 offset = status.offset

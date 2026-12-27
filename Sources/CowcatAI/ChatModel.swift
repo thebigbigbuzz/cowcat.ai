@@ -1893,13 +1893,25 @@ final class ChatModel: ObservableObject {
             workspaceID: RouterClient.sanitizedWorkspaceID(activeWorkspaceID),
             sessionID: currentSessionId,
             cancelled: cancelled,
-            sensitive: RouterControlSettings.sensitiveModeEnabled()
+            sensitive: Self.interactionReviewMustStayLocal(
+                sensitiveMode: RouterControlSettings.sensitiveModeEnabled(),
+                hasSensitiveToolContent: hasSensitiveToolContent)
         ) else { return }
         let payload = record
         Task.detached(priority: .utility) {
             guard let router = RouterClient() else { return }
             _ = await router.recordInteraction(payload)
         }
+    }
+
+    /// True when a background interaction record must stay on This Mac / LAN:
+    /// Sensitive mode is on, or this chat already holds a sensitive tool
+    /// result (Google Drive). The record carries the turn's outcome text,
+    /// which can quote Drive content, so the dispatcher reviewer must not be
+    /// a WAN model for a tainted chat.
+    nonisolated static func interactionReviewMustStayLocal(
+        sensitiveMode: Bool, hasSensitiveToolContent: Bool) -> Bool {
+        sensitiveMode || hasSensitiveToolContent
     }
 
     // MARK: - Dispatcher idle delivery
@@ -2028,6 +2040,10 @@ final class ChatModel: ObservableObject {
                   $0.role == .user && !$0.isNotice
               })?.text else { return }
         guard sensitiveModeViolation() == nil else { return }
+        // The naming prompt carries the first user message and the last
+        // reply; a Drive-tainted chat may only send them to on-device/LAN
+        // models, never to a WAN model.
+        guard sensitiveContentViolation() == nil else { return }
         let lastReply = messages.last(where: {
             $0.role == .assistant && !$0.text.isEmpty
         })?.text ?? ""
@@ -2186,7 +2202,8 @@ final class ChatModel: ObservableObject {
     private func tryDispatcherWake() {
         guard dispatcherWakePending, !isStreaming, pendingApproval == nil else { return }
         guard !messages.isEmpty, !selectedModel.isEmpty,
-              sensitiveModeViolation() == nil else {
+              sensitiveModeViolation() == nil,
+              sensitiveContentViolation() == nil else {
             dispatcherWakePending = false
             return
         }
@@ -2693,6 +2710,21 @@ final class ChatModel: ObservableObject {
         }
     }
 
+    /// Reviewers allowed for a chat. A Drive-tainted chat may only send the
+    /// review prompt (user request + tool arguments) to an on-device or LAN
+    /// model, never to an LM Link / other WAN reviewer.
+    nonisolated static func allowedReviewers(
+        _ candidates: [ToolReviewCandidate], hasSensitiveToolContent: Bool,
+        models: [AppModel], workspaceKind: WorkspaceKind, baseURL: URL?
+    ) -> [ToolReviewCandidate] {
+        guard hasSensitiveToolContent else { return candidates }
+        return candidates.filter {
+            SensitiveModePolicy.allows(modelID: $0.modelID, models: models,
+                                       workspaceKind: workspaceKind,
+                                       baseURL: baseURL)
+        }
+    }
+
     private func modelCheck(_ call: ToolCall, token: UUID) async -> ToolCheckReview {
         let (provider, primaryName) = AppModel.parse(selectedModel)
         // Prefer a good secondary (see ToolReviewer): a model reviewing its own
@@ -2701,9 +2733,12 @@ final class ChatModel: ObservableObject {
         // second model is reachable - never the silent default.
         let primarySize = reviewCandidates
             .first { $0.modelID == selectedModel }?.sizeBytes
-        let secondary = ToolReviewer.pick(primaryModelID: selectedModel,
-                                          primarySizeBytes: primarySize,
-                                          candidates: reviewCandidates)
+        let secondary = ToolReviewer.pick(
+            primaryModelID: selectedModel, primarySizeBytes: primarySize,
+            candidates: Self.allowedReviewers(
+                reviewCandidates, hasSensitiveToolContent: hasSensitiveToolContent,
+                models: models, workspaceKind: activeWorkspace.kind,
+                baseURL: client.baseURL))
         let reviewModel = secondary?.name ?? primaryName
         let request = messages.last(where: { $0.role == .user && !$0.isNotice })?.text ?? ""
         // Size request + arguments together inside the reviewer's real prompt

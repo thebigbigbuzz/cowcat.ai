@@ -98,6 +98,27 @@ extension GoogleDriveSelfTest {
             c["list_include_trashed_no_clause"] = q["q"] == nil
         }
 
+        do {
+            // "trashed" inside a quoted string literal is data, not a filter:
+            // the default live-files clause must still be appended.
+            let f = GDFixture.drive { _, _ in GDFixture.json(["files": []]) }
+            _ = try? await f.client.listFiles(
+                query: "name contains 'trashed'", folderID: nil, pageSize: nil,
+                pageToken: nil, orderBy: nil, corpora: nil, driveID: nil,
+                includeTrashed: false, fields: nil)
+            let q = f.transport.requests.first.map(GDReq.query) ?? [:]
+            c["list_trashed_word_in_literal_still_filters"] =
+                q["q"] == "(name contains 'trashed') and trashed = false"
+        }
+        c["query_trashed_clause_detection"] =
+            GoogleDriveClient.queryConstrainsTrashed("trashed = true")
+            && GoogleDriveClient.queryConstrainsTrashed("trashed=false")
+            && GoogleDriveClient.queryConstrainsTrashed("name = 'a' and TRASHED = true")
+            && !GoogleDriveClient.queryConstrainsTrashed("name contains 'trashed'")
+            && !GoogleDriveClient.queryConstrainsTrashed("fullText contains 'x trashed = true'")
+            && !GoogleDriveClient.queryConstrainsTrashed("name contains 'it\\'s trashed = true'")
+            && !GoogleDriveClient.queryConstrainsTrashed("")
+
         c["query_escape_value"] =
             GoogleDriveClient.escapeQueryValue("Bob's \\ file") == "Bob\\'s \\\\ file"
 

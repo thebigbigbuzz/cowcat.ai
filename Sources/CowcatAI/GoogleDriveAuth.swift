@@ -414,11 +414,19 @@ final class GoogleOAuthLoopbackServer: @unchecked Sendable {
             case .alreadyConsumed:
                 cont.resume(throwing: GoogleDriveError.oauth("the sign-in callback was already handled"))
             case .wait:
-                timeoutTask = Task { [weak self] in
+                let task = Task { [weak self] in
                     try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
                     if Task.isCancelled { return }
                     self?.finish(with: .failure(GoogleDriveError.timeout))
                 }
+                // The callback can land between the two lock acquisitions;
+                // only store the timer while no result exists yet.
+                let alreadyFinished: Bool = lock.withLock {
+                    if finished { return true }
+                    timeoutTask = task
+                    return false
+                }
+                if alreadyFinished { task.cancel() }
             }
         }
     }
@@ -433,16 +441,18 @@ final class GoogleOAuthLoopbackServer: @unchecked Sendable {
     }
 
     private func finish(with result: Result<Callback, Error>) {
-        let pending: CheckedContinuation<Callback, Error>? = lock.withLock {
-            if finished { return nil }
-            finished = true
-            self.result = result
-            let cont = continuation
-            continuation = nil
-            return cont
-        }
-        timeoutTask?.cancel()
-        timeoutTask = nil
+        let (pending, timer): (CheckedContinuation<Callback, Error>?, Task<Void, Never>?) =
+            lock.withLock {
+                if finished { return (nil, nil) }
+                finished = true
+                self.result = result
+                let cont = continuation
+                continuation = nil
+                let task = timeoutTask
+                timeoutTask = nil
+                return (cont, task)
+            }
+        timer?.cancel()
         pending?.resume(with: result)
     }
 
@@ -517,7 +527,7 @@ actor GoogleDriveAuth {
 
     init(store: GoogleDriveTokenStore = KeychainGoogleDriveTokenStore(),
          transport: @escaping GoogleHTTPTransport = GoogleHTTP.live,
-         sleeper: @escaping @Sendable (TimeInterval) async -> Void = GoogleDriveAuth.sleep,
+         sleeper: @escaping @Sendable (TimeInterval) async -> Void = { await GoogleDriveAuth.sleep($0) },
          clientProvider: @escaping @Sendable () -> GoogleOAuthClient? = { GoogleDriveSettings.client() },
          connectedRecorder: @escaping @Sendable (Bool) -> Void = { GoogleDriveSettings.setConnected($0) }) {
         self.store = store

@@ -325,9 +325,7 @@ enum GoogleDriveTools {
                 maxBytes: GoogleDriveClient.maxTransferBytes,
                 acknowledgeAbuse: bool(args, "acknowledge_abuse") ?? false,
                 metadata: meta)
-            let parent = destination.deletingLastPathComponent()
-            try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
-            try download.data.write(to: destination, options: .atomic)
+            try writeWorkspaceDownload(download, to: destination)
             return jsonText([
                 "saved": saveTo,
                 "file_id": fileID,
@@ -343,14 +341,19 @@ enum GoogleDriveTools {
         // text format (or the requested export_mime_type).
         let exportMime = string(args, "export_mime_type")
         let isNative = GoogleDriveClient.isGoogleWorkspaceDocument(mime)
-        let targetMime = exportMime
-            ?? (isNative ? GoogleDriveClient.defaultExportMimeType(for: mime) : mime)
+        // Only Google Workspace documents are converted by Drive; a stored
+        // file is returned as-is by alt=media, so export_mime_type must not
+        // let binary bytes bypass the text check.
+        let targetMime = isNative
+            ? (exportMime ?? GoogleDriveClient.defaultExportMimeType(for: mime))
+            : mime
         guard let targetMime, isTextMIME(targetMime) else {
             let sizeText = (meta["size"] as? String) ?? "unknown"
-            let link = (meta["webViewLink"] as? String) ?? "open it in Google Drive"
+            let link = (meta["webViewLink"] as? String) ?? ""
             throw GoogleDriveError.transport(
                 "\"\(name)\" is \(mime) (\(sizeText) bytes), not text. Pass save_to to write the bytes into the workspace"
-                + (isNative ? ", or export_mime_type (e.g. text/plain) to export text." : ", or export_mime_type to convert."))
+                + (isNative ? ", or export_mime_type (e.g. text/plain) to export text." : ".")
+                + (link.isEmpty ? "" : " Open in Drive: \(link)"))
         }
         let requested = int(args, "max_bytes") ?? defaultTextBytes
         let cap = min(max(requested, 1), maxTextBytes)
@@ -385,11 +388,19 @@ enum GoogleDriveTools {
 
         let explicitMime = string(args, "mime_type")
         let convertTo = string(args, "convert_to")
+        // A Google Workspace MIME type in `mime_type` is a conversion target,
+        // never the media type of the uploaded bytes: Drive expects the media
+        // part to carry the source type (text/plain, inferred, ...).
+        let conversionTarget = convertTo
+            ?? explicitMime.flatMap { GoogleDriveClient.isGoogleWorkspaceDocument($0) ? $0 : nil }
+        let mediaMimeExplicit = explicitMime.flatMap {
+            GoogleDriveClient.isGoogleWorkspaceDocument($0) ? nil : $0
+        }
         let data: Data?
         var mediaMime: String
         if let content {
             data = Data(content.utf8)
-            mediaMime = explicitMime ?? "text/plain"
+            mediaMime = mediaMimeExplicit ?? "text/plain"
         } else if let sourcePath {
             guard let workspace else {
                 throw GoogleDriveError.transport("source_path needs an active workspace folder")
@@ -400,18 +411,20 @@ enum GoogleDriveTools {
                 throw GoogleDriveError.transport("\(sourcePath) is larger than the \(GoogleDriveClient.maxTransferBytes)-byte upload cap")
             }
             data = bytes
-            mediaMime = explicitMime ?? inferMimeType(for: sourcePath)
+            mediaMime = mediaMimeExplicit ?? inferMimeType(for: sourcePath)
         } else {
             data = nil
-            mediaMime = explicitMime ?? "application/octet-stream"
+            mediaMime = mediaMimeExplicit ?? "application/octet-stream"
         }
 
-        if let convertTo {
-            metadata["mimeType"] = convertTo
+        if let conversionTarget {
+            metadata["mimeType"] = conversionTarget
         } else if let explicitMime {
             metadata["mimeType"] = explicitMime
         }
-        if let data, !data.isEmpty, explicitMime == "application/vnd.google-apps.folder" {
+        let folderMime = "application/vnd.google-apps.folder"
+        if (content != nil || sourcePath != nil),
+           explicitMime == folderMime || convertTo == folderMime {
             throw GoogleDriveError.transport("a folder cannot have content; drop content/source_path to create a folder")
         }
         return jsonText(try await client.createFile(metadata: metadata, data: data, mediaMimeType: mediaMime))
@@ -432,18 +445,32 @@ enum GoogleDriveTools {
         }
         let addParent = string(args, "add_parent")
         let removeParent = string(args, "remove_parent")
+        let explicitMime = string(args, "mime_type")
         let convertTo = string(args, "convert_to")
+        // A Google Workspace MIME type in `mime_type` is a conversion target,
+        // never the media type of the uploaded bytes: Drive expects the media
+        // part to carry the source type (text/plain, inferred, ...).
+        let conversionTarget = convertTo
+            ?? explicitMime.flatMap { GoogleDriveClient.isGoogleWorkspaceDocument($0) ? $0 : nil }
+        let mediaMimeExplicit = explicitMime.flatMap {
+            GoogleDriveClient.isGoogleWorkspaceDocument($0) ? nil : $0
+        }
         guard !metadata.isEmpty || content != nil || sourcePath != nil
                 || addParent != nil || removeParent != nil else {
             throw GoogleDriveError.transport(
                 "nothing to update: pass one of name, description, starred, trashed, content, source_path, add_parent, remove_parent")
+        }
+        if (conversionTarget != nil || mediaMimeExplicit != nil),
+           content == nil, sourcePath == nil {
+            throw GoogleDriveError.transport(
+                "mime_type/convert_to need content or source_path; Drive only changes the media type with new content")
         }
 
         var data: Data?
         var mediaMime: String?
         if let content {
             data = Data(content.utf8)
-            mediaMime = string(args, "mime_type") ?? "text/plain"
+            mediaMime = mediaMimeExplicit ?? "text/plain"
         } else if let sourcePath {
             guard let workspace else {
                 throw GoogleDriveError.transport("source_path needs an active workspace folder")
@@ -454,16 +481,21 @@ enum GoogleDriveTools {
                 throw GoogleDriveError.transport("\(sourcePath) is larger than the \(GoogleDriveClient.maxTransferBytes)-byte upload cap")
             }
             data = bytes
-            mediaMime = string(args, "mime_type") ?? inferMimeType(for: sourcePath)
+            mediaMime = mediaMimeExplicit ?? inferMimeType(for: sourcePath)
+        }
+        if let data, data.isEmpty {
+            // A 0-byte body used to fall through to a metadata-only PATCH, so
+            // update(content: "") reported success without changing anything.
+            let source = content != nil ? "content" : "source_path"
+            throw GoogleDriveError.transport(
+                "\(source) is empty (0 bytes); pass non-empty content/source_path to replace a file's media, or omit it to update metadata only")
         }
         if let data, !data.isEmpty {
             // For a media update Google needs the source media MIME type, and
             // for a conversion the target MIME type in metadata.
-            if let convertTo {
-                metadata["mimeType"] = convertTo
-            } else if let explicit = string(args, "mime_type"),
-                      !GoogleDriveClient.isGoogleWorkspaceDocument(explicit) {
-                // A Google target MIME only makes sense as a conversion.
+            if let conversionTarget {
+                metadata["mimeType"] = conversionTarget
+            } else if let explicit = mediaMimeExplicit {
                 metadata["mimeType"] = explicit
             } else if metadata["mimeType"] == nil {
                 let current = try await client.getFile(id: fileID, fields: "id,mimeType")
@@ -706,19 +738,47 @@ enum GoogleDriveTools {
     }
 
     /// Resolve a workspace-relative path, refusing absolute paths and any
-    /// `..` escape so Drive downloads/uploads stay inside the workspace sandbox.
+    /// escape (`..` or a symlink inside the workspace) so Drive downloads and
+    /// uploads stay inside the workspace sandbox — the same rule as the
+    /// workspace file tools (`LocalBackend.resolve`).
     static func safeWorkspaceURL(_ relative: String, workspace: URL) throws -> URL {
         let trimmed = relative.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !trimmed.hasPrefix("/"), !trimmed.hasPrefix("~") else {
             throw GoogleDriveError.transport("path must be relative to the workspace: \(relative)")
         }
-        let root = workspace.standardizedFileURL
+        let fileManager = FileManager.default
+        let root = workspace.standardizedFileURL.resolvingSymlinksInPath()
         let candidate = root.appendingPathComponent(trimmed).standardizedFileURL
+        // Resolve symlinks on the deepest existing ancestor (and on the target
+        // itself when it exists): lexical normalization alone lets a symlink
+        // inside the workspace redirect reads or writes outside it.
+        var existing = candidate
+        var tail: [String] = []
+        while !fileManager.fileExists(atPath: existing.path), existing.path != "/" {
+            tail.insert(existing.lastPathComponent, at: 0)
+            existing = existing.deletingLastPathComponent()
+        }
+        var resolved = existing.resolvingSymlinksInPath()
+        for component in tail { resolved.appendPathComponent(component) }
         let rootPath = root.path.hasSuffix("/") ? root.path : root.path + "/"
-        guard candidate.path.hasPrefix(rootPath) else {
+        guard resolved.path.hasPrefix(rootPath) else {
             throw GoogleDriveError.transport("path escapes the workspace: \(relative)")
         }
-        return candidate
+        return resolved
+    }
+
+    /// Write a `save_to` download into the workspace, refusing a truncated
+    /// payload: a clipped Google export must not be saved as if it were the
+    /// complete file.
+    static func writeWorkspaceDownload(_ download: GoogleDriveDownload,
+                                       to destination: URL) throws {
+        guard !download.truncated else {
+            throw GoogleDriveError.transport(
+                "\"\(download.name)\" is larger than the \(GoogleDriveClient.maxTransferBytes)-byte transfer cap; the export cannot be saved in full")
+        }
+        let parent = destination.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+        try download.data.write(to: destination, options: .atomic)
     }
 
     static func isTextMIME(_ mime: String) -> Bool {

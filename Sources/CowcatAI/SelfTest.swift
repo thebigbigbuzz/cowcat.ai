@@ -1343,6 +1343,30 @@ enum SelfTest {
         checks["reviewer_nil_when_empty"] = ToolReviewer.pick(
             primaryModelID: primaryID, candidates: []) == nil
 
+        // A Drive-tainted chat may only use on-device/LAN reviewers: linked
+        // (LM Link) candidates are filtered out before ToolReviewer.pick.
+        let localReview = AppModel(id: "lmstudio:local-big", provider: .lmstudio,
+                                   name: "local-big", label: "local-big", origin: .local)
+        let linkReview = AppModel(id: "local:Studio:link-big", provider: .lmstudio,
+                                  name: "link-big", label: "link-big",
+                                  origin: .lmLink(deviceName: "Studio"))
+        let loopbackBase = URL(string: "http://127.0.0.1:1234/v1")
+        let reviewerPool = [localReview, linkReview].map {
+            ToolReviewCandidate(modelID: $0.id, name: $0.name, label: $0.label,
+                                origin: $0.origin, sizeBytes: nil)
+        }
+        let untaintedReviewers = ChatModel.allowedReviewers(
+            reviewerPool, hasSensitiveToolContent: false,
+            models: [localReview, linkReview], workspaceKind: .local,
+            baseURL: loopbackBase)
+        let taintedReviewers = ChatModel.allowedReviewers(
+            reviewerPool, hasSensitiveToolContent: true,
+            models: [localReview, linkReview], workspaceKind: .local,
+            baseURL: loopbackBase)
+        checks["tainted_chat_reviewers_exclude_lm_link"] =
+            untaintedReviewers.count == 2
+            && taintedReviewers.map(\.modelID) == [localReview.id]
+
         // Connector chips: every chip must explain itself on hover, including
         // the failing case, and must name the last check time.
         func chip(_ cls: ModelClass, available: Bool, active: Bool = false,
@@ -4644,6 +4668,38 @@ enum SelfTest {
             messages: [], turnStartIndex: 0, status: "connected",
             modelID: "gemini:gemini-3.5-flash", workspaceID: "ws",
             sessionID: "s1", cancelled: false, sensitive: false) == nil
+        // A Drive-tainted chat's review record carries the turn's outcome text
+        // and must be pinned local by the dispatcher reviewer too.
+        checks["interaction_record_sensitive_taint"] =
+            ChatModel.interactionReviewMustStayLocal(
+                sensitiveMode: false, hasSensitiveToolContent: true)
+            && ChatModel.interactionReviewMustStayLocal(
+                sensitiveMode: true, hasSensitiveToolContent: false)
+            && !ChatModel.interactionReviewMustStayLocal(
+                sensitiveMode: false, hasSensitiveToolContent: false)
+        MainActor.assumeIsolated {
+            let chat = ChatModel()
+            chat.activeWorkspaceID = "local"
+            chat.models = [
+                AppModel(id: "lmstudio:qwen3-14b-mlx", provider: .lmstudio,
+                         name: "qwen3-14b-mlx", label: "Qwen3 14B"),
+                AppModel(id: "gemini:gemini-3.5-flash", provider: .gemini,
+                         name: "gemini-3.5-flash", label: "3.5 Flash"),
+            ]
+            let wanID = "gemini:gemini-3.5-flash"
+            checks["chat_taint_gate_untainted_allows_check"] =
+                !chat.hasSensitiveToolContent
+                && chat.sensitiveContentViolation(modelId: wanID) == nil
+            chat.messages = [
+                ChatModel.Message(role: .user, text: "read my drive"),
+                ChatModel.Message(role: .tool, text: "Drive data",
+                                  toolName: "google_drive", sensitive: true),
+            ]
+            checks["chat_taint_gate_blocks_wan_model"] =
+                chat.hasSensitiveToolContent
+                && chat.sensitiveContentViolation(modelId: wanID)
+                    == SensitiveContentGate.violationMessage
+        }
         let specText = ToolRegistry.specs(includeWorkspace: true, includeDispatcher: false)
             .compactMap { ($0["function"] as? [String: Any])?["description"] as? String }
             .joined(separator: " ")

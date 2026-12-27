@@ -357,6 +357,26 @@ extension GoogleDriveSelfTest {
                 && f.transport.count == 1
         }
 
+        // export_mime_type only applies to Google Workspace exports; a stored
+        // binary file must not bypass the text check through it, and the
+        // refusal carries the file's web link.
+        do {
+            let f = GDFixture.drive { _, _ in
+                GDFixture.json(["id": "bin1", "name": "blob.bin",
+                                "mimeType": "application/octet-stream", "size": "4",
+                                "webViewLink": "https://drive.google.com/file/d/bin1/view"])
+            }
+            let result = await tool("google_drive",
+                                    ["action": "download", "file_id": "bin1",
+                                     "export_mime_type": "text/plain"],
+                                    client: f.client)
+            c["tool_download_stored_ignores_export_mime"] =
+                result.text.contains("not text")
+                && result.text.contains("Open in Drive: https://drive.google.com/file/d/bin1/view")
+                && !result.text.contains("export_mime_type to convert")
+                && f.transport.count == 1
+        }
+
         // Google Docs export to markdown by default.
         do {
             let f = GDFixture.drive { request, index in
@@ -441,6 +461,30 @@ extension GoogleDriveSelfTest {
                 && !FileManager.default.fileExists(
                     atPath: root.deletingLastPathComponent().appendingPathComponent("evil.png").path)
         }
+
+        // A clipped export must never be written to the workspace as if it
+        // were the complete file.
+        do {
+            let root = FileManager.default.temporaryDirectory
+                .appendingPathComponent("cowcat-gd-\(UUID().uuidString.prefix(8))", isDirectory: true)
+            try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let destination = root.appendingPathComponent("partial.md")
+            let truncated = GoogleDriveDownload(
+                data: Data("# partial".utf8), mimeType: "text/markdown", name: "Big Doc",
+                fileID: "d1", exported: true, truncated: true, totalSize: 200_000_000)
+            var refused = false
+            do { try GoogleDriveTools.writeWorkspaceDownload(truncated, to: destination) }
+            catch { refused = true }
+            let notWritten = !FileManager.default.fileExists(atPath: destination.path)
+            let complete = GoogleDriveDownload(
+                data: Data("# full".utf8), mimeType: "text/markdown", name: "Small Doc",
+                fileID: "d2", exported: true, truncated: false, totalSize: 6)
+            let wrote = (try? GoogleDriveTools.writeWorkspaceDownload(complete, to: destination)) != nil
+            let saved = try? Data(contentsOf: destination)
+            c["save_to_refuses_truncated_export"] =
+                refused && notWritten && wrote && saved == Data("# full".utf8)
+        }
     }
 
     // MARK: Create action
@@ -470,6 +514,18 @@ extension GoogleDriveSelfTest {
             c["tool_create_converted_doc"] =
                 text.contains("\"mimeType\":\"application/vnd.google-apps.document\"")
                 && text.contains("\"name\":\"Notes\"")
+                && text.contains("Content-Type: text/plain\r\n\r\n# Hi")
+        }
+        do {
+            // A Google MIME passed as mime_type is a conversion target: the
+            // media part must still declare the source type (text/plain).
+            let f = GDFixture.drive { _, _ in GDFixture.json(["id": "doc-2"]) }
+            _ = await tool("google_drive",
+                ["action": "create", "name": "Notes", "content": "# Hi",
+                 "mime_type": "application/vnd.google-apps.document"], client: f.client)
+            let text = String(decoding: f.transport.requests.first?.httpBody ?? Data(), as: UTF8.self)
+            c["tool_create_google_mime_uses_text_media"] =
+                text.contains("\"mimeType\":\"application/vnd.google-apps.document\"")
                 && text.contains("Content-Type: text/plain\r\n\r\n# Hi")
         }
         do {
@@ -556,6 +612,42 @@ extension GoogleDriveSelfTest {
                 && !result.isSensitive && f.transport.count == 0
         }
         do {
+            // Empty content/source_path and conversion without media must fail
+            // loudly instead of becoming a metadata-only no-op.
+            let f = GDFixture.drive { _, _ in GDFixture.unexpected }
+            let empty = await tool("google_drive",
+                ["action": "update", "file_id": "f1", "content": ""], client: f.client)
+            let convertOnly = await tool("google_drive",
+                ["action": "update", "file_id": "f1", "name": "n",
+                 "convert_to": "application/vnd.google-apps.document"], client: f.client)
+            let mimeWithName = await tool("google_drive",
+                ["action": "update", "file_id": "f1", "name": "n",
+                 "mime_type": "text/plain"], client: f.client)
+            let mimeOnly = await tool("google_drive",
+                ["action": "update", "file_id": "f1", "mime_type": "text/plain"],
+                client: f.client)
+            c["tool_update_empty_content_errors"] =
+                empty.text.contains("content is empty (0 bytes)")
+                && convertOnly.text.contains("mime_type/convert_to need content or source_path")
+                && mimeWithName.text.contains("mime_type/convert_to need content or source_path")
+                && mimeOnly.text.contains("nothing to update")
+                && f.transport.count == 0
+        }
+        do {
+            let root = FileManager.default.temporaryDirectory
+                .appendingPathComponent("cowcat-gd-\(UUID().uuidString.prefix(8))", isDirectory: true)
+            try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            try? Data().write(to: root.appendingPathComponent("empty.txt"))
+            let f = GDFixture.drive { _, _ in GDFixture.unexpected }
+            let result = await tool("google_drive",
+                ["action": "update", "file_id": "f1", "source_path": "empty.txt"],
+                workspace: root, client: f.client)
+            c["tool_update_empty_source_errors"] =
+                result.text.contains("source_path is empty (0 bytes)")
+                && f.transport.count == 0
+        }
+        do {
             let f = GDFixture.drive { _, _ in GDFixture.json(["id": "f1", "trashed": true]) }
             let result = await tool("google_drive",
                                     ["action": "update", "file_id": "f1", "trashed": true],
@@ -621,6 +713,20 @@ extension GoogleDriveSelfTest {
                               as: UTF8.self)
             c["tool_update_google_doc_converts"] =
                 text.contains("\"mimeType\":\"application/vnd.google-apps.document\"")
+                && text.contains("Content-Type: text/plain\r\n\r\nnew")
+        }
+        do {
+            // A Google MIME passed as mime_type is a conversion target for an
+            // update too, with the media part carrying the source type.
+            let f = GDFixture.drive { _, _ in GDFixture.json(["id": "d1"]) }
+            _ = await tool("google_drive",
+                ["action": "update", "file_id": "d1", "content": "new",
+                 "mime_type": "application/vnd.google-apps.document"], client: f.client)
+            let requests = f.transport.requests
+            let text = String(decoding: requests.first?.httpBody ?? Data(), as: UTF8.self)
+            c["tool_update_google_mime_treated_as_conversion"] =
+                requests.count == 1
+                && text.contains("\"mimeType\":\"application/vnd.google-apps.document\"")
                 && text.contains("Content-Type: text/plain\r\n\r\nnew")
         }
         do {
@@ -1038,6 +1144,38 @@ extension GoogleDriveSelfTest {
             && rejected("~/x")
             && rejected("   ")
             && rejected("..")
+
+        // A symlink inside the workspace must not let a Drive upload/download
+        // leave the workspace; a symlink that stays inside resolves normally.
+        let fm = FileManager.default
+        let sandbox = fm.temporaryDirectory
+            .appendingPathComponent("cowcat-gd-sandbox-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        let outside = fm.temporaryDirectory
+            .appendingPathComponent("cowcat-gd-outside-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try? fm.createDirectory(at: sandbox.appendingPathComponent("inner", isDirectory: true),
+                                withIntermediateDirectories: true)
+        try? fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        try? fm.createSymbolicLink(atPath: sandbox.appendingPathComponent("outlink").path,
+                                   withDestinationPath: outside.path)
+        try? fm.createSymbolicLink(atPath: sandbox.appendingPathComponent("inlink").path,
+                                   withDestinationPath: sandbox.appendingPathComponent("inner").path)
+        defer {
+            try? fm.removeItem(at: sandbox)
+            try? fm.removeItem(at: outside)
+        }
+        func rejectedInSandbox(_ path: String) -> Bool {
+            do { _ = try GoogleDriveTools.safeWorkspaceURL(path, workspace: sandbox) }
+            catch { return true }
+            return false
+        }
+        let internalLink = try? GoogleDriveTools.safeWorkspaceURL("inlink/note.txt",
+                                                                workspace: sandbox)
+        let expectedInner = sandbox.standardizedFileURL.resolvingSymlinksInPath()
+            .appendingPathComponent("inner/note.txt").path
+        c["safe_workspace_symlink_escape_rejected"] =
+            rejectedInSandbox("outlink/evil.txt")
+            && rejectedInSandbox("outlink/newdir/evil.txt")
+        c["safe_workspace_symlink_inside_allowed"] = internalLink?.path == expectedInner
     }
 
     // MARK: Sensitive tagging and the content-taint gate

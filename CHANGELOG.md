@@ -19,8 +19,29 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
   Drive results are tagged sensitive: a chat that has read Drive data is
   pinned to on-device/LAN models, dispatcher delegation is refused for that
   chat, and Sensitive mode blocks the connector entirely. New
-  `--google-drive-test` selftest (225 offline checks) runs in CI. See
+  `--google-drive-test` selftest (235 offline checks) runs in CI. See
   [docs/GOOGLE-DRIVE.md](docs/GOOGLE-DRIVE.md).
+
+### Fixed
+- **Drive content-taint gaps in background calls.** A Drive-tainted chat now
+  pins every chat-derived background call local: the dispatcher
+  interaction-review record carries the sensitive flag, the chat-title scan and
+  dispatcher push wake refuse to run on a WAN model, and the Model-check tool
+  reviewer only picks on-device/LAN candidates (LM Link excluded).
+- **Google Drive connector edge cases.** `list` keeps its default
+  `trashed = false` clause when the word "trashed" only appears inside a
+  quoted query literal; `update` rejects empty `content`/`source_path` (which
+  silently became a metadata-only no-op), refuses `mime_type`/`convert_to`
+  without media, and treats a Google MIME passed as `mime_type` as a
+  conversion target; `download` only applies `export_mime_type` to Google
+  Workspace documents and includes the file's web link in the not-text error;
+  `save_to` refuses a clipped export instead of writing a partial file;
+  `save_to`/`source_path` resolve symlinks before the workspace containment
+  check (matching the workspace file tools).
+- **OAuth loopback listener race and Connectors busy state.** The callback
+  timeout task is now synchronized under the listener lock, and Connect marks
+  the model busy before its first await so a second click cannot start a
+  parallel OAuth flow.
 
 ## v0.72.10.50 — 2026-12-26
 ### Fixed

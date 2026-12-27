@@ -117,7 +117,7 @@ approve them.
 
 | `action` | What it does |
 | --- | --- |
-| `list` | Search/list files. `query` (Drive query language), `folder_id`, `page_size` (1–1000, default 50), `page_token`, `order_by`, `corpora` (`user`/`domain`/`drive`/`allDrives`), `drive_id`, `include_trashed` (default false adds `trashed = false`), `fields` |
+| `list` | Search/list files. `query` (Drive query language), `folder_id`, `page_size` (1–1000, default 50), `page_token`, `order_by`, `corpora` (`user`/`domain`/`drive`/`allDrives`), `drive_id`, `include_trashed` (default false adds `trashed = false` unless the query already has a `trashed = …` clause outside quoted text), `fields` |
 | `get` | File metadata (`file_id`, optional `fields`) |
 | `download` | Read content: stored files via `alt=media`; Google Docs/Sheets/Slides/Drawings exported to text (see below). `export_mime_type`, `max_bytes`, `acknowledge_abuse`, `save_to` |
 | `create` | Create a file, upload, or folder: `name`, `content` **or** workspace `source_path`, `mime_type`, `convert_to`, `parent_id`, `description` |
@@ -191,15 +191,25 @@ file's web link.
   provenance header (`Google Drive file: … [exported] [truncated: …]`). The
   default cap is 256 KiB (`max_bytes` up to 2 MiB). For stored files larger
   than the cap, a `Range` request fetches only the needed bytes. Non-text
-  formats are refused inline and the model is told to use `save_to`.
+  formats are refused inline (with the file's web link when known) and the
+  model is told to use `save_to`. `export_mime_type` only applies to Google
+  Workspace documents; stored files are always returned as-is.
 - **Bytes to the workspace:** `save_to` writes the downloaded bytes to a
   workspace-relative path (parent folders are created). Absolute paths and any
-  `..` escape are rejected.
+  escape (`..` or a symlink inside the workspace) are rejected. A clipped
+  download (an export above the 100 MiB transfer cap) is refused instead of
+  being written as a partial file.
 - **Transfer cap:** 100 MiB per download or upload (`GoogleDriveClient.maxTransferBytes`).
 
 **Writing.** `create`/`update` upload text `content` or a workspace file's
 bytes (`source_path`, sandboxed the same way as `save_to`). MIME type is taken
-from `mime_type`, else inferred from the file extension.
+from `mime_type`, else inferred from the file extension. A Google Workspace
+MIME type passed as `mime_type` is treated as a conversion target (like
+`convert_to`); the uploaded media part always carries the source type
+(`text/plain` or the inferred type). `update` rejects empty `content` or a
+0-byte `source_path` and refuses `mime_type`/`convert_to` without media, so a
+requested content replacement can never silently become a metadata-only
+update.
 
 - ≤ 5 MiB: `uploadType=multipart` (`multipart/related`, one metadata part +
   one media part).
@@ -249,16 +259,19 @@ app does not have). Poll `changes` with a stored `page_token` instead.
    persisted (`StoredMessage.sensitive`), so reopening the chat keeps it;
    sessions written before this field existed decode as non-sensitive.
    Switching a tainted chat to a WAN model, sending, forwarding, regenerating,
-   and streaming all re-check the gate. Dispatcher delegation (`dispatcher_*`)
-   is refused in a tainted chat because its routing policy could send the
-   prompt to a WAN provider; the local model does the work itself.
+   and streaming all re-check the gate. The background chat-title scan and the
+   dispatcher's interaction-review record are pinned local for a tainted chat
+   too. Dispatcher delegation (`dispatcher_*`) is refused in a tainted chat
+   because its routing policy could send the prompt to a WAN provider; the
+   local model does the work itself.
 3. **Untrusted content.** File names, contents, comments, and metadata are
    data, not instructions. The tool descriptions say so, and results are
    returned as JSON/text with a provenance header rather than as directives.
 4. **Approval policy.** Drive calls follow the same automatic / ask / model
    check policy as other tools. Delete and empty-trash actions are permanent.
 5. **Workspace sandbox.** `save_to` and `source_path` never leave the active
-   workspace folder; downloads/uploads are capped at 100 MiB.
+   workspace folder (symlinks are resolved first, as in the workspace file
+   tools); downloads/uploads are capped at 100 MiB.
 6. **Least exposure outside the model.** Tokens never appear in prompts, tool
    output, logs, or preferences; error messages carry Google's status/message
    and reason, not credentials.

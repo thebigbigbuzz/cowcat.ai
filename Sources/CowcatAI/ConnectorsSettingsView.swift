@@ -84,11 +84,14 @@ final class GoogleDriveConnectionModel: ObservableObject {
     /// (about.get) for display and store it with the tokens.
     func connect() async {
         guard !isBusy else { return }
+        // Mark busy before the first await: saveClient() suspends on the auth
+        // actor, and a second click in that window used to start a second
+        // OAuth loopback flow.
+        isBusy = true
+        defer { isBusy = false }
         errorText = nil
         guard await saveClient() else { return }
-        isBusy = true
         statusText = "Waiting for Google sign-in in your browser…"
-        defer { isBusy = false }
         do {
             _ = try await auth.connect(openURL: { url in
                 await MainActor.run { NSWorkspace.shared.open(url) }

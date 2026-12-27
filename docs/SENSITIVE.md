@@ -165,7 +165,11 @@ model: WAN models are refused when selecting, sending, regenerating, or
 streaming, even with Sensitive mode off. While the agent loop is running, a
 sensitive tool result ends the turn for a WAN model before the next request is
 built, so Drive content is never replayed to a WAN-hosted model. The taint is
-permanent for that chat. Dispatcher delegation (`dispatcher_*` tools) is also
+permanent for that chat. Background calls derived from the chat also stay
+local: the chat-title scan does not run against a WAN model, the Model-check
+tool reviewer is restricted to on-device/LAN candidates, and the dispatcher's
+interaction-review record is marked sensitive so its reviewer is
+on-device/LAN only. Dispatcher delegation (`dispatcher_*` tools) is also
 refused in a tainted chat, because the dispatcher's routing policy could send
 the prompt to a WAN provider. The Drive tools themselves are only blocked by
 Sensitive mode; with it off, the model may call Drive on any model until the
