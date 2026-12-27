@@ -66,6 +66,12 @@ enum SelfTest {
         let geminiOK = SSEParser.event(from: gemLine)?.text == "Hi"
             && AppModel.parse("gemini:gemini-flash-lite-latest").0 == .gemini
             && AppModel.parse("qwen3-14b-mlx").0 == .lmstudio
+        // Router out-of-band status frame (quota-window wait notice) parses
+        // into its own field and never leaks into reply text or errors.
+        let waitLine = "data: {\"cowcatStatus\":\"Rate limit hit; retry shortly - waiting 12s for the Gemini quota window\"}"
+        let waitEvent = SSEParser.event(from: waitLine)
+        let waitStatusOK = waitEvent?.status?.contains("waiting 12s") == true
+            && waitEvent?.text == nil && waitEvent?.error == nil
 
         // GitHub Copilot provider: provider-qualified ids, catalog filtering
         // (policy-disabled, embedding and non-chat models dropped) and the
@@ -1043,6 +1049,7 @@ enum SelfTest {
                     && toolsOK && escapeBlocked && toolParseOK && scrollAnchorOK
                     && scrollBandsOK
                     && shellOK && shellPipeOK && symlinkBlocked && geminiOK
+                    && waitStatusOK
                     && geminiToolParseOK && geminiToolBodyOK && toolCallsParseOK
                     && gemSchemaAnyOfOK && geminiSignatureFallbackOK
                     && geminiNullableSchemaOK && providerContractsOK
@@ -1073,6 +1080,7 @@ enum SelfTest {
                                   "markdown": mdOK,
                                   "models_parse": modelsOK,
                                   "gemini_parse": geminiOK,
+                                  "gemini_status_frame": waitStatusOK,
                                   "copilot_parse": copilotOK,
                                   "copilot_responses": copilotResponsesOK,
                                   "gemini_tool_parse": geminiToolParseOK,
@@ -5204,6 +5212,7 @@ enum SelfTest {
                         switch event {
                         case .text(let d): text += d
                         case .reasoning: break
+                        case .status: break
                         case .toolCalls(let c): calls = c
                         }
                     }

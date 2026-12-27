@@ -1,6 +1,6 @@
 # cowcat.ai Dispatcher Core — API Reference
 
-**Version:** 0.14.36 (dispatcher `VERSION`)
+**Version:** 0.14.37 (dispatcher `VERSION`)
 **Protocol:** `dispatcher`
 **Status:** local-first, stdlib Python core bundled in the app
 
@@ -85,8 +85,8 @@ router.py list status connector-status link blacklist note-running call stream h
 
 | Command | Purpose |
 |---|---|
-| `call --model M [...]` | Non-streaming Gemini call with quota reservation |
-| `stream --model M [...]` | Gemini SSE passthrough |
+| `call --model M [...]` | Non-streaming Gemini call with quota reservation (`--wait` sleeps out a full rolling minute window instead of exiting 2) |
+| `stream --model M [...]` | Gemini SSE passthrough (`--wait` + a `cowcatStatus` wait frame; retries a transient provider 429/5xx on open, default `--retries 2`) |
 | `openai-call --model M [...]` | OpenAI-compatible call covering LM Studio cloud/local, `llamaswap`, GitHub Copilot (chat and Responses-only models) and open-network endpoints including DeepInfra |
 | `authorize [--family F] [--model M] [--tokens N] [--json]` | Grant one session-managed turn under strict bounds |
 | `llamaswap sync [--force] [--json]` | Refresh the llama-swap inventory overlay from configured servers |
@@ -98,6 +98,21 @@ router.py list status connector-status link blacklist note-running call stream h
 | `log --model M --tokens-in N --tokens-out N [...]` | Record session-managed LM Studio usage |
 
 `call`/`stream` accept `--prompt`, `--prompt-file`, or `--body-file`. `body-file` accepts a full Gemini request object.
+
+**Interactive quota waiting.** With `--wait`, an admission refusal caused by the
+rolling one-minute window (RPM or input-TPM) sleeps until the oldest call leaves
+the window and retries admission (up to 5 windows) instead of exiting 2. Daily
+exhaustion (`RPD`/`TPD`) still fails immediately. The app passes `--wait` for
+its interactive `call` and `stream` requests, because a multi-round agent turn
+on free-tier flash-lite (Google cap: 15 RPM) routinely exceeds one minute's
+requests. While `stream --wait` sleeps it emits an out-of-band SSE frame
+`data: {"cowcatStatus": "Rate limit hit; retry shortly - waiting Ns for the Gemini quota window"}`;
+the frame carries no candidates, so SSE consumers that do not know the field
+ignore it, and the app shows it in the live status line until content arrives.
+`stream` retries a transient provider 429/5xx raised before any SSE bytes are
+relayed (`--retries`, default 2; `--max-backoff`, default 30s), honoring
+`Retry-After` or a `retryDelay`/`retry in Ns` hint in the error body; a daily
+quota 429 is never retried and its reservation is reclaimed.
 
 `observed` is what the dispatcher has measured itself (see *Fitness* below);
 `samples`/`avg_quality`/`success_rate` are human `feedback` only. Both feed the
@@ -520,7 +535,8 @@ hasGeminiKey()
 capabilities()
 capabilitiesPrompt(model:)
 dispatch(task:complexity:priority:latencySensitive:policy:needs:privateOnly:risk:)
-call(model:body:maxOutputTokens:approvalTopic:)
+call(model:body:maxOutputTokens:approvalTopic:timeout:)   # passes --wait
+streamEvents(model:body:maxOutputTokens:approvalTopic:)   # passes --wait; yields .status notices
 streamText(model:body:maxOutputTokens:approvalTopic:)
 http(method:path:body:timeout:)
 logUsage(...)
@@ -553,7 +569,7 @@ Errors decode to `RouterClient.Failure` with `code`, `kind`, and `detail`.
 - Capability manifest is injected into model context when dispatcher mode is active.
 - The Dispatcher dashboard shows quota, models, tasks, queue, circuits, cost, and policy selection.
 - Data Mining uses dispatcher role assignment and private task leases.
-- Gemini chat/research and managed Gemini research route through the dispatcher; Swift never handles the Gemini key.
+- Gemini chat/research and managed Gemini research route through the dispatcher; Swift never handles the Gemini key. Interactive `call`/`stream` pass `--wait` so a multi-round agent turn waits out the free-tier rolling quota window instead of failing; `cowcatStatus` frames update the chat status line while it waits.
 - Chat turns record compact interaction summaries (`record-interaction`); the background interaction review writes `learned_instructions.json`, which the app injects into agent turns.
 - Session-managed turns request a bounded lease (`authorize`) before execution and report usage afterwards (`log --tokens-only`).
 

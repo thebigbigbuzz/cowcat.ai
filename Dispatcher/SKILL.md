@@ -99,6 +99,7 @@ router.py call --model M [--prompt P|--prompt-file F|--body-file B] [--system S]
                [--approval-topic T] [--allow-self-approval] [--allow-corrupt-reset] [--json]
 router.py stream --model M [--prompt P|--prompt-file F|--body-file B] [--system S]
                  [--max-output-tokens N] [--thinking-budget 0] [--wait] [--timeout S]
+                 [--retries N] [--max-backoff S]
                  [--approval-topic T] [--allow-self-approval] [--allow-corrupt-reset]
                  # Gemini SSE to stdout; key/quota/gate stay in Python
 router.py openai-call --model M [--prompt P|--prompt-file F|--body-file B]
@@ -295,7 +296,9 @@ model polls `dispatcher_result` / `dispatcher_updates` and synthesises.
 - **failed** — definite rejection (HTTP 4xx, daily-quota 429, provable pre-delivery connection failure) → slot reclaimed.
 - **unknown** — ambiguous (timeout, reset mid-send, malformed 200, interrupt): the slot stays counted because the provider may have billed it. `compact` (manual or the automatic 6 h pass) reconciles stale `pending` entries to `unknown`.
 
-`--retries N` retries only transient failures (per-minute 429, 5xx, pre-delivery connection errors) with exponential backoff + jitter, honoring `Retry-After`. Never retries daily-quota 429 or ambiguous timeouts. The 429 classifier parses daily (`per_day`/`daily`/`rpd`) vs minute (`per_minute`/`tpm`/`rpm`/`Retry-After`) signals; an unrecognized 429 fails closed.
+`--retries N` retries only transient failures (per-minute 429, 5xx, pre-delivery connection errors) with exponential backoff + jitter, honoring `Retry-After` (and a `retryDelay`/`retry in Ns` hint in the error body when the header is absent). Never retries daily-quota 429 or ambiguous timeouts. The 429 classifier parses daily (`per_day`/`daily`/`rpd`) vs minute (`per_minute`/`tpm`/`rpm`/`Retry-After`) signals; an unrecognized 429 fails closed. `stream` defaults to `--retries 2`, retrying only failures raised before any SSE bytes are relayed so output is never duplicated.
+
+**`--wait` (interactive quota waiting):** when admission finds the rolling one-minute window full (RPM or input-TPM), `--wait` sleeps until the oldest call leaves the window and retries admission (up to 5 windows) instead of exiting 2. Daily exhaustion (`RPD`/`TPD`) still fails immediately because no wait can help. The cowcat.ai app passes `--wait` for its interactive `call` and `stream` requests, since a multi-round agent turn on free-tier flash-lite (15 RPM) regularly exceeds the window. While `stream --wait` sleeps it writes an out-of-band SSE frame `data: {"cowcatStatus": "Rate limit hit; retry shortly - waiting Ns for the Gemini quota window"}` on stdout; the app shows it in the status line and older SSE consumers ignore it (it carries no candidates).
 
 **State integrity:** `usage.json`, `reservations.json`, and `idempotency.json` are fail-closed for admission. If any was corrupt and quarantined, `call`/`stream` exit 6 until the operator inspects `state/` and explicitly passes `--allow-corrupt-reset`. Registry corruption is always exit 6. State and cache files are written mode 0600.
 
@@ -322,12 +325,12 @@ model polls `dispatcher_result` / `dispatcher_updates` and synthesises.
 
 | Family | RPM | RPD | Notes |
 |---|---|---|---|
-| gemini-flash | 5 | 20 | hard tasks within free quota |
-| gemini-flash-lite | 15 | 500 | default workhorse |
+| gemini-flash | 5 | 20 | hard tasks within free quota; Tier 1 paid 1,000 RPM / 10,000 RPD (`paid_rpm`/`paid_rpd`) |
+| gemini-flash-lite | 15 | 500 | default workhorse; Tier 1 paid 4,000 RPM / 150,000 RPD (`paid_rpm`/`paid_rpd`) |
 | gemma4-api | 30 | 14,400 | near-unlimited; good for polls |
 | gemini-pro | 0 (free) | 0 (free) | paid ~1000 RPM / 10k RPD once billing_active |
 
-Limits are per project (extra keys don't help), reset midnight Pacific. On daily-quota 429 never retry-loop — switch provider/tier.
+Limits are per project (extra keys don't help), reset midnight Pacific. On daily-quota 429 never retry-loop — switch provider/tier. `paid_rpm`/`paid_rpd` take over automatically when `billing_active` is set to true in `registry.json` (verify the project's paid tier in AI Studio first); a free-tier key is capped by Google at 15 RPM on flash-lite regardless of the local limit, so interactive callers wait (`--wait`) rather than raise the local RPM.
 
 ## Pricing (registry `pricing`, checked 2026-12-13)
 

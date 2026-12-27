@@ -56,6 +56,10 @@ enum SSEParser {
         var error: String?
         var blockReason: String?
         var usage: [String: Any]?
+        /// Router-only out-of-band status (e.g. a quota-window wait notice).
+        /// Carried on its own `cowcatStatus` field so provider chunks keep
+        /// their usual shape and older parsers simply ignore the frame.
+        var status: String?
         /// `choices[0].finish_reason` when the provider closes a turn.
         var finishReason: String?
     }
@@ -68,6 +72,10 @@ enum SSEParser {
             return LineEvent()
         }
         var event = LineEvent()
+        if let status = obj["cowcatStatus"] as? String, !status.isEmpty {
+            event.status = status
+            return event
+        }
         if let err = obj["error"] as? [String: Any] {
             event.error = (err["message"] as? String) ?? "provider error"
         } else if let err = obj["error"] as? String {
@@ -155,6 +163,10 @@ enum StreamEvent {
     /// thought parts). Routed to the activity panel, never the conversation.
     case reasoning(String)
     case toolCalls([ToolCall])
+    /// Live status note from the router, e.g. that it is waiting out the
+    /// Gemini rolling quota window instead of failing the turn. Shown in the
+    /// status line until the first content arrives; never part of the reply.
+    case status(String)
 }
 
 // MARK: - LM Studio client (OpenAI-compatible)

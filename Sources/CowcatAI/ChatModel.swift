@@ -2491,12 +2491,26 @@ final class ChatModel: ObservableObject {
             // instead of once per token (keeps long transcripts responsive).
             var pendingText = ""
             var lastFlush = Date.distantPast
+            // The router can announce a quota-window wait before any tokens
+            // arrive. Show it in the status line, then restore the previous
+            // status on the first content event (or when the stream ends).
+            var statusBeforeWait: String?
+            func restoreStatusAfterWait() {
+                if let previous = statusBeforeWait {
+                    status = previous
+                    statusBeforeWait = nil
+                }
+            }
             for try await event in stream {
                 // A workspace switch or Stop invalidates this run: never append
                 // its tokens to whatever conversation is current now.
                 guard token == runToken, !Task.isCancelled else { return [] }
                 switch event {
+                case .status(let note):
+                    if statusBeforeWait == nil { statusBeforeWait = status }
+                    status = note
                 case .text(let delta):
+                    restoreStatusAfterWait()
                     pendingText += delta
                     let now = Date()
                     if now.timeIntervalSince(lastFlush) >= AgentTuning.textFlushInterval {
@@ -2508,6 +2522,7 @@ final class ChatModel: ObservableObject {
                         refreshTranscript()
                     }
                 case .reasoning(let delta):
+                    restoreStatusAfterWait()
                     // Provider thinking streams to the right panel only.
                     // Buffered and flushed on the text cadence: an uncoalesced
                     // rebuild per delta re-rendered the whole activity panel
@@ -2520,9 +2535,11 @@ final class ChatModel: ObservableObject {
                         lastThinkingFlush = now
                     }
                 case .toolCalls(let c):
+                    restoreStatusAfterWait()
                     calls = c
                 }
             }
+            restoreStatusAfterWait()
             if !pendingText.isEmpty {
                 if let i = messages.indices.last {
                     messages[i].text += pendingText

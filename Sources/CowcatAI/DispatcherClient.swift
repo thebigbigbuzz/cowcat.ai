@@ -4,7 +4,7 @@ import Foundation
 /// the repository `VERSION` file by `scripts/bump_version.sh` and is surfaced
 /// in the cowcat.ai status strip.
 public enum DispatcherCoreInfo {
-    public static let version = "0.14.36"
+    public static let version = "0.14.37"
 }
 
 /// Thin Swift bridge to the dispatcher (`Dispatcher/router.py`).
@@ -513,7 +513,11 @@ public struct RouterClient: Sendable {
               timeout: Int? = nil) async throws -> Reply {
         let bodyFile = try writeBody(body)
         defer { try? FileManager.default.removeItem(at: bodyFile) }
-        var args = ["call", "--model", model, "--body-file", bodyFile.path, "--json"]
+        // --wait: interactive callers (the approval poll, --router-call) wait
+        // out a rolling Gemini quota window instead of failing the request.
+        // --retries 2: transient per-minute 429/5xx are retried with backoff.
+        var args = ["call", "--model", model, "--body-file", bodyFile.path,
+                    "--json", "--wait", "--retries", "2"]
         if let maxOutputTokens { args += ["--max-output-tokens", String(maxOutputTokens)] }
         if let approvalTopic { args += ["--approval-topic", approvalTopic] }
         if let timeout { args += ["--timeout", String(max(5, timeout))] }
@@ -578,8 +582,12 @@ public struct RouterClient: Sendable {
             }
             let process = Process()
             process.executableURL = pythonURL
+            // --wait: an agent turn can issue more calls per minute than the
+            // free Gemini tier allows (15 RPM on flash-lite). Wait for the
+            // rolling window instead of failing the turn with a quota error;
+            // the router emits a cowcatStatus frame while it waits.
             var args = commandArguments(["stream", "--model", model,
-                                         "--body-file", bodyFile.path])
+                                         "--body-file", bodyFile.path, "--wait"])
             if let maxOutputTokens { args += ["--max-output-tokens", String(maxOutputTokens)] }
             if let approvalTopic { args += ["--approval-topic", approvalTopic] }
             process.arguments = args
@@ -623,6 +631,9 @@ public struct RouterClient: Sendable {
                         state.finished = true
                         continuation.finish(throwing: Failure(code: 1, kind: "stream", detail: error))
                         return
+                    }
+                    if let status = event.status, !status.isEmpty {
+                        continuation.yield(.status(status))
                     }
                     if let text = event.text, !text.isEmpty {
                         continuation.yield(.text(text))
@@ -1381,6 +1392,7 @@ public struct RouterClient: Sendable {
         let tools: [SSEParser.ToolFragment]
         let error: String?
         let finishReason: String?
+        let status: String?
     }
 
     /// SSE parser for the router's Gemini stream passthrough (reuses the
@@ -1389,15 +1401,15 @@ public struct RouterClient: Sendable {
         guard let event = SSEParser.event(from: line), !event.isDone else { return nil }
         if let error = event.error {
             return StreamLine(text: nil, reasoning: nil, tools: [], error: error,
-                              finishReason: event.finishReason)
+                              finishReason: event.finishReason, status: nil)
         }
         if let blocked = event.blockReason, !blocked.isEmpty {
             return StreamLine(text: nil, reasoning: nil, tools: [],
                               error: "blocked by provider (\(blocked))",
-                              finishReason: event.finishReason)
+                              finishReason: event.finishReason, status: nil)
         }
         return StreamLine(text: event.text, reasoning: event.reasoning,
                           tools: event.tools, error: nil,
-                          finishReason: event.finishReason)
+                          finishReason: event.finishReason, status: event.status)
     }
 }

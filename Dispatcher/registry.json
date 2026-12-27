@@ -87,16 +87,20 @@
     ]
   },
   "quota_limits": {
-    "_source": "Reported free-tier readings (Sept-Oct 2026); per-project, reset midnight Pacific. Verify yours: https://aistudio.google.com/rate-limit",
+    "_source": "Reported readings (Sept-Oct 2026): free tier per-project, reset midnight Pacific; paid_* apply only when billing_active is true (Tier 1 readings, same sources). Verify yours: https://aistudio.google.com/rate-limit",
     "gemini-flash": {
       "rpm": 5,
       "rpd": 20,
+      "paid_rpm": 1000,
+      "paid_rpd": 10000,
       "tpm_input": 250000,
       "tpd_input": 1000000
     },
     "gemini-flash-lite": {
       "rpm": 15,
       "rpd": 500,
+      "paid_rpm": 4000,
+      "paid_rpd": 150000,
       "tpm_input": 250000,
       "tpd_input": 1000000
     },

@@ -7,6 +7,7 @@ All servers are local stubs; no external network is used.
 """
 import http.server
 import json
+import os
 import re
 import threading
 import time
@@ -49,6 +50,49 @@ class HTTPStub:
             def do_GET(self):
                 outer.requests.append((self.path, b""))
                 self._reply()
+
+            def log_message(self, *args):
+                pass
+
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.httpd.server_address[1]
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+class SequenceStub:
+    """Replies with a fixed (status, body, content_type) sequence.
+
+    The last reply repeats if more requests arrive. Used for transient-retry
+    contracts that need a failure before the success.
+    """
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.count = 0
+        outer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                raw = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                idx = min(outer.count, len(outer.replies) - 1)
+                outer.count += 1
+                status, body, ctype = outer.replies[idx]
+                payload = body.encode()
+                try:
+                    self.send_response(status)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
 
             def log_message(self, *args):
                 pass
@@ -144,6 +188,106 @@ class APIToolMatrix(_Harness):
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertIn("Hello", proc.stdout)
             self.assertIn("world", proc.stdout)
+
+    def test_gemini_stream_wait_waits_for_quota_window(self):
+        """Interactive streams pass --wait: a full RPM window sleeps for the
+        next slot (emitting a cowcatStatus notice) instead of failing with
+        exit 2. Without --wait the same state is refused at admission."""
+        from datetime import datetime, timedelta
+        from zoneinfo import ZoneInfo
+        pacific = ZoneInfo("America/Los_Angeles")
+        with open(self.registry) as f:
+            reg = json.load(f)
+        reg["quota_limits"]["gemini-flash-lite"]["rpm"] = 1
+        with open(self.registry, "w") as f:
+            json.dump(reg, f)
+        now = datetime.now(pacific)
+        ts = (now - timedelta(seconds=58.5)).isoformat()
+        state = {"version": 1, "days": {now.date().isoformat(): {
+            "families": {"gemini-flash-lite": {
+                "requests": 1, "input_tokens": 0, "output_tokens": 0,
+                "call_times": [ts], "token_times": [{"ts": ts, "n": 1}]}},
+            "decisions": []}}}
+        os.makedirs(os.path.join(self.tmp, "state"), exist_ok=True)
+        state_path = os.path.join(self.tmp, "state", "usage.json")
+        frames = ('data: {"candidates":[{"content":{"parts":'
+                  '[{"text":"waited"}]},"finishReason":"STOP"}],'
+                  '"usageMetadata":{"promptTokenCount":5,'
+                  '"candidatesTokenCount":1}}\n\n')
+        with HTTPStub(body=frames, content_type="text/event-stream") as stub:
+            self.set_gemini_base(stub.port)
+            with open(state_path, "w") as f:
+                json.dump(state, f)
+            refused = self.run_router("stream", "--model",
+                                      "models/gemini-flash-lite-latest",
+                                      "--prompt", "hi")
+            self.assertEqual(refused.returncode, 2, refused.stderr)
+            self.assertEqual(len(stub.requests), 0)
+            with open(state_path, "w") as f:
+                json.dump(state, f)
+            t0 = time.time()
+            proc = self.run_router("stream", "--model",
+                                   "models/gemini-flash-lite-latest",
+                                   "--prompt", "hi", "--wait")
+            elapsed = time.time() - t0
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("waited", proc.stdout)
+            statuses = [json.loads(line[5:])["cowcatStatus"]
+                        for line in proc.stdout.splitlines()
+                        if line.startswith("data: ") and "cowcatStatus" in line]
+            self.assertTrue(statuses, proc.stdout[:300])
+            self.assertIn("waiting", statuses[0])
+            self.assertGreaterEqual(elapsed, 1.5)
+            self.assertEqual(len(stub.requests), 1)
+            with open(state_path) as f:
+                fam = list(json.load(f)["days"].values())[0]["families"]
+            self.assertEqual(fam["gemini-flash-lite"]["requests"], 2)
+
+    def test_gemini_stream_retries_transient_429(self):
+        """A provider per-minute 429 before any SSE bytes are relayed is
+        retried on the same reservation; the stream still succeeds once."""
+        first = json.dumps({"error": {
+            "code": 429,
+            "message": "Resource exhausted: input_token_count per minute; "
+                       "please retry in 1s"}})
+        frames = ('data: {"candidates":[{"content":{"parts":'
+                  '[{"text":"after-429"}]},"finishReason":"STOP"}],'
+                  '"usageMetadata":{"promptTokenCount":5,'
+                  '"candidatesTokenCount":1}}\n\n')
+        with SequenceStub([(429, first, "application/json"),
+                           (200, frames, "text/event-stream")]) as stub:
+            self.set_gemini_base(stub.port)
+            proc = self.run_router("stream", "--model",
+                                   "models/gemini-flash-lite-latest",
+                                   "--prompt", "hi", "--max-backoff", "3")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("after-429", proc.stdout)
+            self.assertEqual(stub.count, 2)
+        with open(os.path.join(self.tmp, "state", "usage.json")) as f:
+            fam = list(json.load(f)["days"].values())[0]["families"]
+        self.assertEqual(fam["gemini-flash-lite"]["requests"], 1)
+        with open(os.path.join(self.tmp, "state", "reservations.json")) as f:
+            items = list(json.load(f)["items"].values())
+        self.assertEqual(max(i.get("attempts", 0) for i in items), 1)
+        self.assertEqual(items[-1]["status"], "succeeded")
+
+    def test_gemini_stream_daily_429_not_retried(self):
+        """A daily quota 429 is definite: retrying cannot help, and the
+        reservation is reclaimed so it does not burn an RPD slot."""
+        daily = json.dumps({"error": {
+            "code": 429,
+            "message": "Quota exceeded for requests_per_model_per_day"}})
+        with SequenceStub([(429, daily, "application/json")]) as stub:
+            self.set_gemini_base(stub.port)
+            proc = self.run_router("stream", "--model",
+                                   "models/gemini-flash-lite-latest",
+                                   "--prompt", "hi", "--max-backoff", "1")
+            self.assertEqual(proc.returncode, 1, proc.stderr)
+            self.assertEqual(stub.count, 1)
+            self.assertEqual(json.loads(proc.stderr)["error"], "http_429")
+        with open(os.path.join(self.tmp, "state", "usage.json")) as f:
+            fam = list(json.load(f)["days"].values())[0]["families"]
+        self.assertEqual(fam["gemini-flash-lite"]["requests"], 0)
 
     def test_gemini_body_file_honors_generation_limits(self):
         payload = {"contents": [{"role": "user", "parts": [{"text": "hi"}]}]}

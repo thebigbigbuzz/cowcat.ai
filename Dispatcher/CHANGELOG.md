@@ -3,6 +3,35 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.14.37 — 2026-12-27
+### Added
+- **Quota-wait status frames on `stream --wait`.** While admission sleeps for a
+  full rolling minute window, `stream` writes a
+  `data: {"cowcatStatus": "Rate limit hit; retry shortly - waiting Ns for the
+  Gemini quota window"}` line to stdout before the Gemini SSE passthrough. The
+  frame carries no candidates, so SSE consumers that do not know the field
+  ignore it; the app shows it in the live status line.
+- **Transient provider retries on `stream`.** `stream` now accepts `--retries`
+  (default 2) and `--max-backoff` (default 30s) and retries a transient 429/5xx
+  raised when opening the provider stream, only when no JSON data frame has
+  been relayed yet (no duplicated output). Daily-quota 429s stay definite and
+  their reservation is reclaimed.
+- **Retry-delay hints.** `_retry_after_seconds` takes the `Retry-After` header,
+  else a `retryDelay` or "retry in Ns" value in the error body (used by `call`
+  and `stream` backoff).
+- **Paid-tier limits for the flash families.** `registry.json` gains
+  `paid_rpm`/`paid_rpd` for `gemini-flash` (1,000 / 10,000) and
+  `gemini-flash-lite` (4,000 / 150,000, Tier 1 readings). They apply only when
+  `billing_active` is true.
+
+### Fixed
+- **`--wait` no longer spins on impossible requests.** When one request's
+  estimated input alone exceeds `tpm_input`, `check_quota` returns retry 0
+  with an explanatory reason, so admission fails immediately instead of
+  sleeping out five 65s windows.
+- **`--wait` help text** states that it waits for the rolling quota window
+  (both `call` and `stream`); interactive app callers pass `--wait`.
+
 ## v0.14.36 — 2026-12-27
 ### Added
 - **Credits-exhaustion fallback.** `openai-call` reports HTTP 402 / credit

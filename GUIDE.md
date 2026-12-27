@@ -2,8 +2,8 @@
 
 | | |
 | --- | --- |
-| App version | 0.72.10.53 (dispatcher 0.14.36) |
-| Latest release | v0.72.10.53 (alpha) |
+| App version | 0.72.10.54 (dispatcher 0.14.37) |
+| Latest release | v0.72.10.54 (alpha) |
 | Updated | 2026-12-27 |
 
 ## Welcome
@@ -43,20 +43,20 @@ and smart model routing on top. This guide explains how to use it.
 ## Install
 
 The latest published release is
-[cowcat.ai v0.72.10.53](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.53).
+[cowcat.ai v0.72.10.54](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.54).
 It is an **alpha pre-release**. Both `.pkg` installers are signed with the
 project's Developer ID certificates (**Developer ID Application** for
 `cowcat.ai.app`, **Developer ID Installer** for the package), notarized by Apple,
 and stapled. It is intended for evaluation, not important production work.
 
-1. Download the installer for your Mac. Apple silicon: [cowcat.ai-0.72.10.53-arm64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.53/cowcat.ai-0.72.10.53-arm64.pkg),
-   [cowcat.ai-0.72.10.53-arm64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.53/cowcat.ai-0.72.10.53-arm64.sha256),
-   [cowcat.ai-0.72.10.53-arm64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.53/cowcat.ai-0.72.10.53-arm64.txt).
-   Intel: [cowcat.ai-0.72.10.53-x86_64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.53/cowcat.ai-0.72.10.53-x86_64.pkg),
-   [cowcat.ai-0.72.10.53-x86_64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.53/cowcat.ai-0.72.10.53-x86_64.sha256),
-   [cowcat.ai-0.72.10.53-x86_64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.53/cowcat.ai-0.72.10.53-x86_64.txt).
+1. Download the installer for your Mac. Apple silicon: [cowcat.ai-0.72.10.54-arm64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.54/cowcat.ai-0.72.10.54-arm64.pkg),
+   [cowcat.ai-0.72.10.54-arm64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.54/cowcat.ai-0.72.10.54-arm64.sha256),
+   [cowcat.ai-0.72.10.54-arm64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.54/cowcat.ai-0.72.10.54-arm64.txt).
+   Intel: [cowcat.ai-0.72.10.54-x86_64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.54/cowcat.ai-0.72.10.54-x86_64.pkg),
+   [cowcat.ai-0.72.10.54-x86_64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.54/cowcat.ai-0.72.10.54-x86_64.sha256),
+   [cowcat.ai-0.72.10.54-x86_64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.54/cowcat.ai-0.72.10.54-x86_64.txt).
 2. Verify the download with
-   `shasum -a 256 -c cowcat.ai-0.72.10.53-arm64.sha256` (or the `-x86_64` file).
+   `shasum -a 256 -c cowcat.ai-0.72.10.54-arm64.sha256` (or the `-x86_64` file).
 3. Read the release notes. Only continue if you are comfortable installing
    pre-release software.
 4. Double-click the `.pkg` to install `cowcat.ai.app` in `/Applications`, then
@@ -773,6 +773,6 @@ followed by its hint.
 
 ## Revision history
 
-This guide describes cowcat.ai **0.72.10.53** (dispatcher **0.14.36**), the
+This guide describes cowcat.ai **0.72.10.54** (dispatcher **0.14.37**), the
 current version. Earlier revisions are recorded in the Git history of
 `GUIDE.md` and in the release notes.

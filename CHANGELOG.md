@@ -4,6 +4,35 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.54 — 2026-12-27
+### Fixed
+- **Interactive Gemini chats no longer fail on the free-tier rate window.**
+  A multi-round agent turn on Gemini Flash-Lite can issue more than the free
+  tier's 15 requests/minute (a Google-side cap; raising the local limit would
+  only trade router exit 2 for provider 429s). The app's interactive Gemini
+  `stream` and `call` requests now pass the router's `--wait`: when the rolling
+  minute window (RPM or input-TPM) is full, admission sleeps for the next slot
+  and retries instead of failing the turn. Daily exhaustion still fails fast,
+  and a single request whose input alone exceeds the per-minute token budget
+  now fails immediately instead of waiting out five windows.
+- **Live wait status in chat.** While `stream --wait` sleeps, the router emits
+  an out-of-band `data: {"cowcatStatus": "..."}` frame; the app shows it in the
+  status line (e.g. `Rate limit hit; retry shortly - waiting 12s for the Gemini
+  quota window`) and restores the previous status when the reply starts.
+  Older SSE consumers ignore the frame because it carries no candidates.
+- **`stream` retries transient provider failures.** `stream` accepts
+  `--retries` (default 2) and `--max-backoff` (default 30s) and retries a
+  transient provider 429/5xx raised on open, only when no JSON data frame was
+  relayed yet so output is never duplicated; a daily-quota 429 is never retried
+  and its reservation is reclaimed. Retry hints are read from `Retry-After` or
+  a body `retryDelay` / `retry in Ns` value. Interactive `call` now passes
+  `--wait --retries 2` as well.
+- **Paid-tier limits ready for billing.** The registry now carries
+  `paid_rpm`/`paid_rpd` for the flash families (flash 1,000 RPM / 10,000 RPD;
+  flash-lite 4,000 RPM / 150,000 RPD, Tier 1 readings). They apply only when
+  `billing_active` is set to true after verifying the paid tier in AI Studio;
+  free-tier values are unchanged.
+
 ## v0.72.10.53 — 2026-12-27
 ### Fixed
 - **Hermetic routing tests.** The new own-hardware warning test and slow-model

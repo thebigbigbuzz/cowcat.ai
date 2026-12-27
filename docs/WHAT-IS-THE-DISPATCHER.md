@@ -26,7 +26,7 @@ The lifecycle of a single request follows these steps:
 1.  **Request submission:** The primary agent submits a subtask description and prompt, specifying any technical requirements such as vision or JSON formatting.
 2.  **Model discovery:** The Dispatcher checks available model sources. These include local models in LM Studio on This Mac, connected LM Link devices, local-network llama-swap servers, Gemini, GitHub Copilot models (through your `gh` login, including the server-side Auto router), LM Studio Cloud, Hugging Face, DeepInfra, and any optional open-network endpoints you enabled in Settings.
 3.  **Hard filtering and scoring:** Unqualified models are filtered out based on rules, context size, and privacy settings. The remaining models are scored, producing one primary choice and up to three ranked fallbacks.
-4.  **Quota admission:** The service checks your limits before making any network call. Quotas track requests and input tokens per minute and per day (resetting at midnight Pacific time). If an admission limit is hit, the request is stopped immediately so you do not burn quota.
+4.  **Quota admission:** The service checks your limits before making any network call. Quotas track requests and input tokens per minute and per day (resetting at midnight Pacific time). If a daily admission limit is hit, the request is stopped immediately so you do not burn quota. Interactive chat and research requests instead wait out a full per-minute window (`--wait`) and show the wait in the chat status line, so a multi-round agent turn on free-tier Gemini Flash-Lite does not fail mid-task; a request that alone exceeds the per-minute token budget is still refused at once.
 5.  **Execution:** The Dispatcher runs the request through the selected model provider. If the model fails with a temporary error, the Dispatcher automatically retries or switches models.
 6.  **Handoff delivery:** Once the answer is generated, the Dispatcher marks the job complete and returns the resulting content directly back to your asking chat session.
 
@@ -129,7 +129,7 @@ At the very bottom of the window, a status strip shows the live readiness of you
 
 The Dispatcher is designed to keep external model costs predictable and transparent. Free models and your own hardware are always used first. Paid models are only engaged when you turn on the shared **Paid** switch in the Dispatcher dashboard and the task complexity justifies the cost.
 
-Admission checks calculate request limits and token totals before dialing a provider. If a call is blocked at the gate, it spends zero quota. Similarly, cached answers are served at no cost and consume no quota. A monthly spending cap can also be configured to block paid requests once your budget threshold is reached.
+Admission checks calculate request limits and token totals before dialing a provider. If a call is blocked at the gate, it spends zero quota. Interactive chat and research requests that hit only the rolling per-minute window wait for the next slot instead of failing (with a live status note), and a transient provider 429/5xx on stream open is retried briefly before anything is shown. Similarly, cached answers are served at no cost and consume no quota. A monthly spending cap can also be configured to block paid requests once your budget threshold is reached.
 
 To maintain safety and operational boundaries, the Dispatcher has strict functional limits:
 
@@ -165,4 +165,4 @@ For more controls, provider toggles, and limit settings, open Settings (⌘,).
 
 This page is written from the dispatcher's own technical documentation and checked against the source for each release. If a sentence here disagrees with the app, the app is right: open Settings (⌘,) and check the current version.
 
-Last checked against the dispatcher core in cowcat.ai 0.72.10.53 (dispatcher 0.14.36), 27 December 2026.
+Last checked against the dispatcher core in cowcat.ai 0.72.10.54 (dispatcher 0.14.37), 27 December 2026.

@@ -353,6 +353,35 @@ class RouterTest(unittest.TestCase):
         self.assertEqual(mod._classify_http(429, '{"error":{"message":"slow"}}',
                                             retry_after="5"), "transient")
 
+    def test_retry_after_parsing(self):
+        spec = importlib.util.spec_from_file_location("router_mod", self.router)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        self.assertEqual(mod._retry_after_seconds("7", ""), 7.0)
+        self.assertEqual(mod._retry_after_seconds("bogus", ""), None)
+        self.assertEqual(mod._retry_after_seconds(
+            None, '{"error":{"details":[{"retryDelay":"12.5s"}]}}'), 12.5)
+        self.assertEqual(mod._retry_after_seconds(
+            None, '{"error":{"message":"Please retry in 9s."}}'), 9.0)
+        self.assertEqual(mod._retry_after_seconds(None, "no hint"), None)
+        self.assertEqual(mod._retry_after_seconds("0.1", ""), 0.5)
+
+    def test_paid_tier_limits_activate_with_billing(self):
+        spec = importlib.util.spec_from_file_location("router_mod", self.router)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        with open(self.registry) as f:
+            reg = json.load(f)
+        free = mod.effective_limits(reg, "gemini-flash-lite")
+        self.assertEqual((free["rpm"], free["rpd"]), (15, 500))
+        reg["billing_active"] = True
+        paid = mod.effective_limits(reg, "gemini-flash-lite")
+        self.assertEqual((paid["rpm"], paid["rpd"]), (4000, 150000))
+        flash = mod.effective_limits(reg, "gemini-flash")
+        self.assertEqual((flash["rpm"], flash["rpd"]), (1000, 10000))
+        # Families without paid_* keep their configured limits.
+        self.assertEqual(mod.effective_limits(reg, "gemma4-api")["rpm"], 30)
+
     def test_log_provider_and_unknown_model(self):
         p = self.run_router("log", "--family", "gemini-flash",
                             "--tokens-in", "1000000", "--tokens-out", "0",
@@ -375,6 +404,14 @@ class RouterTest(unittest.TestCase):
                             "--prompt", "x" * 1000)
         self.assertEqual(p.returncode, 2, p.stderr)
         self.assertIn("Token rate limit hit", p.stderr)
+        # A single request above the TPM budget can never fit a window: --wait
+        # must fail fast instead of sleeping out five retry windows.
+        t0 = time.time()
+        w = self.run_router("call", "--model", "models/gemini-flash-lite-latest",
+                            "--prompt", "x" * 1000, "--wait")
+        self.assertEqual(w.returncode, 2, w.stderr)
+        self.assertIn("more than the 100/min budget", w.stderr)
+        self.assertLess(time.time() - t0, 5.0)
 
     def test_duplicate_announce_blocks(self):
         first = self.run_router("announce", "--event", "start",

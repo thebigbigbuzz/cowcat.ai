@@ -1989,6 +1989,12 @@ def check_quota(state, family, limits, day=None, input_tokens=0,
                       if now - datetime.fromisoformat(e["ts"]) < timedelta(minutes=1)]
         used = sum(int(e.get("n", 0)) for e in recent_tok)
         if used + max(0, int(input_tokens)) > tpm:
+            if max(0, int(input_tokens)) > tpm:
+                # One request alone exceeds the per-minute budget: waiting out
+                # the window can never admit it, so do not sleep on --wait.
+                return False, ("Token rate limit hit: this request needs ~%d "
+                               "input tokens, more than the %d/min budget"
+                               % (max(0, int(input_tokens)), tpm)), 0
             oldest = min(datetime.fromisoformat(e["ts"]) for e in recent_tok) \
                 if recent_tok else now
             return False, "Token rate limit hit; retry shortly", \
@@ -3239,9 +3245,32 @@ def _backoff_delay(attempt, retry_after, max_backoff):
     if retry_after:
         try:
             return min(float(retry_after), max_backoff)
-        except ValueError:
+        except (TypeError, ValueError):
             pass
     return min(max_backoff, (2 ** attempt) + random.uniform(0, 0.5))
+
+
+def _retry_after_seconds(retry_after_header, body):
+    """Seconds to wait before retrying a transient 429/5xx response.
+
+    Prefers the Retry-After header, then the delay Google includes in the
+    error details (`"retryDelay": "9s"`) or prose ("Please retry in 9.5s").
+    A parsed hint must not shorten the wait below half a second.
+    """
+    if retry_after_header:
+        try:
+            return max(0.5, float(retry_after_header))
+        except (TypeError, ValueError):
+            pass
+    if body:
+        m = re.search(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"', body) \
+            or re.search(r'retry (?:in|after) (\d+(?:\.\d+)?)\s*s', body, re.I)
+        if m:
+            try:
+                return max(0.5, float(m.group(1)))
+            except ValueError:
+                pass
+    return None
 
 
 # ---------------------------------------------------------------- mobile ---
@@ -3532,7 +3561,8 @@ def cmd_call(args):
             break
         except urllib.error.HTTPError as e:
             err_body = e.read().decode("utf-8", errors="replace")[:800]
-            retry_after = e.headers.get("Retry-After")
+            retry_after = _retry_after_seconds(e.headers.get("Retry-After"),
+                                               err_body)
             if _classify_http(e.code, err_body, retry_after) == "transient" \
                     and attempt < args.retries:
                 attempt += 1
@@ -3645,6 +3675,21 @@ def cmd_call(args):
     return 0
 
 
+def _stream_status(message):
+    """Emit one out-of-band SSE status frame on stdout.
+
+    The cowcat.ai app shows `cowcatStatus` in its live status line while the
+    router waits for a rolling quota window. The frame carries no candidates,
+    so SSE consumers that do not know the field ignore it.
+    """
+    frame = "data: " + json.dumps({"cowcatStatus": message}) + "\n\n"
+    try:
+        sys.stdout.write(frame)
+        sys.stdout.flush()
+    except (BrokenPipeError, OSError):
+        pass
+
+
 def cmd_stream(args):
     """Stream Gemini SSE through stdout while the router owns quota/gate/ledger.
 
@@ -3732,6 +3777,7 @@ def cmd_stream(args):
     enforce_bounds(fam, estimated_input, klass=klass)
     enforce_loop_guard(fam, request_fingerprint(fam, model, body))
     rid = None
+    retry_s = 0
     for _ in range(5):
         with state_lock():
             st = load_state()
@@ -3759,7 +3805,10 @@ def cmd_stream(args):
                 break
         if retry_s <= 0 or not args.wait:
             fail(EXIT_QUOTA, "quota", reason, family=fam)
-        time.sleep(min(retry_s, 65.0))
+        wait_s = min(retry_s, 65.0)
+        _stream_status("%s - waiting %ds for the Gemini quota window"
+                       % (reason, max(1, int(round(wait_s)))))
+        time.sleep(wait_s)
     if rid is None:
         fail(EXIT_QUOTA, "quota",
              "still over per-minute limit after retries", family=fam)
@@ -3767,73 +3816,94 @@ def cmd_stream(args):
     _install_termination_handler()
     url = "%s/%s:streamGenerateContent?alt=sse" % (
         API_BASE, urllib.parse.quote(model))
-    req = urllib.request.Request(
-        url, data=json.dumps(body).encode("utf-8"),
-        headers={"Content-Type": "application/json", "x-goog-api-key": key})
-    t0 = time.time()
-    usage = {}
-    actual_model = model
-    finish = None
-    text_len = 0
-    got_data = False
-    try:
-        with _http_open(req, args.timeout) as resp:
-            while True:
-                raw = resp.readline()
-                if not raw:
-                    break
-                line = raw.decode("utf-8", errors="replace")
-                sys.stdout.write(line)
-                sys.stdout.flush()
-                stripped = line.strip()
-                if not stripped.startswith("data:"):
-                    continue
-                payload = stripped[5:].strip()
-                if not payload or payload == "[DONE]":
-                    continue
-                try:
-                    obj = json.loads(payload)
-                except ValueError:
-                    continue
-                if obj.get("error"):
-                    settle_failed(rid, "stream error")
-                    fail(EXIT_FAIL, "stream_error",
-                         json.dumps(obj.get("error"))[:800], reservation=rid)
-                if obj.get("usageMetadata"):
-                    usage = obj["usageMetadata"]
-                if obj.get("modelVersion"):
-                    actual_model = obj["modelVersion"]
-                for cand in obj.get("candidates") or []:
-                    finish = cand.get("finishReason") or finish
-                    for part in (cand.get("content", {}) or {}).get("parts") or []:
-                        if isinstance(part, dict) and "text" in part:
-                            text_len += len(part["text"])
-                    got_data = True
-    except urllib.error.HTTPError as e:
-        err_body = e.read().decode("utf-8", errors="replace")[:800]
-        settle_failed(rid, "HTTP %d" % e.code)
-        fail(EXIT_FAIL, "http_%d" % e.code, err_body, reservation=rid)
-    except TimeoutError:
-        settle_unknown(rid, "stream timeout: delivery uncertain")
-        fail(EXIT_FAIL, "timeout",
-             "stream timed out after partial output; reservation kept as unknown",
-             reservation=rid)
-    except urllib.error.URLError as e:
-        reason_txt = str(getattr(e, "reason", e))
-        low = reason_txt.lower()
-        pre_delivery = any(k in low for k in
-                           ("refused", "name or service", "nodename", "getaddrinfo"))
-        if pre_delivery and not got_data:
-            settle_failed(rid, "connection failed pre-delivery")
-        else:
-            settle_unknown(rid, "stream connection error: delivery uncertain")
-        fail(EXIT_FAIL, "network", reason_txt, reservation=rid)
-    except Exception as e:  # noqa: BLE001 - ambiguous transport failure
-        settle_unknown(rid, "stream exception: delivery uncertain")
-        fail(EXIT_FAIL, "stream_exception", str(e), reservation=rid)
-    except KeyboardInterrupt:
-        settle_unknown(rid, "interrupted mid-stream")
-        raise
+    attempt = 0
+    while True:
+        req = urllib.request.Request(
+            url, data=json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json", "x-goog-api-key": key})
+        t0 = time.time()
+        usage = {}
+        actual_model = model
+        finish = None
+        text_len = 0
+        got_data = False
+        relayed = False  # any SSE byte already written to stdout this attempt
+        try:
+            with _http_open(req, args.timeout) as resp:
+                while True:
+                    raw = resp.readline()
+                    if not raw:
+                        break
+                    line = raw.decode("utf-8", errors="replace")
+                    sys.stdout.write(line)
+                    sys.stdout.flush()
+                    stripped = line.strip()
+                    if not stripped.startswith("data:"):
+                        continue
+                    payload = stripped[5:].strip()
+                    if not payload or payload == "[DONE]":
+                        continue
+                    try:
+                        obj = json.loads(payload)
+                    except ValueError:
+                        continue
+                    # Only a relayed JSON data frame (real output) makes a
+                    # retry unsafe; comments and empty keepalives do not.
+                    relayed = True
+                    if obj.get("error"):
+                        settle_failed(rid, "stream error")
+                        fail(EXIT_FAIL, "stream_error",
+                             json.dumps(obj.get("error"))[:800], reservation=rid)
+                    if obj.get("usageMetadata"):
+                        usage = obj["usageMetadata"]
+                    if obj.get("modelVersion"):
+                        actual_model = obj["modelVersion"]
+                    for cand in obj.get("candidates") or []:
+                        finish = cand.get("finishReason") or finish
+                        for part in (cand.get("content", {}) or {}).get("parts") or []:
+                            if isinstance(part, dict) and "text" in part:
+                                text_len += len(part["text"])
+                        got_data = True
+            break
+        except urllib.error.HTTPError as e:
+            # The failure happened before any SSE bytes were relayed, so a
+            # transient provider 429/5xx can be retried on the same slot
+            # without duplicating output. A per-minute 429 retries; a daily
+            # quota 429 is definite and fails immediately (see _classify_http).
+            err_body = e.read().decode("utf-8", errors="replace")[:800]
+            retry_after = _retry_after_seconds(e.headers.get("Retry-After"),
+                                               err_body)
+            if _classify_http(e.code, err_body, retry_after) == "transient" \
+                    and not relayed \
+                    and attempt < getattr(args, "retries", 2):
+                attempt += 1
+                _bump_attempts(rid)
+                time.sleep(_backoff_delay(attempt, retry_after,
+                                          getattr(args, "max_backoff", 30.0)))
+                continue
+            settle_failed(rid, "HTTP %d" % e.code)
+            fail(EXIT_FAIL, "http_%d" % e.code, err_body, reservation=rid)
+        except TimeoutError:
+            settle_unknown(rid, "stream timeout: delivery uncertain")
+            fail(EXIT_FAIL, "timeout",
+                 "stream timed out after partial output; reservation kept as unknown",
+                 reservation=rid)
+        except urllib.error.URLError as e:
+            reason_txt = str(getattr(e, "reason", e))
+            low = reason_txt.lower()
+            pre_delivery = any(k in low for k in
+                               ("refused", "name or service", "nodename", "getaddrinfo"))
+            if pre_delivery and not got_data:
+                settle_failed(rid, "connection failed pre-delivery")
+            else:
+                settle_unknown(rid, "stream connection error: delivery uncertain")
+            fail(EXIT_FAIL, "network", reason_txt, reservation=rid)
+        except Exception as e:  # noqa: BLE001 - ambiguous transport failure
+            settle_unknown(rid, "stream exception: delivery uncertain")
+            fail(EXIT_FAIL, "stream_exception", str(e), reservation=rid)
+        except KeyboardInterrupt:
+            settle_unknown(rid, "interrupted mid-stream")
+            raise
 
     if not got_data:
         settle_unknown(rid, "empty stream")
@@ -14455,7 +14525,8 @@ def main():
     sp.add_argument("--thinking-budget", type=int)
     sp.add_argument("--no-thinking", action="store_true",
                     help="skip the reasoning phase (same as --thinking-budget 0)")
-    sp.add_argument("--wait", action="store_true")
+    sp.add_argument("--wait", action="store_true",
+                    help="wait for the rolling quota window instead of failing")
     sp.add_argument("--timeout", type=int, default=120)
     sp.add_argument("--retries", type=int, default=0,
                     help="retries for transient 429/5xx/pre-delivery failures")
@@ -14524,7 +14595,11 @@ def main():
     sp.add_argument("--max-output-tokens", type=int)
     sp.add_argument("--thinking-budget", type=int)
     sp.add_argument("--timeout", type=int, default=120)
-    sp.add_argument("--wait", action="store_true")
+    sp.add_argument("--wait", action="store_true",
+                    help="wait for the rolling quota window instead of failing")
+    sp.add_argument("--retries", type=int, default=2,
+                    help="retries for transient provider 429/5xx on stream open")
+    sp.add_argument("--max-backoff", type=float, default=30.0)
     sp.add_argument("--approval-topic")
     sp.add_argument("--allow-self-approval", action="store_true")
     sp.add_argument("--allow-corrupt-reset", action="store_true")
