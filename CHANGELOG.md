@@ -4,6 +4,23 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.55 — 2026-12-27
+### Fixed
+- **Failed turns no longer answer out of sequence.** A turn that failed (error
+  notice), was stopped before any reply, or was cut off mid tool loop left its
+  user message in the transcript with no final answer. Model history filtered
+  out the error notice but kept the dangling query (and any partial tool
+  rounds), so the next request sent consecutive unanswered user turns and the
+  model answered the old query during a later interaction — seen live when a
+  failed “Reply with BANANA.” test came back at the top of the next reply.
+  `ChatModel.modelHistory(from:turnStartIndex:)` now sends only completed turns
+  (a real user query followed by a final, non-error, tool-call-free assistant
+  reply) plus the current turn and its tool rounds; incomplete turns stay
+  visible in the transcript for the user. Dispatcher user notices are still
+  delivered in order, and a notice wake never resurrects a failed query.
+  Regenerate still re-sends the last query. New `--ui-test` checks cover the
+  live scenario, stopped turns, current-turn tool rounds and notice ordering.
+
 ## v0.72.10.54 — 2026-12-27
 ### Fixed
 - **Interactive Gemini chats no longer fail on the free-tier rate window.**

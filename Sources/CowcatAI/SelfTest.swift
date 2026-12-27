@@ -1279,6 +1279,84 @@ enum SelfTest {
             StoredMessage.self,
             from: JSONEncoder().encode(storedError)))?.isError == true
         checks["error_message_roundtrip"] = decodedError
+        // Incomplete turns never reach the model. Reproduces the live session
+        // where a quota-failed tool turn and a failed "Reply with BANANA."
+        // query sat unanswered before the next user message; the model answered
+        // the old query at the top of the new reply.
+        func historyMsg(_ role: ChatModel.Role, _ text: String,
+                        toolCalls: [ToolCall] = [], isError: Bool = false,
+                        isNotice: Bool = false) -> ChatModel.Message {
+            ChatModel.Message(role: role, text: text, toolCalls: toolCalls,
+                              isError: isError, isNotice: isNotice)
+        }
+        let historyCall = ToolCall(id: "c1", name: "run_shell", arguments: "{}")
+        let failedTurns: [ChatModel.Message] = [
+            historyMsg(.user, "check fat bob's status please."),
+            historyMsg(.assistant, "Fat Bob is online."),
+            historyMsg(.user, "fat bob is reported down in this app's settings."),
+            historyMsg(.assistant, "I will inspect the settings.",
+                       toolCalls: [historyCall]),
+            historyMsg(.tool, "exit 0"),
+            historyMsg(.assistant, "router quota (exit 2): Rate limit hit",
+                       isError: true),
+            historyMsg(.user, "This is a test. Reply with BANANA."),
+            historyMsg(.assistant, "router unreachable (exit 1)", isError: true),
+            historyMsg(.user, "Check status of llama-swap server jaspurr"),
+            historyMsg(.assistant, ""),  // trailing stream placeholder
+        ]
+        let failedHistory = ChatModel.modelHistory(
+            from: failedTurns, turnStartIndex: failedTurns.count - 1)
+        checks["incomplete_turn_dropped_from_history"] =
+            failedHistory.map(\.content) == [
+                "check fat bob's status please.", "Fat Bob is online.",
+                "Check status of llama-swap server jaspurr",
+            ]
+            && failedHistory.map(\.role) == ["user", "assistant", "user"]
+            && !failedHistory.contains { $0.content.contains("BANANA") }
+        // The current turn's own tool round stays in the request.
+        let toolRound: [ChatModel.Message] = [
+            historyMsg(.user, "read a file"),
+            historyMsg(.assistant, "[tool] run_shell", toolCalls: [historyCall]),
+            historyMsg(.tool, "file body"),
+            historyMsg(.assistant, ""),
+        ]
+        let toolHistory = ChatModel.modelHistory(from: toolRound, turnStartIndex: 1)
+        checks["current_turn_tool_round_kept"] =
+            toolHistory.count == 3
+            && toolHistory[1].toolCalls?.first?.name == "run_shell"
+            && toolHistory[2].role == "tool"
+        // Stopped before any reply: the dangling query is dropped; a stopped
+        // reply that already produced visible text stays (so "continue" works).
+        let stoppedEmpty: [ChatModel.Message] = [
+            historyMsg(.user, "first"), historyMsg(.user, "second"),
+            historyMsg(.assistant, ""),
+        ]
+        let stoppedPartial: [ChatModel.Message] = [
+            historyMsg(.user, "first"), historyMsg(.assistant, "partial answer"),
+            historyMsg(.user, "continue"), historyMsg(.assistant, ""),
+        ]
+        checks["stopped_turn_history"] =
+            ChatModel.modelHistory(from: stoppedEmpty, turnStartIndex: 2)
+                .map(\.content) == ["second"]
+            && ChatModel.modelHistory(from: stoppedPartial, turnStartIndex: 3)
+                .map(\.content) == ["first", "partial answer", "continue"]
+        // Dispatcher notices travel in order; a notice wake (no new user
+        // message) never resurrects a failed query before it.
+        let wakeNotice = historyMsg(.user, "DISPATCHER: done", isNotice: true)
+        let noticeFlow: [ChatModel.Message] = [
+            historyMsg(.user, "q"), historyMsg(.assistant, "ok"), wakeNotice,
+            historyMsg(.user, "next"), historyMsg(.assistant, ""),
+        ]
+        let wakeFlow: [ChatModel.Message] = [
+            historyMsg(.user, "failed q"),
+            historyMsg(.assistant, "boom", isError: true),
+            wakeNotice, historyMsg(.assistant, ""),
+        ]
+        checks["notice_history_in_order"] =
+            ChatModel.modelHistory(from: noticeFlow, turnStartIndex: 4)
+                .map(\.content) == ["q", "ok", "DISPATCHER: done", "next"]
+            && ChatModel.modelHistory(from: wakeFlow, turnStartIndex: 3)
+                .map(\.content) == ["DISPATCHER: done"]
         // A credits failure carries the router's free/local fallback model; a
         // generic provider failure must never claim to have one.
         let creditsFailure = RouterClient.failure(

@@ -183,6 +183,78 @@ final class ChatModel: ObservableObject {
             }
     }
 
+    /// One completed user turn (the query, its tool rounds and its final
+    /// reply). A turn that ended in an error notice, was stopped before
+    /// replying, or was cut off mid tool loop is dropped from the model's
+    /// history but stays in the transcript for the user.
+    nonisolated static func completedHistory(_ stored: [Message]) -> [Message] {
+        var out: [Message] = []
+        var index = 0
+        while index < stored.count {
+            let message = stored[index]
+            guard message.role == .user, !message.isNotice else {
+                // Dispatcher notices and any leading non-user entries stay.
+                out.append(message)
+                index += 1
+                continue
+            }
+            var end = index + 1
+            var answered = false
+            var failed = false
+            while end < stored.count {
+                let next = stored[end]
+                if next.role == .user { break }  // next query or notice
+                if next.role == .assistant {
+                    if next.isError {
+                        failed = true
+                    } else if !next.isNotice, next.toolCalls.isEmpty,
+                              !next.text.trimmingCharacters(
+                                  in: .whitespacesAndNewlines).isEmpty {
+                        answered = true
+                    }
+                }
+                end += 1
+            }
+            if answered && !failed {
+                out.append(contentsOf: stored[index..<end])
+            }
+            index = end
+        }
+        return out
+    }
+
+    /// The model-facing history for one request.
+    ///
+    /// Only completed turns travel, plus the turn that triggered this run
+    /// (`turnStartIndex - 1` is its trigger — the just-sent user query, a
+    /// regenerated query or a dispatcher notice — and everything up to the
+    /// trailing assistant placeholder is that turn's live work). Error
+    /// notices and assistant notices are UI text and are filtered out;
+    /// user-role dispatcher notices still travel. Without dropping incomplete
+    /// turns, a failed request stays in the transcript with no answer and the
+    /// model treats it as still open, answering the old query out of sequence
+    /// during a later turn.
+    nonisolated static func modelHistory(from messages: [Message],
+                                         turnStartIndex: Int) -> [ChatMessage] {
+        let count = messages.count
+        guard count > 0 else { return [] }
+        let boundary = max(0, min(turnStartIndex - 1, count))
+        var stored = completedHistory(Array(messages[..<boundary]))
+        // messages[count - 1] is the empty assistant placeholder this request
+        // just appended; from the trigger to it is the current turn.
+        if boundary < count - 1 {
+            stored.append(contentsOf: messages[boundary..<(count - 1)])
+        }
+        return stored
+            .filter { !$0.isError && !($0.isNotice && $0.role == .assistant) }
+            .map {
+                ChatMessage(role: $0.role.rawValue, content: $0.text,
+                            toolCallId: $0.toolCallId,
+                            toolCalls: $0.toolCalls.isEmpty ? nil : $0.toolCalls,
+                            name: $0.toolName)
+            }
+    }
+
     @Published var messages: [Message] = []
     /// Per-pane scroll state: the three transcript panes scroll independently.
     let conversationScroll = PaneScrollState()
@@ -2334,9 +2406,10 @@ final class ChatModel: ObservableObject {
             // of the request so a failed turn does not poison the next one.
             // The assistant notice announcing a credits fallback is UI text
             // too; only user-role dispatcher notices still travel to the model.
-            let rawHistory = messages.dropLast()
-                .filter { !$0.isError && !($0.isNotice && $0.role == .assistant) }
-                .map { chatMessage($0) }
+            // Incomplete turns (failed/stopped/cut off) are dropped whole so
+            // their unanswered query is never re-answered out of sequence.
+            let rawHistory = ChatModel.modelHistory(from: messages,
+                                                    turnStartIndex: turnStartIndex)
             // Never send more than the model can hold: an over-long prompt
             // surfaces as a connection/HTTP error and loses the turn. The
             // budget covers the WHOLE request: system prefixes and the tool
@@ -2857,13 +2930,6 @@ final class ChatModel: ObservableObject {
             review = .malformed(reason: reviewerNote)
         }
         return review
-    }
-
-    private func chatMessage(_ m: Message) -> ChatMessage {
-        ChatMessage(role: m.role.rawValue, content: m.text,
-                    toolCallId: m.toolCallId,
-                    toolCalls: m.toolCalls.isEmpty ? nil : m.toolCalls,
-                    name: m.toolName)
     }
 
     // MARK: - Sessions (workspace-local persistence)
