@@ -203,7 +203,7 @@ strict host-key checking; no LAN bind; `tailscale serve` not required.
 
 | Item | State | Notes |
 | --- | --- | --- |
-| Sensitive button GitHub page | Pending (docs/SENSITIVE.md is authoritative) | README and SECURITY link [`docs/SENSITIVE.md`](SENSITIVE.md) directly; publishing it as a dedicated GitHub wiki/Pages page is still open if wanted. The document is the canonical statement of what Sensitive mode can and cannot do from a security standpoint. |
+| Sensitive button documentation | Resolved in-repo | README and SECURITY link [`docs/SENSITIVE.md`](SENSITIVE.md) directly; it is the canonical security definition of what Sensitive mode can and cannot do. No separate GitHub wiki/Pages page is required. |
 | Notarized distribution | Deferred | Current releases use the project's stable development identity (not notarized); first launch needs right-click Open. Notarization via `COWCAT_AI_NOTARIZE=1` when the notary profile is configured |
 | Peer workspace access | Not started | Read-only browse and chat between cowcat.ai instances over the LAN; design and plan written |
 | Agent-orchestrated workers and research | Future milestone | Primary agents can set up and determine workers with the help of the dispatcher, and initiate deep research jobs directly from the main window. Dispatched jobs are text-only today; tool-enabled workers require the ToolRegistry/ToolPolicy and taint-gate path (see M8) |

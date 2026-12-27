@@ -1,9 +1,14 @@
 # cowcat.ai
 
+[![CI](https://github.com/thebigbigbuzz/cowcat.ai/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/thebigbigbuzz/cowcat.ai/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/thebigbigbuzz/cowcat.ai?include_prereleases&label=release)](https://github.com/thebigbigbuzz/cowcat.ai/releases/latest)
+[![Platforms](https://img.shields.io/badge/platforms-arm64%20%7C%20x86__64-blue)](#made-for-macos)
+[![License](https://img.shields.io/github/license/thebigbigbuzz/cowcat.ai)](LICENSE)
+
 **A native AI workspace for your Mac — Apple silicon and Intel, both officially
-supported.** Chat with the models you
-already use, give an agent a job, run cited research, and route background work—
-without an Electron shell or a Chromium runtime getting in the way.
+supported.** Chat with the models you already use, give an agent a job, run
+cited research, and route background work—without an Electron shell or a
+Chromium runtime getting in the way.
 
 [Download v0.72.10.50](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.50) ·
 [User guide](GUIDE.md) · [Build from source](#build-from-source) ·
@@ -31,10 +36,9 @@ cowcat.ai is under active development; see the [changelog](CHANGELOG.md) and
   the primary agent and the dispatcher on This Mac or a fully LAN-only server,
   and blocks every WAN model and API used by cowcat.ai — Gemini, cloud,
   open-network, public endpoints, and LM Link. A LAN model is flagged with a
-  warning so you always know where the prompt runs. **Note:** a dedicated
-  **Sensitive** page will be generated and published on GitHub; its source is
-  [docs/SENSITIVE.md](docs/SENSITIVE.md), which states clearly what Sensitive
-  mode can and cannot do from a security standpoint.
+  warning so you always know where the prompt runs. The canonical security
+  definition of what Sensitive mode can and cannot do is
+  [docs/SENSITIVE.md](docs/SENSITIVE.md).
 - **An agent that works where you choose.** Ask it to read files, draft changes,
   or run commands inside a project workspace. Writes and commands require
   approval under the default policy, and workspace boundaries block file escapes.
