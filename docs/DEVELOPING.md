@@ -51,6 +51,14 @@ Key runtime pieces:
   `memory_*` tools) and `MemoryAccess.swift` (layout under
   `~/Documents/Master-Memory`, workspace stores, per-workspace grants,
   migration). See [MEMORY.md](MEMORY.md).
+- **Google Drive connector** — `GoogleDriveAuth.swift` (OAuth 2.0 desktop flow,
+  PKCE, `127.0.0.1` loopback listener, Keychain token store),
+  `GoogleDriveClient.swift` (Drive API v3 REST, multipart/resumable uploads,
+  exports, retries), `GoogleDriveTools.swift` (`google_drive`,
+  `google_drive_permissions`, `google_drive_activity`), and
+  `ConnectorsSettingsView.swift` (Settings → Connectors). Drive results are
+  tagged sensitive and gated by `SensitiveContentGate`. See
+  [GOOGLE-DRIVE.md](GOOGLE-DRIVE.md).
 
 ## Build and run
 
@@ -115,6 +123,7 @@ runs the full registered set:
 .build/debug/CowcatAI --device-policy-test  --import-lmstudio-test
 .build/debug/CowcatAI --always-allow-test   --dispatcher-log-test
 .build/debug/CowcatAI --discovery-test      --stream-tail-test
+.build/debug/CowcatAI --google-drive-test
 ```
 
 Live/networked checks are allowlisted in `scripts/release_check.sh` and run

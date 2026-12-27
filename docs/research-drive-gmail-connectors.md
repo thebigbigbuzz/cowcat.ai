@@ -2,6 +2,12 @@
 
 Date 2026-12-18 · Status: research + recommendation (nothing built yet)
 
+> **Update 2026-12-27:** the Google Drive connector shipped as a native Swift
+> integration (OAuth 2.0 for Desktop Apps + Drive API v3 REST, full `drive`
+> scope, three model tools, Sensitive-mode block, local-only content taint)
+> rather than the Python dispatcher bridge recommended below. See
+> [GOOGLE-DRIVE.md](GOOGLE-DRIVE.md). Gmail remains unbuilt.
+
 ## What cowcat.ai already has
 
 - **A broker path for tools.** `DispatcherTools` exposes tools the model can call

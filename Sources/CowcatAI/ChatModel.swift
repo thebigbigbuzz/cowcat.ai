@@ -27,11 +27,15 @@ struct StoredMessage: Codable {
     var createdAt: Date? = nil
     /// Total wall-clock work time for the turn that produced the reply.
     var workDuration: Double? = nil
+    /// A tool result carrying content that must stay on this device or the
+    /// trusted LAN (Google Drive metadata/content). Persisted so a reloaded
+    /// chat stays local-only.
+    var sensitive: Bool = false
 
     enum CodingKeys: String, CodingKey {
         case role, text, toolCallId, toolName, toolCalls
         case order, reasoning, hidden, toolStdOut, toolStdErr, exitCode, cancelled, isError
-        case isNotice, createdAt, workDuration
+        case isNotice, createdAt, workDuration, sensitive
     }
 
     init(role: String, text: String, toolCallId: String? = nil, toolName: String? = nil,
@@ -39,14 +43,14 @@ struct StoredMessage: Codable {
          hidden: Bool = false, toolStdOut: String? = nil, toolStdErr: String? = nil,
          exitCode: Int? = nil, cancelled: Bool = false, isError: Bool = false,
          createdAt: Date? = nil, workDuration: Double? = nil,
-         isNotice: Bool = false) {
+         isNotice: Bool = false, sensitive: Bool = false) {
         self.role = role; self.text = text; self.toolCallId = toolCallId
         self.toolName = toolName; self.toolCalls = toolCalls
         self.order = order; self.reasoning = reasoning; self.hidden = hidden
         self.toolStdOut = toolStdOut; self.toolStdErr = toolStdErr; self.exitCode = exitCode
         self.cancelled = cancelled; self.isError = isError
         self.createdAt = createdAt; self.workDuration = workDuration
-        self.isNotice = isNotice
+        self.isNotice = isNotice; self.sensitive = sensitive
     }
 
     init(from decoder: Decoder) throws {
@@ -67,6 +71,7 @@ struct StoredMessage: Codable {
         isNotice = try c.decodeIfPresent(Bool.self, forKey: .isNotice) ?? false
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt)
         workDuration = try c.decodeIfPresent(Double.self, forKey: .workDuration)
+        sensitive = try c.decodeIfPresent(Bool.self, forKey: .sensitive) ?? false
     }
 }
 
@@ -138,6 +143,9 @@ final class ChatModel: ObservableObject {
         /// while the pane is idle; rendered as DISPATCHER, sent as a normal
         /// user turn so every provider accepts it as the latest message.
         var isNotice: Bool = false
+        /// A tool result carrying content restricted to this device / LAN
+        /// (Google Drive metadata or content). Keeps the chat off WAN models.
+        var sensitive: Bool = false
         /// Reply completion time, shown as a small note under the reply.
         var createdAt: Date? = nil
         /// Total work time for the turn that produced the reply.
@@ -170,7 +178,7 @@ final class ChatModel: ObservableObject {
                 Message(role: Role(rawValue: $0.role) ?? .assistant, text: $0.text,
                         toolCallId: $0.toolCallId, toolName: $0.toolName,
                         toolCalls: $0.toolCalls ?? [], isError: $0.isError,
-                        isNotice: $0.isNotice,
+                        isNotice: $0.isNotice, sensitive: $0.sensitive,
                         createdAt: $0.createdAt, workDuration: $0.workDuration)
             }
     }
@@ -229,6 +237,10 @@ final class ChatModel: ObservableObject {
             status = "Sensitive mode: only on-device or LAN-only models are allowed (WAN blocked)"
             return
         }
+        if let violation = sensitiveContentViolation(modelId: id) {
+            status = violation
+            return
+        }
         selectedModel = id
     }
 
@@ -278,6 +290,22 @@ final class ChatModel: ObservableObject {
             return "Sensitive mode is on - only on-device or LAN-only models are allowed (WAN blocked)."
         }
         return nil
+    }
+
+    /// True once any tool result in this chat was tagged sensitive (Google
+    /// Drive metadata or content). The taint is permanent for the chat: an
+    /// assistant reply may already summarise the file, and stored history is
+    /// replayed on every later turn.
+    var hasSensitiveToolContent: Bool {
+        messages.contains { $0.sensitive }
+    }
+
+    /// Why the selected model cannot see this chat's sensitive content, or
+    /// nil. Drive content stays on This Mac or the trusted LAN — it may never
+    /// reach a WAN-hosted model.
+    func sensitiveContentViolation(modelId: String? = nil) -> String? {
+        SensitiveContentGate.violation(hasSensitiveContent: hasSensitiveToolContent,
+                                       scope: sensitiveScope(modelId ?? selectedModel))
     }
 
     /// Reconcile this pane with Sensitive mode: leave a WAN workspace and pick
@@ -1555,6 +1583,10 @@ final class ChatModel: ObservableObject {
             status = "error: \(violation)"
             return
         }
+        if let violation = sensitiveContentViolation() {
+            status = "error: \(violation)"
+            return
+        }
         input = ""
         // A new turn always follows its output from the start, even if the
         // pane was detached to read earlier text.
@@ -1580,6 +1612,10 @@ final class ChatModel: ObservableObject {
               messages.contains(where: { $0.role == .user && !$0.isNotice }),
               !selectedModel.isEmpty else { return }
         if let violation = sensitiveModeViolation() {
+            status = "error: \(violation)"
+            return
+        }
+        if let violation = sensitiveContentViolation() {
             status = "error: \(violation)"
             return
         }
@@ -1655,6 +1691,10 @@ final class ChatModel: ObservableObject {
             status = "error: \(violation)"
             return
         }
+        if let violation = sensitiveContentViolation() {
+            status = "error: \(violation)"
+            return
+        }
         syncDispatcherIdentity()
         thinking = ""
         pendingThinking = ""
@@ -1724,6 +1764,9 @@ final class ChatModel: ObservableObject {
                     // the app-wide global after another window changes it.
                     let toolWorkspace = self.workspaceURL
                     let toolWorkspaceID = RouterClient.sanitizedWorkspaceID(self.activeWorkspaceID)
+                    // A Drive-tainted chat stays local: dispatcher delegation
+                    // could route the prompt to a WAN model.
+                    let localOnlyContent = self.hasSensitiveToolContent
                     var result: ToolResult
                     if approved {
                         self.status = "running \(call.name)..."
@@ -1731,7 +1774,8 @@ final class ChatModel: ObservableObject {
                             await registry.executeAny(name: call.name,
                                                       argumentsJSON: call.arguments,
                                                       workspace: toolWorkspace,
-                                                      workspaceID: toolWorkspaceID)
+                                                      workspaceID: toolWorkspaceID,
+                                                      localOnlyContent: localOnlyContent)
                         }.value
                     } else {
                         result = .error(deniedReason
@@ -1745,7 +1789,8 @@ final class ChatModel: ObservableObject {
                     guard token == self.runToken, !Task.isCancelled else { return }
                     self.messages.append(Message(role: .tool, text: result.text,
                                                  toolCallId: call.id,
-                                                 toolName: call.name))
+                                                 toolName: call.name,
+                                                 sensitive: result.isSensitive))
                     self.refreshTranscript()
                     self.noteDispatcherTraffic(call: call, result: result)
                 }
@@ -2233,6 +2278,11 @@ final class ChatModel: ObservableObject {
             recordError(violation)
             return []
         }
+        if let violation = sensitiveContentViolation(modelId: effectiveModelId) {
+            status = "error: \(violation)"
+            recordError(violation)
+            return []
+        }
         let (provider, modelName) = AppModel.parse(effectiveModelId)
         guard token == runToken else { return [] }
         messages.append(Message(role: .assistant, text: ""))
@@ -2588,10 +2638,12 @@ final class ChatModel: ObservableObject {
         let registry = tools
         let toolWorkspace = workspaceURL
         let toolWorkspaceID = RouterClient.sanitizedWorkspaceID(activeWorkspaceID)
+        let localOnlyContent = hasSensitiveToolContent
         return await Task.detached(priority: .userInitiated) {
             await registry.executeAny(name: call.name, argumentsJSON: call.arguments,
                                       workspace: toolWorkspace,
-                                      workspaceID: toolWorkspaceID)
+                                      workspaceID: toolWorkspaceID,
+                                      localOnlyContent: localOnlyContent)
         }.value
     }
 
@@ -3047,7 +3099,7 @@ final class ChatModel: ObservableObject {
                               toolCalls: $0.toolCalls.isEmpty ? nil : $0.toolCalls,
                               isError: $0.isError,
                               createdAt: $0.createdAt, workDuration: $0.workDuration,
-                              isNotice: $0.isNotice)
+                              isNotice: $0.isNotice, sensitive: $0.sensitive)
             },
             updated: Date(),
             reasoning: reason,

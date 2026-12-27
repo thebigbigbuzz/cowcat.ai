@@ -397,3 +397,21 @@ enum SensitiveModePolicy {
               workspaceKind: workspaceKind, baseURL: baseURL) != .blocked
     }
 }
+
+/// Content-taint policy for tool results that carry Drive (or similar)
+/// service data. Unlike Sensitive mode (a global egress switch), this applies
+/// to one conversation once a sensitive tool result enters it: the history
+/// may be replayed on every later turn, so the chat is pinned to This Mac or
+/// the trusted LAN and WAN-hosted models are refused with a plain reason.
+enum SensitiveContentGate {
+    static let violationMessage = "This chat contains Google Drive content, which stays on This Mac or the LAN. Pick an on-device or LAN-only model (WAN models are blocked for this chat)."
+
+    static func violation(hasSensitiveContent: Bool,
+                          scope: SensitiveModePolicy.Scope) -> String? {
+        guard hasSensitiveContent else { return nil }
+        switch scope {
+        case .onDevice, .lan: return nil
+        case .blocked: return violationMessage
+        }
+    }
+}

@@ -22,6 +22,11 @@ struct CowcatAIApp: App {
         CrashLogger.install()
         NSWindow.allowsAutomaticWindowTabbing = true
         Task.detached(priority: .utility) { TokenEstimator.prewarm() }
+        // Seed Settings → Connectors state (client config + the non-secret
+        // connected flag) so the Drive tool schemas are offered on the first
+        // chat turn after a restart. refresh() never touches the Keychain
+        // until an OAuth client has been configured.
+        Task { @MainActor in await GoogleDriveConnectionModel.shared.refresh() }
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "--export-icon"), i + 1 < args.count {
             let path = args[i + 1]
@@ -197,6 +202,9 @@ struct CowcatAIApp: App {
         }
         if args.contains("--mobile-test") {
             SelfTest.mobileTest()
+        }
+        if args.contains("--google-drive-test") {
+            GoogleDriveSelfTest.run()
         }
         if args.contains("--selftest") {
             SelfTest.run()  // prints JSON report and exits

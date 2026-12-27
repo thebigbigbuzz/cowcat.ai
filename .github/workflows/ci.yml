@@ -76,6 +76,9 @@ jobs:
       - name: Verify mobile chat session wiring
         run: .build/debug/CowcatAI --mobile-test
 
+      - name: Verify Google Drive OAuth, API client, tools, and taint gate
+        run: .build/debug/CowcatAI --google-drive-test
+
       - name: Verify web search tool wiring
         run: .build/debug/CowcatAI --web-search-test
 

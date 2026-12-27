@@ -361,6 +361,23 @@ read-only — the agent cannot open pages or post anything — and results are
 treated as untrusted evidence, so verify links before relying on them. While
 Sensitive mode is on, `web_search` is blocked because it would leave this Mac.
 
+The agent can also work with **Google Drive** once you connect it in
+**Settings → Connectors → Google Drive** (paste a Google Cloud Desktop-app
+OAuth client ID and secret, then **Connect**; setup steps are in
+[docs/GOOGLE-DRIVE.md](docs/GOOGLE-DRIVE.md)). It can search and list files and
+shared drives, read content (Google Docs, Sheets, Slides, and Drawings export
+to text), create folders and files, upload text or workspace files, update,
+copy, trash/restore, permanently delete, manage sharing permissions, comments,
+replies, and revisions, and manage shared drives. Downloads can be saved to
+the workspace, uploads and downloads are capped at 100 MiB, and paths stay
+inside the workspace. Drive results are treated as untrusted data and carry
+sensitive taint: a chat that has read Drive data stays on This Mac or a
+LAN-only model (dispatcher delegation is refused for that chat), and while
+Sensitive mode is on the Drive tools are blocked. By
+default the connector requests the full Drive scope, which can see and change
+all files your account can access; Google treats that as a restricted scope
+(see the Drive guide for verification and CASA notes).
+
 **Always allow.** The approval card offers *Always allow <tool>*, which
 approves the current call and stops future prompts for that tool. Settings
 lists always-allowed tools with a Revoke button.
@@ -595,9 +612,9 @@ Good to know:
   models and blocks every WAN model and API used by cowcat.ai — Gemini, GitHub
   Copilot, cloud, open-network, LM Link, public endpoints, and llama-swap
   servers with any tunnel or public URL. A LAN model is allowed with a visible
-  warning. It also disables the agent's `web_search` tool, but does not block
-  shell commands you approve, and it is not a firewall; read
-  [docs/SENSITIVE.md](docs/SENSITIVE.md).
+  warning. It also disables the agent's `web_search` tool and Google Drive
+  connector, but does not block shell commands you approve, and it is not a
+  firewall; read [docs/SENSITIVE.md](docs/SENSITIVE.md).
 - Memory is stored separately under `~/Documents/Master-Memory`; workspace
   stores are private to their workspace, and master access is granted per
   workspace. No unencrypted PII is stored in any memory store.
@@ -705,13 +722,14 @@ apply to a desktop chat app. Nothing here needs a configuration flag.
 - **Transcript style.** Settings → General → Appearance switches between **Soft CRT**
   (warm off-white body, amber headings/links; the default) and **Full amber CRT**
   (the original phosphor body).
-- **Tabs.** Settings is split into seven section tabs: **General** (workspace
+- **Tabs.** Settings is split into eight section tabs: **General** (workspace
   folder, workspaces list, appearance), **Models** (model server, network
   discovery, and provider keys — Gemini key entry plus a per-provider key list
-  with values masked until **Show key values** is on), **Dispatcher**
-  (behaviour, LAN/local timeout, finished-job reviews, always-allowed tools),
-  **Tools** (including **Unlimited tool rounds**), **Skills**, **Memory** (store
-  layout, master grant, validation), and **Version**. The Version tab lists the
+  with values masked until **Show key values** is on), **Connectors** (Google
+  Drive OAuth client, connect/disconnect), **Dispatcher** (behaviour,
+  LAN/local timeout, finished-job reviews, always-allowed tools), **Tools**
+  (including **Unlimited tool rounds**), **Skills**, **Memory** (store layout,
+  master grant, validation), and **Version**. The Version tab lists the
   cowcat.ai version, build stamp and dispatcher core version, each with a Copy
   button.
 - **Contrast.** Body and UI text are at least 4.5:1 on their surface (long-form
@@ -854,3 +872,4 @@ followed by its hint.
 | 121 | 0.72.10.49 | 2026-12-26 | Intel (x86_64) build support integrated into main; arm64 and x86_64 release artifacts; LM Studio Intel caveat. |
 | 122 | 0.72.10.50 | 2026-12-26 | Stabilise the stderr-drain selftest on CI runners (POSIX probe, 10 s wait). |
 | 123 | 0.72.10.50 | 2026-12-26 | Intel (x86_64) is an officially supported platform alongside Apple silicon; download the matching architecture archive. |
+| 124 | unreleased | 2026-12-27 | Settings → Connectors with Google Drive: native OAuth 2.0 desktop flow, full Drive API v3 model tools, Sensitive-mode block, and the local-only taint rule for Drive-tainted chats. |

@@ -56,6 +56,13 @@ cowcat.ai is under active development; see the [changelog](CHANGELOG.md) and
   durable queue while you continue chatting. Code dispatches default to thinking
   off, LAN/local jobs get a long timeout you can raise for slow servers, and the
   silent post-job quality review can be turned off in Settings.
+- **Google Drive when you connect it.** Bring your own Google Cloud Desktop
+  OAuth client in **Settings → Connectors** to give the model complete access
+  to your Drive — search, read, create, edit, share, comment, manage shared
+  drives — following Google's OAuth 2.0 desktop and Drive API v3 specifications.
+  Drive results stay local: a chat that has read Drive data is kept on This Mac
+  or LAN-only models, and Sensitive mode blocks the connector. See
+  [docs/GOOGLE-DRIVE.md](docs/GOOGLE-DRIVE.md).
 - **A workflow you can extend.** Add reusable skills, keep separate workspaces
   and conversations, read Markdown reports in the app, and connect over SSH when
   your projects live on another Mac.
@@ -95,8 +102,9 @@ No account, telemetry, or cloud provider is required for local-model use.
 
 Choose a workspace, connect a server, adjust text sizes, review allowed tools,
 manage memory grants, and manage optional providers from one Settings window
-with seven tabs: **General** (workspace, workspaces, appearance), **Models**
-(model server, network discovery, provider keys), **Dispatcher** (behaviour,
+with eight tabs: **General** (workspace, workspaces, appearance), **Models**
+(model server, network discovery, provider keys), **Connectors** (Google Drive
+OAuth client, connect/disconnect), **Dispatcher** (behaviour,
 LAN/local timeout, finished-job reviews, allowed tools), **Tools** (tool policy,
 unlimited tool rounds), **Skills**, **Memory** (store layout, master grant,
 validation), and **Version**.
@@ -176,11 +184,16 @@ require llmster; cowcat.ai detects it but does not bundle it.
   dispatcher are restricted to LM Studio models on This Mac or a fully
   LAN-only server (with a warning when the model is on your LAN); every WAN
   model and API used by cowcat.ai is blocked, including GitHub Copilot, and the
-  agent's `web_search` tool is disabled. Sensitive mode is **not** a firewall:
+  agent's `web_search` tool and Google Drive connector are disabled. Sensitive
+  mode is **not** a firewall:
   it does not block shell commands you approve (e.g. `curl`), other apps, or
   LM Studio itself. Read
   [Sensitive mode — what it does and doesn't do](docs/SENSITIVE.md) for the
   full security definition.
+- Google Drive is opt-in in **Settings → Connectors**: tokens live in the
+  login Keychain, the connector contacts only Google's OAuth and Drive
+  endpoints, and any chat that has read Drive data stays on This Mac or a
+  LAN-only model.
 - Memory lives under `~/Documents/Master-Memory`: master notes at the root and
   a private store for each workspace under `workspaces/`. Workspace memory is
   private to that workspace; the shared master store is readable only after you
@@ -208,6 +221,7 @@ review approvals, and cross-check answers before relying on them.
 - [What is the Dispatcher?](docs/WHAT-IS-THE-DISPATCHER.md) — end-user guide to routing, privacy, the queue, and autoswitch
 - [Memory system](docs/MEMORY.md) — the single memory root, workspace grants, ballots, PII rules, and tools
 - [Sensitive mode](docs/SENSITIVE.md) — what the Sensitive button does and doesn't do (security definition)
+- [Google Drive connector](docs/GOOGLE-DRIVE.md) — setup, OAuth details, model tools, scopes, and the local-only taint rule
 - [Changelog](CHANGELOG.md) — what changed in each version
 - [Developing](docs/DEVELOPING.md) — architecture, build, and test instructions
 - [Roadmap](docs/ROADMAP.md) — planned and completed work

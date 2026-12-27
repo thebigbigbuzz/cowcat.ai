@@ -33,6 +33,9 @@ to a WAN provider and no CLI flag or explicit model argument can widen it:
   probing, network model refresh, and managed-research HTTP calls (dispatcher).
 - **Data Mining web sources**: web scope/toggles are disabled; research models
   are limited to on-device or LAN-only; only workspace sources are used.
+- **Google Drive connector**: the `google_drive`, `google_drive_permissions`,
+  and `google_drive_activity` tools are refused before any request is made, so
+  no token refresh or Drive API call leaves the Mac.
 - **Primary-agent selection and sends**: blocked models are hidden from the
   picker and refused if selected, sent, regenerated, or still streaming;
   switching workspaces refuses LM Link and public endpoints; turning Sensitive
@@ -60,7 +63,9 @@ to a WAN provider and no CLI flag or explicit model argument can widen it:
   `run_shell`) remain available, subject to the normal tool approval policy (see
   the next section). The **`web_search` tool is blocked** while Sensitive mode
   is on, because it always dials out to a search engine regardless of the
-  configured model host.
+  configured model host. The **Google Drive tools** are blocked for the same
+  reason: they would refresh OAuth tokens and call Google's Drive API over
+  HTTPS.
 
 **LAN warning:** a LAN model is still another machine on your network.
 Prompts leave this Mac, traffic to a LAN server is **not encrypted by
@@ -85,8 +90,8 @@ These are guarantees Sensitive mode does **not** make:
      approval. If you switch to **Automatic** or choose **always allow** for
      `run_shell`, it can reach the network without a prompt. Sensitive mode does
      not change tool approval policy.
-   - The agent's own `web_search` tool *is* blocked while Sensitive mode is on;
-     shell commands you approve are not.
+   - The agent's own `web_search` tool and Google Drive connector *are* blocked
+     while Sensitive mode is on; shell commands you approve are not.
 3. **It does not stop prompts reaching the machine you chose.** On-device
    models still receive the prompt; LM Studio or a LAN server may log it. LAN
    traffic is not encrypted by cowcat.ai.
@@ -145,21 +150,43 @@ the mobile bridge on a trusted network.
 | llama-swap server whose every URL is LAN-only | Yes, with LAN warning | Any non-LAN URL blocks the server. |
 | Data Mining web sources / web scope | No | Workspace sources only. |
 | Agent `web_search` tool | No (blocked) | Would send queries to a search engine over HTTPS. |
+| Agent Google Drive tools | No (blocked) | Would refresh OAuth tokens and call Google Drive over HTTPS. |
+| WAN model in a chat that has read Drive data | No | Drive results are tagged sensitive; the chat stays on This Mac or LAN-only models even with Sensitive mode off (see below). |
 | `run_shell` (`curl`, `ssh`, …) | Yes (not blocked) | Runs as your user; approval policy applies. |
 | Other apps, browser, OS, LM Studio UI | Not affected | This is not a firewall. |
 | Conversation files on disk | Unchanged | Plaintext JSON, normal file permissions. |
 
+## Drive content taint (independent of Sensitive mode)
+
+Successful Google Drive tool results are tagged sensitive (`ToolResult.sensitive`,
+persisted as `StoredMessage.sensitive`). Once any message in a chat is
+sensitive, that chat may only be sent to an **on-device** or **LAN-only**
+model: WAN models are refused when selecting, sending, regenerating, or
+streaming, even with Sensitive mode off. While the agent loop is running, a
+sensitive tool result ends the turn for a WAN model before the next request is
+built, so Drive content is never replayed to a WAN-hosted model. The taint is
+permanent for that chat. Dispatcher delegation (`dispatcher_*` tools) is also
+refused in a tainted chat, because the dispatcher's routing policy could send
+the prompt to a WAN provider. The Drive tools themselves are only blocked by
+Sensitive mode; with it off, the model may call Drive on any model until the
+first result enters the chat and pins it local.
+
 ## How it is enforced (where to verify)
 
-- **App policy:** `SensitiveModePolicy` (`ModelTaxonomy.swift`), shared by the
-  picker, primary agent, workspaces, and streaming guards (`ChatModel.swift`,
-  `LLMClient.swift`), and the research filters (`Research*.swift`).
+- **App policy:** `SensitiveModePolicy` and `SensitiveContentGate`
+  (`ModelTaxonomy.swift`), shared by the picker, primary agent, workspaces, and
+  streaming guards (`ChatModel.swift`, `LLMClient.swift`), and the research
+  filters (`Research*.swift`). `GoogleDriveTools.execute` refuses every Drive
+  action while Sensitive mode is on, and `ToolRegistry.executeAny` refuses
+  `dispatcher_*` tools when the chat holds sensitive content.
 - **Dispatcher:** `sensitive_mode()`, `_sensitive_allows()`,
   `sensitive_refusal()`, and `worker_env(sensitive:)` in `Dispatcher/router.py`;
   the app sets `COWCAT_AI_SENSITIVE=1` via `RouterClient.subprocessEnvironment`.
-- **Tests:** `--selftest` includes sensitive-policy checks, and
-  `Dispatcher/tests/test_router_harness.py` and `test_router_queue.py` cover
-  dispatcher refusals, queue flags, and worker env inheritance.
+- **Tests:** `--selftest` includes sensitive-policy checks,
+  `--google-drive-test` covers the Drive Sensitive-mode block and the taint
+  gate matrix, and `Dispatcher/tests/test_router_harness.py` and
+  `test_router_queue.py` cover dispatcher refusals, queue flags, and worker env
+  inheritance.
 
 This page describes the intended behavior of the current release. The code is
 the final authority; if this page and the code disagree, report it as a

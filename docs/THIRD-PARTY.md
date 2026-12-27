@@ -13,8 +13,8 @@ states the provenance of the code in this repository.
 
 No other binaries, libraries, fonts, images, or models are bundled. The
 application binary links only Apple system frameworks (`Foundation`, `SwiftUI`,
-`AppKit`, `Metal`, `MetalKit`, `CoreText`, `CryptoKit`, `Security`, `SQLite3`,
-`simd`, `Combine`, `UniformTypeIdentifiers`, `Darwin`).
+`AppKit`, `Metal`, `MetalKit`, `CoreText`, `CryptoKit`, `Security`, `Network`,
+`SQLite3`, `simd`, `Combine`, `UniformTypeIdentifiers`, `Darwin`).
 
 ## 2. Invoked as separate software (not incorporated)
 
@@ -22,6 +22,7 @@ application binary links only Apple system frameworks (`Foundation`, `SwiftUI`,
 | --- | --- | --- |
 | LM Studio and its `lms` command line tool | Proprietary (LM Studio Ltd.) | Run as an external process and spoken to over its local HTTP API. Nothing from LM Studio is copied, linked, or redistributed; the user installs it separately |
 | Google Gemini API | Google API terms | Network calls from the dispatcher with the user's own API key |
+| Google OAuth 2.0 and Google Drive API v3 | Google API terms | Opt-in network calls from the app using the user's own Google Cloud Desktop OAuth client and granted account tokens. The connector is implemented natively in Swift (`CryptoKit`, `Network`, `Security`, `Foundation`); no Google SDK, client library, or other third-party code is bundled, linked, or vendored |
 | GitHub Copilot API (`api.githubcopilot.com`) and the `gh` CLI | GitHub terms of service | Network calls from the app using the token the user's own `gh auth login` (or `GH_TOKEN`/`GITHUB_TOKEN`) provides. Nothing from GitHub or Copilot is bundled; the token is read at runtime and never stored by cowcat.ai |
 | Atkinson Hyperlegible Mono | SIL Open Font License 1.1 | Referenced **by name only**; the font is not bundled. If it is not installed the app falls back to the system monospaced face |
 

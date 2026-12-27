@@ -1773,12 +1773,14 @@ enum SettingsTool {
 
 /// Tabs in the Settings sheet, one per section group.
 private enum SettingsTab: String, CaseIterable, Identifiable {
-    // Seven tabs. API keys live inside Models (they are provider credentials for
+    // Eight tabs. API keys live inside Models (they are provider credentials for
     // the same models), and the workspace list lives inside General (it is the
     // same "where does this app work" question as the folder row). Memory has
-    // its own tab because it is a first-class surface for agents.
+    // its own tab because it is a first-class surface for agents. Connectors
+    // holds service integrations such as Google Drive.
     case general = "General"
     case models = "Models"
+    case connectors = "Connectors"
     case dispatcher = "Dispatcher"
     case tools = "Tools"
     case skills = "Skills"
@@ -2286,6 +2288,9 @@ private struct SettingsView: View {
                     Divider()
                     DiscoverySection(panes: panes, discovery: discovery)
                     }
+                    if tab == .connectors {
+                    ConnectorsSettingsView()
+                    }
                     if tab == .skills {
                     SkillsView(workspaceURL: chat.workspaceURL, embedded: true)
                         .frame(height: 512)
@@ -2307,20 +2312,28 @@ private struct SettingsView: View {
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .accessibilityIdentifier("settings.cancel")
-                Button("Save & Reconnect") {
-                    if chat.saveServerURL(draft.url) {
-                        serverURLError = nil
-                        dismiss()
-                    } else {
-                        serverURLError =
-                            "Enter an http(s) URL with a host, for example http://127.0.0.1:1234/v1."
-                        // Save is global to the sheet; make sure the inline
-                        // error is visible even when another tab triggered it.
-                        tab = .models
+                if tab == .connectors {
+                    // Connector credentials have their own Save/Connect actions;
+                    // the sheet's server-URL save has nothing to apply here.
+                    Button("Done") { dismiss() }
+                        .keyboardShortcut(.defaultAction)
+                        .accessibilityIdentifier("settings.save")
+                } else {
+                    Button("Save & Reconnect") {
+                        if chat.saveServerURL(draft.url) {
+                            serverURLError = nil
+                            dismiss()
+                        } else {
+                            serverURLError =
+                                "Enter an http(s) URL with a host, for example http://127.0.0.1:1234/v1."
+                            // Save is global to the sheet; make sure the inline
+                            // error is visible even when another tab triggered it.
+                            tab = .models
+                        }
                     }
+                    .keyboardShortcut(.defaultAction)
+                    .accessibilityIdentifier("settings.save")
                 }
-                .keyboardShortcut(.defaultAction)
-                .accessibilityIdentifier("settings.save")
             }
             .padding(.top, 10)
         }
@@ -2328,8 +2341,9 @@ private struct SettingsView: View {
         .padding(.top, 10)
         .padding(.bottom, 14)
         // The Skills tab is a two-column manager; widen the sheet for it.
-        // The other tabs keep enough width for all eight segmented labels.
-        .frame(minWidth: tab == .skills ? 920 : 660)
+        // Connectors needs room for the OAuth setup notes; the other tabs keep
+        // enough width for all eight segmented labels.
+        .frame(minWidth: tab == .skills ? 920 : (tab == .connectors ? 720 : 660))
         .background(AppTheme.surface)
         .onAppear {
             draft.url = chat.serverURLString

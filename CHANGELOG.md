@@ -4,6 +4,24 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## Unreleased
+### Added
+- **Google Drive connector (Settings → Connectors).** Native, standards-compliant
+  Google Drive integration with no third-party dependencies: OAuth 2.0 for
+  Desktop Apps (PKCE S256, `127.0.0.1` loopback redirect, system browser,
+  offline/consent, login-Keychain tokens, single-flight refresh, revoke on
+  disconnect) and a Drive API v3 REST client (My Drive + shared drives,
+  multipart and resumable uploads, exports and partial reads, permissions,
+  comments, replies, revisions, changes, shared-drive CRUD, empty trash).
+  Three model tools — `google_drive`, `google_drive_permissions`,
+  `google_drive_activity` — are offered only when an OAuth client is
+  configured and the account is connected, and follow the normal tool policy.
+  Drive results are tagged sensitive: a chat that has read Drive data is
+  pinned to on-device/LAN models, dispatcher delegation is refused for that
+  chat, and Sensitive mode blocks the connector entirely. New
+  `--google-drive-test` selftest (225 offline checks) runs in CI. See
+  [docs/GOOGLE-DRIVE.md](docs/GOOGLE-DRIVE.md).
+
 ## v0.72.10.50 — 2026-12-26
 ### Fixed
 - **Flaky CI selftest.** `stream drains stderr concurrently` used a bare

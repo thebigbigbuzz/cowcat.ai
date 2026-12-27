@@ -22,7 +22,10 @@ Auto router and Responses API), first-run without LM Studio,
 network model discovery, wake-local-models (server start + JIT queries before
 dispatch), agent tools with approval and an **Unlimited tool rounds** toggle, a
 read-only `web_search` agent tool (public web results with title, URL and
-snippet; blocked in Sensitive mode), persistent memory under
+snippet; blocked in Sensitive mode), an opt-in Google Drive connector
+(Settings → Connectors; native OAuth 2.0 desktop flow + Drive API v3 tools for
+files, shared drives, permissions, comments, replies, and revisions; blocked in
+Sensitive mode and local-only once it returns data), persistent memory under
 `~/Documents/Master-Memory` (per-workspace stores, per-workspace master grants,
 PII guard, ballots), deep research with citations, split transcript panes,
 per-pane font sizes, workspaces (folders, LM Link devices, SSH, remote HTTP),

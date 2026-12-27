@@ -12,13 +12,23 @@ struct ToolCall: Codable, Identifiable, Equatable {
 
 enum ToolResult {
     case ok(String)
+    /// Successful output that carries content restricted to this device or
+    /// the trusted LAN (Google Drive metadata/content, for example). ChatModel
+    /// marks the tool message sensitive and keeps the conversation off WAN
+    /// models while such a message is in context.
+    case sensitive(String)
     case error(String)
 
     var text: String {
         switch self {
-        case .ok(let s): return s
+        case .ok(let s), .sensitive(let s): return s
         case .error(let s): return "ERROR: " + s
         }
+    }
+
+    var isSensitive: Bool {
+        if case .sensitive = self { return true }
+        return false
     }
 }
 
@@ -51,7 +61,8 @@ final class ToolRegistry: @unchecked Sendable {
     }
 
     static func specs(includeWorkspace: Bool = true,
-                      includeDispatcher: Bool) -> [[String: Any]] {
+                      includeDispatcher: Bool,
+                      includeGoogleDrive: Bool? = nil) -> [[String: Any]] {
         let workspaceTools: [[String: Any]] = [
             ["type": "function", "function": [
                 "name": "list_dir",
@@ -96,10 +107,16 @@ final class ToolRegistry: @unchecked Sendable {
         ]
         let workspace = includeWorkspace ? workspaceTools : []
         let web = includeWorkspace ? webTools : []
+        // Google Drive is an app-level connector: configured + connected in
+        // Settings → Connectors, independent of the workspace backend.
+        let googleDrive = (includeGoogleDrive
+                           ?? (includeWorkspace && GoogleDriveTools.isAvailable))
+            ? GoogleDriveTools.specs : []
         // Master memory is a property of the app, not of a workspace backend,
         // so its tools stay available on remote workspaces too.
         let memory = MasterMemory.isInstalled ? MasterMemoryTools.specs : []
-        return workspace + web + memory + (includeDispatcher ? DispatcherTools.specs : [])
+        return workspace + web + memory + googleDrive
+            + (includeDispatcher ? DispatcherTools.specs : [])
     }
 
     /// Token cost of the tool-spec block. The specs are serialized into every
@@ -116,12 +133,21 @@ final class ToolRegistry: @unchecked Sendable {
     /// async broker and everything else to the synchronous sandbox executor.
     func executeAny(name: String, argumentsJSON: String,
                     workspace: URL? = nil,
-                    workspaceID: String? = nil) async -> ToolResult {
+                    workspaceID: String? = nil,
+                    localOnlyContent: Bool = false) async -> ToolResult {
         if MasterMemoryTools.handles(name) {
             return MasterMemoryTools.execute(name: name, argumentsJSON: argumentsJSON,
                                              workspace: workspace)
         }
         if DispatcherTools.handles(name) {
+            // A chat that already holds sensitive content (Google Drive
+            // results) must never be replayed to a WAN-hosted model. The
+            // dispatcher's routing policy could pick a WAN provider, so
+            // delegation is refused for that chat; the local model can still
+            // do the work itself.
+            if localOnlyContent {
+                return .error("This chat contains Google Drive content, which stays on This Mac or the LAN. Dispatcher delegation is disabled for this chat because its routing policy could send the prompt to a WAN model.")
+            }
             // Dispatcher tools exist only in Dispatch mode; in Single mode the
             // primary model executes everything itself.
             guard await RouterControlSettings.shared.enabled else {
@@ -135,6 +161,13 @@ final class ToolRegistry: @unchecked Sendable {
         if name == WebSearchTool.name {
             // Network-bound, so it shares the async path with dispatcher tools.
             return await WebSearchTool.run(argumentsJSON: argumentsJSON)
+        }
+        if GoogleDriveTools.handles(name) {
+            // Network-bound connector, like web_search. Results are marked
+            // sensitive so the chat's content taint gate keeps them local.
+            return await GoogleDriveTools.execute(name: name,
+                                                  argumentsJSON: argumentsJSON,
+                                                  workspace: workspace)
         }
         return execute(name: name, argumentsJSON: argumentsJSON)
     }
