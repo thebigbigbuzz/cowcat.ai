@@ -7,9 +7,10 @@
 # Status and roadmap
 
 Current version: **0.72.10.50** (dispatcher **0.14.35**); latest published release is
-**v0.72.10.50** (app 0.72.10.50, dispatcher 0.14.35). The release ships a signed
-app `.zip` (development identity, not notarized) and an unsigned `.pkg`. The app is
-self-contained — it bundles its own Python runtime. LM Studio is optional —
+**v0.72.10.50** (app 0.72.10.50, dispatcher 0.14.35). The release ships signed
+app `.zip` artifacts for Apple silicon (arm64) and Intel (x86_64) (development
+identity, not notarized) and unsigned `.pkg` installers. Both architectures are
+officially supported. The app is self-contained — it bundles its own Python runtime. LM Studio is optional —
 models can come from any OpenAI-compatible server on the network, found
 through discovery in Settings; LM Link peers require the user-installed
 llmster. LM Link is being replaced by the Tailscale + SSH model fabric below.

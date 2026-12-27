@@ -44,8 +44,9 @@ Run these steps in order. The release gate enforces most of them automatically.
    ```
 
    Artifact names carry the architecture (`arm64`, `x86_64`, or `universal`)
-   read from the built binary, so both architectures can publish from one
-   `VERSION`. Intel (x86_64) artifacts are cross-built on Apple silicon:
+   read from the built binary, so both officially supported architectures
+   (Apple silicon `arm64` and Intel `x86_64`) publish from one `VERSION`.
+   Intel (x86_64) artifacts are cross-built on Apple silicon:
 
    ```sh
    COWCAT_ARCH=x86_64 COWCAT_APP=cowcat.ai-x86_64.app ./scripts/make_app.sh
@@ -76,8 +77,7 @@ Run these steps in order. The release gate enforces most of them automatically.
    user's direct order** — never automatically as part of this flow. When
    ordered: `gh release create v<version>
    dist/cowcat.ai-<version>-<arch>.{zip,pkg,sha256,txt} --title "cowcat.ai v<version>"
-   --notes-file <the CHANGELOG entry>`, attaching every architecture built for
-   that version (`arm64`, and `x86_64` when an Intel build was made). GitHub
-   marks *Latest* by publish time, so when backfilling several versions publish
-   oldest first.
+   --notes-file <the CHANGELOG entry>`, attaching both supported architectures
+   (`arm64` and `x86_64`) for every release. GitHub marks *Latest* by publish
+   time, so when backfilling several versions publish oldest first.
 9. **Confirm CI:** the Actions run for the pushed commit must be green.

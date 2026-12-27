@@ -1,6 +1,7 @@
 # cowcat.ai
 
-**A native AI workspace for your Mac — Apple silicon or Intel.** Chat with the models you
+**A native AI workspace for your Mac — Apple silicon and Intel, both officially
+supported.** Chat with the models you
 already use, give an agent a job, run cited research, and route background work—
 without an Electron shell or a Chromium runtime getting in the way.
 
@@ -63,13 +64,14 @@ frameworks instead of shipping a desktop web stack. Large local models still nee
 memory; the app shows model memory and its own footprint so you can see what is
 using resources.
 
-**Intel Macs (x86_64):** an Intel build ships from the same `main` sources —
-release artifacts carry the architecture (`arm64` or `x86_64`), and the Intel
-build cross-compiles on Apple silicon (`COWCAT_ARCH=x86_64 ./scripts/make_app.sh`).
-LM Studio does not support Intel Macs, so on Intel "This Mac" models are
-unavailable; point the app at an OpenAI-compatible server on the Mac or LAN
-(Ollama, llama.cpp, vLLM), an LM Link peer, or Gemini cloud models. The
-renderer compiles its Metal shaders for whatever GPU the Mac has.
+**Apple silicon and Intel are both officially supported.** Release artifacts
+carry the architecture (`arm64` or `x86_64`), built from the same `main`
+sources; the Intel build cross-compiles on Apple silicon (`COWCAT_ARCH=x86_64
+./scripts/make_app.sh`). LM Studio does not support Intel Macs, so on Intel
+"This Mac" models are unavailable; point the app at an OpenAI-compatible
+server on the Mac or LAN (Ollama, llama.cpp, vLLM), an LM Link peer, or Gemini
+cloud models. The renderer compiles its Metal shaders for whatever GPU the Mac
+has.
 
 No account, telemetry, or cloud provider is required for local-model use.
 

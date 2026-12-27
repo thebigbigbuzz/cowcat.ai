@@ -4,7 +4,7 @@
 | --- | --- |
 | App version | 0.72.10.50 (dispatcher 0.14.35) |
 | Latest release | v0.72.10.50 (alpha) |
-| Guide revision | 122 |
+| Guide revision | 123 |
 | Updated | 2026-12-26 |
 
 ## Welcome
@@ -22,9 +22,9 @@ and smart model routing on top. This guide explains how to use it.
 
 ## What you need
 
-- A Mac with Apple silicon (arm64), or an Intel Mac (x86_64) using the
-  x86_64 release build (see
-  [README](README.md#made-for-macos)), running macOS 14 or later.
+- A Mac running macOS 14 or later with Apple silicon (arm64) or Intel
+  (x86_64). Both architectures are officially supported; download the release
+  archive matching your Mac (see [README](README.md#made-for-macos)).
   LM Studio does not support Intel Macs: on Intel, local models need Ollama,
   llama.cpp, an LM Link / LAN peer, or Gemini.
 - Models somewhere reachable: [LM Studio](https://lmstudio.ai) on this Mac, an
@@ -853,3 +853,4 @@ followed by its hint.
 | 120 | 0.72.10.48 | 2026-12-26 | Background interaction review updates learned instructions; GitHub Copilot is a first-class dispatcher provider; shared provider contracts gate stream fields and no-redirect keyed HTTP; Gemini schema 400 hardening; mobile `list_dir` hides secrets; per-class daily token-cap switches; dispatcher tests split by domain (dispatcher 0.14.35). |
 | 121 | 0.72.10.49 | 2026-12-26 | Intel (x86_64) build support integrated into main; arm64 and x86_64 release artifacts; LM Studio Intel caveat. |
 | 122 | 0.72.10.50 | 2026-12-26 | Stabilise the stderr-drain selftest on CI runners (POSIX probe, 10 s wait). |
+| 123 | 0.72.10.50 | 2026-12-26 | Intel (x86_64) is an officially supported platform alongside Apple silicon; download the matching architecture archive. |
