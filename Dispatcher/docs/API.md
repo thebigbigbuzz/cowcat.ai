@@ -131,7 +131,7 @@ than reporting a silent success.
 | `peers status\|sync\|snapshot\|ingest\|watch` | LAN dispatcher peer snapshots (see §6) |
 | `queue claim --id J [--controller C] [--lease S]` | Atomically claim a ready handoff for delivery |
 | `queue ack --id J --token T [--via MODE]` | Acknowledge durable delivery of a claimed handoff |
-| `compact [--dry-run]` | Expire/prune state |
+| `compact [--dry-run]` | Expire/prune state manually; the queue runner and peers watcher also run the same pass automatically every 6 h (stamp: `state/compact.stamp`) |
 
 ---
 

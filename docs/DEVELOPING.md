@@ -96,6 +96,14 @@ Packaging helpers: `make_dmg.sh` (drag-to-Applications DMG), `make_dist.sh`
 (pkg + sha256 + manifest for distribution), `bump_version.sh`,
 `fetch_python.sh` (bundled runtime), `build_metallib.sh`,
 `verify_intel_build.sh` (CI cross-compile check).
+
+Supervision helper: `watchdog.py` watches a running app on LAN models (app and
+peers-watcher liveness, AppleEvent responsiveness, LAN endpoint probes, plus
+queue-runner and pending-depth reporting). Its status file carries its own
+state and heartbeat; `watchdog.py --status` exits 2 when the heartbeat is stale
+(killed without cleanup). `install_watchdog.sh` optionally installs it as a
+KeepAlive LaunchAgent — that keeps cowcat.ai running and relaunches it after a
+quit, so it is opt-in; `install_watchdog.sh --uninstall` removes it.
 `scripts/sync_dispatcher_skill.sh` installs the canonical `Dispatcher/` snapshot
 (router, registry, SKILL, docs, VERSION) as the global LmStudio skill
 `~/.lmstudio/skills/dispatcher` and writes a `bundle.json` of content hashes.

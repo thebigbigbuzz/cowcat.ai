@@ -16,6 +16,9 @@ jobs:
       - name: Test project identity guard
         run: python3 -m unittest scripts/test_check_project_identity.py
 
+      - name: Test watchdog script
+        run: python3 -m unittest scripts/test_watchdog.py
+
       - name: Verify project identity and history
         run: python3 scripts/check_project_identity.py --all-refs
 

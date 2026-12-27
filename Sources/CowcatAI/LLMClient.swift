@@ -243,6 +243,11 @@ enum ClientError: Error, LocalizedError {
     /// Provider-specific request headers (e.g. GitHub Copilot's integration
     /// and API-version headers). Applied after the standard OpenAI headers.
     var extraHeaders: [String: String] = [:]
+    /// Override for the LAN/local request timeout in seconds. `nil`
+    /// (production) reads Settings -> Dispatcher -> LAN/local timeout. The
+    /// self-test pins it so its assertions verify the built-in defaults and
+    /// stay hermetic no matter what the user has stored in preferences.
+    var lanTimeoutOverride: TimeInterval? = nil
 
     /// No SSE data for this long means the stream is dead, not slow.
     static let stallSeconds: TimeInterval = 120
@@ -282,8 +287,9 @@ enum ClientError: Error, LocalizedError {
     /// (never below the built-in 3600 s default).
     var requestTimeoutInterval: TimeInterval {
         guard isLANEndpoint else { return Self.defaultRequestTimeout }
-        return max(Self.lanRequestTimeout,
-                   TimeInterval(RouterControlSettings.lanTimeoutValue()))
+        let configured = lanTimeoutOverride
+            ?? TimeInterval(RouterControlSettings.lanTimeoutValue())
+        return max(Self.lanRequestTimeout, configured)
     }
 
     /// Reads at most `limit` characters of an error response so failures are

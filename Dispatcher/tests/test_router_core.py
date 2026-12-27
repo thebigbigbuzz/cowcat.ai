@@ -1076,6 +1076,49 @@ class RouterTest(unittest.TestCase):
             self.assertEqual(families["gemini-flash-lite"]["requests"], 1)
             self.assertEqual(families.get("gemini-flash", {}).get("requests", 0), 0)
 
+    def test_free_tier_warning_silent_for_own_hardware(self):
+        """Own-hardware free tiers are exempt: local/LAN models are free
+        because the user owns them, not because a provider caps them. The
+        hosted free-tier warning fired on 95/200 recent routes (local models
+        included) and drowned out real warnings."""
+        p = self.run_router("dispatch", "--task",
+                            "write a Swift function and tests",
+                            "--complexity", "high", "--json")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        payload = json.loads(p.stdout)
+        self.assertEqual(payload["primary"]["provider"], "lmstudio-local")
+        self.assertNotIn(
+            "high-complexity task routed to a free-tier model; verify quality",
+            payload.get("warnings") or [])
+
+    def test_free_tier_warning_still_fires_for_hosted_standard(self):
+        """A hosted free-tier model below strong class on a high-complexity
+        task must still warn (the suppression must be narrow)."""
+        with open(self.registry) as f:
+            reg = json.load(f)
+        reg["lmstudio-local"]["models"] = []
+        reg["gemini"]["models"] = [
+            m for m in reg["gemini"]["models"]
+            if m.get("capability_class") != "strong"]
+        with open(self.registry, "w") as f:
+            json.dump(reg, f)
+        with open(os.path.join(self.tmp, "state", "local_inventory.json"),
+                  "w") as f:
+            json.dump({"schema": 1,
+                       "generated": "2026-01-01T00:00:00+00:00",
+                       "hash": "fixture", "entries": []}, f)
+        p = self.run_router(
+            "dispatch", "--task", "write a Swift function and tests",
+            "--complexity", "high", "--json",
+            env={"LMSTUDIO_BASE_URL": "http://127.0.0.1:1/v1"})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        payload = json.loads(p.stdout)
+        self.assertEqual(payload["primary"]["provider"], "gemini")
+        self.assertEqual(payload["primary"]["capability_class"], "standard")
+        self.assertIn(
+            "high-complexity task routed to a free-tier model; verify quality",
+            payload.get("warnings") or [])
+
 
 class DevicePolicyTest(unittest.TestCase):
     """Local device policy merge: the machine-local cowcat.ai policy file

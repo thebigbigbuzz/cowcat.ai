@@ -398,7 +398,7 @@ while [ "$ATTEMPT" -lt "$MAX_ATTEMPTS" ] && [ "$CLEAN_STREAK" -lt "$LOOPS" ]; do
   echo "=== attempt $ATTEMPT: clean loop $LOOP_INDEX/$LOOPS (streak $CLEAN_STREAK) ==="
 
   run_step "Release consistency (versions, changelog, CI coverage)" ./scripts/release_check.sh
-  run_step "Script unit tests (project identity + privacy scanner)" python3 -m unittest scripts/test_check_project_identity.py scripts/test_scan_release_privacy.py
+  run_step "Script unit tests (project identity + privacy scanner + watchdog)" python3 -m unittest scripts/test_check_project_identity.py scripts/test_scan_release_privacy.py scripts/test_watchdog.py
   if [ "${QA_SKIP_BUILD:-0}" = "1" ]; then
     echo "SKIP  Swift debug build (QA_SKIP_BUILD=1; using existing binary)"
   else

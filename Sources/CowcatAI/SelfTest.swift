@@ -452,8 +452,14 @@ enum SelfTest {
         // providers: a slow local model must not be killed at the hosted
         // stall/request thresholds.
         let hostedClient = LLMClient(baseURL: URL(string: "https://api.githubcopilot.com")!)
-        let lanClient = LLMClient(baseURL: URL(string: "http://192.168.1.20:1234/v1")!)
-        let localClient = LLMClient(baseURL: URL(string: "http://127.0.0.1:1234/v1")!)
+        // Pin the LAN/local timeout to the built-in default: these assertions
+        // describe default behaviour and must not depend on whatever the user
+        // has stored in Settings -> Dispatcher -> LAN/local timeout (a valid
+        // 2 h setting must never fail the release-gate selftest).
+        var lanClient = LLMClient(baseURL: URL(string: "http://192.168.1.20:1234/v1")!)
+        lanClient.lanTimeoutOverride = TimeInterval(LLMClient.lanRequestTimeout)
+        var localClient = LLMClient(baseURL: URL(string: "http://127.0.0.1:1234/v1")!)
+        localClient.lanTimeoutOverride = TimeInterval(LLMClient.lanRequestTimeout)
         let lanTimeoutOK = localClient.isLANEndpoint && lanClient.isLANEndpoint
             && !hostedClient.isLANEndpoint
             && lanClient.stallTimeout == LLMClient.lanStallSeconds
@@ -463,6 +469,14 @@ enum SelfTest {
             && lanClient.requestTimeoutInterval >= LLMClient.defaultRequestTimeout * 5
             && hostedClient.stallTimeout == LLMClient.stallSeconds
             && hostedClient.requestTimeoutInterval == LLMClient.defaultRequestTimeout
+        // Raising the LAN timeout must extend both the request timeout and the
+        // stall allowance proportionally (a 2 h timeout gets a 30 min stall
+        // allowance), never shorten either.
+        var lanLongClient = LLMClient(baseURL: URL(string: "http://192.168.1.20:1234/v1")!)
+        lanLongClient.lanTimeoutOverride = 7200
+        let lanLongTimeoutOK = lanLongClient.requestTimeoutInterval == 7200
+            && lanLongClient.stallTimeout == 1800
+            && lanLongClient.stallTimeout >= LLMClient.lanStallSeconds
         // OpenAI-compatible servers (llama.cpp) accept only one system message,
         // at index 0. Three injected context prefixes must fold into one.
         let folded = LLMClient.normalizedOpenAIMessages([
@@ -1033,6 +1047,7 @@ enum SelfTest {
                     && gemSchemaAnyOfOK && geminiSignatureFallbackOK
                     && geminiNullableSchemaOK && providerContractsOK
                     && reasoningEffortOK && openNetworkCapOK && lanTimeoutOK
+                    && lanLongTimeoutOK
                     && gemCap && gemLeanSchemaOK && gemEmptyTurnsOK
                     && gemLeadingCallOK && gemTrailingModelOK && gemTrailingCallOK
                     && gemOrphanToolOK && truncationGuardOK
@@ -1078,6 +1093,7 @@ enum SelfTest {
                                   "gemini_orphan_tool_dropped": gemOrphanToolOK,
                                   "truncated_tool_guard": truncationGuardOK,
                                   "lan_timeout_longer": lanTimeoutOK,
+                                  "lan_timeout_extends_stall": lanLongTimeoutOK,
                                   "openai_message_normalize": openAIMessageNormalizeOK,
                                   "transcript_text": transcriptTextOK,
                                   "transcript_render": transcriptRenderOK,

@@ -6198,7 +6198,17 @@ def cmd_dispatch(args):
             "Sensitive mode: %s is on your LAN, not on this Mac — it is "
             "allowed as LAN-only, and prompts stay on your local network"
             % primary["model"])
-    if primary["tier"] == "free" and args.complexity == "high":
+    # Own-hardware tiers (This Mac / own LAN servers) are exempt: they are
+    # free because the user owns the hardware, not because a hosted provider
+    # caps them. Warning on every local high-complexity route was pure noise
+    # (95 of 200 recent routes, strong-class models included). A free-tier
+    # hosted model rated strong was deliberately chosen for the task, so warn
+    # only when a hosted free-tier model below strong carries a
+    # high-complexity task.
+    own_hardware = primary.get("provider") in ("lmstudio-local", "llamaswap")
+    if (primary["tier"] == "free" and args.complexity == "high"
+            and not own_hardware
+            and primary.get("capability_class") != "strong"):
         warnings.append("high-complexity task routed to a free-tier model; verify quality")
     if primary.get("capability_class") == "lite" and args.complexity == "high":
         warnings.append("capability floor overridden: lite model on high-complexity task")
@@ -9585,10 +9595,22 @@ def cmd_refresh(args):
     return 0
 
 
-def cmd_compact(args):
+COMPACT_STAMP_PATH = os.path.join(STATE_DIR, "compact.stamp")
+# Auto-compaction runs at most this often from the idle runner / peers watcher,
+# so stale tasks and reservations stay bounded without a manual CLI call.
+AUTO_COMPACT_SECONDS = 6 * 3600
+_AUTO_COMPACT_CHECK_AT = {"at": 0.0}
+AUTO_COMPACT_CHECK_SECONDS = 60
+
+
+def _compact_plan(task_days, keep_days, dry_run=False):
+    """Expire/archive stale dispatcher state; returns the plan counts.
+
+    Shared by the manual `compact` command and `auto_compact_if_due`. Takes
+    the state lock itself."""
     now = datetime.now(PACIFIC)
-    task_cut = now - timedelta(days=args.task_days)
-    res_cut = now - timedelta(days=args.keep_days)
+    task_cut = now - timedelta(days=task_days)
+    res_cut = now - timedelta(days=keep_days)
     plan = {"reservations_unknown": 0, "reservations_removed": 0,
             "tasks_expired": 0, "tasks_removed": 0,
             "call_times_pruned": 0, "decisions_truncated": 0,
@@ -9652,16 +9674,71 @@ def cmd_compact(args):
                 path = os.path.join(CACHE_DIR, name)
                 try:
                     if datetime.fromtimestamp(os.path.getmtime(path), PACIFIC) < res_cut:
-                        if not args.dry_run:
+                        if not dry_run:
                             os.remove(path)
                         plan["cache_removed"] += 1
                 except OSError:
                     pass
-        if not args.dry_run:
+        if not dry_run:
             save_json(STATE_PATH, st)
             save_reservations(rf)
             save_tasks(tasks)
             save_idem(idem)
+    return plan
+
+
+def auto_compact_if_due(log=None):
+    """Expire stale tasks/reservations when due (idle-runner hook).
+
+    `compact` was manual-only, so abandoned research leases and stale
+    reservations accumulated until someone ran the CLI. Runs at most once per
+    AUTO_COMPACT_SECONDS; the stamp makes the interval survive restarts.
+    Failures are swallowed: housekeeping must never take a long-lived runner or
+    watcher down. Returns the plan when a pass ran, else None.
+    """
+    try:
+        last = os.path.getmtime(COMPACT_STAMP_PATH)
+    except OSError:
+        last = 0.0
+    if time.time() - last < AUTO_COMPACT_SECONDS:
+        return None
+    try:
+        plan = _compact_plan(30, 7)
+    except Exception as exc:  # noqa: BLE001 - housekeeping is best-effort
+        if log:
+            try:
+                log("auto-compact skipped: %s" % exc)
+            except Exception:  # noqa: BLE001
+                pass
+        return None
+    try:
+        os.makedirs(STATE_DIR, exist_ok=True)
+        with open(COMPACT_STAMP_PATH, "w", encoding="utf-8") as fh:
+            fh.write(now_iso() + "\n")
+    except OSError:
+        pass
+    if log and any(plan.values()):
+        try:
+            log("auto-compact: " + ", ".join(
+                "%s=%d" % (k.replace("_", " "), v)
+                for k, v in plan.items() if v))
+        except Exception:  # noqa: BLE001
+            pass
+    return plan
+
+
+def schedule_compact_if_due(log=None):
+    """Idle-loop throttle for auto_compact_if_due: stat the stamp once a
+    minute, not on every tick."""
+    now = time.time()
+    if now - _AUTO_COMPACT_CHECK_AT["at"] < AUTO_COMPACT_CHECK_SECONDS:
+        return None
+    _AUTO_COMPACT_CHECK_AT["at"] = now
+    return auto_compact_if_due(log)
+
+
+def cmd_compact(args):
+    plan = _compact_plan(args.task_days, args.keep_days, dry_run=args.dry_run)
     print("Compaction plan%s:" % (" (dry-run — nothing written)" if args.dry_run else ""))
     for k, v in plan.items():
         print("  %-24s %d" % (k.replace("_", " "), v))
@@ -11716,6 +11793,7 @@ def cmd_queue_run(args):
                 _queue_retention(lambda msg: print(msg, file=sys.stderr))
             except Exception as exc:  # pragma: no cover - defensive
                 print("queue retention skipped: %s" % exc, file=sys.stderr)
+            auto_compact_if_due(lambda msg: print(msg, file=sys.stderr))
             idle_until = time.time() + args.idle_timeout
             active = set()
             watcher = QueueWatcher(QUEUE_JOBS_DIR)
@@ -11772,6 +11850,8 @@ def cmd_queue_run(args):
                             schedule_open_net_refresh_if_stale()
                             schedule_copilot_refresh_if_stale()
                             schedule_interaction_review_if_due()
+                            schedule_compact_if_due(
+                                lambda msg: print(msg, file=sys.stderr))
                             # Idle: sleep until a job file appears (kqueue) or 0.5 s.
                             watcher.wait(0.5)
                     except BaseException:
@@ -14115,6 +14195,8 @@ def cmd_peers_watch(args):
                     print("lan peers sync error: %s" % exc, file=sys.stderr, flush=True)
                 except Exception:  # noqa: BLE001
                     pass
+            schedule_compact_if_due(
+                lambda msg: print(msg, file=sys.stderr, flush=True))
             deadline = time.time() + max(5.0, cfg["interval"])
             while not stop.is_set() and time.time() < deadline:
                 stop.wait(min(1.0, max(0.05, deadline - time.time())))

@@ -131,7 +131,7 @@ router.py note-running --model ID [--device D] [--state running|loaded|idle]
 router.py decision --topic T --approves N --denies M [--used] [--note N] [--json]
 router.py feedback --model M|--task-id T [--success true|false] [--quality 1..5] [--note N]
 router.py quality [--json]              # aggregate per-model score/success
-router.py compact [--dry-run] [--task-days 30] [--keep-days 7]
+router.py compact [--dry-run] [--task-days 30] [--keep-days 7]  # manual; runner/watcher auto-run every 6h
 router.py refresh [--probe] [--probe-cloud] [--update-registry] [--assist-model auto]
 router.py sync-local [--force] [--json]  # push lms local + LM Link inventory into the overlay
 router.py link [--json]  # LM Link clients (status/loaded) + remote cloud LM hosts
@@ -286,14 +286,14 @@ model polls `dispatcher_result` / `dispatcher_updates` and synthesises.
 4. Execute: Gemini via `call`; LM Studio via Bionic sessions + `log`.
 5. `feedback --model … --quality 1..5 --success true|false` → quality telemetry (≥3 samples adjusts dispatch scoring). Every completed queue job is also reviewed automatically: a separate free model grades the answer 1-5 in the background and the rating is appended to `evals.json` (silent: no queue entry, no notification).
 6. `announce --event finish --id T` (owner only; `--force` to override another workspace's task).
-7. Periodically: `optimize`, `cost`, `compact`.
+7. Periodically: `optimize`, `cost` (stale-state compaction is automatic every 6 h in the queue runner / peers watcher; `compact` is the manual override).
 
 ## Durable reservations & retries
 
 `call` builds and validates the request **before** admission, then reserves the quota slot atomically under the lock (`state/reservations.json`, pinned to the Pacific day, status `pending`). Outcomes:
 - **succeeded** — tokens/cost/latency/workspace finalized against the reserved day (midnight-safe).
 - **failed** — definite rejection (HTTP 4xx, daily-quota 429, provable pre-delivery connection failure) → slot reclaimed.
-- **unknown** — ambiguous (timeout, reset mid-send, malformed 200, interrupt): the slot stays counted because the provider may have billed it. `compact` reconciles stale `pending` entries to `unknown`.
+- **unknown** — ambiguous (timeout, reset mid-send, malformed 200, interrupt): the slot stays counted because the provider may have billed it. `compact` (manual or the automatic 6 h pass) reconciles stale `pending` entries to `unknown`.
 
 `--retries N` retries only transient failures (per-minute 429, 5xx, pre-delivery connection errors) with exponential backoff + jitter, honoring `Retry-After`. Never retries daily-quota 429 or ambiguous timeouts. The 429 classifier parses daily (`per_day`/`daily`/`rpd`) vs minute (`per_minute`/`tpm`/`rpm`/`Retry-After`) signals; an unrecognized 429 fails closed.
 
@@ -309,7 +309,7 @@ model polls `dispatcher_result` / `dispatcher_updates` and synthesises.
 ## Inter-workspace interconnect
 
 1. **Identity** — cwd basename or `--workspace` / `MODEL_ROUTER_WORKSPACE`. Ledger entries carry `by_ws` attribution.
-2. **Task store** (`state/tasks.json`) — lifecycle with unique ids, `fingerprint` (SHA-256 of normalized text), `heartbeat`, `lease_expires` (4h). Expired leases drop out of `open_tasks`; `compact` marks them `expired`. Legacy activity-feed tasks are migrated automatically.
+2. **Task store** (`state/tasks.json`) — lifecycle with unique ids, `fingerprint` (SHA-256 of normalized text), `heartbeat`, `lease_expires` (4h). Expired leases drop out of `open_tasks`; `compact` (manual or the automatic 6 h pass) marks them `expired`. Legacy activity-feed tasks are migrated automatically.
 3. **Duplicate-work gate** — exact fingerprints of open tasks from other workspaces block dispatch (exit 3) until `--allow-duplicate`. `announce --event start` also refuses a duplicate unless `--force` is passed, so the gate cannot be bypassed by skipping `dispatch`.
 4. **Status monitoring** — per-family quota, per-workspace totals, activity feed, open tasks with ids, and reservation health (pending/unknown).
 
