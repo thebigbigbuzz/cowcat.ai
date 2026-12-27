@@ -156,6 +156,22 @@ def history_findings(repo, allowed_logins=()):
     return findings
 
 
+def printable_context(data, start, end, radius=6, min_ratio=0.75):
+    """True when a match in a Mach-O binary sits inside a text-like run.
+
+    Compiled code and data are high-entropy: random byte sequences can match
+    the email or path regex by chance (an x86_64 cross-build produced a stray
+    `HFh@X.sP`). Real strings live among printable bytes or NUL terminators;
+    a chance hit is surrounded by non-printable bytes."""
+    lo = max(0, start - radius)
+    hi = min(len(data), end + radius)
+    window = data[lo:hi]
+    if not window:
+        return True
+    good = sum(1 for b in window if 32 <= b < 127 or b == 0)
+    return good / len(window) >= min_ratio
+
+
 def scan_file(path, rel, findings):
     try:
         with open(path, "rb") as fh:
@@ -177,7 +193,11 @@ def scan_file(path, rel, findings):
             continue
         if name == "device_id" and not (rel.endswith("Dispatcher/registry.json") or is_binary_dir):
             continue  # only ids in the shipped registry or executable matter
-        ms = rx.findall(data)
+        if is_binary_dir:
+            ms = [m.group() for m in rx.finditer(data)
+                  if printable_context(data, m.start(), m.end())]
+        else:
+            ms = rx.findall(data)
         if ms:
             findings.append((name, rel, len(ms), redact(ms[0])))
 
