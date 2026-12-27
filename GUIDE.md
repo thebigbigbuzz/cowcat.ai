@@ -2,12 +2,9 @@
 
 | | |
 | --- | --- |
-| App version | 0.72.10.50 (dispatcher 0.14.35) |
-| Latest release | v0.72.10.50 (alpha) |
+| App version | 0.72.10.51 (dispatcher 0.14.35) |
+| Latest release | v0.72.10.51 (alpha) |
 | Updated | 2026-12-27 |
-
-> This guide documents the current `main` source. The Google Drive connector
-> described below is on `main` and ships in the next release after v0.72.10.50.
 
 ## Welcome
 
@@ -46,20 +43,20 @@ and smart model routing on top. This guide explains how to use it.
 ## Install
 
 The latest published release is
-[cowcat.ai v0.72.10.50](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.50).
+[cowcat.ai v0.72.10.51](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.51).
 It is an **alpha pre-release**. Both `.pkg` installers are signed with the
 project's Developer ID certificates (**Developer ID Application** for
 `cowcat.ai.app`, **Developer ID Installer** for the package), notarized by Apple,
 and stapled. It is intended for evaluation, not important production work.
 
-1. Download the installer for your Mac. Apple silicon: [cowcat.ai-0.72.10.50-arm64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.50/cowcat.ai-0.72.10.50-arm64.pkg),
-   [cowcat.ai-0.72.10.50-arm64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.50/cowcat.ai-0.72.10.50-arm64.sha256),
-   [cowcat.ai-0.72.10.50-arm64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.50/cowcat.ai-0.72.10.50-arm64.txt).
-   Intel: [cowcat.ai-0.72.10.50-x86_64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.50/cowcat.ai-0.72.10.50-x86_64.pkg),
-   [cowcat.ai-0.72.10.50-x86_64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.50/cowcat.ai-0.72.10.50-x86_64.sha256),
-   [cowcat.ai-0.72.10.50-x86_64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.50/cowcat.ai-0.72.10.50-x86_64.txt).
+1. Download the installer for your Mac. Apple silicon: [cowcat.ai-0.72.10.51-arm64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.51/cowcat.ai-0.72.10.51-arm64.pkg),
+   [cowcat.ai-0.72.10.51-arm64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.51/cowcat.ai-0.72.10.51-arm64.sha256),
+   [cowcat.ai-0.72.10.51-arm64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.51/cowcat.ai-0.72.10.51-arm64.txt).
+   Intel: [cowcat.ai-0.72.10.51-x86_64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.51/cowcat.ai-0.72.10.51-x86_64.pkg),
+   [cowcat.ai-0.72.10.51-x86_64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.51/cowcat.ai-0.72.10.51-x86_64.sha256),
+   [cowcat.ai-0.72.10.51-x86_64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.51/cowcat.ai-0.72.10.51-x86_64.txt).
 2. Verify the download with
-   `shasum -a 256 -c cowcat.ai-0.72.10.50-arm64.sha256` (or the `-x86_64` file).
+   `shasum -a 256 -c cowcat.ai-0.72.10.51-arm64.sha256` (or the `-x86_64` file).
 3. Read the release notes. Only continue if you are comfortable installing
    pre-release software.
 4. Double-click the `.pkg` to install `cowcat.ai.app` in `/Applications`, then
@@ -753,7 +750,7 @@ apply to a desktop chat app. Nothing here needs a configuration flag.
   folder, workspaces list, appearance), **Models** (model server, network
   discovery, and provider keys — Gemini key entry plus a per-provider key list
   with values masked until **Show key values** is on), **Connectors** (Google
-  Drive OAuth client, connect/disconnect — new on `main`), **Dispatcher**
+  Drive OAuth client, connect/disconnect), **Dispatcher**
   (behaviour, LAN/local timeout, finished-job reviews, daily token caps,
   open-network models, Sensitive mode, always-allowed tools), **Tools**
   (Markdown viewer, keyboard shortcuts, remote workspace files, and
@@ -776,6 +773,6 @@ followed by its hint.
 
 ## Revision history
 
-This guide describes cowcat.ai **0.72.10.50** (dispatcher **0.14.35**), the
+This guide describes cowcat.ai **0.72.10.51** (dispatcher **0.14.35**), the
 current version. Earlier revisions are recorded in the Git history of
 `GUIDE.md` and in the release notes.

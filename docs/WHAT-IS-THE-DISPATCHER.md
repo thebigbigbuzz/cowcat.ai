@@ -165,4 +165,4 @@ For more controls, provider toggles, and limit settings, open Settings (⌘,).
 
 This page is written from the dispatcher's own technical documentation and checked against the source for each release. If a sentence here disagrees with the app, the app is right: open Settings (⌘,) and check the current version.
 
-Last checked against the dispatcher core in cowcat.ai 0.72.10.50 (dispatcher 0.14.35), 27 December 2026.
+Last checked against the dispatcher core in cowcat.ai 0.72.10.51 (dispatcher 0.14.35), 27 December 2026.

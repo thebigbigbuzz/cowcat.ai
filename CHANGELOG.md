@@ -4,7 +4,7 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
-## Unreleased
+## v0.72.10.51 — 2026-12-27
 ### Added
 - **Google Drive connector (Settings → Connectors).** Native, standards-compliant
   Google Drive integration with no third-party dependencies: OAuth 2.0 for

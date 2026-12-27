@@ -40,7 +40,7 @@ system. The security-relevant surfaces are:
   owned by the Python dispatcher; the app never reads them and they never appear
   in process arguments. GitHub Copilot uses the user's `gh` CLI login and stores
   no key in cowcat.ai.
-- **Google Drive connector (opt-in; on `main`)** — OAuth 2.0 for Desktop Apps
+- **Google Drive connector (opt-in)** — OAuth 2.0 for Desktop Apps
   with PKCE S256 and a one-shot loopback listener on `127.0.0.1`; the system
   browser performs consent. Access and refresh tokens live in the login
   Keychain (service `ai.cowcat.google-drive`), the OAuth client ID/secret and

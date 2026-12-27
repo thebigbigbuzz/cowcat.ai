@@ -3,8 +3,8 @@
 > Security definition and user guide for the Google Drive integration. Linked
 > from the README and [GUIDE.md](../GUIDE.md).
 
-> **Status:** this connector is on `main` and ships in the next release after
-> v0.72.10.50; the v0.72.10.50 download does not include it yet.
+> **Status:** shipped since v0.72.10.51 in **Settings → Connectors → Google
+> Drive**.
 
 Google Drive is a **built-in connector**: the model can search, read, create,
 edit, share, comment on, and delete Drive files with the user's own Google
