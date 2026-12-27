@@ -1,14 +1,16 @@
 > **Pre-release alpha (2026-12-27).** The current development version is app
-> **0.72.10.51** / dispatcher **0.14.35**; the latest published release is
-> **v0.72.10.51**. The 2026-12-20 feature freeze is no longer in force;
+> **0.72.10.52** / dispatcher **0.14.36**; the latest published release is
+> **v0.72.10.52**. The 2026-12-20 feature freeze is no longer in force;
 > maintainer-directed features and fixes ship as patch-level bumps. See
 > `docs/DEVELOPING.md` for the change policy.
 
 # Status and roadmap
 
-Current version: **0.72.10.51** (dispatcher **0.14.35**); latest published release is
-**v0.72.10.51** (app 0.72.10.51, dispatcher 0.14.35), which includes the Google
-Drive connector described under “Working today” (dispatcher 0.14.35). The
+Current version: **0.72.10.52** (dispatcher **0.14.36**); latest published release is
+**v0.72.10.52** (app 0.72.10.52, dispatcher 0.14.36), which includes the Google
+Drive connector, credits-exhaustion auto-fallback, llama-swap prompt caching,
+stale-fitness pruning and the slow-model routing penalty described under
+“Working today” (dispatcher 0.14.36). The
 release ships `.pkg` installers for Apple silicon (arm64) and Intel (x86_64),
 signed with Developer ID Application and Developer ID Installer certificates,
 notarized by Apple, and stapled. Both architectures are officially supported.
@@ -37,8 +39,10 @@ panes, per-pane font sizes, workspaces (folders, LM Link devices, SSH, remote
 HTTP), skills, model server management for linked devices, dispatcher routing
 with layered per-family bounds and cost tracking (including GitHub Copilot as
 a first-class dispatcher provider, DeepInfra as an open-network provider,
-shared provider wire contracts, and measured capability observations), code
-dispatches defaulting to thinking off, a configurable LAN/local job timeout,
+shared provider wire contracts, measured capability observations, credits-exhaustion
+auto-fallback to a free/local model, llama-swap prompt caching, and automatic
+6 h state compaction), code dispatches defaulting to thinking off, a
+configurable LAN/local job timeout,
 an optional silent post-job review plus background interaction review that
 learns standing instructions, a dispatcher-owned 0600 Gemini key (no Keychain
 prompts), automatic server recovery, and the mobile chat pane (⇧⌘B) that
@@ -211,7 +215,7 @@ strict host-key checking; no LAN bind; `tailscale serve` not required.
 | Item | State | Notes |
 | --- | --- | --- |
 | Sensitive button documentation | Resolved in-repo | README and SECURITY link [`docs/SENSITIVE.md`](SENSITIVE.md) directly; it is the canonical security definition of what Sensitive mode can and cannot do. No separate GitHub wiki/Pages page is required. |
-| Notarized distribution | Shipped | Release `.pkg` installers since v0.72.10.50 (latest: v0.72.10.51, arm64 and x86_64) are signed with Developer ID Application + Developer ID Installer certificates, notarized by Apple, and stapled; no Gatekeeper bypass is needed. Reproduced locally by `COWCAT_AI_NOTARIZE=1 ./scripts/make_dist.sh` with the certificates and notary profile configured |
+| Notarized distribution | Shipped | Release `.pkg` installers since v0.72.10.50 (latest: v0.72.10.52, arm64 and x86_64) are signed with Developer ID Application + Developer ID Installer certificates, notarized by Apple, and stapled; no Gatekeeper bypass is needed. Reproduced locally by `COWCAT_AI_NOTARIZE=1 ./scripts/make_dist.sh` with the certificates and notary profile configured |
 | Peer workspace access | Not started | Read-only browse and chat between cowcat.ai instances over the LAN |
 | Agent-orchestrated workers and research | Future milestone | Primary agents can set up and determine workers with the help of the dispatcher, and initiate deep research jobs directly from the main window. Dispatched jobs are text-only today; tool-enabled workers require the ToolRegistry/ToolPolicy and the Sensitive-mode taint gate |
 | Always-on / full-time operation | Not started | Launch at login/background agent service, recurring timers and file-change triggers, and headless wake; currently the GUI must stay open, while detached mobile chat plus `Mobile/wsk.py --once` (external cron/launchd) is the only long-running option |

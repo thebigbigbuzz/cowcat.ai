@@ -1,6 +1,6 @@
 # cowcat.ai Dispatcher Core — API Reference
 
-**Version:** 0.14.35 (dispatcher `VERSION`)
+**Version:** 0.14.36 (dispatcher `VERSION`)
 **Protocol:** `dispatcher`
 **Status:** local-first, stdlib Python core bundled in the app
 

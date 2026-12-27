@@ -3,6 +3,31 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.14.36 — 2026-12-27
+### Added
+- **Credits-exhaustion fallback.** `openai-call` reports HTTP 402 / credit
+  exhaustion (OpenRouter `weight_exceeds_budget`, 429 `insufficient_quota`, …)
+  as exit 4 with error `credits` plus a `fallback` model id: a free/local/LAN
+  model fitted to the task. It filters disconnected local models, excluded
+  devices, unselectable llama-swap models, blacklist, circuits, the primary's
+  llama-swap server and Sensitive mode (WAN blocked), and ranks saturated
+  models lower. Other HTTP errors stay `http_<code>` at exit 1.
+- **llama-swap prompt cache.** `openai-call` sends `cache_prompt: true` to
+  llama-swap models; the field is stripped for every other provider.
+- **Auto-compaction hooks.** The queue runner and peers watcher run the compact
+  pass every 6 h (stamp `state/compact.stamp`); failures are swallowed so
+  housekeeping can never take a runner down.
+
+### Fixed
+- **Observed p95 latency penalty** steepened to `min(40, p95/5)` × the policy
+  latency weight (rationale `very slow observed p95` at ≥600 s) so a model with
+  a many-minute tail loses primary instead of burning a worker timeout.
+- **`compact` prunes stale fitness** entries for models the registry can no
+  longer route, retaining entries with events in the last ≥7 days and skipping
+  the prune when the registry is unavailable; dry-run writes nothing.
+- **High-complexity warning** is suppressed for own-hardware and strong-class
+  models (it fired on 95/200 recent routes).
+
 ## v0.14.35 — 2026-12-26
 ### Added
 - **Shared provider wire contracts.** `provider_contracts.json` is the single

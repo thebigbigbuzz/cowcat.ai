@@ -4,6 +4,45 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.52 — 2026-12-27
+### Added
+- **Credits-exhaustion auto-fallback.** Provider payment failures (HTTP 402,
+  e.g. OpenRouter `weight_exceeds_budget`, and credit/quota markers such as
+  `insufficient_quota`) now fail with exit 4, error `credits`, and a `fallback`
+  model id. The fallback prefers free/local/LAN models fitted to the task and
+  skips blacklisted, circuit-open, disconnected, excluded, saturated and
+  primary-server models; Sensitive mode never suggests WAN models. Chat retries
+  the turn once on the fallback with a visible `NOTICE` and keeps using it for
+  the remaining tool rounds; the notice never travels to the model. New tests
+  cover the 402 path, generic HTTP errors, Sensitive mode and disconnected local
+  models.
+- **llama-swap prompt-cache hint.** `openai-call` sends `cache_prompt: true` to
+  llama-swap models only, so repeated long agent rounds reuse the KV prefix
+  instead of re-prefilling; the field is stripped for providers that reject
+  unknown body keys.
+- **Auto-compaction and watchdog supervision.** The queue runner and peers
+  watcher run the compact pass every 6 h (stale tasks/reservations plus fitness
+  entries for models the registry can no longer route), and
+  `scripts/watchdog.py` (with opt-in `install_watchdog.sh`) supervises the app,
+  peers watcher, LAN endpoints, queue runner and pending depth.
+
+### Fixed
+- **Slow LAN models no longer keep primary.** Observed p95 latency now carries
+  a steeper penalty (cap 40 × the policy latency weight, rationale at ≥600 s),
+  so a many-minute tail loses to a model that actually finishes.
+- **Stale fitness pruning.** `compact` removes fitness entries for models the
+  registry can no longer route, keeps entries with events in the last ≥7 days,
+  skips the prune when the registry is unavailable, and writes nothing on
+  `--dry-run`.
+- **Memory notes accept a `.md` suffix.** Read and write strip a trailing `.md`
+  from slugs instead of rejecting them.
+- **LAN-timeout selftest is hermetic.** Selftests pin built-in LAN/local timeout
+  defaults so a stored 2 h preference no longer fails `--selftest`, and assert
+  that a longer configured timeout extends the stall allowance.
+- **High-complexity warning noise.** The free-tier warning is suppressed for
+  own hardware (LM Studio local / llama-swap) and strong-class models; it had
+  fired on 95/200 recent routes.
+
 ## v0.72.10.51 — 2026-12-27
 ### Added
 - **Google Drive connector (Settings → Connectors).** Native, standards-compliant
