@@ -128,6 +128,20 @@ shortcuts, remote workspace files, unlimited tool rounds), **Skills**,
 The latest published GitHub release is
 [cowcat.ai v0.72.10.55](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.55).
 
+**Highlights in this release:**
+
+- **Failed turns are never answered later, out of order.** A message that fails,
+  is stopped, or is interrupted mid-task stays in the transcript (as an `ERROR`
+  block) but is left out of the history sent to the model. Press **↺** to retry
+  it.
+- **Free-tier Gemini chats wait instead of failing.** When a multi-step turn
+  reaches Gemini's per-minute limit, the chat waits for the next slot and shows
+  the wait in the status line.
+- **Cloud credit fallback.** If a hosted provider runs out of credits, the turn
+  retries once on a free, local, or LAN model with a visible notice.
+- **Google Drive connector** (since v0.72.10.51): full Drive access through
+  your own Google Cloud OAuth client in **Settings → Connectors**.
+
 Apple silicon (arm64):
 
 - [cowcat.ai-0.72.10.55-arm64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.55/cowcat.ai-0.72.10.55-arm64.pkg)

@@ -1,28 +1,36 @@
-> **Pre-release alpha (2026-12-27).** The current development version is app
-> **0.72.10.55** / dispatcher **0.14.37**; the latest published release is
-> **v0.72.10.55**. The 2026-12-20 feature freeze is no longer in force;
-> maintainer-directed features and fixes ship as patch-level bumps. See
-> `docs/DEVELOPING.md` for the change policy.
+> **Pre-release alpha (2026-12-27).** Current version: app **0.72.10.55**,
+> dispatcher **0.14.37**. Latest published release: **v0.72.10.55**. The
+> 2026-12-20 feature freeze is no longer in force; maintainer-directed features
+> and fixes ship as patch-level bumps. See `docs/DEVELOPING.md` for the change
+> policy.
 
 # Status and roadmap
 
-Current version: **0.72.10.55** (dispatcher **0.14.37**); latest published release is
-**v0.72.10.55** (app 0.72.10.55, dispatcher 0.14.37), which includes the Google
-Drive connector, credits-exhaustion auto-fallback, llama-swap prompt caching,
-stale-fitness pruning, the slow-model routing penalty, and interactive Gemini
-quota waiting (chat waits out the free-tier rolling minute window instead of
-failing mid-turn; paid-tier limits are ready for when billing is linked), and
-failed-turn history filtering (incomplete turns never reach the model, so old
-failed queries are not answered out of sequence) described under “Working
-today” (dispatcher 0.14.37). The
-release ships `.pkg` installers for Apple silicon (arm64) and Intel (x86_64),
-signed with Developer ID Application and Developer ID Installer certificates,
-notarized by Apple, and stapled. Both architectures are officially supported.
-The app is
-self-contained — it bundles its own Python runtime. LM Studio is optional —
-models can come from any OpenAI-compatible server on the network, found
-through discovery in Settings; LM Link peers require the user-installed
-llmster. LM Link is being replaced by the Tailscale + SSH model fabric below.
+The current release is **v0.72.10.55** (app 0.72.10.55, dispatcher 0.14.37),
+a pre-release alpha for Apple silicon (arm64) and Intel (x86_64). Both
+architectures are officially supported and ship as matching `.pkg` installers
+signed with Developer ID certificates, notarized by Apple, and stapled. The
+app is self-contained — it bundles its own Python runtime. LM Studio is
+optional: models can come from any OpenAI-compatible server on the network,
+found through discovery in Settings. LM Link peers require the user-installed
+llmster; LM Link is being replaced by the Tailscale + SSH model fabric below.
+
+**What's new in this release:**
+
+- **Google Drive connector** — setup in **Settings → Connectors**; native
+  OAuth 2.0 for Desktop Apps plus Drive API v3 tools for files, shared drives,
+  permissions, comments, replies, and revisions.
+- **Gemini free-tier quota waiting** — interactive chat and research wait out
+  the rolling per-minute window instead of failing mid-turn, with a live wait
+  status in chat; paid-tier limits are ready for when billing is linked.
+- **Failed-turn history filtering** — incomplete turns never reach the model,
+  so an old failed query is not answered out of sequence during a later
+  interaction.
+- **Cloud credit fallback** — a hosted provider's credit exhaustion retries
+  the turn once on a free, local, or LAN model with a visible notice.
+- **Dispatcher reliability** — llama-swap prompt caching, stale-fitness
+  pruning, a steeper slow-model latency penalty, automatic 6-hour state
+  compaction, and watchdog supervision.
 
 ## Working today
 
@@ -44,8 +52,10 @@ HTTP), skills, model server management for linked devices, dispatcher routing
 with layered per-family bounds and cost tracking (including GitHub Copilot as
 a first-class dispatcher provider, DeepInfra as an open-network provider,
 shared provider wire contracts, measured capability observations, credits-exhaustion
-auto-fallback to a free/local model, llama-swap prompt caching, and automatic
-6 h state compaction), code dispatches defaulting to thinking off, a
+auto-fallback to a free/local model, llama-swap prompt caching, interactive
+Gemini quota waiting with live wait status, failed-turn history filtering
+(incomplete turns are never sent to the model), and automatic 6 h state
+compaction), code dispatches defaulting to thinking off, a
 configurable LAN/local job timeout,
 an optional silent post-job review plus background interaction review that
 learns standing instructions, a dispatcher-owned 0600 Gemini key (no Keychain

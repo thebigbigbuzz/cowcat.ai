@@ -19,6 +19,24 @@ and smart model routing on top. This guide explains how to use it.
 > direction and may contain mistakes. Watch what it does, review every approval,
 > keep backups of important work, and verify its answers before acting on them.
 
+### What's new in v0.72.10.55
+
+- **Failed turns are no longer answered later, out of order.** If a message
+  fails, is stopped, or is interrupted mid-task, it stays visible in the
+  transcript as a red `ERROR` block, but it is left out of the history sent to
+  the model on later messages. Press **↺** to try it again. See
+  [When a message fails or you stop it](#when-a-message-fails-or-you-stop-it).
+- **Free-tier Gemini chats wait instead of failing.** When a multi-step turn
+  reaches Gemini's per-minute limit, the chat waits for the next slot and shows
+  the wait in the status line.
+- **Cloud credit fallback.** If a hosted provider runs out of credits, the turn
+  retries once on a free, local, or LAN model with a visible `NOTICE`.
+- **Google Drive connector** (since v0.72.10.51): connect your own Google Cloud
+  OAuth client in **Settings → Connectors** to give the model full access to
+  your Drive. See [docs/GOOGLE-DRIVE.md](docs/GOOGLE-DRIVE.md).
+
+Full details are in the release notes and [CHANGELOG.md](CHANGELOG.md).
+
 ## What you need
 
 - A Mac running macOS 14 or later with Apple silicon (arm64) or Intel
@@ -155,8 +173,9 @@ The model list refreshes automatically when you start the server or load a model
   The menu is headed **THINKING EFFORT — how long the model reasons**, and each
   row says what it does, so the control explains itself.
 - **Send** submits your message; the **↺** resend arrow sits next to it on the
-  right and regenerates the last answer, becoming **Stop** while a reply is
-  streaming.
+  right re-sends your last message — it clears the last reply, if any, and asks
+  again, which is also how you retry a failed message — becoming **Stop**
+  while a reply is streaming.
 - Provider availability is shown by the status dots on the bottom-strip
   provider chips. Each pane has a header line: **Agent mode** with the primary
   model name over the conversation, **Dispatcher** over the protocol trace,
@@ -177,6 +196,22 @@ The model list refreshes automatically when you start the server or load a model
   approximate context estimate ("ctx 3.4k") for the next request.
 - ANSI colours from tool and shell output are rendered; other escape sequences
   are stripped. This is a rich text view, not a terminal.
+
+### When a message fails or you stop it
+
+- A failed reply appears in the transcript as a red `ERROR` block; your message
+  stays above it. If you press **Stop**, whatever was already written stays
+  visible. Neither is a lost message.
+- Only **completed** turns — your question plus a finished answer — are sent to
+  the model as history. A failed, stopped, or interrupted turn stays visible in
+  the transcript but is left out of later requests, so an old failed question
+  is never answered out of order in the middle of a later reply.
+- To try the failed message again, press **↺** (resend). It re-sends your last
+  message and clears the failed attempt. If you type a new message instead
+  (for example, "try again"), the failed text is not included — retype it or
+  use **↺**.
+- Dispatcher notices still appear in the order they arrive, and a notice wake
+  does not bring a failed question back.
 
 ## The Models window
 
@@ -662,20 +697,39 @@ Good to know:
 - **Dispatch work seems stuck** — open the Dispatcher dashboard (⇧⌘D) and check the
   queue; entries can be cancelled or retried there, and the protocol trace in
   the right pane shows the last exchanges.
+- **Gemini says "Rate limit hit; retry shortly" or a reply pauses for a few
+  seconds** — free-tier Gemini models allow a limited number of requests per
+  minute (for example 15 requests/minute for Gemini Flash-Lite). When a long
+  multi-step agent turn reaches that limit, cowcat.ai waits for the next slot
+  instead of failing the turn, and the status line shows the wait (for
+  example, `Rate limit hit; retry shortly - waiting 12s for the Gemini quota
+  window`). A daily limit still fails immediately and says so, and a single
+  request larger than the per-minute token budget fails at once rather than
+  waiting. Wait a moment, shorten the task, or switch to a local or paid model.
+- **A failed message was never answered** — a message that failed, was
+  stopped, or was interrupted mid-task stays visible in the transcript (red
+  `ERROR` block) but is not sent to the model on later messages, so it will not
+  be answered out of order during a later reply. Press **↺** to retry it, or
+  type it again.
+- **A hosted model ran out of credits** — the turn retries once on a free,
+  local, or LAN model chosen by the dispatcher, with a `NOTICE` in the
+  transcript (for example, `Credits exhausted for … — retrying this turn with
+  …`). In Sensitive mode the fallback is always a local or LAN-only model. Top
+  up the provider or pick a different model if you need that specific one.
 - **"Gatekeeper will not open the pkg"** — the published `.pkg` is signed with a
   Developer ID Installer certificate, notarized, and stapled, so macOS should
   accept it. Re-download and confirm the checksum first; if a locally built app
   is blocked, right-click it and choose **Open**, or approve it under
   **System Settings → Privacy & Security**.
 - **A llama-swap box (JaspurrOS) disappears or times out** — it is JIT: models
-  load on demand, and the box may drop off the LAN. cowcat.ai now checks
-  reachability accepting a keyed 401 as "alive", promotes the endpoint that last
-  worked for two minutes, and if a call drops mid-flight it retries on the other
-  path (LAN ⇄ SSH tunnel) and prewarms there. Unloaded is normal, not an error —
-  the first call loads the model.
+  load on demand, and the box may drop off the LAN. cowcat.ai accepts a keyed
+  401 as "alive", promotes the endpoint that last worked for two minutes, and
+  if a call drops mid-flight it retries on the other path (LAN ⇄ SSH tunnel)
+  and prewarms there. Unloaded is normal, not an error — the first call loads
+  the model.
 - **A model on a linked device fails, or the dispatcher says "connection
   refused"** — two causes, neither of which is a dead peer. LM Studio may not be
-  on the default port 1234 (another app can hold it; cowcat.ai now asks `lms
+  on the default port 1234 (another app can hold it; cowcat.ai asks `lms
   server status` and uses the live port), or the peer has disconnected since the
   model was indexed, in which case the dispatcher answers `device_disconnected`
   instead of a bare "invalid model identifier". Reconnect the device, or pick a
