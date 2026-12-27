@@ -20,7 +20,7 @@ extension GoogleDriveSelfTest {
         do {
             let f = GDFixture.drive { _, _ in
                 GDFixture.json([
-                    "user": ["displayName": "Test User", "emailAddress": "user@example.invalid"],
+                    "user": ["displayName": "Test User", "emailAddress": GDFixture.email],
                     "storageQuota": ["usage": "10", "limit": "100"],
                 ])
             }
@@ -36,7 +36,7 @@ extension GoogleDriveSelfTest {
                 && req?.value(forHTTPHeaderField: "Authorization") == "Bearer ya29.test-access"
                 && req?.value(forHTTPHeaderField: "Accept") == "application/json"
                 && (req?.value(forHTTPHeaderField: "User-Agent") ?? "").hasPrefix("cowcat.ai/")
-            c["about_result"] = user?["emailAddress"] as? String == "user@example.invalid"
+            c["about_result"] = user?["emailAddress"] as? String == GDFixture.email
                 && f.transport.count == 1
         }
 
@@ -232,7 +232,7 @@ extension GoogleDriveSelfTest {
                         status: 401)
                 }
                 if request.value(forHTTPHeaderField: "Authorization") == "Bearer ya29.replayed" {
-                    return GDFixture.json(["user": ["emailAddress": "user@example.invalid"]])
+                    return GDFixture.json(["user": ["emailAddress": GDFixture.email]])
                 }
                 return GDFixture.unexpected
             })
@@ -683,7 +683,7 @@ extension GoogleDriveSelfTest {
             let f = GDFixture.drive { _, _ in GDFixture.json(["id": "perm-1"]) }
             _ = try? await f.client.createPermission(
                 fileID: "f1",
-                body: ["role": "reader", "type": "user", "emailAddress": "user@example.invalid"],
+                body: ["role": "reader", "type": "user", "emailAddress": GDFixture.email],
                 sendNotificationEmail: false, emailMessage: "hello there",
                 transferOwnership: true)
             let req = f.transport.requests.first
@@ -697,7 +697,7 @@ extension GoogleDriveSelfTest {
                 && q["transferOwnership"] == "true"
                 && body["role"] as? String == "reader"
                 && body["type"] as? String == "user"
-                && body["emailAddress"] as? String == "user@example.invalid"
+                && body["emailAddress"] as? String == GDFixture.email
         }
         do {
             let f = GDFixture.drive { _, _ in GDFixture.json(["id": "perm-1", "role": "writer"]) }

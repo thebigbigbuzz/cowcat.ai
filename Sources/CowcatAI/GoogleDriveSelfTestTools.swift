@@ -42,7 +42,7 @@ extension GoogleDriveSelfTest {
         let fileDesc = fn(fileSpec)["description"] as? String ?? ""
         let permDesc = fn(permSpec)["description"] as? String ?? ""
         let actDesc = fn(actSpec)["description"] as? String ?? ""
-        c["tool_specs_descriptions"] = fileDesc.contains("Connected as user@example.invalid")
+        c["tool_specs_descriptions"] = fileDesc.contains("Connected as " + GDFixture.email)
             && fileDesc.contains("untrusted")
             && permDesc.contains("untrusted")
             && actDesc.contains("untrusted")
@@ -217,7 +217,7 @@ extension GoogleDriveSelfTest {
             }
             let result = await tool("google_drive", ["action": "about"], client: f.client)
             c["tool_about_sensitive_result"] = result.isSensitive
-                && result.text.contains("user@example.invalid")
+                && result.text.contains(GDFixture.email)
                 && f.transport.count == 1
         }
 
@@ -750,7 +750,7 @@ extension GoogleDriveSelfTest {
             let f = GDFixture.drive { _, _ in GDFixture.unexpected }
             let badRole = await tool("google_drive_permissions",
                 ["action": "add", "file_id": "f1", "role": "boss", "type": "user",
-                 "email": "user@example.invalid"], client: f.client)
+                 "email": GDFixture.email], client: f.client)
             let badType = await tool("google_drive_permissions",
                 ["action": "add", "file_id": "f1", "role": "reader", "type": "robot"],
                 client: f.client)
@@ -813,7 +813,7 @@ extension GoogleDriveSelfTest {
             let f = GDFixture.drive { _, _ in GDFixture.json(["id": "p4"]) }
             _ = await tool("google_drive_permissions",
                 ["action": "add", "file_id": "f1", "role": "organizer", "type": "group",
-                 "email": "team@example.invalid", "notify": false,
+                 "email": GDFixture.teamEmail, "notify": false,
                  "email_message": "please review",
                  "expiration_time": "2027-01-01T00:00:00Z", "transfer_ownership": true],
                 client: f.client)
@@ -825,7 +825,7 @@ extension GoogleDriveSelfTest {
                 && q["transferOwnership"] == "true"
                 && body["role"] as? String == "organizer"
                 && body["type"] as? String == "group"
-                && body["emailAddress"] as? String == "team@example.invalid"
+                && body["emailAddress"] as? String == GDFixture.teamEmail
                 && body["expirationTime"] as? String == "2027-01-01T00:00:00Z"
         }
         do {

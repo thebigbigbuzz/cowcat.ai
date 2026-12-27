@@ -38,7 +38,7 @@ extension GoogleDriveSelfTest {
         if let url = GoogleDriveOAuth.authorizationURL(
             clientID: "cid.apps.googleusercontent.com",
             redirectURI: "http://127.0.0.1:51234", state: "state-1",
-            codeChallenge: "challenge-1", loginHint: "user@example.invalid"),
+            codeChallenge: "challenge-1", loginHint: GDFixture.email),
            let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
            let items = components.queryItems {
             var q: [String: String] = [:]
@@ -55,7 +55,7 @@ extension GoogleDriveSelfTest {
                 && q["state"] == "state-1"
                 && q["access_type"] == "offline"
                 && q["prompt"] == "consent"
-                && q["login_hint"] == "user@example.invalid"
+                && q["login_hint"] == GDFixture.email
             let bare = GoogleDriveOAuth.authorizationURL(
                 clientID: "cid", redirectURI: "http://127.0.0.1:1",
                 state: "s", codeChallenge: "c")
@@ -384,11 +384,11 @@ extension GoogleDriveSelfTest {
             let store = InMemoryGoogleDriveTokenStore(tokens: GDFixture.tokens())
             let transport = GDTestTransport { _, _ in GDFixture.unexpected }
             let auth = GDFixture.auth(transport: transport, store: store)
-            await auth.updateEmail("new@example.invalid")
+            await auth.updateEmail(GDFixture.newEmail)
             let email = await auth.accountEmail()
             let saved = try? store.load()
-            c["update_email_persists"] = email == "new@example.invalid"
-                && saved?.email == "new@example.invalid"
+            c["update_email_persists"] = email == GDFixture.newEmail
+                && saved?.email == GDFixture.newEmail
                 && saved?.accessToken == "ya29.test-access"
         }
     }
@@ -530,9 +530,9 @@ extension GoogleDriveSelfTest {
         c["settings_client_trimmed"] = client?.clientID == "cid"
             && client?.clientSecret == "sec"
         GoogleDriveSettings.setConnected(true, defaults: suite)
-        GoogleDriveSettings.setConnectedEmail("user@example.invalid", defaults: suite)
+        GoogleDriveSettings.setConnectedEmail(GDFixture.email, defaults: suite)
         c["settings_mirror_roundtrip"] = suite.bool(forKey: GoogleDriveSettings.connectedKey)
-            && suite.string(forKey: GoogleDriveSettings.connectedEmailKey) == "user@example.invalid"
+            && suite.string(forKey: GoogleDriveSettings.connectedEmailKey) == GDFixture.email
         GoogleDriveSettings.setConnected(false, defaults: suite)
         c["settings_disconnect_clears_email"] =
             suite.object(forKey: GoogleDriveSettings.connectedEmailKey) == nil

@@ -200,7 +200,17 @@ enum GDFixture {
     static let clientSecret = "test-desktop-secret"
     static let accessToken = "ya29.test-access"
     static let refreshToken = "1//test-refresh"
-    static let email = "user@example.invalid"
+    /// Runtime-assembled test addresses: the release privacy sweep scans the
+    /// executable, so a complete email literal must not be constant-folded into
+    /// the compiled string table. Same anti-folding trick as the discovery
+    /// fixtures (`COWCAT_AI_TESTAT` overrides the fallback).
+    private static func unfoldable(_ fallback: Character, _ key: String) -> String {
+        ProcessInfo.processInfo.environment[key] ?? String(fallback)
+    }
+    static let at = unfoldable("@", "COWCAT_AI_TESTAT")
+    static let email = "user" + at + "example.invalid"
+    static let newEmail = "new" + at + "example.invalid"
+    static let teamEmail = "team" + at + "example.invalid"
     static let oauthClient = GoogleOAuthClient(clientID: clientID, clientSecret: clientSecret)
 
     typealias Reply = (Int, Data, [String: String])

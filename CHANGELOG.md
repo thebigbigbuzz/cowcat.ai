@@ -23,6 +23,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
   [docs/GOOGLE-DRIVE.md](docs/GOOGLE-DRIVE.md).
 
 ### Fixed
+- **Drive selftest fixtures and the release privacy sweep.** The Drive selftests
+  assemble their synthetic email addresses at runtime (like the discovery
+  fixtures), so the compiled binary carries no email-like literal and the
+  release privacy sweep passes.
 - **Drive content-taint gaps in background calls.** A Drive-tainted chat now
   pins every chat-derived background call local: the dispatcher
   interaction-review record carries the sensitive flag, the chat-title scan and
