@@ -11,9 +11,10 @@ Current version: **0.72.10.50** (dispatcher **0.14.35**); latest published relea
 **v0.72.10.50** (app 0.72.10.50, dispatcher 0.14.35). The `main` branch adds
 the Google Drive connector described under “Working today” (dispatcher
 0.14.35, app `VERSION` still 0.72.10.50); it is not in the latest tagged
-release yet. The release ships signed app `.zip` artifacts for Apple silicon
-(arm64) and Intel (x86_64) (development identity, not notarized) and unsigned
-`.pkg` installers. Both architectures are officially supported. The app is
+release yet. The release ships `.pkg` installers for Apple silicon (arm64) and
+Intel (x86_64), signed with Developer ID Application and Developer ID Installer
+certificates, notarized by Apple, and stapled. Both architectures are officially
+supported. The app is
 self-contained — it bundles its own Python runtime. LM Studio is optional —
 models can come from any OpenAI-compatible server on the network, found
 through discovery in Settings; LM Link peers require the user-installed
@@ -212,7 +213,7 @@ strict host-key checking; no LAN bind; `tailscale serve` not required.
 | Item | State | Notes |
 | --- | --- | --- |
 | Sensitive button documentation | Resolved in-repo | README and SECURITY link [`docs/SENSITIVE.md`](SENSITIVE.md) directly; it is the canonical security definition of what Sensitive mode can and cannot do. No separate GitHub wiki/Pages page is required. |
-| Notarized distribution | Deferred | Current releases use the project's stable development identity (not notarized); first launch needs right-click Open. Notarization via `COWCAT_AI_NOTARIZE=1` when the notary profile is configured |
+| Notarized distribution | Shipped | The v0.72.10.50 `.pkg` installers (arm64 and x86_64) are signed with Developer ID Application + Developer ID Installer certificates, notarized by Apple, and stapled; no Gatekeeper bypass is needed. Reproduced locally by `COWCAT_AI_NOTARIZE=1 ./scripts/make_dist.sh` with the certificates and notary profile configured |
 | Peer workspace access | Not started | Read-only browse and chat between cowcat.ai instances over the LAN |
 | Agent-orchestrated workers and research | Future milestone | Primary agents can set up and determine workers with the help of the dispatcher, and initiate deep research jobs directly from the main window. Dispatched jobs are text-only today; tool-enabled workers require the ToolRegistry/ToolPolicy and the Sensitive-mode taint gate |
 | Always-on / full-time operation | Not started | Launch at login/background agent service, recurring timers and file-change triggers, and headless wake; currently the GUI must stay open, while detached mobile chat plus `Mobile/wsk.py --once` (external cron/launchd) is the only long-running option |

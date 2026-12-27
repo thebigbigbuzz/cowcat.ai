@@ -47,28 +47,27 @@ and smart model routing on top. This guide explains how to use it.
 
 The latest published release is
 [cowcat.ai v0.72.10.50](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.50).
-It is an **alpha pre-release**. The app is signed with the project's stable
-development identity and is **not notarized by Apple**; the `.pkg` is unsigned,
-so install from the zip. It is intended for evaluation, not important production work.
+It is an **alpha pre-release**. Both `.pkg` installers are signed with the
+project's Developer ID certificates (**Developer ID Application** for
+`cowcat.ai.app`, **Developer ID Installer** for the package), notarized by Apple,
+and stapled. It is intended for evaluation, not important production work.
 
-1. Download the archive for your Mac. Apple silicon: [cowcat.ai-0.72.10.50-arm64.zip](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.50/cowcat.ai-0.72.10.50-arm64.zip),
-   [cowcat.ai-0.72.10.50-arm64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.50/cowcat.ai-0.72.10.50-arm64.pkg),
+1. Download the installer for your Mac. Apple silicon: [cowcat.ai-0.72.10.50-arm64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.50/cowcat.ai-0.72.10.50-arm64.pkg),
    [cowcat.ai-0.72.10.50-arm64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.50/cowcat.ai-0.72.10.50-arm64.sha256),
    [cowcat.ai-0.72.10.50-arm64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.50/cowcat.ai-0.72.10.50-arm64.txt).
-   Intel: [cowcat.ai-0.72.10.50-x86_64.zip](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.50/cowcat.ai-0.72.10.50-x86_64.zip),
-   [cowcat.ai-0.72.10.50-x86_64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.50/cowcat.ai-0.72.10.50-x86_64.pkg),
+   Intel: [cowcat.ai-0.72.10.50-x86_64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.50/cowcat.ai-0.72.10.50-x86_64.pkg),
    [cowcat.ai-0.72.10.50-x86_64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.50/cowcat.ai-0.72.10.50-x86_64.sha256),
    [cowcat.ai-0.72.10.50-x86_64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.50/cowcat.ai-0.72.10.50-x86_64.txt).
 2. Verify the download with
    `shasum -a 256 -c cowcat.ai-0.72.10.50-arm64.sha256` (or the `-x86_64` file).
 3. Read the release notes. Only continue if you are comfortable installing
    pre-release software.
-4. Extract the ZIP, drag `cowcat.ai.app` to Applications, then launch cowcat.ai.
+4. Double-click the `.pkg` to install `cowcat.ai.app` in `/Applications`, then
+   launch cowcat.ai. Gatekeeper verifies the signed, notarized, and stapled
+   installer and app, so no bypass is needed.
 
-On first launch macOS will block an app that is not notarized: right-click the
-app and choose **Open**, or allow it under **System Settings → Privacy &
-Security → Open Anyway**. For the newest development code, build from source
-using [docs/DEVELOPING.md](docs/DEVELOPING.md).
+For the newest development code, build from source using
+[docs/DEVELOPING.md](docs/DEVELOPING.md).
 
 ## Your first conversation
 
@@ -666,8 +665,11 @@ Good to know:
 - **Dispatch work seems stuck** — open the Dispatcher dashboard (⇧⌘D) and check the
   queue; entries can be cancelled or retried there, and the protocol trace in
   the right pane shows the last exchanges.
-- **"Gatekeeper will not open the pkg"** — right-click the pkg and choose
-  **Open**, or approve it under **System Settings → Privacy & Security**.
+- **"Gatekeeper will not open the pkg"** — the published `.pkg` is signed with a
+  Developer ID Installer certificate, notarized, and stapled, so macOS should
+  accept it. Re-download and confirm the checksum first; if a locally built app
+  is blocked, right-click it and choose **Open**, or approve it under
+  **System Settings → Privacy & Security**.
 - **A llama-swap box (JaspurrOS) disappears or times out** — it is JIT: models
   load on demand, and the box may drop off the LAN. cowcat.ai now checks
   reachability accepting a keyed 401 as "alive", promotes the endpoint that last

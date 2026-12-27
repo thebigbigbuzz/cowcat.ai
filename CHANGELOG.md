@@ -44,6 +44,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
   parallel OAuth flow.
 
 ## v0.72.10.50 — 2026-12-26
+### Distribution
+- **Signed and notarized `.pkg` installers.** The v0.72.10.50 installers for
+  Apple silicon (arm64) and Intel (x86_64) are signed with Developer ID
+  Application (the app) and Developer ID Installer (the package) certificates,
+  notarized by Apple, and stapled; Gatekeeper accepts them with no bypass.
+  The GitHub release assets are now `{pkg,sha256,txt}` per architecture; the
+  unsigned `.pkg` and development-signed `.zip` were replaced.
+
 ### Fixed
 - **Flaky CI selftest.** `stream drains stderr concurrently` used a bare
   `/usr/bin/python3` child on the GitHub runner, which timed out on a cold or

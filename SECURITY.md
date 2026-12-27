@@ -13,7 +13,9 @@ not backported.
 | Older releases | :x: |
 
 There is no automatic update channel. Check for new releases and follow each
-release’s signing and installation notes.
+release’s signing and installation notes. Since v0.72.10.50, release `.pkg`
+installers are signed with Developer ID Application (the app) and Developer ID
+Installer (the package) certificates, notarized by Apple, and stapled.
 
 ## Scope notes
 

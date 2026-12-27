@@ -133,25 +133,23 @@ The latest published GitHub release is
 
 Apple silicon (arm64):
 
-- [cowcat.ai-0.72.10.50-arm64.zip](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.50/cowcat.ai-0.72.10.50-arm64.zip)
 - [cowcat.ai-0.72.10.50-arm64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.50/cowcat.ai-0.72.10.50-arm64.pkg)
 - [cowcat.ai-0.72.10.50-arm64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.50/cowcat.ai-0.72.10.50-arm64.sha256)
 - [cowcat.ai-0.72.10.50-arm64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.50/cowcat.ai-0.72.10.50-arm64.txt)
 
 Intel (x86_64):
 
-- [cowcat.ai-0.72.10.50-x86_64.zip](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.50/cowcat.ai-0.72.10.50-x86_64.zip)
 - [cowcat.ai-0.72.10.50-x86_64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.50/cowcat.ai-0.72.10.50-x86_64.pkg)
 - [cowcat.ai-0.72.10.50-x86_64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.50/cowcat.ai-0.72.10.50-x86_64.sha256)
 - [cowcat.ai-0.72.10.50-x86_64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.50/cowcat.ai-0.72.10.50-x86_64.txt)
 
-**This release is a pre-release alpha.** The app is signed with the project's
-stable development identity and is **not notarized by Apple**; the `.pkg` is
-unsigned, so install from the zip. On first launch, right-click the app and
-choose **Open** (or allow it under **System Settings → Privacy & Security**). It
-is for evaluation, not important production work. Read its release notes, verify
-the checksum, and only install it if you are comfortable running pre-release
-software.
+**This release is a pre-release alpha.** Both `.pkg` installers are signed
+with the project's Developer ID certificates (**Developer ID Application** for
+`cowcat.ai.app`, **Developer ID Installer** for the package), notarized by Apple,
+and stapled: double-click the `.pkg` for your Mac and Gatekeeper verifies it.
+It is for evaluation, not important production work. Read its release notes,
+verify the checksum, and only install it if you are comfortable running
+pre-release software.
 
 ```sh
 shasum -a 256 -c cowcat.ai-0.72.10.50-arm64.sha256

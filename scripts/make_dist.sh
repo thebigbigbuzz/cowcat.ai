@@ -3,7 +3,11 @@
 #   dist/cowcat.ai-<version>-<arch>.pkg   installer (places cowcat.ai.app in /Applications)
 #   dist/cowcat.ai-<version>-<arch>.sha256
 #   dist/cowcat.ai-<version>-<arch>.txt   release notes
-# Unsigned build: macOS shows an unidentified-developer warning on first open.
+# Without COWCAT_AI_NOTARIZE=1 this is an unsigned build: macOS shows an
+# unidentified-developer warning on first open and an app .zip is written
+# beside the unsigned .pkg. With COWCAT_AI_NOTARIZE=1 (Developer ID
+# Application + Developer ID Installer certificates and a notarytool profile)
+# the .pkg is signed, notarized, and stapled and ships alone (no .zip).
 #   COWCAT_APP=cowcat.ai-<arch>.app   bundle to package (default: cowcat.ai.app)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

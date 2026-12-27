@@ -43,10 +43,21 @@ Run these steps in order. The release gate enforces most of them automatically.
 7. **Build the installer and publish it (every version change):**
 
    ```sh
-   ./scripts/make_dist.sh        # dist/cowcat.ai-<version>-<arch>.{pkg,sha256,txt}
-   COWCAT_AI_NOTARIZE=1 ./scripts/make_dist.sh   # + Developer ID sign + notarize + staple
+   COWCAT_AI_NOTARIZE=1 ./scripts/make_dist.sh   # Developer ID sign + notarize + staple -> .pkg
+   ./scripts/make_dist.sh        # unsigned .pkg + app .zip: dist/cowcat.ai-<version>-<arch>.{pkg,zip,sha256,txt}
    ./scripts/sign_notarize.sh cowcat.ai.app      # standalone: sign + notarize + staple a built app
    ```
+
+   Releases ship the signed, notarized, and stapled `.pkg`; build them from the
+   release tag (e.g. in a temporary `git worktree` at the tag) so the artifact
+   matches `VERSION` and the changelog exactly. With `COWCAT_AI_NOTARIZE=1`
+   and both certificates present, `make_dist.sh` deep-signs the app with
+   `Developer ID Application`, notarizes and staples it, signs the `.pkg` with
+   `Developer ID Installer`, notarizes and staples the `.pkg`, and writes only
+   `{pkg,sha256,txt}` — a signed `.pkg` ships alone, with no `.zip` beside it.
+   The standalone `make_dist.sh` path is unsigned: it produces an app `.zip`, a
+   development-signed app, and an unsigned `.pkg` that Gatekeeper refuses; do
+   not publish those.
 
    Artifact names carry the architecture (`arm64`, `x86_64`, or `universal`)
    read from the built binary, so both officially supported architectures
@@ -55,7 +66,6 @@ Run these steps in order. The release gate enforces most of them automatically.
 
    ```sh
    COWCAT_ARCH=x86_64 COWCAT_APP=cowcat.ai-x86_64.app ./scripts/make_app.sh
-   COWCAT_APP=cowcat.ai-x86_64.app ./scripts/make_dmg.sh
    COWCAT_APP=cowcat.ai-x86_64.app COWCAT_AI_NOTARIZE=1 ./scripts/make_dist.sh
    ```
 
@@ -66,10 +76,17 @@ Run these steps in order. The release gate enforces most of them automatically.
    support Intel Macs, so the release notes point Intel users at Ollama /
    llama.cpp / LM Link peers / Gemini.
 
-   Developer ID signing is opt-in: set `COWCAT_AI_NOTARIZE=1` (and, if your
-   notarytool profile isn't named `cowcat.ai-Notary`, `NOTARY_PROFILE=<name>`). It
-   requires a `Developer ID Application` certificate in the login keychain and a
-   stored notarytool profile (see the header of `scripts/sign_notarize.sh`).
+   Developer ID signing requires a `Developer ID Application` certificate and a
+   `Developer ID Installer` certificate in the login keychain plus a stored
+   notarytool profile (see the header of `scripts/sign_notarize.sh`); set
+   `NOTARY_PROFILE=<name>` if the profile isn't named `cowcat.ai-Notary`, and
+   allow-list the signer's common name for the privacy sweep via
+   `COWCAT_ALLOWED_SIGNING_IDENTITIES="<name>"`. Without the certificates,
+   `make_dist.sh` still works but produces unsigned artifacts.
+
+   Verify before uploading: `pkgutil --check-signature`, `xcrun stapler
+   validate`, and `spctl -a -vv -t install` must all accept each `.pkg`, and
+   `shasum -a 256 -c` must pass.
 
    Keep the generated files in `dist/` until a GitHub release is explicitly
    ordered in step 8. Never upload artifacts automatically or publish account,
@@ -81,8 +98,9 @@ Run these steps in order. The release gate enforces most of them automatically.
    A GitHub release (with the installer attached) is published **only on the
    user's direct order** — never automatically as part of this flow. When
    ordered: `gh release create v<version>
-   dist/cowcat.ai-<version>-<arch>.{zip,pkg,sha256,txt} --title "cowcat.ai v<version>"
+   dist/cowcat.ai-<version>-<arch>.{pkg,sha256,txt} --title "cowcat.ai v<version>"
    --notes-file <the CHANGELOG entry>`, attaching both supported architectures
-   (`arm64` and `x86_64`) for every release. GitHub marks *Latest* by publish
-   time, so when backfilling several versions publish oldest first.
+   (`arm64` and `x86_64`) for every release. The signed, notarized `.pkg` is the
+   only install artifact — no `.zip` is attached. GitHub marks *Latest* by
+   publish time, so when backfilling several versions publish oldest first.
 9. **Confirm CI:** the Actions run for the pushed commit must be green.
