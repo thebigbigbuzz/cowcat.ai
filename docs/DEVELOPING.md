@@ -143,7 +143,7 @@ pre-release gate also runs a release Swift build.
 
 ## Change policy
 
-**Pre-release development (2026-12-26).** The app is at 0.72.10.49 and the
+**Pre-release development (2026-12-26).** The app is at 0.72.10.50 and the
 dispatcher at 0.14.35. The 2026-12-20 feature freeze is no longer in force:
 maintainer-directed features, settings, UI, and dispatcher capabilities ship as
 patch-level bumps (0.72.10.xx; dispatcher 0.14.xx) and run the normal tests.

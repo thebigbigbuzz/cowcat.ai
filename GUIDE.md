@@ -2,9 +2,9 @@
 
 | | |
 | --- | --- |
-| App version | 0.72.10.49 (dispatcher 0.14.35) |
-| Latest release | v0.72.10.49 (alpha) |
-| Guide revision | 121 |
+| App version | 0.72.10.50 (dispatcher 0.14.35) |
+| Latest release | v0.72.10.50 (alpha) |
+| Guide revision | 122 |
 | Updated | 2026-12-26 |
 
 ## Welcome
@@ -42,21 +42,21 @@ and smart model routing on top. This guide explains how to use it.
 ## Install
 
 The latest published release is
-[cowcat.ai v0.72.10.49](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.49).
+[cowcat.ai v0.72.10.50](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.50).
 It is an **alpha pre-release**. The app is signed with the project's stable
 development identity and is **not notarized by Apple**; the `.pkg` is unsigned,
 so install from the zip. It is intended for evaluation, not important production work.
 
-1. Download the archive for your Mac. Apple silicon: [cowcat.ai-0.72.10.49-arm64.zip](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.49/cowcat.ai-0.72.10.49-arm64.zip),
-   [cowcat.ai-0.72.10.49-arm64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.49/cowcat.ai-0.72.10.49-arm64.pkg),
-   [cowcat.ai-0.72.10.49-arm64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.49/cowcat.ai-0.72.10.49-arm64.sha256),
-   [cowcat.ai-0.72.10.49-arm64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.49/cowcat.ai-0.72.10.49-arm64.txt).
-   Intel: [cowcat.ai-0.72.10.49-x86_64.zip](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.49/cowcat.ai-0.72.10.49-x86_64.zip),
-   [cowcat.ai-0.72.10.49-x86_64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.49/cowcat.ai-0.72.10.49-x86_64.pkg),
-   [cowcat.ai-0.72.10.49-x86_64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.49/cowcat.ai-0.72.10.49-x86_64.sha256),
-   [cowcat.ai-0.72.10.49-x86_64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.49/cowcat.ai-0.72.10.49-x86_64.txt).
+1. Download the archive for your Mac. Apple silicon: [cowcat.ai-0.72.10.50-arm64.zip](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.50/cowcat.ai-0.72.10.50-arm64.zip),
+   [cowcat.ai-0.72.10.50-arm64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.50/cowcat.ai-0.72.10.50-arm64.pkg),
+   [cowcat.ai-0.72.10.50-arm64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.50/cowcat.ai-0.72.10.50-arm64.sha256),
+   [cowcat.ai-0.72.10.50-arm64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.50/cowcat.ai-0.72.10.50-arm64.txt).
+   Intel: [cowcat.ai-0.72.10.50-x86_64.zip](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.50/cowcat.ai-0.72.10.50-x86_64.zip),
+   [cowcat.ai-0.72.10.50-x86_64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.50/cowcat.ai-0.72.10.50-x86_64.pkg),
+   [cowcat.ai-0.72.10.50-x86_64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.50/cowcat.ai-0.72.10.50-x86_64.sha256),
+   [cowcat.ai-0.72.10.50-x86_64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.50/cowcat.ai-0.72.10.50-x86_64.txt).
 2. Verify the download with
-   `shasum -a 256 -c cowcat.ai-0.72.10.49-arm64.sha256` (or the `-x86_64` file).
+   `shasum -a 256 -c cowcat.ai-0.72.10.50-arm64.sha256` (or the `-x86_64` file).
 3. Read the release notes. Only continue if you are comfortable installing
    pre-release software.
 4. Extract the ZIP, drag `cowcat.ai.app` to Applications, then launch cowcat.ai.
@@ -852,3 +852,4 @@ followed by its hint.
 | 119 | 0.72.10.47 | 2026-12-24 | Review hardening: checked-only ballots, PII-guarded polls/archive, interprocess memory index lock, queue reads scoped to the owning workspace, bounded queue output drain, and the Settings toggle **Review finished queue jobs** (dispatcher 0.14.34). |
 | 120 | 0.72.10.48 | 2026-12-26 | Background interaction review updates learned instructions; GitHub Copilot is a first-class dispatcher provider; shared provider contracts gate stream fields and no-redirect keyed HTTP; Gemini schema 400 hardening; mobile `list_dir` hides secrets; per-class daily token-cap switches; dispatcher tests split by domain (dispatcher 0.14.35). |
 | 121 | 0.72.10.49 | 2026-12-26 | Intel (x86_64) build support integrated into main; arm64 and x86_64 release artifacts; LM Studio Intel caveat. |
+| 122 | 0.72.10.50 | 2026-12-26 | Stabilise the stderr-drain selftest on CI runners (POSIX probe, 10 s wait). |

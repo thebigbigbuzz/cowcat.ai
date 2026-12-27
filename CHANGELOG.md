@@ -4,6 +4,13 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.50 — 2026-12-26
+### Fixed
+- **Flaky CI selftest.** `stream drains stderr concurrently` used a bare
+  `/usr/bin/python3` child on the GitHub runner, which timed out on a cold or
+  stub interpreter even though stderr draining worked. The probe now fills
+  stderr with POSIX `head`/`tr` and allows 10 seconds.
+
 ## v0.72.10.49 — 2026-12-26
 ### Added
 - **Intel (x86_64) build support, integrated into `main`.** `scripts/fetch_python.sh`,

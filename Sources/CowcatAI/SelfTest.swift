@@ -5847,7 +5847,10 @@ extension SelfTest {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: dir) }
             let probe = dir.appendingPathComponent("probe.sh")
-            let script = "#!/bin/sh\n/usr/bin/python3 -c 'import sys; sys.stderr.write(\"e\"*200000)'\nexit 1\n"
+            // Use POSIX tools rather than python3: a bare CI runner can have
+            // only the stub /usr/bin/python3 (or a slow cold start), which
+            // made this check flaky although stderr draining works.
+            let script = "#!/bin/sh\n/usr/bin/head -c 200000 /dev/zero | /usr/bin/tr '\\0' e >&2\nexit 1\n"
             try? script.write(to: probe, atomically: true, encoding: .utf8)
             try? FileManager.default.setAttributes([.posixPermissions: 0o700],
                                                   ofItemAtPath: probe.path)
@@ -5863,7 +5866,7 @@ extension SelfTest {
                 } catch {}
                 sem.signal()
             }
-            let done = sem.wait(timeout: .now() + 5) == .success
+            let done = sem.wait(timeout: .now() + 10) == .success
             if !done { task.cancel() }
             return done
         }()
