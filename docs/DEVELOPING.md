@@ -8,9 +8,9 @@ and [README.md](../README.md); release steps in
 
 ## Requirements
 
-- A Mac on macOS 14+ (Apple silicon, or an Intel Mac for the `intel` branch
-  build). The transcript renderer is Metal; it compiles its shader source at
-  runtime, so it works on Intel GPUs too.
+- A Mac on macOS 14+ (Apple silicon, or an Intel Mac with the x86_64 build).
+  The transcript renderer is Metal; it compiles its shader source at runtime,
+  so it works on Intel GPUs too.
 - Xcode 15+ with the Swift 5.10 toolchain. SwiftUI macros need the full Xcode
   installation — CommandLineTools alone fails with "SwiftUIMacros plugin not
   found".
@@ -61,7 +61,7 @@ swift build -c release
 open cowcat.ai.app
 ```
 
-Intel (x86_64) build from the `intel` branch — cross-compiles on Apple silicon
+Intel (x86_64) build from `main` — cross-compiles on Apple silicon
 and embeds the matching x86_64 CPython; artifacts are named with the arch so
 both builds can ship from the same `VERSION`:
 
@@ -143,7 +143,7 @@ pre-release gate also runs a release Swift build.
 
 ## Change policy
 
-**Pre-release development (2026-12-26).** The app is at 0.72.10.48 and the
+**Pre-release development (2026-12-26).** The app is at 0.72.10.49 and the
 dispatcher at 0.14.35. The 2026-12-20 feature freeze is no longer in force:
 maintainer-directed features, settings, UI, and dispatcher capabilities ship as
 patch-level bumps (0.72.10.xx; dispatcher 0.14.xx) and run the normal tests.

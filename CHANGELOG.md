@@ -4,6 +4,19 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.49 — 2026-12-26
+### Added
+- **Intel (x86_64) build support, integrated into `main`.** `scripts/fetch_python.sh`,
+  `make_app.sh`, `make_dist.sh` and `make_dmg.sh` accept `COWCAT_ARCH` and
+  `COWCAT_APP`, cross-compile x86_64 on Apple silicon, verify the bundled Python
+  runtime matches the target architecture, and name artifacts
+  `cowcat.ai-<version>-<arch>.{zip,pkg,sha256,txt}` so arm64 and x86_64 publish
+  from one version. `scripts/verify_intel_build.sh` adds an x86_64 cross-compile
+  check to CI. Release notes for x86_64 call out that LM Studio does not run on
+  Intel Macs (use Ollama, llama.cpp, vLLM, an LM Link / LAN peer, or Gemini).
+- **arm64 and x86_64 release artifacts** for this version; both are published on
+  the GitHub release.
+
 ## v0.72.10.48 — 2026-12-26
 ### Added
 - **Shared provider wire contracts (Python + Swift).** `Dispatcher/provider_contracts.json`

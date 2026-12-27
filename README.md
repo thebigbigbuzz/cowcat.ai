@@ -1,14 +1,14 @@
 # cowcat.ai
 
-**A native AI workspace for your Apple silicon Mac.** Chat with the models you
+**A native AI workspace for your Mac — Apple silicon or Intel.** Chat with the models you
 already use, give an agent a job, run cited research, and route background work—
 without an Electron shell or a Chromium runtime getting in the way.
 
-[Download v0.72.10.48](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.48) ·
+[Download v0.72.10.49](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.49) ·
 [User guide](GUIDE.md) · [Build from source](#build-from-source) ·
 [GPL-2.0](LICENSE)
 
-**Project status: pre-release alpha** (v0.72.10.48, dispatcher 0.14.35).
+**Project status: pre-release alpha** (v0.72.10.49, dispatcher 0.14.35).
 cowcat.ai is under active development; see the [changelog](CHANGELOG.md) and
 [roadmap](docs/ROADMAP.md).
 
@@ -55,21 +55,21 @@ cowcat.ai is under active development; see the [changelog](CHANGELOG.md) and
   and conversations, read Markdown reports in the app, and connect over SSH when
   your projects live on another Mac.
 
-## Made for Apple silicon
+## Made for macOS
 
-cowcat.ai is built specifically for **Apple silicon Macs running macOS 14 or
-later**. It uses Apple’s native UI, text, and graphics frameworks instead of
-shipping a desktop web stack. Large local models still need enough unified
+cowcat.ai is built specifically for **Macs running macOS 14 or later**
+(Apple silicon and Intel). It uses Apple’s native UI, text, and graphics
+frameworks instead of shipping a desktop web stack. Large local models still need enough unified
 memory; the app shows model memory and its own footprint so you can see what is
 using resources.
 
-**Intel Macs (x86_64):** an Intel build is available from the `intel` branch —
-the same sources cross-compiled for x86_64 (`COWCAT_ARCH=x86_64
-./scripts/make_app.sh`). LM Studio does not support Intel Macs, so on Intel
-"This Mac" models are unavailable; point the app at an OpenAI-compatible
-server on the Mac or LAN (Ollama, llama.cpp, vLLM), an LM Link peer, or Gemini
-cloud models. The renderer compiles its Metal shaders for whatever GPU the
-Mac has.
+**Intel Macs (x86_64):** an Intel build ships from the same `main` sources —
+release artifacts carry the architecture (`arm64` or `x86_64`), and the Intel
+build cross-compiles on Apple silicon (`COWCAT_ARCH=x86_64 ./scripts/make_app.sh`).
+LM Studio does not support Intel Macs, so on Intel "This Mac" models are
+unavailable; point the app at an OpenAI-compatible server on the Mac or LAN
+(Ollama, llama.cpp, vLLM), an LM Link peer, or Gemini cloud models. The
+renderer compiles its Metal shaders for whatever GPU the Mac has.
 
 No account, telemetry, or cloud provider is required for local-model use.
 
@@ -102,12 +102,21 @@ validation), and **Version**.
 ### Download
 
 The latest published GitHub release is
-[cowcat.ai v0.72.10.48](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.48).
+[cowcat.ai v0.72.10.49](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.49).
 
-- [cowcat.ai-0.72.10.48.zip](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.48/cowcat.ai-0.72.10.48.zip)
-- [cowcat.ai-0.72.10.48.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.48/cowcat.ai-0.72.10.48.pkg)
-- [cowcat.ai-0.72.10.48.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.48/cowcat.ai-0.72.10.48.sha256)
-- [cowcat.ai-0.72.10.48.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.48/cowcat.ai-0.72.10.48.txt)
+Apple silicon (arm64):
+
+- [cowcat.ai-0.72.10.49-arm64.zip](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.49/cowcat.ai-0.72.10.49-arm64.zip)
+- [cowcat.ai-0.72.10.49-arm64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.49/cowcat.ai-0.72.10.49-arm64.pkg)
+- [cowcat.ai-0.72.10.49-arm64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.49/cowcat.ai-0.72.10.49-arm64.sha256)
+- [cowcat.ai-0.72.10.49-arm64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.49/cowcat.ai-0.72.10.49-arm64.txt)
+
+Intel (x86_64):
+
+- [cowcat.ai-0.72.10.49-x86_64.zip](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.49/cowcat.ai-0.72.10.49-x86_64.zip)
+- [cowcat.ai-0.72.10.49-x86_64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.49/cowcat.ai-0.72.10.49-x86_64.pkg)
+- [cowcat.ai-0.72.10.49-x86_64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.49/cowcat.ai-0.72.10.49-x86_64.sha256)
+- [cowcat.ai-0.72.10.49-x86_64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.49/cowcat.ai-0.72.10.49-x86_64.txt)
 
 **This release is a pre-release alpha.** The app is signed with the project's
 stable development identity and is **not notarized by Apple**; the `.pkg` is
@@ -118,7 +127,7 @@ the checksum, and only install it if you are comfortable running pre-release
 software.
 
 ```sh
-shasum -a 256 -c cowcat.ai-0.72.10.48.sha256
+shasum -a 256 -c cowcat.ai-0.72.10.49-arm64.sha256
 ```
 
 For the newest development code, build the app yourself instead.

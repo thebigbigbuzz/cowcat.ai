@@ -1,13 +1,13 @@
 > **Pre-release alpha (2026-12-26).** The current development version is app
-> **0.72.10.48** / dispatcher **0.14.35**; the latest published release is
-> **v0.72.10.48**. The 2026-12-20 feature freeze is no longer in force;
+> **0.72.10.49** / dispatcher **0.14.35**; the latest published release is
+> **v0.72.10.49**. The 2026-12-20 feature freeze is no longer in force;
 > maintainer-directed features and fixes ship as patch-level bumps. See
 > `docs/DEVELOPING.md` for the change policy.
 
 # Status and roadmap
 
-Current version: **0.72.10.48** (dispatcher **0.14.35**); latest published release is
-**v0.72.10.48** (app 0.72.10.48, dispatcher 0.14.35). The release ships a signed
+Current version: **0.72.10.49** (dispatcher **0.14.35**); latest published release is
+**v0.72.10.49** (app 0.72.10.49, dispatcher 0.14.35). The release ships a signed
 app `.zip` (development identity, not notarized) and an unsigned `.pkg`. The app is
 self-contained — it bundles its own Python runtime. LM Studio is optional —
 models can come from any OpenAI-compatible server on the network, found
