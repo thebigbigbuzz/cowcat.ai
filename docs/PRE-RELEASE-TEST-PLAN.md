@@ -2,7 +2,8 @@
 
 **Purpose.** One repeatable gate that exercises every major feature before a
 release: static/release consistency, security/PII, dispatcher unit + adversarial
-tests, mobile tests, a clean Swift build, and every headless selftest. It is
+tests, mobile tests, clean debug and release Swift builds, and every headless
+selftest. It is
 designed to *find bugs*, not just confirm happy paths.
 
 **Run it**
@@ -18,10 +19,10 @@ failure. CI runs the subset in `.github/workflows/ci.yml` on every push.
 
 | Layer | What it proves | Command |
 |---|---|---|
-| L0 Release consistency | versions agree, changelog entry, CI covers every selftest, skill snapshot matches | `scripts/release_check.sh` |
+| L0 Release consistency | versions agree, changelog + docs name the current version, provider-contract keys complete, CI covers every selftest, skill snapshot matches | `scripts/release_check.sh` |
 | L1 Security / PII | no keys, private keys, `/Users` paths, emails, device ids/names in the built app, and no non-allow-listed code-signing identity | `scripts/scan_release_privacy.py cowcat.ai.app` |
 | L1b Commit identity | author/committer addresses across all refs are GitHub *noreply* or placeholders | `scripts/scan_release_privacy.py --git-history .` |
-| L2 Dispatcher | routing, quota, privacy, queue, handoffs, cache, idempotency, corruption, fuzz | `python3 -m unittest discover -s Dispatcher/tests` |
+| L2 Dispatcher | routing, quota, privacy, queue, handoffs, cache, idempotency, corruption, fuzz, provider contracts, no-redirect keyed HTTP | `python3 Dispatcher/tests/run_tests.py` (parallel; `--jobs 1` or `python3 -m unittest discover -s Dispatcher/tests` for serial) |
 | L3 Mobile | render, tools, queue, models, context budget, visibility, width, sessions | `python3 -m unittest discover -s Mobile/tests` |
 | L4 Swift selftests | UI state, research, skills, model server, LM Studio import, discovery, import, workspaces, streams | `.build/debug/CowcatAI --<flag>` |
 | L5 Manual smoke | live cloud, LM Link/SSH, GUI visuals, Data Mining approval | see *Manual checks* |
@@ -42,7 +43,7 @@ failure. CI runs the subset in `.github/workflows/ci.yml` on every push.
 | Cache / retries / idempotency | `RouterTest` (stub modes), `IdempotencyAtomicTest` | Python |
 | Schedule / hold | `ScheduleVerbTest` + pre-release hold test | Python |
 | Large payloads | `InteractLargePayloadTest` + pre-release file-payload test | Python |
-| OpenAI adapter / open networks | `OpenNetTest`, `RouterTest` stub modes | Python |
+| OpenAI adapter / open networks | `OpenNetTest`, `RouterTest` stub modes, `test_provider_contracts` (shared contracts, HTTP, capability provenance) | Python |
 | Key storage / paths | `KeyStoreTest`, `HomePathTest`, `LegacyKeyMigrationTest` | Python |
 | Model control / selection | `--model-server-test`, `--model-selection-test` | Swift |
 | **LM Studio import (lms CLI → app)** | **`--lmstudio-import-test`** (58 checks, fake `lms`) | Swift |

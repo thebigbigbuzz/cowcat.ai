@@ -223,15 +223,6 @@ class DiscoveryKeyTest(unittest.TestCase):
         self.assertEqual(mod.probe_endpoint_with_key("not a url")["kind"], "invalid_url")
         shutil.rmtree(tmp, ignore_errors=True)
 
-    def test_models_url_shapes(self):
-        tmp = make_home()
-        mod = load_router(tmp)
-        self.assertEqual(mod._probe_models_url("http://h:8080"), "http://h:8080/v1/models")
-        self.assertEqual(mod._probe_models_url("http://h:8080/v1/"), "http://h:8080/v1/models")
-        self.assertEqual(mod._probe_models_url("https://h/api/v1"), "https://h/api/v1/models")
-        self.assertEqual(mod._probe_models_url("http://h:1/v1/models"), "http://h:1/v1/models")
-        shutil.rmtree(tmp, ignore_errors=True)
-
     def test_scan_keys_snapshot_has_no_secrets(self):
         with AuthStub() as stub:
             tmp = make_home(

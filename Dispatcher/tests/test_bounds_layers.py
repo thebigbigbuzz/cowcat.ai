@@ -17,7 +17,7 @@ import time
 import unittest
 from datetime import datetime, timedelta
 
-from test_router import _Harness, StubServer
+from _router_support import _Harness, StubServer
 
 ROUTER = os.path.join(os.path.dirname(__file__), "..", "router.py")
 spec = importlib.util.spec_from_file_location("router_bounds_under_test", ROUTER)

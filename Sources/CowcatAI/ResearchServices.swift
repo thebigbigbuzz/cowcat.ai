@@ -135,7 +135,8 @@ struct ResearchModelGateway: @unchecked Sendable {
                                                  approvalTopic: approvalTopic)
                 case .copilot:
                     stream = client.streamCopilot(model: model.name, messages: messages,
-                                                  maxOutputTokens: maxOutputTokens)
+                                                  maxOutputTokens: maxOutputTokens,
+                                                  reasoningEffortSupported: model.supportsReasoningEffort)
                 }
                 var output = ""
                 for try await event in stream {

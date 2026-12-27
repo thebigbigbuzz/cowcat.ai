@@ -405,7 +405,7 @@ while [ "$ATTEMPT" -lt "$MAX_ATTEMPTS" ] && [ "$CLEAN_STREAK" -lt "$LOOPS" ]; do
     run_step "Swift build (debug)" swift build
   fi
   run_step "Swift headless selftests (all flags incl. --cancel-test)" selftests
-  run_step "Dispatcher unit + adversarial bug-search tests" python3 -m unittest discover -s Dispatcher/tests
+  run_step "Dispatcher unit + adversarial bug-search tests" python3 Dispatcher/tests/run_tests.py
   run_step "Mobile chat unit tests" python3 -m unittest discover -s Mobile/tests
   run_step "UI interactable inventory + accessibility/shortcut audit" python3 scripts/ui_interactable_audit.py
   run_step "Mock user task matrix (routing permutations + live sample)" python3 scripts/pre_release_matrix.py

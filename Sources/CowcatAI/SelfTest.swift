@@ -48,7 +48,17 @@ enum SelfTest {
         let sseReasoning = sseReasonLines.compactMap {
             SSEParser.event(from: $0)?.reasoning
         }.joined()
+        // Other OpenAI-compatible providers spell thinking as `reasoning` or
+        // typed `reasoning_details` parts; both must reach the activity panel.
+        let altReasoningLines = [
+            "data: {\"choices\":[{\"delta\":{\"reasoning\":\"alt \"}}]}",
+            "data: {\"choices\":[{\"delta\":{\"reasoning_details\":[{\"type\":\"reasoning.text\",\"text\":\"details\"}]}}]}",
+        ]
+        let altReasoning = altReasoningLines.compactMap {
+            SSEParser.event(from: $0)?.reasoning
+        }.joined()
         let sseReasoningOK = sseReasoning == "think more"
+            && altReasoning == "alt details"
             && sseReasonLines.allSatisfy { SSEParser.event(from: $0)?.text == nil }
 
         // Cloud provider chunk parsing (Gemini SSE shape).
@@ -62,11 +72,12 @@ enum SelfTest {
         // context window captured from the API row.
         let copilotFixture = """
         {"data":[
-          {"id":"gpt-4o-mini","policy":{"state":"enabled"},"capabilities":{"limits":{"max_context_window_tokens":128000,"max_output_tokens":4096}}},
+          {"id":"gpt-4o-mini","policy":{"state":"enabled"},"capabilities":{"supports":{"reasoning_effort":false},"limits":{"max_context_window_tokens":128000,"max_output_tokens":4096}}},
           {"id":"claude-sonnet-5","policy":{"state":"disabled"}},
           {"id":"text-embedding-3-small","policy":{"state":"enabled"}},
-          {"id":"gpt-6-sol","policy":{"state":"enabled"},"supported_endpoints":["/responses"]},
+          {"id":"gpt-6-sol","policy":{"state":"enabled"},"supported_endpoints":["/responses"],"capabilities":{"supports":{"reasoning_effort":["low","high"]}}},
           {"id":"claude-haiku-4.5","policy":{"state":"enabled"},"supported_endpoints":["/chat/completions","/v1/messages"]},
+          {"id":"gpt-4.1-no-tools","policy":{"state":"enabled"},"capabilities":{"supports":{"tool_calls":false},"limits":{"max_context_window_tokens":64000}}},
           {"id":"gpt-4.1"}
         ]}
         """
@@ -104,9 +115,14 @@ enum SelfTest {
         let copilotOK = AppModel.parse("copilot:gpt-4.1").0 == .copilot
             && AppModel.parse("copilot:gpt-4.1").1 == "gpt-4.1"
             && AppModel.qualify(provider: .copilot, name: "gpt-4.1") == "copilot:gpt-4.1"
-            && copilotRows.map(\.name) == ["claude-haiku-4.5", "gpt-4.1", "gpt-4o-mini", "gpt-6-sol"]
+            && copilotRows.map(\.name) == ["claude-haiku-4.5", "gpt-4.1", "gpt-4.1-no-tools", "gpt-4o-mini", "gpt-6-sol"]
             && copilotRows.first { $0.name == "gpt-6-sol" }?.copilotResponsesOnly == true
             && copilotRows.first { $0.name == "gpt-4o-mini" }?.copilotResponsesOnly == false
+            && copilotRows.first { $0.name == "gpt-4.1-no-tools" }?.supportsTools == false
+            && copilotRows.first { $0.name == "gpt-4.1" }?.supportsTools == nil
+            && copilotRows.first { $0.name == "gpt-4o-mini" }?.supportsReasoningEffort == false
+            && copilotRows.first { $0.name == "gpt-6-sol" }?.supportsReasoningEffort == true
+            && copilotRows.first { $0.name == "gpt-4.1" }?.supportsReasoningEffort == nil
             && copilotRows.allSatisfy { $0.provider == .copilot && $0.isCloud }
             && copilotRows.first { $0.name == "gpt-4o-mini" }?.contextLength == 128000
             && copilotRows.first { $0.name == "gpt-4o-mini" }?.maxOutputTokens == 4096
@@ -155,6 +171,14 @@ enum SelfTest {
             from: "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{\"input_tokens\":11,\"output_tokens\":5},\"output\":[]}}")
         let cpFailEvent = CopilotResponses.event(
             from: "data: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"error\":{\"message\":\"nope\"}}}")
+        // A response cut off at the output ceiling is a truncated turn (tool
+        // calls must not run); a content filter is an error.
+        let cpIncompleteEvent = CopilotResponses.event(
+            from: "data: {\"type\":\"response.incomplete\",\"response\":{\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"max_output_tokens\"},\"usage\":{\"input_tokens\":7,\"output_tokens\":3},\"output\":[]}}")
+        let cpFilteredEvent = CopilotResponses.event(
+            from: "data: {\"type\":\"response.incomplete\",\"response\":{\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"content_filter\"},\"output\":[]}}")
+        let cpStatusIncompleteEvent = CopilotResponses.event(
+            from: "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"max_output_tokens\"},\"output\":[]}}")
         let responsesEventOK = cpTextEvent?.text == "Hi"
             && cpReasoningEvent?.reasoning == "think"
             && cpCallEvent?.functionCall?.id == "call_9"
@@ -164,6 +188,15 @@ enum SelfTest {
             && cpDoneEvent?.usage?.input == 11
             && cpDoneEvent?.usage?.output == 5
             && cpFailEvent?.error == "nope"
+            && cpIncompleteEvent?.done == true
+            && cpIncompleteEvent?.truncated == true
+            && cpIncompleteEvent?.error == nil
+            && cpIncompleteEvent?.usage?.input == 7
+            && cpIncompleteEvent?.usage?.output == 3
+            && cpFilteredEvent?.truncated == true
+            && (cpFilteredEvent?.error?.contains("content_filter") ?? false)
+            && cpStatusIncompleteEvent?.truncated == true
+            && responsesBody["store"] as? Bool == false
         let autoSel = CopilotAuto.parseSelection(Data("""
         {"session_token":"tok","expires_at":1798171011,
          "selected_model":{"id":"mai-code-2-flash","supported_endpoints":["/responses"],
@@ -176,7 +209,17 @@ enum SelfTest {
             && autoSel?.contextLength == 1050000
             && autoSel?.maxOutputTokens == 128000
             && autoSel?.expiresAt.timeIntervalSince1970 == 1798171011
+        // Copilot GPT/reasoning models reject `max_tokens` and need
+        // `max_completion_tokens`; LM Studio and non-GPT Copilot ids keep
+        // `max_tokens`.
+        let copilotQuirksOK = LLMClient.usesMaxCompletionTokens(model: "gpt-4.1", isCopilot: true)
+            && LLMClient.usesMaxCompletionTokens(model: "o3-mini", isCopilot: true)
+            && !LLMClient.usesMaxCompletionTokens(model: "gpt-4.1", isCopilot: false)
+            && !LLMClient.usesMaxCompletionTokens(model: "claude-haiku-4.5", isCopilot: true)
+            && LLMClient(baseURL: URL(string: "https://api.githubcopilot.com")!).isCopilotEndpoint
+            && !LLMClient(baseURL: URL(string: "http://127.0.0.1:1234/v1")!).isCopilotEndpoint
         let copilotResponsesOK = responsesBodyOK && responsesEventOK && autoSelOK
+            && copilotQuirksOK
 
         // Gemini tool calling: functionCall parts parse into tool fragments and
         // the request body carries functionDeclarations, functionCall and
@@ -247,13 +290,65 @@ enum SelfTest {
                         toolCalls: [ToolCall(id: "old", name: "read_file",
                                              arguments: "{}")]),
         ])
-        let legacyParts = ((legacyBody["contents"] as? [[String: Any]])?.last?["parts"]
-            as? [[String: Any]]) ?? []
+        let legacyContents = legacyBody["contents"] as? [[String: Any]] ?? []
+        let legacyParts = legacyContents.first {
+            ($0["role"] as? String) == "model"
+        }?["parts"] as? [[String: Any]] ?? []
         let geminiSignatureFallbackOK = legacyParts.first?["thoughtSignature"]
             as? String == "skip_thought_signature_validator"
         let reasoningEffortOK = LLMClient.reasoningEffortValue("auto") == nil
             && LLMClient.reasoningEffortValue("off") == "none"
             && LLMClient.reasoningEffortValue("high") == "high"
+        // Provider wire contracts: JSON on disk and embedded defaults agree,
+        // and the capability gates refuse fields a provider would 400 on.
+        let diskContract = ProviderContracts.loadOnDisk()
+        let providerContractsOK = (diskContract == nil
+                || diskContract == ProviderContracts.embedded)
+            && ProviderContracts.isTruncatedFinish("length")
+            && ProviderContracts.isTruncatedFinish("MAX_TOKENS")
+            && !ProviderContracts.isTruncatedFinish("stop")
+            && ProviderContracts.usesMaxCompletionTokens(model: "gpt-4.1", isCopilot: true)
+            && ProviderContracts.usesMaxCompletionTokens(model: "o3-mini", isCopilot: true)
+            && !ProviderContracts.usesMaxCompletionTokens(model: "claude-haiku-4.5", isCopilot: true)
+            && ProviderContracts.supportsStreamOptions(isCopilot: true)
+            && ProviderContracts.supportsStreamOptions(isCopilot: false)
+            && !ProviderContracts.supportsReasoningEffort(model: "gpt-4o-mini", isCopilot: true,
+                                                         catalogCapability: false)
+            && ProviderContracts.supportsReasoningEffort(model: "o3-mini", isCopilot: true,
+                                                         catalogCapability: nil)
+            && !ProviderContracts.supportsReasoningEffort(model: "claude-haiku-4.5", isCopilot: true,
+                                                          catalogCapability: nil)
+            && ProviderContracts.supportsReasoningEffort(model: "gpt-4o-mini", isCopilot: false,
+                                                         catalogCapability: nil)
+            && ProviderContracts.supportsReasoningEffort(model: "gpt-6-sol", isCopilot: true,
+                                                         catalogCapability: true)
+        // Gemini schema unions and nullable type arrays convert to one concrete
+        // uppercase type with nullable preserved (never a 400 on the subset).
+        let nullableSchema = LLMClient.geminiSchema([
+            "type": ["string", "null"],
+            "description": "optional label",
+        ])
+        let oneOfSchema = LLMClient.geminiSchema([
+            "description": "id or object",
+            "oneOf": [["type": "null"],
+                      ["type": "object",
+                       "properties": ["id": ["type": "string"]]]],
+        ])
+        let nullEnumSchema = LLMClient.geminiSchema([
+            "type": "string", "enum": ["a", NSNull()],
+        ])
+        let implicitObjectSchema = LLMClient.geminiSchema([
+            "description": "implicit object",
+            "properties": ["name": ["type": "string"]],
+        ])
+        let geminiNullableSchemaOK = nullableSchema["type"] as? String == "STRING"
+            && nullableSchema["nullable"] as? Bool == true
+            && oneOfSchema["type"] as? String == "OBJECT"
+            && oneOfSchema["nullable"] as? Bool == true
+            && oneOfSchema["description"] as? String == "id or object"
+            && (nullEnumSchema["enum"] as? [Any])?.count == 1
+            && nullEnumSchema["nullable"] as? Bool == true
+            && implicitObjectSchema["type"] as? String == "OBJECT"
         // Routed LAN/LM Link models (local: and llamaswap:) must not receive
         // the default 4096-token transport cap; hosted open-network routes do.
         let openNetworkCapOK = LLMClient.defaultOpenNetworkMaxTokens(
@@ -266,6 +361,93 @@ enum SelfTest {
                 for: "cloud:lmstudio/model") == 4096
             && LLMClient.defaultOpenNetworkMaxTokens(
                 for: "open:huggingface:Qwen/Qwen3", mobile: true) == nil
+        // WAN request hygiene: a Gemini output cap reaches the request body,
+        // unused empty schema keys are omitted, empty turns are skipped, and
+        // a MAX_TOKENS / length finish is recognised as a truncated turn.
+        let cappedGemBody = LLMClient.geminiBody(messages: [
+            ChatMessage(role: "user", content: "title"),
+        ], maxOutputTokens: 96)
+        let cappedConfig = cappedGemBody["generationConfig"] as? [String: Any]
+        let gemCap = (cappedConfig?["maxOutputTokens"] as? Int) == 96
+        let leanSchema = LLMClient.geminiSchema([
+            "type": "object", "properties": [String: Any](),
+            "required": [String](), "enum": [Any](),
+        ])
+        let gemLeanSchemaOK = leanSchema["properties"] == nil
+            && leanSchema["required"] == nil && leanSchema["enum"] == nil
+        let emptyTurnBody = LLMClient.geminiBody(messages: [
+            ChatMessage(role: "user", content: "hi"),
+            ChatMessage(role: "assistant", content: ""),
+            ChatMessage(role: "user", content: ""),
+            ChatMessage(role: "user", content: "again"),
+        ])
+        let emptyTurnContents = emptyTurnBody["contents"] as? [[String: Any]] ?? []
+        // Empty assistant turns are skipped, but empty user turns are kept:
+        // Gemini accepts an empty text part and it may be the turn separating
+        // a function call from the start or the request from ending on a model.
+        let emptyTurnTexts = emptyTurnContents.map {
+            (($0["parts"] as? [[String: Any]])?.first?["text"] as? String) ?? "?"
+        }
+        let gemEmptyTurnsOK = emptyTurnContents.count == 3
+            && emptyTurnContents.allSatisfy { ($0["role"] as? String) == "user" }
+            && emptyTurnTexts == ["hi", "", "again"]
+        let leadingCallBody = LLMClient.geminiBody(messages: [
+            ChatMessage(role: "assistant", content: "",
+                        toolCalls: [ToolCall(id: "c1", name: "read_file",
+                                             arguments: "{}")]),
+            ChatMessage(role: "tool", content: "ok", toolCallId: "c1",
+                        name: "read_file"),
+        ])
+        let leadingCallContents = leadingCallBody["contents"] as? [[String: Any]] ?? []
+        let gemLeadingCallOK =
+            leadingCallContents.compactMap { $0["role"] as? String }
+                == ["user", "model", "user"]
+            && ((leadingCallContents.first?["parts"] as? [[String: Any]])?
+                .first?["text"] as? String) == PromptWindow.trimmedHistorySeed
+        let trailingModelBody = LLMClient.geminiBody(messages: [
+            ChatMessage(role: "user", content: "hi"),
+            ChatMessage(role: "assistant", content: "done"),
+        ])
+        let gemTrailingModelOK =
+            (trailingModelBody["contents"] as? [[String: Any]] ?? [])
+                .compactMap { $0["role"] as? String } == ["user", "model", "user"]
+        let trailingCallBody = LLMClient.geminiBody(messages: [
+            ChatMessage(role: "user", content: "read it"),
+            ChatMessage(role: "assistant", content: "looking",
+                        toolCalls: [ToolCall(id: "c9", name: "read_file",
+                                             arguments: "{}")]),
+        ])
+        let trailingCallContents = trailingCallBody["contents"] as? [[String: Any]] ?? []
+        let trailingCallParts = trailingCallContents.last?["parts"]
+            as? [[String: Any]] ?? []
+        let trailingCallResponse = trailingCallParts.first?["functionResponse"]
+            as? [String: Any]
+        let gemTrailingCallOK =
+            trailingCallContents.compactMap { $0["role"] as? String }
+                == ["user", "model", "user"]
+            && trailingCallResponse?["name"] as? String == "read_file"
+            && (trailingCallResponse?["response"] as? [String: Any])?["error"] != nil
+            && !trailingCallParts.contains { ($0["text"] as? String) == "(continue)" }
+        let orphanToolBody = LLMClient.geminiBody(messages: [
+            ChatMessage(role: "user", content: "hi"),
+            ChatMessage(role: "tool", content: "orphan", toolCallId: "missing",
+                        name: "missing"),
+            ChatMessage(role: "user", content: "next"),
+        ])
+        let orphanToolContents = orphanToolBody["contents"] as? [[String: Any]] ?? []
+        let gemOrphanToolOK = orphanToolContents.count == 2
+            && orphanToolContents.allSatisfy { ($0["role"] as? String) == "user" }
+        let truncatedSSE = SSEParser.event(from:
+            "data: {\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"name\":\"x\",\"args\":{}}}]},\"finishReason\":\"MAX_TOKENS\"}]}")
+        let blockedSSE = SSEParser.event(from:
+            "data: {\"promptFeedback\":{\"blockReason\":\"SAFETY\"}}")
+        let truncationGuardOK = truncatedSSE?.finishReason == "MAX_TOKENS"
+            && blockedSSE?.blockReason == "SAFETY"
+            && RouterClient.isTruncatedFinish(truncatedSSE?.finishReason)
+            && RouterClient.isTruncatedFinish("length")
+            && RouterClient.isTruncatedFinish("max_tokens")
+            && RouterClient.isTruncatedFinish("max_token")
+            && !RouterClient.isTruncatedFinish("STOP")
         // LAN/local sessions get a much longer default timeout than hosted
         // providers: a slow local model must not be killed at the hosted
         // stall/request thresholds.
@@ -849,7 +1031,11 @@ enum SelfTest {
                     && shellOK && shellPipeOK && symlinkBlocked && geminiOK
                     && geminiToolParseOK && geminiToolBodyOK && toolCallsParseOK
                     && gemSchemaAnyOfOK && geminiSignatureFallbackOK
+                    && geminiNullableSchemaOK && providerContractsOK
                     && reasoningEffortOK && openNetworkCapOK && lanTimeoutOK
+                    && gemCap && gemLeanSchemaOK && gemEmptyTurnsOK
+                    && gemLeadingCallOK && gemTrailingModelOK && gemTrailingCallOK
+                    && gemOrphanToolOK && truncationGuardOK
                     && openAIMessageNormalizeOK && copilotOK && copilotResponsesOK
                     && workspacesOK && urlOK && tokenOK && windowingOK && tokenizerOK
                     && charBudgetOK && sseEventOK && boundedReadOK
@@ -879,8 +1065,18 @@ enum SelfTest {
                                   "gemini_signature_fallback": geminiSignatureFallbackOK,
                                   "tool_calls_parse": toolCallsParseOK,
                                   "gemini_schema_anyof": gemSchemaAnyOfOK,
+                                  "gemini_schema_nullable": geminiNullableSchemaOK,
+                                  "provider_contracts": providerContractsOK,
                                   "reasoning_effort": reasoningEffortOK,
                                   "open_network_output_cap": openNetworkCapOK,
+                                  "gemini_output_cap": gemCap,
+                                  "gemini_lean_schema": gemLeanSchemaOK,
+                                  "gemini_empty_turns": gemEmptyTurnsOK,
+                                  "gemini_leading_call_seed": gemLeadingCallOK,
+                                  "gemini_trailing_model_guard": gemTrailingModelOK,
+                                  "gemini_trailing_call_response": gemTrailingCallOK,
+                                  "gemini_orphan_tool_dropped": gemOrphanToolOK,
+                                  "truncated_tool_guard": truncationGuardOK,
                                   "lan_timeout_longer": lanTimeoutOK,
                                   "openai_message_normalize": openAIMessageNormalizeOK,
                                   "transcript_text": transcriptTextOK,
@@ -2185,12 +2381,16 @@ enum SelfTest {
                                            endpoint: "huggingface", name: "foo/bar")
         let orModel = AppModel.openNetwork(id: "open:openrouter:meta/llama",
                                            endpoint: "openrouter", name: "meta/llama")
+        let diModel = AppModel.openNetwork(id: "open:deepinfra:org/model",
+                                           endpoint: "deepinfra", name: "org/model")
         checks["open_hf_class"] = ModelTaxonomy.classify(hfModel) == .huggingFace
             && ModelTaxonomy.originGroup(for: hfModel) == "HF"
             && ModelTaxonomy.menuTitle(for: hfModel) == "Foo Bar"
         checks["open_net_provider_class"] = ModelTaxonomy.classify(orModel) == .openRouter
             && ModelTaxonomy.originGroup(for: orModel) == "OpenRouter"
             && ModelTaxonomy.menuTitle(for: orModel) == "Meta Llama"
+            && ModelTaxonomy.classify(diModel) == .deepInfra
+            && ModelTaxonomy.originGroup(for: diModel) == "DeepInfra"
         checks["gemini_class"] = ModelTaxonomy.classify(
             provider: .gemini, name: "gemini-3.5-flash", origin: nil) == .gemini
         checks["cloud_class"] = ModelTaxonomy.classify(
@@ -2659,6 +2859,19 @@ enum SelfTest {
                 ChatMessage(role: "tool", content: "ok", toolCallId: "kept", name: "run_shell"),
                 ChatMessage(role: "tool", content: "orphan", toolCallId: "nobody", name: "run_shell"),
             ], budget: 10_000)
+            // A cut that lands on a tool-call unit must not leave the request
+            // starting with a function call: Gemini rejects that with
+            // "Please ensure that function call turn comes immediately after a
+            // user turn or after a function response turn".
+            let cutOnCall = PromptWindow.trim([
+                ChatMessage(role: "user", content: "start"),
+                ChatMessage(role: "assistant", content: "working",
+                            toolCalls: [ToolCall(id: "lead_1", name: "run_shell",
+                                                 arguments: "{}")]),
+                ChatMessage(role: "tool", content: "ok", toolCallId: "lead_1",
+                            name: "run_shell"),
+                ChatMessage(role: "user", content: "next"),
+            ], budget: 36, estimator: { _ in 0 })
             var checks: [String: Bool] = [
                 "selection_applied": model.selectedModel == "lmstudio:test-model",
                 "dispatch_preserved": RouterControlSettings.shared.enabled,
@@ -2677,6 +2890,57 @@ enum SelfTest {
                     let results = partial.messages.filter { $0.role == "tool" }
                         .compactMap(\.toolCallId)
                     return calls == ["kept"] && results == ["kept"]
+                }(),
+                "prompt_window_leading_call_gets_user_turn": {
+                    let calls = cutOnCall.messages.flatMap { $0.toolCalls ?? [] }.map(\.id)
+                    let results = cutOnCall.messages.filter { $0.role == "tool" }
+                        .compactMap(\.toolCallId)
+                    return cutOnCall.droppedMessages == 1
+                        && cutOnCall.messages.first?.role == "user"
+                        && (cutOnCall.messages.first?.content.contains("trimmed") ?? false)
+                        && calls == ["lead_1"] && results == ["lead_1"]
+                }(),
+                "prompt_window_leading_nonuser_gets_user_turn": {
+                    let lead = PromptWindow.trim([
+                        ChatMessage(role: "user", content: "start"),
+                        ChatMessage(role: "assistant", content: "cut off"),
+                        ChatMessage(role: "user", content: "next"),
+                    ], budget: 20, estimator: { _ in 0 })
+                    return lead.messages.first?.role == "user"
+                        && (lead.messages.first?.content.contains("trimmed") ?? false)
+                        && lead.messages.count == 3
+                        && lead.messages[1].content == "cut off"
+                }(),
+                "prompt_window_skips_empty_assistant": {
+                    let trimmed = PromptWindow.trim([
+                        ChatMessage(role: "user", content: "hi"),
+                        ChatMessage(role: "assistant", content: ""),
+                        ChatMessage(role: "user", content: "again"),
+                    ], budget: 10_000)
+                    return trimmed.messages.map(\.role) == ["user", "user"]
+                }(),
+                "open_net_model_metadata": {
+                    // capabilities.tools is tri-state: true/false when the
+                    // dispatcher has provider metadata or a measured outcome,
+                    // null when the endpoint does not publish it (unknown).
+                    // Unknown keeps tools enabled; only false disables them.
+                    let wire = Data("""
+                    [{"provider":"open-net","class":"openrouter","model":{"id":"open:openrouter:x","api_model":"x","endpoint":"openrouter","context":131072,"capabilities":{"tools":true}}},
+                     {"provider":"open-net","class":"huggingface","model":{"id":"open:huggingface:y","api_model":"y","endpoint":"huggingface","context":32768,"capabilities":{"tools":false}}},
+                     {"provider":"open-net","class":"nvidia","model":{"id":"open:nvidia:z","api_model":"z","endpoint":"nvidia","capabilities":{"tools":null}}}]
+                    """.utf8)
+                    let parsed = RouterClient.OpenNetModel.parseList(wire) ?? []
+                    let app = AppModel.openNetwork(id: "open:openrouter:x",
+                                                   endpoint: "openrouter", name: "x",
+                                                   contextLength: 131072, supportsTools: false)
+                    return parsed.count == 3
+                        && parsed[0].context == 131072
+                        && parsed[0].supportsTools == true
+                        && parsed[1].context == 32768
+                        && parsed[1].supportsTools == false
+                        && parsed[2].supportsTools == nil
+                        && RouterClient.OpenNetModel.parseList(Data("{}".utf8)) == nil
+                        && app.contextLength == 131072 && app.supportsTools == false
                 }(),
             ]
 
@@ -4309,6 +4573,77 @@ enum SelfTest {
             return !without.contains("Communication while working")
                 && with.contains("Communication while working")
         }()
+        // 8b3. Interaction-review core rule and learned instructions: injected
+        //     only on agent turns, bounded, de-duplicated and capped.
+        let learnedURL = temp.appendingPathComponent("learned_instructions.json")
+        let learnedJSON = """
+        {"version":1,"instructions":[
+          {"id":"k1","text":"Run the dispatcher suite with run_tests.py.","created":"t","updated":"t"},
+          {"id":"k2","text":"Run the dispatcher suite with run_tests.py.","created":"t","updated":"t"},
+          {"id":"k3","text":"\(String(repeating: "x", count: 400))","created":"t","updated":"t"}
+        ],"reviewed":["i1"]}
+        """
+        try? learnedJSON.write(to: learnedURL, atomically: true, encoding: .utf8)
+        let learned = AgentContext.learnedInstructionsBlock(url: learnedURL) ?? ""
+        checks["interaction_guidance_only_with_tools"] = {
+            let without = AgentContext.build(workspaceURL: temp, skills: [])
+            let with = AgentContext.build(workspaceURL: temp, skills: [],
+                                          toolsEnabled: true,
+                                          learnedInstructionsURL: learnedURL)
+            return !without.contains("Interaction review:")
+                && with.contains("Interaction review:")
+        }()
+        checks["learned_instructions_parsed"] =
+            learned.contains("Learned instructions")
+            && learned.contains("Run the dispatcher suite with run_tests.py.")
+            && learned.components(separatedBy: "Run the dispatcher suite").count == 2
+            && learned.contains("\u{2026}")
+        checks["learned_instructions_in_build"] = {
+            let with = AgentContext.build(workspaceURL: temp, skills: [],
+                                          toolsEnabled: true,
+                                          learnedInstructionsURL: learnedURL)
+            return with.contains("Learned instructions")
+                && with.contains("Run the dispatcher suite with run_tests.py.")
+        }()
+        checks["learned_instructions_missing_or_invalid"] =
+            AgentContext.learnedInstructionsBlock(
+                url: temp.appendingPathComponent("missing.json")) == nil
+            && AgentContext.learnedInstructionsBlock(
+                url: temp.appendingPathComponent("learned_instructions.json")) != nil
+        let reviewMessages: [ChatModel.Message] = [
+            ChatModel.Message(role: .user,
+                              text: "Fix the failing build. "
+                                  + String(repeating: "detail ", count: 100)),
+            ChatModel.Message(role: .tool,
+                              text: "ERROR: " + String(repeating: "e", count: 300),
+                              toolName: "run_shell"),
+            ChatModel.Message(role: .assistant, text: "Still broken: HTTP 400"),
+        ]
+        let record = ChatModel.interactionReviewRecord(
+            messages: reviewMessages, turnStartIndex: 0,
+            status: "error: HTTP 400", modelID: "gemini:gemini-3.5-flash",
+            workspaceID: "ws", sessionID: "s1", cancelled: false,
+            sensitive: false, id: "t1")
+        checks["interaction_record_bounded"] = {
+            guard let record else { return false }
+            let request = record["request"] as? String ?? ""
+            let outcome = record["outcome"] as? String ?? ""
+            let error = record["error"] as? String ?? ""
+            let toolErrors = record["tool_errors"] as? [String] ?? []
+            return record["id"] as? String == "t1"
+                && request.count <= 401 && outcome.count <= 401 && error.count <= 401
+                && request.hasPrefix("Fix the failing build.")
+                && outcome == "Still broken: HTTP 400"
+                && error == "error: HTTP 400"
+                && toolErrors.count == 1 && toolErrors[0].count <= 201
+                && record["status"] as? String == "error"
+                && record["provider"] as? String == "gemini"
+                && record["model"] as? String == "gemini-3.5-flash"
+        }()
+        checks["interaction_record_empty"] = ChatModel.interactionReviewRecord(
+            messages: [], turnStartIndex: 0, status: "connected",
+            modelID: "gemini:gemini-3.5-flash", workspaceID: "ws",
+            sessionID: "s1", cancelled: false, sensitive: false) == nil
         let specText = ToolRegistry.specs(includeWorkspace: true, includeDispatcher: false)
             .compactMap { ($0["function"] as? [String: Any])?["description"] as? String }
             .joined(separator: " ")

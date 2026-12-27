@@ -58,7 +58,7 @@ enum CopilotAuth {
         var req = URLRequest(url: URL(string: "https://api.github.com/copilot_internal/user")!)
         req.timeoutInterval = 8
         applyHeaders(&req, token: token)
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+        guard let (data, resp) = try? await ProviderHTTP.session.data(for: req),
               let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
             return false
         }

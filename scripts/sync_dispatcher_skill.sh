@@ -15,7 +15,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$ROOT/Dispatcher"
 SKILL_DIR="${COWCAT_AI_SKILL_DIR:-$HOME/.lmstudio/skills/dispatcher}"
 
-FILES=(router.py registry.json VERSION SKILL.md config.example.json)
+FILES=(router.py registry.json provider_contracts.json VERSION SKILL.md config.example.json)
 
 # Hash the canonical Dispatcher/ file set and print an equivalent bundle.json,
 # mirroring how the installed copy is expected to look.
@@ -25,7 +25,8 @@ make_bundle() {
 import hashlib, json, os, sys
 root = sys.argv[1]
 version = open(os.path.join(root, "VERSION"), encoding="utf-8").read().strip()
-files = ["router.py", "registry.json", "VERSION", "SKILL.md", "config.example.json"]
+files = ["router.py", "registry.json", "provider_contracts.json", "VERSION",
+         "SKILL.md", "config.example.json"]
 files += ["docs/" + n for n in sorted(os.listdir(os.path.join(root, "docs")))
           if n.endswith(".md")]
 digests = {}

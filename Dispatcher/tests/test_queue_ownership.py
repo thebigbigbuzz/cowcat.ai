@@ -24,7 +24,8 @@ def make_home():
 
 
 def cli(tmp, *args, workspace=None, env_extra=None):
-    env = dict(os.environ, MODEL_ROUTER_HOME=tmp)
+    env = dict(os.environ, MODEL_ROUTER_HOME=tmp,
+               COWCAT_AI_WAKE_LOCAL_MODELS="0")
     env.pop("COWCAT_AI_OPERATOR", None)
     if workspace:
         env["MODEL_ROUTER_WORKSPACE"] = workspace
@@ -112,10 +113,6 @@ class QueueOwnershipTest(unittest.TestCase):
         self.assertFalse(os.path.exists(path), "operator purge should remove it")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class QueueReadIsolationTest(unittest.TestCase):
     """Cross-workspace READS obey the same ownership boundary as mutations.
 
@@ -195,3 +192,50 @@ class QueueReadIsolationTest(unittest.TestCase):
         proc = cli(self.tmp, "queue", "updates", "--id", jid, "--wait", "0",
                    workspace="beta")
         self.assertEqual(proc.returncode, 3, proc.stderr)
+
+    def test_list_keeps_active_jobs_before_terminal_noise(self):
+        active = submit(self.tmp, "alpha")
+        done = submit(self.tmp, "alpha")
+        for jid, status, created in (
+                (active, "running", "2026-01-01T00:00:00-08:00"),
+                (done, "succeeded", "2026-12-01T00:00:00-08:00")):
+            path = os.path.join(self.tmp, "state", "queue", "jobs", jid + ".json")
+            with open(path, encoding="utf-8") as fh:
+                record = json.load(fh)
+            record.update(status=status, created=created,
+                          updated=record.get("updated"))
+            if status == "succeeded":
+                record["result"] = {"reply": "large result"}
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump(record, fh)
+        p = cli(self.tmp, "queue", "list", "--limit", "1", "--json",
+                workspace="alpha")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        rows = json.loads(p.stdout)["jobs"]
+        self.assertEqual([j["id"] for j in rows], [active])
+        status = cli(self.tmp, "queue", "status", "--json", workspace="alpha")
+        recent = json.loads(status.stdout)["recent"]
+        self.assertTrue(recent)
+        self.assertTrue(all("result" not in row and "dispatch_task" not in row
+                            for row in recent))
+
+    def test_counts_match_the_visible_workspace_rows(self):
+        alpha = submit(self.tmp, "alpha")
+        for _ in range(3):
+            submit(self.tmp, "beta")
+        p = cli(self.tmp, "queue", "list", "--json", workspace="alpha")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        payload = json.loads(p.stdout)
+        self.assertEqual([j["id"] for j in payload["jobs"]], [alpha])
+        self.assertEqual(payload["counts"]["total"], 1)
+        self.assertEqual(payload["counts"]["queued"], 1)
+        self.assertEqual(payload["counts"]["succeeded"], 0)
+        s = cli(self.tmp, "queue", "status", "--json", workspace="alpha")
+        self.assertEqual(json.loads(s.stdout)["counts"]["total"], 1)
+        # An operator still sees the whole queue.
+        op = cli(self.tmp, "queue", "list", "--force", "--json", workspace="alpha")
+        self.assertEqual(json.loads(op.stdout)["counts"]["total"], 4)
+
+
+if __name__ == "__main__":
+    unittest.main()

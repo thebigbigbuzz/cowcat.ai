@@ -8,7 +8,7 @@ keeps failing closed.
 """
 import json
 
-from test_router import _Harness
+from _router_support import _Harness
 
 
 class CopilotAuthorizeTest(_Harness):

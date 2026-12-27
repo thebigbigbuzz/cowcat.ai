@@ -4,7 +4,7 @@ import Foundation
 /// the repository `VERSION` file by `scripts/bump_version.sh` and is surfaced
 /// in the cowcat.ai status strip.
 public enum DispatcherCoreInfo {
-    public static let version = "0.14.34"
+    public static let version = "0.14.35"
 }
 
 /// Thin Swift bridge to the dispatcher (`Dispatcher/router.py`).
@@ -60,6 +60,9 @@ public struct RouterClient: Sendable {
         public let costUSD: Double?
         public let notionalUSD: Double?
         public let reconciled: Bool
+        /// The provider stopped at its output-token ceiling, so the reply (and
+        /// any tool calls in it) is incomplete and must not be executed.
+        public let truncated: Bool
     }
 
     /// OpenAI-style `tool_calls` rows -> `ToolCall`. Arguments may arrive as
@@ -197,10 +200,46 @@ public struct RouterClient: Sendable {
         }
     }
 
-    public struct OpenNetModel {
+    public struct OpenNetModel: Sendable, Equatable {
         public let id: String        // open:<endpoint>:<model>
         public let endpoint: String
         public let name: String      // api_model
+        /// Advertised context window when the catalog carries one.
+        public let context: Int?
+        /// Tool-calling support when the dispatcher knows it from provider
+        /// metadata or a learned call outcome. `nil` means unknown (the
+        /// endpoint does not publish parameter metadata), so tools stay
+        /// enabled; only an explicit false disables tool specs.
+        public let supportsTools: Bool?
+
+        public init(id: String, endpoint: String, name: String,
+                    context: Int? = nil, supportsTools: Bool? = nil) {
+            self.id = id
+            self.endpoint = endpoint
+            self.name = name
+            self.context = context
+            self.supportsTools = supportsTools
+        }
+
+        /// Pure decoder shared by the live command and the offline selftest.
+        public static func parseList(_ data: Data) -> [OpenNetModel]? {
+            guard let rows = try? JSONSerialization.jsonObject(with: data)
+                    as? [[String: Any]] else { return nil }
+            return rows.compactMap { row in
+                guard let m = row["model"] as? [String: Any],
+                      let id = (m["id"] as? String) ?? (m["name"] as? String),
+                      let name = m["api_model"] as? String else { return nil }
+                let endpoint = m["endpoint"] as? String ?? ""
+                let context = (m["context"] as? NSNumber)?.intValue
+                var supportsTools: Bool?
+                if let caps = m["capabilities"] as? [String: Any],
+                   let tools = caps["tools"] as? Bool {
+                    supportsTools = tools
+                }
+                return OpenNetModel(id: id, endpoint: endpoint, name: name,
+                                    context: context, supportsTools: supportsTools)
+            }
+        }
     }
 
     /// Open-network models (HuggingFace, OpenRouter, NVIDIA, …) that the router
@@ -210,18 +249,11 @@ public struct RouterClient: Sendable {
     /// until a key exists.
     public func listOpenNetModels() async throws -> [OpenNetModel] {
         let data = try await run(["list", "--provider", "open-net", "--json"])
-        guard let rows = try JSONSerialization.jsonObject(with: data)
-                as? [[String: Any]] else {
+        guard let models = OpenNetModel.parseList(data) else {
             throw Failure(code: 1, kind: "decode",
                           detail: "open-net list output is not a JSON array")
         }
-        return rows.compactMap { row in
-            guard let m = row["model"] as? [String: Any],
-                  let id = (m["id"] as? String) ?? (m["name"] as? String),
-                  let name = m["api_model"] as? String else { return nil }
-            return OpenNetModel(id: id, endpoint: m["endpoint"] as? String ?? "",
-                                name: name)
-        }
+        return models
     }
 
     /// One entry from the dispatcher's combined model catalog (`list --json`).
@@ -494,7 +526,8 @@ public struct RouterClient: Sendable {
                      usage: obj["usage"] as? [String: Any] ?? [:],
                      costUSD: obj["cost_usd"] as? Double,
                      notionalUSD: obj["notional_usd"] as? Double,
-                     reconciled: obj["reconciled"] as? Bool ?? false)
+                     reconciled: obj["reconciled"] as? Bool ?? false,
+                     truncated: obj["truncated"] as? Bool ?? false)
     }
 
     /// Blocking call for any OpenAI-compatible provider (open-network, LM
@@ -523,7 +556,8 @@ public struct RouterClient: Sendable {
                      usage: obj["usage"] as? [String: Any] ?? [:],
                      costUSD: obj["cost_usd"] as? Double,
                      notionalUSD: obj["notional_usd"] as? Double,
-                     reconciled: false)
+                     reconciled: false,
+                     truncated: obj["truncated"] as? Bool ?? false)
     }
 
     /// Streams parsed events from `router.py stream` (Gemini SSE passthrough):
@@ -591,6 +625,9 @@ public struct RouterClient: Sendable {
                     if let reasoning = event.reasoning, !reasoning.isEmpty {
                         continuation.yield(.reasoning(reasoning))
                     }
+                    if let reason = event.finishReason, !reason.isEmpty {
+                        state.finishReason = reason
+                    }
                     for frag in event.tools {
                         guard let name = frag.name, !name.isEmpty else { continue }
                         let args = (frag.arguments?.isEmpty == false) ? frag.arguments! : "{}"
@@ -631,6 +668,7 @@ public struct RouterClient: Sendable {
                 state.lock.lock()
                 let ended = state.finished
                 let calls = state.toolCalls
+                let finishReason = state.finishReason
                 state.finished = true
                 state.lock.unlock()
                 guard !ended else { return }
@@ -639,7 +677,13 @@ public struct RouterClient: Sendable {
                     continuation.finish(throwing: Self.failure(from: stderrBox.data(),
                                                                code: finished.terminationStatus))
                 } else {
-                    if !calls.isEmpty { continuation.yield(.toolCalls(calls)) }
+                    // A turn cut off at the output-token ceiling can carry a
+                    // partial functionCall whose arguments are malformed; never
+                    // execute it. The text emitted so far still stands.
+                    if !calls.isEmpty,
+                       !Self.isTruncatedFinish(finishReason) {
+                        continuation.yield(.toolCalls(calls))
+                    }
                     continuation.finish()
                 }
             }
@@ -1059,13 +1103,14 @@ public struct RouterClient: Sendable {
         }
     }
 
-    private func run(_ args: [String]) async throws -> Data {
+    private func run(_ args: [String], stdin: String? = nil) async throws -> Data {
         let cancellation = ProcessCancellation()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 DispatchQueue.global(qos: .userInitiated).async {
                     do {
                         let data = try self.runBlocking(args,
+                                                        stdin: stdin,
                                                         cancellation: cancellation)
                         continuation.resume(returning: data)
                     } catch {
@@ -1075,6 +1120,20 @@ public struct RouterClient: Sendable {
             }
         } onCancel: {
             cancellation.cancel()
+        }
+    }
+
+    /// Hand one compact, bounded turn record to the dispatcher's interaction
+    /// log. The dispatcher decides when to review it in the background and
+    /// keeps the learned instructions; this call is best-effort and silent.
+    public func recordInteraction(_ payload: [String: Any]) async -> Bool {
+        guard let data = try? JSONSerialization.data(withJSONObject: payload),
+              let text = String(data: data, encoding: .utf8) else { return false }
+        do {
+            _ = try await run(["record-interaction"], stdin: text)
+            return true
+        } catch {
+            return false
         }
     }
 
@@ -1260,7 +1319,15 @@ public struct RouterClient: Sendable {
         var buffer = Data()
         var finished = false
         var toolCalls: [ToolCall] = []
+        var finishReason: String?
         let lock = NSLock()
+    }
+
+    /// True when the provider stopped at its output-token ceiling (`length`
+    /// from OpenAI-style APIs, `MAX_TOKENS` from Gemini). The spelling table
+    /// is shared with the dispatcher via `ProviderContracts`.
+    static func isTruncatedFinish(_ reason: String?) -> Bool {
+        ProviderContracts.isTruncatedFinish(reason)
     }
 
     /// Drains stderr while the child runs, retaining a bounded head for error
@@ -1307,6 +1374,7 @@ public struct RouterClient: Sendable {
         let reasoning: String?
         let tools: [SSEParser.ToolFragment]
         let error: String?
+        let finishReason: String?
     }
 
     /// SSE parser for the router's Gemini stream passthrough (reuses the
@@ -1314,9 +1382,16 @@ public struct RouterClient: Sendable {
     private static func parseStreamLine(_ line: String) -> StreamLine? {
         guard let event = SSEParser.event(from: line), !event.isDone else { return nil }
         if let error = event.error {
-            return StreamLine(text: nil, reasoning: nil, tools: [], error: error)
+            return StreamLine(text: nil, reasoning: nil, tools: [], error: error,
+                              finishReason: event.finishReason)
+        }
+        if let blocked = event.blockReason, !blocked.isEmpty {
+            return StreamLine(text: nil, reasoning: nil, tools: [],
+                              error: "blocked by provider (\(blocked))",
+                              finishReason: event.finishReason)
         }
         return StreamLine(text: event.text, reasoning: event.reasoning,
-                          tools: event.tools, error: nil)
+                          tools: event.tools, error: nil,
+                          finishReason: event.finishReason)
     }
 }

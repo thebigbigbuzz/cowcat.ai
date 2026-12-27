@@ -158,8 +158,8 @@ the mobile bridge on a trusted network.
   `sensitive_refusal()`, and `worker_env(sensitive:)` in `Dispatcher/router.py`;
   the app sets `COWCAT_AI_SENSITIVE=1` via `RouterClient.subprocessEnvironment`.
 - **Tests:** `--selftest` includes sensitive-policy checks, and
-  `Dispatcher/tests/test_router.py` covers dispatcher refusals, queue flags,
-  and worker env inheritance.
+  `Dispatcher/tests/test_router_harness.py` and `test_router_queue.py` cover
+  dispatcher refusals, queue flags, and worker env inheritance.
 
 This page describes the intended behavior of the current release. The code is
 the final authority; if this page and the code disagree, report it as a

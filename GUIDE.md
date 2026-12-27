@@ -2,10 +2,10 @@
 
 | | |
 | --- | --- |
-| App version | 0.72.10.47 (dispatcher 0.14.34) |
-| Latest release | v0.72.10.47 (alpha) |
-| Guide revision | 119 |
-| Updated | 2026-12-24 |
+| App version | 0.72.10.48 (dispatcher 0.14.35) |
+| Latest release | v0.72.10.48 (alpha) |
+| Guide revision | 120 |
+| Updated | 2026-12-26 |
 
 ## Welcome
 
@@ -38,17 +38,17 @@ and smart model routing on top. This guide explains how to use it.
 ## Install
 
 The latest published release is
-[cowcat.ai v0.72.10.47](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.47).
+[cowcat.ai v0.72.10.48](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.48).
 It is an **alpha pre-release**. The app is signed with the project's stable
 development identity and is **not notarized by Apple**; the `.pkg` is unsigned,
 so install from the zip. It is intended for evaluation, not important production work.
 
-1. Download [cowcat.ai-0.72.10.47.zip](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.47/cowcat.ai-0.72.10.47.zip),
-   [cowcat.ai-0.72.10.47.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.47/cowcat.ai-0.72.10.47.pkg),
-   [cowcat.ai-0.72.10.47.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.47/cowcat.ai-0.72.10.47.sha256),
-   and [cowcat.ai-0.72.10.47.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.47/cowcat.ai-0.72.10.47.txt).
+1. Download [cowcat.ai-0.72.10.48.zip](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.48/cowcat.ai-0.72.10.48.zip),
+   [cowcat.ai-0.72.10.48.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.48/cowcat.ai-0.72.10.48.pkg),
+   [cowcat.ai-0.72.10.48.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.48/cowcat.ai-0.72.10.48.sha256),
+   and [cowcat.ai-0.72.10.48.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.48/cowcat.ai-0.72.10.48.txt).
 2. Verify the download with
-   `shasum -a 256 -c cowcat.ai-0.72.10.47.sha256`.
+   `shasum -a 256 -c cowcat.ai-0.72.10.48.sha256`.
 3. Read the release notes. Only continue if you are comfortable installing
    pre-release software.
 4. Extract the ZIP, drag `cowcat.ai.app` to Applications, then launch cowcat.ai.
@@ -202,8 +202,11 @@ catch-all "Provider" class and HF is not treated as a special aggregator class:
 | **Gemini** | Google Gemini API, your key | metered | no | Google |
 | **HF** | Hugging Face inference API, your key | metered | no | Hugging Face |
 | **GitHub Copilot** | Copilot API through your `gh` login (`gh auth login` or `GH_TOKEN`) | plan-based | no | GitHub |
-| **OpenRouter / NVIDIA / Groq / Cerebras / Together / Mistral / GitHub** | each provider's API, your key | metered | no | that vendor |
+| **OpenRouter / NVIDIA / Groq / Cerebras / Together / Mistral / DeepInfra** | each provider's API, your key | metered | no | that vendor |
 | **LM Studio Cloud** | hosted models served by LM Studio | metered | no | LM Studio |
+
+GitHub Models retired on July 30, 2026; GitHub access is through the first-class
+**GitHub Copilot** provider, not a dead open-network endpoint.
 
 The model menu nests as **class → machine/vendor → model**: a section per
 provider (Local, LAN, Gemini, HF, OpenRouter, …), a submenu only when a class
@@ -257,8 +260,8 @@ first and its cost is booked.
   the **daily token cap** is the exception: Settings → Dispatcher → **Daily
   token caps** has an **Enforce daily token caps** master switch plus a toggle
   for each hosted model class (Gemini, Copilot, LM Studio Cloud, HF,
-  OpenRouter, NVIDIA, Groq, Cerebras, Together, Mistral, GitHub, Provider and
-  llama-swap). Switching a class off disables its provider `tpd_input` guard
+  OpenRouter, NVIDIA, Groq, Cerebras, Together, Mistral, DeepInfra, Provider
+  and llama-swap). Switching a class off disables its provider `tpd_input` guard
   and strict `daily_tokens` ceiling together; an all-off master preserves the
   per-class choices. Local and LAN stay exempt. From the CLI:
   `router.py bounds --daily-token-cap gemini=off` or `all=off`.
@@ -303,8 +306,14 @@ to keep the machine from starting a server on its own.
 
 - **Review finished queue jobs** (on by default) runs a silent second-model
   quality review after each successful queue job and records the rating as
-  routing feedback. Turn it off to save model calls and tokens; explicit
-  feedback and job outcomes still train routing.
+  routing feedback. The same switch also covers the background **interaction
+  review**: each chat turn writes a small, bounded local record (request,
+  outcome, errors, model), a separate free model (local/LAN only for sensitive
+  turns) turns recurring corrections and failures into short *learned
+  instructions*, and those instructions plus the Interaction review core rule
+  are injected into future agent turns. Turn it off to save model calls and
+  tokens; explicit feedback and job outcomes still train routing.
+  `COWCAT_AI_INTERACTION_REVIEW=0` disables only the interaction loop.
 - **LAN/local timeout** sets the default per-job timeout for models on This Mac
   and the LAN (default one hour; raise it for very slow servers such as a large
   llama-swap model). An explicit per-job timeout still wins.
@@ -833,3 +842,4 @@ followed by its hint.
 | 117 | 0.72.10.45 | 2026-12-24 | Code dispatches default to thinking off; `interact`, `queue submit`, and `queue batch` accept explicit thinking controls. |
 | 118 | 0.72.10.46 | 2026-12-24 | One Master-Memory root (`~/Documents/Master-Memory`), workspace stores under `workspaces/`, one-time migration, and an unencrypted-PII write guard. |
 | 119 | 0.72.10.47 | 2026-12-24 | Review hardening: checked-only ballots, PII-guarded polls/archive, interprocess memory index lock, queue reads scoped to the owning workspace, bounded queue output drain, and the Settings toggle **Review finished queue jobs** (dispatcher 0.14.34). |
+| 120 | 0.72.10.48 | 2026-12-26 | Background interaction review updates learned instructions; GitHub Copilot is a first-class dispatcher provider; shared provider contracts gate stream fields and no-redirect keyed HTTP; Gemini schema 400 hardening; mobile `list_dir` hides secrets; per-class daily token-cap switches; dispatcher tests split by domain (dispatcher 0.14.35). |

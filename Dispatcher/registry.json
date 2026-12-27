@@ -132,7 +132,7 @@
         "capabilities": {
           "text": true,
           "vision": true,
-          "tools": false,
+          "tools": true,
           "json": true,
           "stream": true
         },
@@ -157,7 +157,7 @@
         "capabilities": {
           "text": true,
           "vision": true,
-          "tools": false,
+          "tools": true,
           "json": true,
           "stream": true
         },
@@ -183,7 +183,7 @@
         "capabilities": {
           "text": true,
           "vision": true,
-          "tools": false,
+          "tools": true,
           "json": true,
           "stream": true
         },
@@ -208,7 +208,7 @@
         "capabilities": {
           "text": true,
           "vision": true,
-          "tools": false,
+          "tools": true,
           "json": true,
           "stream": true
         },
@@ -234,7 +234,7 @@
         "capabilities": {
           "text": true,
           "vision": true,
-          "tools": false,
+          "tools": true,
           "json": true,
           "stream": true
         },
@@ -259,7 +259,7 @@
         "capabilities": {
           "text": true,
           "vision": true,
-          "tools": false,
+          "tools": true,
           "json": true,
           "stream": true
         },
@@ -285,7 +285,7 @@
         "capabilities": {
           "text": true,
           "vision": true,
-          "tools": false,
+          "tools": true,
           "json": true,
           "stream": true
         },
@@ -310,7 +310,7 @@
         "capabilities": {
           "text": true,
           "vision": true,
-          "tools": false,
+          "tools": true,
           "json": true,
           "stream": true
         },
@@ -384,7 +384,7 @@
         "capabilities": {
           "text": true,
           "vision": true,
-          "tools": false,
+          "tools": true,
           "json": true,
           "stream": true
         },
@@ -434,7 +434,7 @@
         "capabilities": {
           "text": true,
           "vision": true,
-          "tools": false,
+          "tools": true,
           "json": true,
           "stream": true
         },
@@ -865,7 +865,7 @@
     "_high_complexity": "standard"
   },
   "open_networks": {
-    "_note": "WAN probes cost nothing: one /models GET per endpoint, no generation. Key lookup: the named env var first, then config.json open_net_keys[<id>] (local only, never committed).",
+    "_note": "WAN probes cost nothing: one /models GET per endpoint, no generation. Key lookup: the named env var first, then config.json open_net_keys[<id>] (local only, never committed). GitHub Models retired 2026-07-30; use the first-class Copilot provider instead.",
     "endpoints": [
       {
         "id": "openrouter",
@@ -883,6 +883,7 @@
         "id": "groq",
         "name": "Groq",
         "base_url": "https://api.groq.com/openai/v1",
+        "max_tokens_field": "max_completion_tokens",
         "key_env": "GROQ_API_KEY",
         "last_probe": {
           "kind": "auth",
@@ -895,6 +896,7 @@
         "id": "cerebras",
         "name": "Cerebras",
         "base_url": "https://api.cerebras.ai/v1",
+        "max_tokens_field": "max_completion_tokens",
         "key_env": "CEREBRAS_API_KEY",
         "last_probe": {
           "kind": "auth",
@@ -906,7 +908,7 @@
       {
         "id": "together",
         "name": "Together",
-        "base_url": "https://api.together.xyz/v1",
+        "base_url": "https://api.together.ai/v1",
         "key_env": "TOGETHER_API_KEY",
         "last_probe": {
           "kind": "auth",
@@ -926,6 +928,13 @@
           "ms": 185,
           "at": "2026-12-15"
         }
+      },
+      {
+        "id": "deepinfra",
+        "name": "DeepInfra",
+        "base_url": "https://api.deepinfra.com/v1/openai",
+        "models_path": "/v1/openai/models?filter=with_meta",
+        "key_env": "DEEPINFRA_API_KEY"
       },
       {
         "id": "huggingface",
@@ -948,19 +957,6 @@
           "kind": "ok",
           "models": 33,
           "ms": 132,
-          "at": "2026-12-15"
-        }
-      },
-      {
-        "id": "github",
-        "name": "GitHub Models",
-        "base_url": "https://models.github.ai/inference",
-        "models_path": "/catalog/models",
-        "key_env": "GITHUB_MODELS_TOKEN",
-        "last_probe": {
-          "kind": "unreachable",
-          "models": 0,
-          "ms": 166,
           "at": "2026-12-15"
         }
       }

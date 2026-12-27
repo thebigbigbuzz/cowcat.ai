@@ -4,37 +4,56 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
-## Unreleased
+## v0.72.10.48 — 2026-12-26
+### Added
+- **Shared provider wire contracts (Python + Swift).** `Dispatcher/provider_contracts.json`
+  is the single source of truth for provider quirks: truncated finish
+  reasons, `chat_template_kwargs`-capable providers, open-net token-field
+  endpoints and tool/JSON feature keys, Copilot `max_completion_tokens`
+  policies, and chat-stream capability gates. `router.py` and the Swift
+  `ProviderContracts.swift` both load it with embedded fallbacks (so minimal
+  installs keep working), and both test suites assert JSON/fallback parity.
 
-## v0.72.10.48 — 2026-12-25
-### Fixed
-- **Mobile `list_dir` no longer names secrets.** The listing tool now applies
-  the same sensitive-path filter as `search` and the read/write/edit tools:
-  denied directories (`.ssh`, `.gnupg`, `.aws`, `.config/gcloud`) are neither
-  listed nor descended into, and denied file names (`.env`, `credentials.json`,
-  `id_ed25519`, `secrets.json`, …) are hidden. They remain readable only where
-  the allowlist permits (`.env.example`).
+- **Background interaction review updates learned instructions.** A core rule
+  (`AgentContext.interactionReviewGuidance`) now travels with every agent turn.
+  Each completed chat turn records a compact, bounded interaction (request,
+  outcome, error/tool-error text, model, workspace; secrets redacted, 200-record
+  log) via `record-interaction`. When due (single detached slot, 120 s minimum
+  interval, idle-runner hook), a separate free model picked by
+  `auto_review_pick` (own hardware first; local/LAN only when the interaction is
+  sensitive or Sensitive mode is on) reviews pending records with
+  `interaction-review` and returns strictly validated JSON (`add`/`update`/
+  `remove`). Rules are capped (30 rules, 280 chars each, 8 KB store;
+  secrets/emails rejected, duplicates collapsed) in
+  `state/learned_instructions.json` and injected into future agent turns by
+  `AgentContext`. The review is silent (no queue job or inbox notice), shares
+  the Settings auto-review switch, and can be disabled separately with
+  `COWCAT_AI_INTERACTION_REVIEW=0`.
 
-### Changed
-- **Mobile client 2.9.4.**
-- **Daily token caps can be switched off per model class or for all.**
-  Settings → Dispatcher now has an **Enforce daily token caps** master switch
-  and per-class checkboxes for Gemini, Copilot, LM Studio Cloud, HF,
-  OpenRouter, NVIDIA, Groq, Cerebras, Together, Mistral, GitHub, Provider and
-  llama-swap. Turning a class (or all) off disables both the provider
-  `tpd_input` guard and the strict `bounds.daily_tokens` ceiling for that
-  class while request/day, hourly, per-minute, monthly-spend and loop-guard
-  caps stay in force; local and LAN remain exempt. Mixed open-net usage counts
-  only classes whose cap is on. CLI: `router.py bounds --daily-token-cap
-  gemini=off` / `all=off` (repeatable); `bounds --json` and `status --json`
-  expose the switches and per-family `daily_token_cap_enabled`, and the Router
-  Dashboard shows **daily token cap off** when a class is switched off.
-- **Leaner standing context and tool schemas.** Tool descriptions, memory and
-  communication guidance, the workspace block, dispatcher guidance and the
-  compact memory index were tightened without dropping tools, parameters,
-  defaults, enums, ranges or memory notes/slugs. Tool specs drop from ~5,480
-  to ~5,140 estimated tokens per request, and the dispatcher protocol prompt
-  stays under its 1,200-character cap.
+- **GitHub Copilot is a first-class dispatcher provider.** `probe-copilot`
+  (or the idle runner's 6-hour TTL) fetches the account's `/models` catalog
+  with the `gh` login / `GH_TOKEN`; Copilot models then appear in `list`,
+  `dispatch`, `capabilities` and the connector strip as `copilot:<model>` with
+  their real context, tool/vision and transport metadata. `openai-call` (and
+  therefore the queue/research worker pool) calls both chat-completions and
+  Responses-only Copilot models: GPT/reasoning ids receive
+  `max_completion_tokens`, Responses requests translate messages, tools,
+  images and `response_format` and set `store: false`, `response.incomplete`
+  truncation is reported and content filters fail with `provider_error`.
+- **DeepInfra is an open-network provider.** `registry.open_networks.endpoints`
+  now includes DeepInfra (`https://api.deepinfra.com/v1/openai`, metadata from
+  `/v1/openai/models?filter=with_meta`, `DEEPINFRA_API_KEY`); its `metadata`
+  tags, context/limit fields and per-million pricing are normalized like every
+  other endpoint, and the Swift picker/taxonomy orders it as its own model
+  class (`ModelClass.deepInfra`).
+- **Providers learn and re-evaluate their quirks.** The dispatcher records
+  measured capability outcomes (a request with `tools`/`response_format`/
+  image input that succeeded, or a provider 400 that rejected it) in
+  `state/capability_observations.json`; a fresh measurement overrides the
+  registry claim and expires after 14 days so facts are re-checked. Open-net
+  provider metadata is re-probed on a 6-hour TTL by the idle queue runner
+  (off the claim path), `probe-open-net --if-stale SECONDS` supports explicit
+  TTL refreshes, and `connector-status` reports probe staleness.
 
 ### Fixed
 - **Capacity-aligned token/context limits and long waits.** The router no longer
@@ -91,6 +110,162 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
   text such as `***` or `…` inside the command). Built-in agent guidance now
   states that `run_shell` executes command text verbatim and placeholders must
   not replace command substitutions or arguments.
+
+- **Capability metadata is tri-state, so providers without parameter
+  metadata are not locked out.** Open-network entries now keep `tools` /
+  `json` / `vision` as `true`/`false`/`null` and record their source; absent
+  `/models` metadata (Groq, Hugging Face, NVIDIA) is unknown, not false, and
+  `dispatch --needs tools|json|vision` rejects only an explicit false (unknown
+  candidates are admitted but ranked below verified ones). Gemini flash-lite
+  and Gemma registry entries no longer claim `tools: false`, which had made
+  `dispatch --needs tools` refuse models whose live function calling works.
+- **OpenAI-compatible response quirks normalized.** Legacy `function_call`
+  responses become `tool_calls`, `reasoning_details` (text/summary) joins the
+  reasoning fallbacks, object-valued `arguments` are stringified, missing
+  tool-call ids are synthesized, `input_tokens`/`output_tokens` usage is
+  read, and every truncation spelling (`length`, `max_tokens`,
+  `max_output_tokens`, `MAX_TOKENS`) is treated as truncated.
+- **GitHub Copilot quirks accommodated.** GPT/reasoning Copilot models send
+  `max_completion_tokens` instead of `max_tokens` (bare-400 fix); Responses
+  requests set `store: false` and handle `response.incomplete` / `status:
+  incomplete` (truncated turns keep text and drop partial tool calls;
+  content filters surface as errors); streaming reasoning parses
+  `reasoning`, `reasoning_content` and `reasoning_details`; tool-call guard
+  covers all truncation spellings.
+- **Gemini no longer returns HTTP 400 on long tool-loop chats.** When the
+  request was trimmed to the Gemini prompt budget, the oldest kept unit could
+  be an assistant tool-call turn, so the transcript opened with a function call
+  and Gemini rejected it ("Please ensure that function call turn comes
+  immediately after a user turn or after a function response turn"). The
+  trimmed window now opens with a short user turn when the cut lands on a
+  call/result unit. It now seeds a user turn before any leading non-user turn,
+  and empty assistant placeholders are skipped.
+- **Every open-network catalog shape is normalized on ingest.** OpenRouter
+  (`supported_parameters`, architecture/modalities, pricing), Groq
+  (`supported_features`, `context_length`/`context_window`,
+  `max_completion_tokens`), Cerebras (`capabilities`, `limits`), Mistral
+  (`capabilities`, `max_context_length`), Together (bare JSON array,
+  per-million pricing), Hugging Face Router (`providers[]` aggregated
+  conservatively: minimum context window, minimum max-output tokens, minimum
+  input/output price, authoritative tool/structured-output flags), DeepInfra
+  (`metadata` tags, context, max tokens, pricing, discount) and NVIDIA (bare
+  `/models` stays tri-state unknown). Pricing is stored internally as USD per
+  token; `metadata.max_tokens` equal to the context length is treated as a
+  context restatement, not an output cap. `_open_model_kind` judges by the
+  output side of the modality, so OpenRouter vision-chat rows
+  (`text+image->text`) are kept as chat instead of being dropped. Together's
+  base URL is the current `https://api.together.ai/v1`.
+- **Groq and Cerebras send `max_completion_tokens`.** Both registry endpoints
+  declare `max_tokens_field: max_completion_tokens`; `_open_net_tokens_field()`
+  applies the same default for those ids and `openai-call` translates
+  `max_tokens`, avoiding the bare HTTP 400 those providers return for
+  `max_tokens`.
+- **`probe-open-net` honors per-endpoint catalog paths and shapes.** It uses an
+  endpoint's `models_path` (including OpenAI-style bases like `/v1/openai`),
+  accepts `{data:[...]}`, `{models:[...]}`, bare arrays and single-row objects,
+  and reports a 200 non-JSON body as `bad_response` instead of `unreachable`.
+
+- **Gemini 400 hardening for tool schemas.** Gemini schema conversion now
+  handles JSON Schema union types (`anyOf`/`oneOf`, including nullable
+  branches), `type` arrays (`["string", "null"]`), null enum members and
+  implicit object/array/string types, converting them to Gemini's OpenAPI
+  subset with `nullable` preserved.
+- **Copilot `reasoning_effort` gating.** Non-reasoning Copilot models no
+  longer receive `reasoning_effort` (a bare HTTP 400); the field is gated by
+  the catalog's `supports.reasoning_effort` capability with a model-id
+  contract fallback. `stream_options` is contract-gated as well.
+- **No key-bearing HTTP redirects.** Every dispatcher provider request now
+  goes through one no-redirect opener, and Swift provider requests use a
+  shared no-redirect `URLSession`, so bearer/API keys can never be replayed
+  to a redirect target. `chat_template_kwargs` supplied by a body-file or
+  queued job is stripped for providers that reject it.
+
+### Changed
+- **Mobile client 2.9.4.**
+- **Daily token caps can be switched off per model class or for all.**
+  Settings → Dispatcher now has an **Enforce daily token caps** master switch
+  and per-class checkboxes for Gemini, Copilot, LM Studio Cloud, HF,
+  OpenRouter, NVIDIA, Groq, Cerebras, Together, Mistral, GitHub, Provider and
+  llama-swap. Turning a class (or all) off disables both the provider
+  `tpd_input` guard and the strict `bounds.daily_tokens` ceiling for that
+  class while request/day, hourly, per-minute, monthly-spend and loop-guard
+  caps stay in force; local and LAN remain exempt. Mixed open-net usage counts
+  only classes whose cap is on. CLI: `router.py bounds --daily-token-cap
+  gemini=off` / `all=off` (repeatable); `bounds --json` and `status --json`
+  expose the switches and per-family `daily_token_cap_enabled`, and the Router
+  Dashboard shows **daily token cap off** when a class is switched off.
+- **Leaner standing context and tool schemas.** Tool descriptions, memory and
+  communication guidance, the workspace block, dispatcher guidance and the
+  compact memory index were tightened without dropping tools, parameters,
+  defaults, enums, ranges or memory notes/slugs. Tool specs drop from ~5,480
+  to ~5,140 estimated tokens per request, and the dispatcher protocol prompt
+  stays under its 1,200-character cap.
+
+- **Provider 400 hardening and capability parity.** Unsupported llama.cpp
+  `chat_template_kwargs` are no longer sent to open-network or Copilot calls
+  when a thinking budget is recorded (including queued code jobs' default 0).
+  Groq/Cerebras retries now write `max_completion_tokens` and every body-file
+  cap key (`max_tokens`, `max_completion_tokens`, `max_output_tokens`) locks
+  the budget; Copilot Responses maps all three cap keys and Copilot chat drops
+  llama.cpp-only fields. Absent capability metadata from `lms ls` and
+  llama-swap is unknown (`None`) with provenance, open-net `supported_features`
+  metadata resolves without a `NameError`, active capability observations
+  refresh daily instead of expiring after 14 days, Copilot scores as known $0,
+  auto-review can pick LM Studio Cloud, workers inherit `GH_TOKEN`/
+  `GITHUB_TOKEN`, and the interactions log is fsynced. Gemini bodies with a
+  trailing unanswered `functionCall` now append a synthetic error
+  `functionResponse` (one per call) instead of plain `"(continue)"` text, and
+  Swift truncation detection matches Python (`MAX_TOKEN`).
+- **Leaner WAN requests and stricter WAN interface handling.** Gemini
+  `--body-file` calls now honor `--max-output-tokens` / `--thinking-budget`
+  (so title scans, research and approval review actually stop at their cap);
+  empty schema keys (`required: []`, `properties: {}`, `enum: []`) and empty
+  assistant turns are omitted from Gemini bodies. A Gemini transcript can no
+  longer begin with a function-call turn, end on a model turn, or carry an
+  orphan function response (the remaining HTTP 400 shapes reproduced against
+  the API), and empty user turns are preserved because Gemini accepts them.
+  Open-network catalog
+  entries now supply their context window and authoritative tool-calling
+  metadata (OpenRouter `supported_parameters`, Copilot
+  `capabilities.supports.tool_calls`); models that cannot call tools receive
+  no tool specs or workspace tool context. OpenRouter tool requests set
+  `provider.require_parameters` so a routed provider cannot silently ignore
+  `tools`. Truncated (`length` / `MAX_TOKENS`) Gemini stream turns drop partial
+  tool calls, and provider block reasons surface as errors.
+- **GitHub Models retired as an open-network endpoint.** GitHub retired the
+  service on 2026-07-30, so it is no longer an active
+  `open_networks.endpoints` entry; GitHub access is the first-class Copilot
+  provider. Old configs still resolve their catalog path through a legacy
+  `models_path` mapping.
+- **Faster, leaner dispatcher test suite.** Duplicated regression cases were
+  removed or consolidated (cross-workspace queue read isolation now lives only
+  in `test_queue_ownership`, pre-release no longer repeats privacy-domain,
+  announce-gate, schedule-hold, oversized-task, corrupt-state, unknown-model
+  or built-app privacy checks already covered elsewhere, worker-env checks
+  merged, and the duplicate paid-gate/auto-review/capacity classifications
+  dropped): 522 tests instead of 533. Test subprocesses now disable
+  local-model wake by default (wake-specific tests opt in), so stub-backed
+  tests no longer try to start LM Studio and sleep; queue-run idle waits are
+  shortened; idempotency tests wait for the pending record instead of racing
+  a fixed sleep. `Dispatcher/tests/run_tests.py` runs the suite across worker
+  processes with scrubbed inherited dispatcher state (~50s on 8 workers vs
+  ~375s serial) and is now used by CI, `pre_release_test.sh` and `qa_lock.sh`;
+  serial `unittest discover` still works. Inherited dispatcher env is also
+  scrubbed by the link-cloud router fixture so shell state cannot change
+  results.
+
+- **Chat transport and concurrency cleanup.** `ChatModel` provider stream
+  selection is centralized in `primaryStream`, `CopilotAuto` lock handling is
+  async-safe, and Swift provider HTTP uses the shared no-redirect session.
+- **Tests split by domain and deduplicated.** `test_router.py` was split into
+  `test_router_core`, `test_router_providers`, `test_router_queue`,
+  `test_router_harness`, `test_router_review` and `test_router_servers` with
+  shared fixtures in `_router_support.py`; duplicate probe-URL and
+  thinking-control assertions were removed, and two test classes previously
+  defined after the `__main__` guard are now discovered. The pre-release gate
+  now also runs a release Swift build, and `release_check.sh` fails on
+  doc/version drift and missing provider-contract keys.
+
 
 ## v0.72.10.47 — 2026-12-24
 ### Fixed

@@ -197,10 +197,11 @@ final class ConnectorStatusStore: ObservableObject {
                 detail: detail, report: report, error: error, checkedAt: checked,
                 blocked: blocked))
         }
-        // GitHub Copilot is resolved in the app (gh CLI login or GH_TOKEN), so
-        // the dispatcher snapshot has no row for it. One chip, same shape as
-        // every hosted provider, shown when a token is resolvable.
-        if CopilotAuth.isAvailable {
+        // GitHub Copilot is now a first-class dispatcher provider too (its
+        // row appears once the dispatcher has catalogued it). Keep this
+        // app-side fallback for older dispatchers or before the first probe,
+        // but never render two Copilot chips.
+        if CopilotAuth.isAvailable && byID[ModelClass.copilot.id] == nil {
             let copilotCount = ModelCatalog.lastGoodCopilot.count
             let blocked = sensitive
             let copilotError: String?

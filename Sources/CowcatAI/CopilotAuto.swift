@@ -43,6 +43,25 @@ enum CopilotAuto {
         lock.unlock()
     }
 
+    /// Cache lookup kept synchronous so `NSLock.unlock()` is never called from
+    /// an async context (Swift 6 treats that as an error).
+    private static func cachedSelection(token: String, prompt: String,
+                                        now: Date) -> CopilotAutoSelection? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let c = cached, c.token == token, c.prompt == prompt,
+              now < c.selection.expiresAt.addingTimeInterval(-60),
+              now.timeIntervalSince(c.at) < maxCacheAge else { return nil }
+        return c.selection
+    }
+
+    private static func store(_ selection: CopilotAutoSelection, token: String,
+                              prompt: String, now: Date) {
+        lock.lock()
+        cached = (token, prompt, selection, now)
+        lock.unlock()
+    }
+
     /// Context metadata for the cached Auto selection matching this prompt.
     /// Chat uses it to size the request and the context meter from the model
     /// Copilot actually chose, instead of the generic Copilot fallback.
@@ -89,15 +108,9 @@ enum CopilotAuto {
         // prompt reuses its model, while a new prompt/conversation re-routes
         // instead of inheriting another chat's model for 15 minutes.
         let keyPrompt = String(prompt.suffix(4_000))
-        lock.lock()
-        if let c = cached, c.token == token, c.prompt == keyPrompt,
-           now < c.selection.expiresAt.addingTimeInterval(-60),
-           now.timeIntervalSince(c.at) < maxCacheAge {
-            let hit = c.selection
-            lock.unlock()
+        if let hit = cachedSelection(token: token, prompt: keyPrompt, now: now) {
             return hit
         }
-        lock.unlock()
 
         var req = URLRequest(url: CopilotAuth.baseURL.appendingPathComponent("auto"))
         req.httpMethod = "POST"
@@ -112,7 +125,7 @@ enum CopilotAuto {
         let data: Data
         let resp: URLResponse
         do {
-            (data, resp) = try await URLSession.shared.data(for: req)
+            (data, resp) = try await ProviderHTTP.session.data(for: req)
         } catch {
             throw LLMClient.ClientError.provider(
                 "GitHub Copilot Auto selection failed: \(error.localizedDescription)")
@@ -134,9 +147,7 @@ enum CopilotAuto {
             throw LLMClient.ClientError.provider(
                 "GitHub Copilot Auto returned no model selection.")
         }
-        lock.lock()
-        cached = (token, keyPrompt, selection, now)
-        lock.unlock()
+        store(selection, token: token, prompt: keyPrompt, now: now)
         return selection
     }
 }
@@ -158,6 +169,9 @@ enum CopilotResponses {
         var completedCalls: [ToolCall] = []
         var error: String?
         var usage: (input: Int, output: Int)?
+        /// Set by `response.incomplete`/`status: incomplete` (e.g. the output
+        /// ceiling or a content filter): partial tool calls must not run.
+        var truncated = false
         var done = false
     }
 
@@ -222,6 +236,9 @@ enum CopilotResponses {
             "model": model,
             "input": input,
             "stream": true,
+            // Keep the response stateless like VS Code's Copilot client: no
+            // server-side conversation state to diverge from our transcript.
+            "store": false,
         ]
         if !instructions.isEmpty {
             body["instructions"] = instructions.joined(separator: "\n\n")
@@ -235,6 +252,70 @@ enum CopilotResponses {
             }
         }
         return body
+    }
+
+    static func parseUsage(_ response: [String: Any]) -> (input: Int, output: Int)? {
+        guard let usage = response["usage"] as? [String: Any] else { return nil }
+        let tin = (usage["input_tokens"] as? NSNumber)?.intValue ?? 0
+        let tout = (usage["output_tokens"] as? NSNumber)?.intValue ?? 0
+        return (tin, tout)
+    }
+
+    /// Extract fallback text and completed function calls from `response.output`.
+    static func parseOutput(_ response: [String: Any]) -> (text: String?, calls: [ToolCall]) {
+        guard let output = response["output"] as? [[String: Any]] else {
+            return (nil, [])
+        }
+        var textParts: [String] = []
+        var calls: [ToolCall] = []
+        for item in output {
+            let itemType = (item["type"] as? String) ?? ""
+            if itemType == "function_call",
+               let name = item["name"] as? String, !name.isEmpty {
+                let callID = (item["call_id"] as? String)
+                    ?? (item["id"] as? String) ?? UUID().uuidString
+                let args = (item["arguments"] as? String) ?? ""
+                calls.append(ToolCall(id: callID, name: name,
+                                      arguments: args.isEmpty ? "{}" : args))
+            } else if itemType == "message",
+                      let content = item["content"] as? [[String: Any]] {
+                for part in content where (part["type"] as? String) == "output_text" {
+                    if let text = part["text"] as? String, !text.isEmpty {
+                        textParts.append(text)
+                    }
+                }
+            }
+        }
+        return (textParts.isEmpty ? nil : textParts.joined(), calls)
+    }
+
+    /// Apply a terminal `response` object (completed or incomplete) to an event.
+    static func applyTerminal(_ response: [String: Any], to event: inout LineEvent) {
+        if let err = response["error"] as? [String: Any] {
+            event.error = (err["message"] as? String) ?? "GitHub Copilot response failed."
+            return
+        }
+        let status = (response["status"] as? String)?.lowercased() ?? ""
+        if status == "failed" {
+            event.error = "GitHub Copilot response failed."
+            return
+        }
+        if status == "incomplete" {
+            event.truncated = true
+            let details = response["incomplete_details"] as? [String: Any]
+            let reason = (details?["reason"] as? String)?.lowercased()
+            // Hitting the output ceiling is a usable (truncated) reply; a
+            // content filter is not. Surface it as an error instead of letting
+            // the app believe the partial text is complete.
+            if let reason, !reason.isEmpty, reason != "max_output_tokens" {
+                event.error = "GitHub Copilot response incomplete (\(reason))."
+                return
+            }
+        }
+        if let u = parseUsage(response) { event.usage = u }
+        let parsed = parseOutput(response)
+        if let text = parsed.text, !text.isEmpty { event.completedText = text }
+        if !parsed.calls.isEmpty { event.completedCalls = parsed.calls }
     }
 
     /// Parse one SSE `data:` line from the Responses stream.
@@ -264,41 +345,13 @@ enum CopilotResponses {
                 event.functionCall = ToolCall(id: callID, name: name,
                                               arguments: args.isEmpty ? "{}" : args)
             }
-        case "response.completed":
+        case "response.completed", "response.incomplete":
             event.done = true
-            guard let response = obj["response"] as? [String: Any] else { break }
-            if let err = response["error"] as? [String: Any] {
+            if type == "response.incomplete" { event.truncated = true }
+            if let response = obj["response"] as? [String: Any] {
+                applyTerminal(response, to: &event)
+            } else if let err = obj["error"] as? [String: Any] {
                 event.error = (err["message"] as? String) ?? "GitHub Copilot response failed."
-            } else if (response["status"] as? String) == "failed" {
-                event.error = "GitHub Copilot response failed."
-            }
-            if let usage = response["usage"] as? [String: Any] {
-                let tin = (usage["input_tokens"] as? NSNumber)?.intValue ?? 0
-                let tout = (usage["output_tokens"] as? NSNumber)?.intValue ?? 0
-                event.usage = (tin, tout)
-            }
-            if let output = response["output"] as? [[String: Any]] {
-                var textParts: [String] = []
-                for item in output {
-                    let itemType = (item["type"] as? String) ?? ""
-                    if itemType == "function_call",
-                       let name = item["name"] as? String, !name.isEmpty {
-                        let callID = (item["call_id"] as? String)
-                            ?? (item["id"] as? String) ?? UUID().uuidString
-                        let args = (item["arguments"] as? String) ?? ""
-                        event.completedCalls.append(ToolCall(
-                            id: callID, name: name,
-                            arguments: args.isEmpty ? "{}" : args))
-                    } else if itemType == "message",
-                              let content = item["content"] as? [[String: Any]] {
-                        for part in content where (part["type"] as? String) == "output_text" {
-                            if let text = part["text"] as? String, !text.isEmpty {
-                                textParts.append(text)
-                            }
-                        }
-                    }
-                }
-                if !textParts.isEmpty { event.completedText = textParts.joined() }
             }
         case "response.failed":
             event.done = true

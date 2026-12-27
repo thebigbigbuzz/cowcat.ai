@@ -47,7 +47,8 @@ integrity() {
 performance() {
   local home start elapsed i
   home="$(mktemp -d)"
-  cp Dispatcher/router.py Dispatcher/registry.json "$home"/
+  cp Dispatcher/router.py Dispatcher/registry.json \
+     Dispatcher/provider_contracts.json "$home"/
   printf '{"api_key":"dummy"}\n' > "$home/config.json"
   start=$(date +%s)
   for i in $(seq 1 10); do
@@ -85,7 +86,7 @@ run_step "Release consistency (versions, changelog, CI coverage)" ./scripts/rele
 run_step "Dispatcher skill snapshot matches repo" ./scripts/sync_dispatcher_skill.sh --check
 run_step "Installer privacy sweep (keys/PII/device ids)" privacy
 run_step "Installer integrity (codesign + Info.plist)" integrity
-run_step "Dispatcher unit + adversarial bug-search tests" python3 -m unittest discover -s Dispatcher/tests
+run_step "Dispatcher unit + adversarial bug-search tests" python3 Dispatcher/tests/run_tests.py
 run_step "Mobile chat unit tests" python3 -m unittest discover -s Mobile/tests
 run_step "Connector matrix (Gemini, LM Studio local/cloud, open-net, LM Link, SSH)" python3 scripts/connector_matrix.py
 run_step "Mock user task matrix (routing permutations + live sample)" python3 scripts/pre_release_matrix.py
@@ -93,6 +94,7 @@ run_step "UI interactable inventory + accessibility/shortcut audit" python3 scri
 run_step "UI automation (AX tree, actions, screenshots)" python3 scripts/ui_automation_tests.py
 run_step "Performance smoke (10 dispatch calls, <=120s)" performance
 run_step "Swift build (debug)" swift build
+run_step "Swift build (release)" swift build -c release
 run_step "Swift headless selftests" selftests
 
 echo

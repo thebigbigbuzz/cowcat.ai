@@ -38,6 +38,17 @@ enum CowcatAIPaths {
         secureRoot.appendingPathComponent("dispatcher", isDirectory: true)
     }
 
+    /// Dispatcher mutable state (queue, evals, learned instructions).
+    static var dispatcherStateRoot: URL {
+        dispatcherHome.appendingPathComponent("state", isDirectory: true)
+    }
+
+    /// Learned behavior instructions maintained by the dispatcher's background
+    /// interaction review and injected into every agent turn by AgentContext.
+    static var learnedInstructionsURL: URL {
+        dispatcherStateRoot.appendingPathComponent("learned_instructions.json")
+    }
+
     /// The app's own storage directory (macOS convention). Skill storage lives
     /// here and nothing outside it is read once the one-time import is done.
     static var storageRoot: URL {

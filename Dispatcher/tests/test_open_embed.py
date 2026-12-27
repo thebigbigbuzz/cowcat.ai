@@ -92,7 +92,7 @@ def make_home(port):
 
 def run_cli(tmp, *args):
     env = dict(os.environ, MODEL_ROUTER_HOME=tmp, COWCAT_AI_ENABLE_OPEN_NET="1",
-               PYTHONDONTWRITEBYTECODE="1")
+               COWCAT_AI_WAKE_LOCAL_MODELS="0", PYTHONDONTWRITEBYTECODE="1")
     return subprocess.run([sys.executable, os.path.join(tmp, "router.py")] + list(args),
                           cwd=tmp, capture_output=True, text=True, timeout=60, env=env)
 

@@ -13,6 +13,12 @@ enum AgentContext {
     /// out the conversation.
     static let defaultSkillLimit = 25
 
+    /// Bounds on the learned-instruction block: a runaway store can never crowd
+    /// out the conversation or blow a WAN model's prompt budget.
+    static let learnedInstructionLimit = 30
+    static let learnedInstructionChars = 280
+    static let learnedInstructionsFileByteLimit = 64_000
+
     /// Built-in communication rules for agent turns. Verbosity is chosen per
     /// task, not fixed: some models default to silent tool use, which leaves
     /// the user staring at a frozen transcript while work happens offline in
@@ -23,6 +29,18 @@ enum AgentContext {
     - Before a significant step, say what you will do and why; after it, say what came back and what is next. Do not go silent through a long tool sequence.
     - Skip trivial mechanics and output already visible; state failures, surprises and blockers plainly.
     - The user may ask for more or less detail at any time; follow that preference for the rest of the task.
+    """
+
+    /// Core rule for the interaction-review loop. Every turn is reviewed in the
+    /// background by the dispatcher; durable lessons become the learned
+    /// instructions injected below. The model is told both to honor them and to
+    /// feed the loop with a one-line rule when it is corrected or a step fails.
+    /// Kept short because it is paid for on every agent request.
+    static let interactionReviewGuidance = """
+    Interaction review:
+    - Completed turns are reviewed in the background when dispatcher review is on; durable lessons become the learned instructions in this context without asking.
+    - When the user corrects you or a step fails, fix the root cause now and state the reusable rule in one line in your reply. Never repeat a correction a learned instruction already carries.
+    - Rules must be short, general and testable; never include secrets, emails or transcripts.
     """
 
     /// How to use memory, injected with the indexes whenever a store exists.
@@ -51,7 +69,8 @@ enum AgentContext {
                                   skills: [SkillInfo]? = nil,
                                   skillLimit: Int = defaultSkillLimit,
                                   toolsEnabled: Bool = false,
-                                  remoteWorkspaceRoot: String? = nil) -> String {
+                                  remoteWorkspaceRoot: String? = nil,
+                                  learnedInstructionsURL: URL? = nil) -> String {
         var blocks: [String] = []
         // Where the tools run travels with the request whenever tools are
         // offered: an empty workspace folder plus a sandbox-only description
@@ -60,6 +79,11 @@ enum AgentContext {
             blocks.append(workspaceBlock(workspacePath: workspaceURL.path,
                                          remoteRoot: remoteWorkspaceRoot))
             blocks.append(communicationGuidance)
+            blocks.append(interactionReviewGuidance)
+            if let learned = learnedInstructionsBlock(
+                url: learnedInstructionsURL) {
+                blocks.append(learned)
+            }
         }
         // Workspaces are isolated by default: their own store first, and the
         // shared master store only when the user has allowed it for this one.
@@ -110,6 +134,43 @@ enum AgentContext {
             + "is not confined to the workspace: use it to inspect the rest of the system "
             + "(home, /Applications, /Volumes) when a task needs a path outside it. "
             + shellRule
+    }
+
+    /// Learned instructions maintained by the dispatcher's background
+    /// interaction review. nil when the store is missing, empty or invalid.
+    /// The read is bounded and every line is trimmed, de-duplicated and capped
+    /// so a corrupt store can never inflate a WAN model's context.
+    nonisolated static func learnedInstructionsBlock(
+        url: URL? = nil,
+        maxCount: Int = learnedInstructionLimit
+    ) -> String? {
+        let fileURL = url ?? CowcatAIPaths.learnedInstructionsURL
+        guard let handle = try? FileHandle(forReadingFrom: fileURL) else { return nil }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(
+            upToCount: learnedInstructionsFileByteLimit + 1),
+              data.count <= learnedInstructionsFileByteLimit,
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let items = root["instructions"] as? [[String: Any]]
+        else { return nil }
+        var lines: [String] = []
+        var seen = Set<String>()
+        for item in items.prefix(max(0, maxCount)) {
+            guard let raw = item["text"] as? String else { continue }
+            let text = raw.replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { continue }
+            let capped = text.count > learnedInstructionChars
+                ? String(text.prefix(learnedInstructionChars)) + "…"
+                : text
+            let key = capped.lowercased()
+            guard seen.insert(key).inserted else { continue }
+            lines.append("- " + capped)
+        }
+        guard !lines.isEmpty else { return nil }
+        return "Learned instructions (from background review of past "
+            + "interactions; follow unless the user overrides):\n"
+            + lines.joined(separator: "\n")
     }
 
     /// This workspace's own memory index (empty when it has no store yet).

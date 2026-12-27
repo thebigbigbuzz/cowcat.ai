@@ -9,10 +9,16 @@ import shutil
 import tempfile
 import unittest
 
+try:
+    from _support import scrub_process_env
+except ImportError:  # package-style import
+    from ._support import scrub_process_env
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def fresh_router():
+    scrub_process_env()
     tmp = tempfile.mkdtemp(prefix="link-cloud-")
     for name in ("router.py", "registry.json"):
         shutil.copy(os.path.join(ROOT, name), os.path.join(tmp, name))

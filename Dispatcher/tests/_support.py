@@ -16,9 +16,28 @@ def clean_env(extra=None, keep=()):
 
     `keep` lists variable-name prefixes that survive the scrub, for the rare
     test that deliberately exercises inherited state.
+
+    Local-model wake is off by default: CLI paths may call `wake_local()`, and
+    pointing it at a stub server makes it try to start the real LM Studio
+    server and poll for 1.5s. Tests that exercise waking pass
+    `COWCAT_AI_WAKE_LOCAL_MODELS=1` explicitly.
     """
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(INHERITED_PREFIXES)
            or any(key.startswith(prefix) for prefix in keep)}
+    env.setdefault("COWCAT_AI_WAKE_LOCAL_MODELS", "0")
     env.update(extra or {})
     return env
+
+
+def scrub_process_env(keep=()):
+    """Remove inherited dispatcher state from this test process.
+
+    In-process router loads (fresh_router helpers) read os.environ directly,
+    so a developer shell that ran the app would otherwise change their result.
+    """
+    for key in list(os.environ):
+        if key.startswith(INHERITED_PREFIXES) \
+                and not any(key.startswith(prefix) for prefix in keep):
+            os.environ.pop(key, None)
+    return os.environ

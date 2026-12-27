@@ -3,6 +3,67 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.14.35 — 2026-12-26
+### Added
+- **Shared provider wire contracts.** `provider_contracts.json` is the single
+  source of truth for truncated finish reasons, `chat_template_kwargs`-capable
+  providers, open-net `max_completion_tokens` endpoints and tool/JSON feature
+  keys, and Copilot `max_completion_tokens` policies. `router.py` loads it with
+  an embedded fallback; the Swift app consumes the same file through
+  `ProviderContracts.swift` and both test suites assert parity.
+- **GitHub Copilot is a first-class dispatcher provider.** `probe-copilot`,
+  `list`, `dispatch`, `capabilities`, `connector-status` and `openai-call`
+  (chat-completions and Responses-only models) all support `copilot:<model>`,
+  including `max_completion_tokens` for GPT/reasoning ids, Responses
+  translation and `response.incomplete` truncation handling.
+- **DeepInfra is an open-network provider.** Metadata from
+  `/v1/openai/models?filter=with_meta`, context/limit fields and per-million
+  pricing are normalized like every other endpoint.
+- **Providers learn and re-evaluate their quirks.** Measured capability
+  outcomes are recorded in `state/capability_observations.json`; fresh
+  measurements override registry claims, expire after 14 days and active
+  observations refresh daily. Open-net metadata is re-probed on a 6-hour TTL
+  and `connector-status` reports staleness.
+
+### Fixed
+- **Gemini HTTP 400 hardening.** Trailing unanswered `functionCall` turns get a
+  synthetic error `functionResponse`; body-file calls honor output/thinking
+  caps; empty schema keys and empty assistant turns are omitted; transcripts
+  cannot begin with a function-call turn, end on a model turn or carry an
+  orphan function response. Auto-provider learning records only real parameter
+  rejections and re-evaluation expires stale facts.
+- **Provider 400 hardening and capability parity.** Unsupported
+  `chat_template_kwargs` are never sent to open-network/Copilot calls,
+  including body-files and queued jobs; Groq/Cerebras retries and body-files
+  use `max_completion_tokens`; all three cap keys lock caller budgets; absent
+  local/llama-swap capability metadata is unknown; open-net
+  `supported_features` no longer raises `NameError`.
+- **OpenAI-compatible response quirks normalized.** Legacy `function_call`,
+  `reasoning_details`, object-valued arguments, missing tool-call ids,
+  `input_tokens`/`output_tokens` usage and every truncation spelling are
+  normalized.
+- **`probe-open-net` honors per-endpoint catalog paths and shapes.** Includes
+  OpenAI-style bases (`/v1/openai`), `{data:[...]}`/`{models:[...]}`/bare
+  arrays/single objects, and reports a 200 non-JSON body as `bad_response`.
+
+### Changed
+- **Centralized no-redirect keyed HTTP.** Every provider request goes through
+  the module-level no-redirect opener (`_http_open`), so Authorization/bearer
+  keys cannot be replayed to a redirect target; redirects are refused and
+  reported.
+- **Leaner WAN requests and stricter interface handling.** Open-network catalog
+  normalization covers every endpoint shape (OpenRouter, Groq, Cerebras,
+  Mistral, Together, Hugging Face Router, DeepInfra, NVIDIA); OpenRouter tool
+  requests set `provider.require_parameters`; models that cannot call tools
+  receive no tool specs or workspace tool context; Gemini/OpenAI truncation
+  guards drop partial tool calls.
+- **GitHub Models retired as an open-network endpoint.** Old configs still
+  resolve their catalog path through a legacy `models_path` mapping.
+- **Faster, leaner test suite.** Regression duplicates were consolidated,
+  `test_router.py` was split by domain with shared fixtures in
+  `_router_support.py`, subprocess wake is opt-in so stub tests no longer sleep
+  on LM Studio, and `run_tests.py` runs cases in parallel with scrubbed env.
+
 ## v0.14.34 — 2026-12-24
 ### Fixed
 - **Queue read isolation.** Queue list/get/wait/updates/watch are restricted to

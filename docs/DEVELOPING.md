@@ -77,8 +77,12 @@ build time; a shipped app never depends on a skill folder or a source checkout.
 Dispatcher (standard library, no dependencies):
 
 ```sh
-python3 -m unittest discover -s Dispatcher/tests
+python3 Dispatcher/tests/run_tests.py        # parallel (default: min(8, cpu_count))
+python3 Dispatcher/tests/run_tests.py --jobs 1   # or: python3 -m unittest discover -s Dispatcher/tests
 ```
+
+Each worker runs independent tests over private temp homes; `-v` passes
+unittest verbosity through and `--pattern 'test_router_*.py'` narrows the run.
 
 App self-tests run headlessly, print JSON, and exit non-zero on failure. CI
 runs the full registered set:
@@ -106,15 +110,22 @@ Release gate — run before tagging, and by CI on every push:
 ```
 
 It fails a release when `VERSION` has no `## v<version>` changelog entry, when
+README/GUIDE/ROADMAP/DEVELOPING drift from the current `VERSION`, when
+`Dispatcher/provider_contracts.json` is missing required contract keys, when
 `DispatcherCoreInfo.version` disagrees with `Dispatcher/VERSION`, when
 `MobileCoreInfo.version`, `Mobile/VERSION` and the client's own `VERSION`
 disagree, when a registered self-test is not wired into CI, or when CI runs a
 flag the app no longer registers.
 
+The provider wire contracts in `Dispatcher/provider_contracts.json` are shared
+by the Python dispatcher and the Swift app (`ProviderContracts.swift`); both
+test suites assert the loaded JSON matches their embedded fallback. The
+pre-release gate also runs a release Swift build.
+
 ## Change policy
 
-**Pre-release development (2026-12-24).** The app is at 0.72.10.47 and the
-dispatcher at 0.14.34. The 2026-12-20 feature freeze is no longer in force:
+**Pre-release development (2026-12-26).** The app is at 0.72.10.48 and the
+dispatcher at 0.14.35. The 2026-12-20 feature freeze is no longer in force:
 maintainer-directed features, settings, UI, and dispatcher capabilities ship as
 patch-level bumps (0.72.10.xx; dispatcher 0.14.xx) and run the normal tests.
 Anything not directly directed by the maintainer still needs their explicit

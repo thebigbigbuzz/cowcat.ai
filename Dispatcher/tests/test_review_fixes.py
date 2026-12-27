@@ -61,14 +61,6 @@ class AutoReviewCapTest(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
-    def test_disabled_never_spawns(self):
-        mod, tmp = fresh_router()
-        try:
-            mod.auto_review_enabled = lambda: False
-            self.assertFalse(mod._auto_review_launch("j1", spawn=lambda c, e: None))
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
-
     def test_user_setting_can_disable_installed_reviews(self):
         mod, tmp = fresh_router()
         try:
@@ -169,115 +161,6 @@ class RetryResetTest(unittest.TestCase):
             new_id = json.loads(proc.stdout)["id"]
             fresh = mod.queue_load(new_id)
             self.assertEqual(fresh.get("capacity_retries"), 0)
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
-
-
-class WorkerEnvTest(unittest.TestCase):
-    def tearDown(self):
-        os.environ.pop("MODEL_ROUTER_HOME", None)
-        os.environ.pop("PYTHONPATH", None)
-
-    def test_no_inherited_module_path(self):
-        mod, tmp = fresh_router()
-        try:
-            env = {"PYTHONPATH": "/tmp/evil", "PYTHONHOME": "/tmp/evilhome", "PATH": "/usr/bin"}
-            out = mod.worker_env(environment=env, workspace="alpha")
-            self.assertNotIn("PYTHONPATH", out)
-            self.assertNotIn("PYTHONHOME", out)
-            self.assertEqual(out.get("PATH"), "/usr/bin")
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
-
-
-class QueueReadIsolationTest(unittest.TestCase):
-    """Results are private to the submitting workspace; operator access is explicit."""
-
-    def tearDown(self):
-        os.environ.pop("MODEL_ROUTER_HOME", None)
-        os.environ.pop("MODEL_ROUTER_WORKSPACE", None)
-        os.environ.pop("COWCAT_AI_OPERATOR", None)
-
-    def cli(self, tmp, workspace, *args):
-        env = clean_env()
-        env["MODEL_ROUTER_HOME"] = tmp
-        env["MODEL_ROUTER_WORKSPACE"] = workspace
-        return subprocess.run(
-            [sys.executable, os.path.join(tmp, "router.py")] + list(args),
-            cwd=tmp, capture_output=True, text=True, timeout=30, env=env)
-
-    def test_private_result_requires_owner_or_operator(self):
-        mod, tmp = fresh_router()
-        try:
-            p = self.cli(tmp, "alpha", "queue", "submit", "--model",
-                         "models/gemini-flash-lite-latest", "--prompt",
-                         "alpha secret task", "--no-start", "--json")
-            self.assertEqual(p.returncode, 0, p.stderr)
-            jid = json.loads(p.stdout)["id"]
-            path = mod._queue_path(jid)
-            job = mod.queue_load(jid)
-            job.update(status="succeeded", result={"reply": "ALPHA-PRIVATE-RESULT"})
-            with open(path, "w", encoding="utf-8") as fh:
-                json.dump(job, fh)
-            denied = self.cli(tmp, "beta", "queue", "get", "--id", jid, "--json")
-            self.assertEqual(denied.returncode, 3, denied.stdout)
-            self.assertNotIn("ALPHA-PRIVATE-RESULT", denied.stdout + denied.stderr)
-            listed = self.cli(tmp, "beta", "queue", "list", "--json")
-            self.assertNotIn("alpha secret task", listed.stdout)
-            self.assertNotIn(jid, listed.stdout)
-            own = self.cli(tmp, "alpha", "queue", "get", "--id", jid, "--json")
-            self.assertEqual(own.returncode, 0, own.stderr)
-            self.assertIn("ALPHA-PRIVATE-RESULT", own.stdout)
-            operator = self.cli(tmp, "beta", "queue", "get", "--id", jid,
-                                "--force", "--json")
-            self.assertEqual(operator.returncode, 0, operator.stderr)
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
-
-    def test_list_keeps_active_jobs_before_terminal_noise(self):
-        mod, tmp = fresh_router()
-        try:
-            now = mod.now_iso()
-            mod.queue_save({"id": "qactive", "status": "running", "model": "m",
-                            "workspace": "alpha", "created": "2026-01-01T00:00:00-08:00",
-                            "updated": now})
-            mod.queue_save({"id": "qdone", "status": "succeeded", "model": "m",
-                            "workspace": "alpha", "created": "2026-12-01T00:00:00-08:00",
-                            "updated": now, "result": {"reply": "large result"}})
-            p = self.cli(tmp, "alpha", "queue", "list", "--limit", "1", "--json")
-            self.assertEqual(p.returncode, 0, p.stderr)
-            jobs = json.loads(p.stdout)["jobs"]
-            self.assertEqual([j["id"] for j in jobs], ["qactive"])
-            status = self.cli(tmp, "alpha", "queue", "status", "--json")
-            rows = json.loads(status.stdout)["recent"]
-            self.assertTrue(rows)
-            self.assertTrue(all("result" not in row and "dispatch_task" not in row
-                                for row in rows))
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
-
-    def test_counts_match_the_visible_workspace_rows(self):
-        mod, tmp = fresh_router()
-        try:
-            now = mod.now_iso()
-            mod.queue_save({"id": "qalpha", "status": "queued", "model": "m",
-                            "workspace": "alpha", "created": now, "updated": now})
-            for n in range(3):
-                mod.queue_save({"id": "qbeta%d" % n, "status": "succeeded",
-                                "model": "m", "workspace": "beta",
-                                "created": now, "updated": now})
-            p = self.cli(tmp, "alpha", "queue", "list", "--json")
-            self.assertEqual(p.returncode, 0, p.stderr)
-            payload = json.loads(p.stdout)
-            self.assertEqual([j["id"] for j in payload["jobs"]], ["qalpha"])
-            self.assertEqual(payload["counts"]["total"], 1)
-            self.assertEqual(payload["counts"]["queued"], 1)
-            self.assertEqual(payload["counts"]["succeeded"], 0)
-            s = self.cli(tmp, "alpha", "queue", "status", "--json")
-            self.assertEqual(json.loads(s.stdout)["counts"]["total"], 1)
-            # An operator still sees the whole queue.
-            op = self.cli(tmp, "alpha", "queue", "list", "--force", "--json")
-            self.assertEqual(json.loads(op.stdout)["counts"]["total"], 4)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

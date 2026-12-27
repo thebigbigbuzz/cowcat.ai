@@ -20,6 +20,23 @@ enum SSEParser {
         return obj
     }
 
+    /// Flatten a provider reasoning field. OpenAI-compatible servers disagree:
+    /// LM Studio/llama.cpp send `reasoning_content`, some send `reasoning`, and
+    /// OpenRouter sends typed `reasoning_details` parts (text or summary).
+    static func reasoningText(_ value: Any?) -> String? {
+        if let text = value as? String, !text.isEmpty { return text }
+        if let parts = value as? [[String: Any]] {
+            let joined = parts.compactMap { part -> String? in
+                for key in ["text", "summary", "reasoning"] {
+                    if let text = part[key] as? String, !text.isEmpty { return text }
+                }
+                return nil
+            }.joined()
+            return joined.isEmpty ? nil : joined
+        }
+        return nil
+    }
+
     struct ToolFragment {
         let index: Int
         let id: String?
@@ -61,12 +78,20 @@ enum SSEParser {
            let fr = first["finish_reason"] as? String, !fr.isEmpty {
             event.finishReason = fr
         }
+        // Gemini SSE: candidates[0].finishReason (STOP, MAX_TOKENS, …)
+        if event.finishReason == nil,
+           let candidates = obj["candidates"] as? [[String: Any]],
+           let fr = candidates.first?["finishReason"] as? String, !fr.isEmpty {
+            event.finishReason = fr
+        }
         if let choices = obj["choices"] as? [[String: Any]],
            let delta = choices.first?["delta"] as? [String: Any] {
             if let content = delta["content"] as? String, !content.isEmpty {
                 event.text = content
             }
-            if let reasoning = delta["reasoning_content"] as? String, !reasoning.isEmpty {
+            if let reasoning = reasoningText(delta["reasoning_content"])
+                ?? reasoningText(delta["reasoning"])
+                ?? reasoningText(delta["reasoning_details"]), !reasoning.isEmpty {
                 event.reasoning = reasoning
             }
             if let calls = delta["tool_calls"] as? [[String: Any]] {
@@ -234,6 +259,17 @@ enum ClientError: Error, LocalizedError {
 
     /// True when this client talks to a LAN/local model server.
     var isLANEndpoint: Bool { SensitiveModePolicy.isLANOnly(baseURL) }
+    /// True when this client talks to GitHub Copilot's API host.
+    var isCopilotEndpoint: Bool {
+        let host = (baseURL.host ?? "").lowercased()
+        return host == "githubcopilot.com" || host.hasSuffix(".githubcopilot.com")
+    }
+    /// Copilot's GPT/reasoning models reject `max_tokens` with a bare 400 and
+    /// require `max_completion_tokens`; LM Studio and non-GPT models keep
+    /// `max_tokens`. The model policies live in the shared provider contract.
+    static func usesMaxCompletionTokens(model: String, isCopilot: Bool) -> Bool {
+        ProviderContracts.usesMaxCompletionTokens(model: model, isCopilot: isCopilot)
+    }
     /// Stall watchdog threshold for this endpoint. Raising the LAN/local
     /// timeout in Settings also extends the stall allowance so a slow prefill
     /// on a huge prompt is not killed while it is still working.
@@ -271,7 +307,7 @@ enum ClientError: Error, LocalizedError {
         if let bearerToken {
             req.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
         }
-        let (data, resp) = try await URLSession.shared.data(for: req)
+        let (data, resp) = try await ProviderHTTP.session.data(for: req)
         guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
             throw ClientError.http((resp as? HTTPURLResponse)?.statusCode ?? -1)
         }
@@ -287,7 +323,8 @@ enum ClientError: Error, LocalizedError {
                     reasoning: String? = nil,
                     maxOutputTokens: Int? = nil,
                     leaseFamily: String = "lmstudio-local",
-                    usageFamily: String = "lmstudio-local") -> AsyncThrowingStream<StreamEvent, Error> {
+                    usageFamily: String = "lmstudio-local",
+                    reasoningEffortSupported: Bool? = nil) -> AsyncThrowingStream<StreamEvent, Error> {
         return AsyncThrowingStream { continuation in
             // Stall watchdog: a stream that stops producing bytes (linked
             // device dropped, model wedged) would otherwise wait forever and
@@ -340,16 +377,32 @@ enum ClientError: Error, LocalizedError {
                         "messages": LLMClient.normalizedOpenAIMessages(messages)
                             .map { $0.jsonObject() },
                         "stream": true,
-                        // Ask LM Studio for the final usage chunk so the router
-                        // ledger records real tokens instead of estimates.
-                        "stream_options": ["include_usage": true],
                     ]
-                    if let maxOutputTokens { body["max_tokens"] = maxOutputTokens }
+                    // Ask for the final usage chunk so the router ledger records
+                    // real tokens instead of estimates. Only providers whose
+                    // contract accepts stream_options receive it; an unknown
+                    // field is a 400 on strict OpenAI-compatible gateways.
+                    if ProviderContracts.supportsStreamOptions(isCopilot: isCopilotEndpoint) {
+                        body["stream_options"] = ["include_usage": true]
+                    }
+                    if let maxOutputTokens {
+                        if LLMClient.usesMaxCompletionTokens(model: model,
+                                                            isCopilot: isCopilotEndpoint) {
+                            body["max_completion_tokens"] = maxOutputTokens
+                        } else {
+                            body["max_tokens"] = maxOutputTokens
+                        }
+                    }
                     if let tools, !tools.isEmpty {
                         body["tools"] = tools
                         body["tool_choice"] = "auto"
                     }
-                    if let effort = Self.reasoningEffortValue(reasoning) {
+                    // reasoning_effort is not universal: Copilot's non-reasoning
+                    // models reject it with a 400, while LM Studio accepts it.
+                    if let effort = Self.reasoningEffortValue(reasoning),
+                       ProviderContracts.supportsReasoningEffort(
+                           model: model, isCopilot: isCopilotEndpoint,
+                           catalogCapability: reasoningEffortSupported) {
                         body["reasoning_effort"] = effort
                     }
                     guard JSONSerialization.isValidJSONObject(body) else {
@@ -357,7 +410,7 @@ enum ClientError: Error, LocalizedError {
                     }
                     req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-                    let (bytes, resp) = try await URLSession.shared.bytes(for: req)
+                    let (bytes, resp) = try await ProviderHTTP.session.bytes(for: req)
                     guard let http = resp as? HTTPURLResponse else {
                         throw ClientError.badResponse
                     }
@@ -403,7 +456,9 @@ enum ClientError: Error, LocalizedError {
                     // A cancelled turn or a `length`-truncated turn must not
                     // dispatch half-built tool calls; dropping them avoids
                     // executing a tool with incomplete arguments.
-                    if !wasCancelled, finishReason != "length", !acc.isEmpty {
+                    if !wasCancelled,
+                       !RouterClient.isTruncatedFinish(finishReason),
+                       !acc.isEmpty {
                         let calls = acc.sorted { $0.key < $1.key }.map {
                             ToolCall(id: $0.value.id, name: $0.value.name,
                                      arguments: $0.value.args.isEmpty ? "{}" : $0.value.args,
@@ -471,7 +526,8 @@ enum ClientError: Error, LocalizedError {
                        messages: [ChatMessage],
                        tools: [[String: Any]]? = nil,
                        maxOutputTokens: Int? = nil,
-                       responsesOnly: Bool = false) -> AsyncThrowingStream<StreamEvent, Error> {
+                       responsesOnly: Bool = false,
+                       reasoningEffortSupported: Bool? = nil) -> AsyncThrowingStream<StreamEvent, Error> {
         if RouterControlSettings.sensitiveModeEnabled() {
             return AsyncThrowingStream { continuation in
                 continuation.finish(throwing: ClientError.provider(
@@ -487,7 +543,8 @@ enum ClientError: Error, LocalizedError {
         if model.trimmingCharacters(in: .whitespacesAndNewlines)
             .caseInsensitiveCompare("auto") == .orderedSame {
             return streamCopilotAuto(token: token, messages: messages, tools: tools,
-                                     maxOutputTokens: maxOutputTokens)
+                                     maxOutputTokens: maxOutputTokens,
+                                     reasoningEffortSupported: reasoningEffortSupported)
         }
         var copilot = LLMClient(baseURL: CopilotAuth.baseURL, bearerToken: token)
         copilot.extraHeaders = CopilotAuth.chatHeaders
@@ -500,7 +557,8 @@ enum ClientError: Error, LocalizedError {
         }
         return copilot.streamChat(model: model, messages: messages, tools: tools,
                                   maxOutputTokens: maxOutputTokens,
-                                  leaseFamily: "copilot", usageFamily: "copilot")
+                                  leaseFamily: "copilot", usageFamily: "copilot",
+                                  reasoningEffortSupported: reasoningEffortSupported)
     }
 
     /// Copilot's Auto model: ask the server-side router which model should
@@ -510,7 +568,8 @@ enum ClientError: Error, LocalizedError {
     private func streamCopilotAuto(token: String,
                                    messages: [ChatMessage],
                                    tools: [[String: Any]]? = nil,
-                                   maxOutputTokens: Int? = nil) -> AsyncThrowingStream<StreamEvent, Error> {
+                                   maxOutputTokens: Int? = nil,
+                                   reasoningEffortSupported: Bool? = nil) -> AsyncThrowingStream<StreamEvent, Error> {
         return AsyncThrowingStream { continuation in
             let task = Task {
                 do {
@@ -528,7 +587,8 @@ enum ClientError: Error, LocalizedError {
                                                       tools: tools,
                                                       maxOutputTokens: maxOutputTokens,
                                                       leaseFamily: "copilot",
-                                                      usageFamily: "copilot")
+                                                      usageFamily: "copilot",
+                                                      reasoningEffortSupported: reasoningEffortSupported)
                     } else if selection.usesResponses {
                         upstream = copilot.streamResponses(model: selection.modelID,
                                                            messages: messages,
@@ -609,7 +669,7 @@ enum ClientError: Error, LocalizedError {
                     }
                     req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-                    let (bytes, resp) = try await URLSession.shared.bytes(for: req)
+                    let (bytes, resp) = try await ProviderHTTP.session.bytes(for: req)
                     guard let http = resp as? HTTPURLResponse else {
                         throw ClientError.badResponse
                     }
@@ -623,6 +683,7 @@ enum ClientError: Error, LocalizedError {
                     var calls: [ToolCall] = []
                     var yieldedText = false
                     var completed = false
+                    var truncated = false
                     for try await line in bytes.lines {
                         if Task.isCancelled { break }
                         activity.touch()
@@ -637,6 +698,7 @@ enum ClientError: Error, LocalizedError {
                         }
                         if let call = event.functionCall { calls.append(call) }
                         if let u = event.usage { usage = u }
+                        if event.truncated { truncated = true }
                         if event.done {
                             completed = true
                             if !yieldedText, let t = event.completedText, !t.isEmpty {
@@ -649,9 +711,10 @@ enum ClientError: Error, LocalizedError {
                         }
                     }
                     let wasCancelled = Task.isCancelled
-                    // Only a completed response carries whole tool calls; a
-                    // cancelled or interrupted stream may hold partial ones.
-                    if completed, !wasCancelled, !calls.isEmpty {
+                    // Only a completed, untruncated response carries whole tool
+                    // calls; a cancelled/interrupted/incomplete stream may hold
+                    // partial arguments that must never be executed.
+                    if completed, !wasCancelled, !truncated, !calls.isEmpty {
                         continuation.yield(.toolCalls(calls))
                     }
                     if let usage, let router = RouterClient() {
@@ -714,7 +777,8 @@ enum ClientError: Error, LocalizedError {
                     detail: "model-router skill not found; set MODEL_ROUTER_SCRIPT"))
                 return
             }
-            let body = LLMClient.geminiBody(messages: messages, tools: tools)
+            let body = LLMClient.geminiBody(messages: messages, tools: tools,
+                                            maxOutputTokens: maxOutputTokens)
             let upstream = router.streamEvents(model: model, body: body,
                                                maxOutputTokens: maxOutputTokens,
                                                approvalTopic: approvalTopic)
@@ -791,7 +855,10 @@ enum ClientError: Error, LocalizedError {
                         continuation.yield(.reasoning(reasoning))
                     }
                     if !reply.text.isEmpty { continuation.yield(.text(reply.text)) }
-                    if !reply.toolCalls.isEmpty {
+                    // A reply cut off at the output ceiling can carry a partial
+                    // tool call with malformed arguments; never hand it to the
+                    // loop. The text already yielded stands.
+                    if !reply.toolCalls.isEmpty, !reply.truncated {
                         continuation.yield(.toolCalls(reply.toolCalls))
                     }
                     continuation.finish()
@@ -851,7 +918,8 @@ extension LLMClient {
     }
 
     static func geminiBody(messages: [ChatMessage],
-                           tools: [[String: Any]]? = nil) -> [String: Any] {
+                           tools: [[String: Any]]? = nil,
+                           maxOutputTokens: Int? = nil) -> [String: Any] {
         let system = messages.filter { $0.role == "system" }
             .map(\.content).joined(separator: "\n")
         var callNames: [String: String] = [:]
@@ -859,11 +927,23 @@ extension LLMClient {
             for call in message.toolCalls ?? [] { callNames[call.id] = call.name }
         }
         var contents: [[String: Any]] = []
+        // Function names from the immediately preceding model turn. A
+        // functionResponse is only valid right after the call it answers; an
+        // orphan response (e.g. from a broken/trimmed history) is rejected by
+        // Gemini, so it is dropped here as the last line of defence.
+        var pendingCalls: [String: Int] = [:]
         for message in messages where message.role != "system" {
             switch message.role {
             case "assistant":
                 var parts: [[String: Any]] = []
+                var names: [String] = []
                 if let calls = message.toolCalls, !calls.isEmpty {
+                    // Assistant prose precedes the call it introduces, matching
+                    // the shape Gemini models emit themselves.
+                    if !message.content.isEmpty,
+                       !message.content.hasPrefix("[tool] ") {
+                        parts.append(["text": message.content])
+                    }
                     for call in calls {
                         let args = jsonObject(call.arguments) ?? [:]
                         var part: [String: Any] = [
@@ -876,25 +956,78 @@ extension LLMClient {
                         part["thoughtSignature"] = call.thoughtSignature
                             ?? "skip_thought_signature_validator"
                         parts.append(part)
+                        names.append(call.name)
                     }
-                    if !message.content.isEmpty,
-                       !message.content.hasPrefix("[tool] ") {
-                        parts.append(["text": message.content])
-                    }
-                } else {
+                } else if !message.content
+                    .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     parts.append(["text": message.content])
                 }
-                if parts.isEmpty { parts.append(["text": ""]) }
+                // An empty model turn (no text, no calls) carries nothing and
+                // wastes tokens; strict providers can also reject it. Skip it.
+                if parts.isEmpty { continue }
                 contents.append(["role": "model", "parts": parts])
+                pendingCalls = [:]
+                for name in names { pendingCalls[name, default: 0] += 1 }
             case "tool":
-                let name = message.name
-                    ?? message.toolCallId.flatMap { callNames[$0] } ?? "tool"
+                // Prefer the name of the call this result answers; a stored
+                // tool name can be stale or absent after session restore.
+                let name = message.toolCallId.flatMap { callNames[$0] }
+                    ?? message.name ?? "tool"
+                guard let count = pendingCalls[name], count > 0 else { continue }
+                if count == 1 { pendingCalls.removeValue(forKey: name) }
+                else { pendingCalls[name] = count - 1 }
                 contents.append(["role": "user", "parts": [
                     ["functionResponse": ["name": name,
                                           "response": ["result": message.content]]]
                 ]])
             default:
+                // Keep user turns even when empty: Gemini accepts an empty
+                // text part, and it may be the turn that keeps a function call
+                // from leading or the request from ending on a model turn.
                 contents.append(["role": "user", "parts": [["text": message.content]]])
+                pendingCalls = [:]
+            }
+        }
+        // Gemini rejects a transcript whose first content is a function call
+        // ("Please ensure that function call turn comes immediately after a
+        // user turn or after a function response turn"). PromptWindow already
+        // seeds trimmed windows; this catches any other caller.
+        if let first = contents.first,
+           (first["role"] as? String) == "model",
+           let parts = first["parts"] as? [[String: Any]],
+           parts.contains(where: { $0["functionCall"] != nil }) {
+            contents.insert(["role": "user",
+                             "parts": [["text": PromptWindow.trimmedHistorySeed]]],
+                            at: 0)
+        }
+        // Gemini also rejects requests that end on a model turn. Normal chat
+        // always ends on the current user prompt or a function response; this
+        // guards direct callers and odd restored histories. If the model turn
+        // contains unanswered functionCall parts, plain user text does not
+        // close them: Gemini expects one matching functionResponse per call
+        // in the immediately following user turn, or rejects with 400.
+        if contents.isEmpty {
+            contents.append(["role": "user", "parts": [["text": ""]]])
+        } else if let last = contents.last,
+                  (last["role"] as? String) == "model" {
+            let parts = last["parts"] as? [[String: Any]] ?? []
+            let responses: [[String: Any]] = parts.compactMap { part in
+                guard let call = part["functionCall"] as? [String: Any],
+                      let name = call["name"] as? String else { return nil }
+                var functionResponse: [String: Any] = [
+                    "name": name,
+                    "response": [
+                        "error": "Tool execution was interrupted; no result is available."
+                    ]
+                ]
+                if let id = call["id"] { functionResponse["id"] = id }
+                return ["functionResponse": functionResponse]
+            }
+            if responses.isEmpty {
+                contents.append(["role": "user",
+                                 "parts": [["text": "(continue)"]]])
+            } else {
+                contents.append(["role": "user", "parts": responses])
             }
         }
         var body: [String: Any] = ["contents": contents]
@@ -906,6 +1039,9 @@ extension LLMClient {
             if !declarations.isEmpty {
                 body["tools"] = [["functionDeclarations": declarations]]
             }
+        }
+        if let maxOutputTokens, maxOutputTokens > 0 {
+            body["generationConfig"] = ["maxOutputTokens": maxOutputTokens]
         }
         return body
     }
@@ -932,36 +1068,99 @@ extension LLMClient {
     }
 
     /// Gemini's Schema is an OpenAPI subset: lowercase JSON Schema types are
-    /// rejected, and `anyOf` is flattened to one concrete branch so every
-    /// tool schema the app offers (including dispatcher batch args) converts.
+    /// rejected, `type` arrays (`["string", "null"]`) are not a Gemini type,
+    /// and `anyOf`/`oneOf` unions are not part of the subset. Convert each to
+    /// one concrete uppercase type with `nullable` preserved so every tool
+    /// schema the app offers (including dispatcher batch args) converts.
     static func geminiSchema(_ schema: [String: Any]) -> [String: Any] {
+        let outerDescription = schema["description"] as? String
         var source = schema
-        if source["type"] == nil, let anyOf = source["anyOf"] as? [[String: Any]] {
-            let objectBranch = anyOf.first { ($0["type"] as? String) == "object" }
-            source = objectBranch ?? anyOf.first ?? source
-            if source["description"] == nil, let d = schema["description"] {
-                source["description"] = d
+        var nullable = source["nullable"] as? Bool ?? false
+        func branchIsNull(_ branch: [String: Any]) -> Bool {
+            if let type = branch["type"] as? String {
+                return type.lowercased() == "null"
+            }
+            if let types = branch["type"] as? [Any] {
+                return !types.isEmpty && types.allSatisfy {
+                    ($0 as? String)?.lowercased() == "null"
+                }
+            }
+            return false
+        }
+        func branchIsObject(_ branch: [String: Any]) -> Bool {
+            if let type = branch["type"] as? String {
+                return type.lowercased() == "object"
+            }
+            if let types = branch["type"] as? [Any] {
+                return types.contains { ($0 as? String)?.lowercased() == "object" }
+            }
+            return branch["properties"] != nil
+        }
+        let union = (source["anyOf"] as? [[String: Any]])
+            ?? (source["oneOf"] as? [[String: Any]])
+        if let union, !union.isEmpty {
+            let nonNull = union.filter { !branchIsNull($0) }
+            if nonNull.count != union.count { nullable = true }
+            if let picked = nonNull.first(where: branchIsObject) ?? nonNull.first {
+                source = picked
+                if picked["description"] == nil, let outerDescription {
+                    source["description"] = outerDescription
+                }
+                if let branchNullable = picked["nullable"] as? Bool, branchNullable {
+                    nullable = true
+                }
             }
         }
         var out: [String: Any] = [:]
-        if let type = source["type"] as? String { out["type"] = type.uppercased() }
+        var scalarType: String?
+        if let type = source["type"] as? String {
+            let lowered = type.lowercased()
+            if lowered == "null" { nullable = true } else { scalarType = type.uppercased() }
+        } else if let types = source["type"] as? [Any] {
+            for case let text as String in types {
+                let lowered = text.lowercased()
+                if lowered == "null" { nullable = true; continue }
+                if scalarType == nil { scalarType = text.uppercased() }
+            }
+        }
+        // A schema written without an explicit `type` still needs one in
+        // Gemini's subset; infer it from the structure it carries.
+        if scalarType == nil {
+            if source["properties"] != nil {
+                scalarType = "OBJECT"
+            } else if source["items"] != nil {
+                scalarType = "ARRAY"
+            } else if source["enum"] != nil {
+                scalarType = "STRING"
+            }
+        }
+        if let scalarType { out["type"] = scalarType }
         if let description = source["description"] as? String {
             out["description"] = description
         }
-        if let values = source["enum"] { out["enum"] = values }
-        if let properties = source["properties"] as? [String: Any] {
+        // Empty enum/properties/required carry no constraint but still cost
+        // tokens on every request; omit them. A JSON `null` enum member is
+        // expressed as `nullable` instead of an invalid enum value.
+        if let values = source["enum"] as? [Any] {
+            let concrete = values.filter { !($0 is NSNull) }
+            if concrete.count != values.count { nullable = true }
+            if !concrete.isEmpty { out["enum"] = concrete }
+        }
+        if let properties = source["properties"] as? [String: Any], !properties.isEmpty {
             var converted: [String: Any] = [:]
             for (key, value) in properties {
                 if let sub = value as? [String: Any] { converted[key] = geminiSchema(sub) }
             }
             out["properties"] = converted
         }
-        if let required = source["required"] as? [String] { out["required"] = required }
+        if let required = source["required"] as? [String], !required.isEmpty {
+            out["required"] = required
+        }
         if let items = source["items"] as? [String: Any] {
             out["items"] = geminiSchema(items)
         }
         if let format = source["format"] as? String { out["format"] = format }
-        if let nullable = source["nullable"] as? Bool { out["nullable"] = nullable }
+        if nullable { out["nullable"] = true }
         return out
     }
 }

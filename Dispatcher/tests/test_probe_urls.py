@@ -17,7 +17,6 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def load_router(tmp=None):
-    path = os.path.join(ROOT, "router.py")
     home = tmp or tempfile.mkdtemp(prefix="probe-url-")
     for name in ("router.py", "registry.json"):
         shutil.copy(os.path.join(ROOT, name), os.path.join(home, name))
@@ -52,6 +51,11 @@ class ProbeModelsURLTest(unittest.TestCase):
         self.assertEqual(self.router._probe_models_url("  https://api.groq.com/openai/v1/ "),
                          "https://api.groq.com/openai/v1/models")
 
+    def test_openai_style_suffix_base(self):
+        self.assertEqual(
+            self.router._probe_models_url("https://api.deepinfra.com/v1/openai"),
+            "https://api.deepinfra.com/v1/openai/models")
+
 
 class DeclaredModelsPathTest(unittest.TestCase):
     @classmethod
@@ -85,8 +89,6 @@ class NonJsonCatalogueTest(unittest.TestCase):
         cls.router = load_router()
 
     def test_plain_text_body_is_reported_as_no_catalogue(self):
-        import urllib.request
-
         class FakeResponse:
             status = 200
 

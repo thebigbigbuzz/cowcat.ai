@@ -95,6 +95,12 @@ enum PromptWindow {
         let estimatedTokens: Int
     }
 
+    /// Short user turn used when a trimmed window (or a raw Gemini transcript)
+    /// would otherwise begin with a non-user turn.
+    static let trimmedHistorySeed =
+        "[Earlier conversation trimmed to fit the model context. "
+        + "Continue from the latest message.]"
+
     /// Conservative token cost. When the BPE tokenizer has not loaded (or is
     /// absent) the heuristic undercounts JSON/code badly, so also apply a
     /// 3-characters-per-token floor. Overestimating only trims a little more.
@@ -159,6 +165,10 @@ enum PromptWindow {
                 index = next
             } else if message.role == "tool" {
                 index += 1   // orphan result: cannot be sent without its call
+            } else if message.role == "assistant",
+                      message.content
+                        .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                index += 1   // empty placeholder: carries nothing worth sending
             } else {
                 out.append(Unit(messages: [message]))
                 index += 1
@@ -202,11 +212,27 @@ enum PromptWindow {
             total += cost
             if isNewest && cost > budget { break }
         }
-        let kept = keptReversed.reversed().flatMap(\.messages)
+        var kept = keptReversed.reversed().flatMap(\.messages)
+        let keptFromHistory = kept.count
+        var estimatedTokens = total
+        // A trimmed window can open on any non-user turn: a long tool loop is
+        // many consecutive call/result units, so the oldest kept unit is often
+        // a call, and trimming can also land on a plain model turn or an orphan
+        // tool result. Strict providers reject a transcript whose first turn is
+        // not the user's (Gemini: "Please ensure that function call turn comes
+        // immediately after a user turn or after a function response turn";
+        // OpenAI-style APIs also want a user turn before assistant tool calls).
+        // Seed the window with a short user turn so the kept history stays
+        // usable.
+        if let first = kept.first, first.role != "user" {
+            let lead = ChatMessage(role: "user", content: trimmedHistorySeed)
+            kept.insert(lead, at: 0)
+            estimatedTokens += messageCost(lead, estimator: estimator)
+        }
         return Result(messages: kept,
-                      droppedMessages: messages.count - kept.count,
-                      truncated: truncated || kept.count < messages.count,
-                      estimatedTokens: total)
+                      droppedMessages: messages.count - keptFromHistory,
+                      truncated: truncated || keptFromHistory < messages.count,
+                      estimatedTokens: estimatedTokens)
     }
 
     /// Shrinks the message bodies of one unit to fit `budget`, keeping role,

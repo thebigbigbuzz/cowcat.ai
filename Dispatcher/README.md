@@ -33,7 +33,8 @@ Shared model-dispatch layer used by the cowcat.ai app.
   retries/backoff, model fallback rotation, attempts, heartbeats, cancellation,
   status/results, retry and purge.
 - `tests/` — stdlib regression tests for router hardening, queue concurrency,
-  read isolation, output draining, and the review fixes (`test_router.py`,
+  read isolation, output draining, and the review fixes (`test_router_*.py`,
+  split by domain with shared fixtures in `_router_support.py`;
   `test_review_fixes.py`, and related suites).
 - `review/` — the multi-model review, QA evidence and remediation report.
 

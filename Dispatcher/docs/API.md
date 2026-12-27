@@ -47,7 +47,7 @@ Keychain, then `config.json` — the app passes no key and never reads one.
 ```text
 router.py list status connector-status blacklist note-running call stream http log cost
           optimize dispatch announce decision feedback quality compact
-          refresh sync-local capabilities key paid probe-open-net openai-call
+          refresh sync-local capabilities key paid probe-open-net probe-copilot openai-call
           interact queue
 ```
 
@@ -56,7 +56,9 @@ router.py list status connector-status blacklist note-running call stream http l
 | Command | Purpose |
 |---|---|
 | `list [--provider P] [--tier T] [--name S] [--all] [--json]` | Unified model catalog and quota headroom; `P` is a family (`open-net`, `llamaswap`, …) or a provider class (`huggingface`, `gemini`, `openrouter`, …); each row carries its provider `class` |
-| `connector-status [--json]` | Uniform per-provider availability snapshot (schema 2 `providers` array: local, lan, gemini, lmstudio-cloud, and every open-network endpoint with key/probe/model counts) |
+| `connector-status [--json]` | Uniform per-provider availability snapshot (schema 2 `providers` array: local, lan, gemini, copilot, lmstudio-cloud, and every open-network endpoint with key/probe/model counts) |
+| `probe-copilot [--if-stale S] [--timeout S] [--json]` | Refresh the GitHub Copilot `/models` catalog cached for the first-class `copilot` provider (`copilot:<model>`; chat and Responses-only models) |
+| `probe-open-net [--update-registry] [--if-stale S] [--timeout S] [--json]` | Probe every `open_networks.endpoints` catalog with one free `/models` GET (honors per-endpoint `models_path`; accepts `data`, `models`, bare-array or single-row JSON; non-JSON 200 reported as `bad_response`). With a key present, models join the `open-net` provider, normalized across OpenRouter, Groq, Cerebras, Together, Mistral, DeepInfra, Hugging Face Router and NVIDIA metadata shapes |
 | `status [--workspace W] [--json]` | Quota, workspaces, tasks, reservations, queue, circuits |
 | `capabilities [--json|--prompt] [--model M]` | Dispatcher capability manifest |
 | `refresh` | Refresh Gemini model cache |
@@ -277,12 +279,35 @@ job record untouched; failures are silent and skipped. It only runs for the
 installed app home (`COWCAT_AI_AUTO_REVIEW=0` is a break-glass off switch).
 The command is internal: `router.py auto-review --id JOB`.
 
+**Interaction review -> learned instructions (background).** cowcat.ai records a
+compact, bounded record of each completed chat turn (`record-interaction`:
+request, outcome, error text, tool errors, model/provider, workspace, session)
+in `state/interactions.jsonl` (200 records max, secrets redacted, fields
+clipped). When due, the dispatcher spawns a detached `interaction-review`
+process (single slot, 120 s minimum interval, idle-runner hook too). A separate
+free model - picked with `auto_review_pick`, so local/LAN only when the record
+is sensitive or `COWCAT_AI_SENSITIVE=1` - reviews the pending records against
+the current rules and replies with strictly validated JSON:
+`{"add": [...], "update": [{"id": ..., "text": ...}], "remove": [...]}`.
+Changes are bounded (30 rules, 280 chars each, 8 KB store, secrets/emails
+rejected, duplicates collapsed) and written to `state/learned_instructions.json`
+(`version`, `updated`, `instructions`, `reviewed`). cowcat.ai reads that file in
+`AgentContext` and injects the rules plus the **Interaction review** core rule
+into every agent turn, so corrections stick across sessions without a manual
+skill edit. The review is silent (no queue job, no inbox notice, no transcript
+stored) and shares the Settings auto-review switch;
+`COWCAT_AI_INTERACTION_REVIEW=0` disables only this loop. Manual commands:
+`router.py record-interaction --data JSON [--json]`,
+`router.py interaction-review [--if-due|--force] [--json]`.
+
 Retryable failures retry under `--max-attempts`. On a model error the runner **autoswitches**: it re-dispatches the same payload to the next most suitable model right away (remaining `--fallback-models` first, then a fresh `dispatch` with `--exclude` of the tried models), records an `autoswitch` event, and continues on the same job. `queue submit --no-autoswitch` (or `COWCAT_AI_AUTOSWITCH=0`) restores same-model backoff retries. Queue submission is idempotent when the same `--idempotency-key` matches a queued/running/succeeded job.
 
 **Execution scope:** Gemini jobs run through `call`; every OpenAI-compatible
 provider (LM Studio local/cloud, llama-swap servers, open-network endpoints)
 runs through `openai-call`, which resolves the endpoint per model from the
-registry. `LMSTUDIO_BASE_URL` (default `http://127.0.0.1:1234/v1`) affects only
+registry and applies its request quirks (e.g. `max_completion_tokens` for
+Groq, Cerebras and Copilot GPT/reasoning ids; Responses-only Copilot models).
+`LMSTUDIO_BASE_URL` (default `http://127.0.0.1:1234/v1`) affects only
 LM Studio models. A primary agent with its own client for a provider may call
 it directly; the dispatcher still owns routing, admission and accounting.
 
@@ -409,6 +434,9 @@ router.py peers watch [--once]
 | `state/activity.json` | Cross-workspace feed |
 | `state/dispatch_log.json` | Dispatch decisions |
 | `state/evals.json` | Quality feedback |
+| `state/interactions.jsonl` | Compact chat-turn records for background review (200 max) |
+| `state/learned_instructions.json` | Learned behavior rules injected into agent turns |
+| `state/interaction_review.json` | Last interaction-review launch timestamp |
 | `state/circuits.json` | Failure circuits |
 | `state/cache/` | Response/idempotency cache |
 | `state/queue/` | Queue index, jobs, bodies, runner log |

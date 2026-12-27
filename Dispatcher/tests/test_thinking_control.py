@@ -95,9 +95,8 @@ class ThinkingControlTest(unittest.TestCase):
                 "models/gemini-flash-lite-latest"))
             self.assertFalse(mod.gemini_allows_zero_thinking(
                 "models/gemma-4-31b-it"))
-            self.assertTrue(mod.thinking_kwargs_supported("llamaswap"))
-            self.assertTrue(mod.thinking_kwargs_supported("lmstudio-local"))
-            self.assertFalse(mod.thinking_kwargs_supported("open-net"))
+            # Provider-contract thinking_kwargs coverage lives in
+            # test_provider_contracts.SharedProviderContractTest.
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

@@ -48,6 +48,132 @@ from zoneinfo import ZoneInfo
 SKILL_DIR = os.path.dirname(os.path.abspath(__file__))
 REGISTRY_PATH = os.path.join(SKILL_DIR, "registry.json")
 
+# ------------------------------------------------------ provider contracts --
+# One source of truth for provider wire quirks, shared with the Swift app
+# (`Sources/CowcatAI/ProviderContracts.swift`). The JSON beside this script is
+# authoritative; the embedded copy below keeps single-file fixture installs
+# (tests and minimal skill copies that ship only router.py + registry.json)
+# working. A parity test keeps the two identical.
+PROVIDER_CONTRACTS_PATH = os.path.join(SKILL_DIR, "provider_contracts.json")
+_EMBEDDED_PROVIDER_CONTRACTS = {
+    "schema": 1,
+    "truncated_finish_reasons": [
+        "length", "max_tokens", "max_output_tokens", "max_token",
+        "max_tokens_reached", "token_limit",
+    ],
+    "thinking_kwargs_providers": [
+        "lmstudio-local", "lmstudio-cloud", "llamaswap",
+    ],
+    "open_net": {
+        "max_completion_tokens_endpoints": ["groq", "cerebras"],
+        "tool_feature_keys": [
+            "tools", "tool_choice", "function_calling", "tool_calling",
+        ],
+        "json_feature_keys": [
+            "json_mode", "structured_outputs", "structured_output",
+            "response_format",
+        ],
+    },
+    "copilot": {
+        "max_completion_tokens": {
+            "contains": ["gpt"],
+            "bare_prefixes": ["o1", "o3", "o4"],
+        },
+        "chat_stream": {
+            "stream_options": True,
+            "reasoning_effort": {
+                "catalog_capability": True,
+                "fallback_bare_prefixes": ["o1", "o3", "o4", "codex"],
+                "fallback_contains": ["gpt-5", "gpt-6"],
+            },
+        },
+    },
+    "lmstudio": {
+        "chat_stream": {
+            "stream_options": True,
+            "reasoning_effort": True,
+        },
+    },
+}
+
+
+def _load_provider_contracts():
+    try:
+        with open(PROVIDER_CONTRACTS_PATH, encoding="utf-8") as fh:
+            data = json.load(fh)
+        if isinstance(data, dict):
+            return data
+    except (OSError, ValueError):
+        pass
+    return json.loads(json.dumps(_EMBEDDED_PROVIDER_CONTRACTS))
+
+
+PROVIDER_CONTRACTS = _load_provider_contracts()
+
+
+def provider_contract(*path, default=None):
+    """Read a nested provider-contract value, falling back to the embedded copy."""
+    def walk(root):
+        node = root
+        for key in path:
+            if not isinstance(node, dict) or key not in node:
+                raise KeyError(key)
+            node = node[key]
+        return node
+
+    for root in (PROVIDER_CONTRACTS, _EMBEDDED_PROVIDER_CONTRACTS):
+        try:
+            return walk(root)
+        except KeyError:
+            continue
+    return default
+
+
+def _contract_list(path):
+    value = provider_contract(*path, default=[])
+    if isinstance(value, (list, tuple, set)):
+        return [str(item) for item in value]
+    return []
+
+
+_TRUNCATED_FINISH_REASONS = {
+    item.strip().lower()
+    for item in _contract_list(("truncated_finish_reasons",)) if item.strip()
+}
+_THINKING_KWARGS_PROVIDERS = set(
+    _contract_list(("thinking_kwargs_providers",)))
+_OPEN_NET_TOOL_FEATURES = set(
+    _contract_list(("open_net", "tool_feature_keys")))
+_OPEN_NET_JSON_FEATURES = set(
+    _contract_list(("open_net", "json_feature_keys")))
+_OPEN_NET_MAX_COMPLETION_TOKEN_ENDPOINTS = {
+    item.lower() for item in _contract_list(
+        ("open_net", "max_completion_tokens_endpoints"))}
+
+
+# Centralized authenticated HTTP: every key-bearing request goes through this
+# no-redirect opener. urllib replays request headers (including Authorization)
+# to a redirect target, which would leak a bearer/API key to another host.
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse redirects on key-bearing requests: urllib copies headers to the
+    redirect target, which would forward a bearer token to another host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code,
+                                     "redirect refused (%s)" % newurl,
+                                     headers, fp)
+
+
+_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
+def _http_open(req, timeout):
+    """Open a key-bearing request without following redirects.
+
+    Reads the module global at call time so tests can monkeypatch
+    `router._NO_REDIRECT_OPENER` and assert nothing bypasses the safe opener."""
+    return _NO_REDIRECT_OPENER.open(req, timeout=timeout)
+
 
 # Secure, machine-local home for credentials and state. Never under Documents
 # or iCloud: only this dispatcher's mutable state and the API keys live here.
@@ -441,6 +567,7 @@ def load_registry_strict():
     reg = registry_with_local(reg)
     reg = registry_with_llamaswap(reg)
     reg = registry_with_discovery(reg)
+    reg = registry_with_copilot(reg)
     # Link-device models are dropped when their peer is disconnected; a
     # connected peer is a relay model, classified with the cloud providers.
     return prune_inactive_link_models(reg)
@@ -615,6 +742,31 @@ def clear_link_clients():
         pass
 
 
+def registry_with_copilot(reg):
+    """Merge the cached GitHub Copilot catalog as a first-class provider.
+
+    The catalog is dynamic per GitHub account, so it is fetched by
+    `probe-copilot` (free /models GET) and cached; reads never hit the network.
+    """
+    catalog = load_copilot_catalog()
+    rows = catalog.get("models") if isinstance(catalog, dict) else None
+    if not isinstance(rows, list) or not rows:
+        return reg
+    prov = reg.setdefault("copilot", {})
+    if not isinstance(prov, dict):
+        return reg
+    models = []
+    seen = set()
+    for row in rows:
+        entry = _copilot_registry_model(row) if isinstance(row, dict) else None
+        if entry and entry["id"] not in seen:
+            seen.add(entry["id"])
+            models.append(entry)
+    prov["models"] = models
+    prov["note"] = "GitHub Copilot catalog from /models"
+    return reg
+
+
 def _run_lms_json(args, environment=None, timeout=15):
     lms = _lms_path(environment or os.environ)
     if not lms:
@@ -668,10 +820,25 @@ def local_inventory_entries(rows, device_names, rules, active_devices=None):
             "context": int(row.get("maxContextLength") or 32768),
             "capabilities": {
                 "text": True,
-                "vision": bool(row.get("vision")),
-                "tools": bool(row.get("trainedForToolUse")),
-                "json": False,
+                # `lms ls --json` only reports fields it knows; an absent
+                # field is unknown (None), not a measured False, so it stays
+                # admissible for routing instead of locking the model out.
+                "vision": (row.get("vision")
+                           if isinstance(row.get("vision"), bool) else None),
+                "tools": (row.get("trainedForToolUse")
+                          if isinstance(row.get("trainedForToolUse"), bool)
+                          else None),
+                "json": None,
                 "stream": True,
+            },
+            "capability_sources": {
+                "vision": ("provider_metadata"
+                           if isinstance(row.get("vision"), bool)
+                           else "unknown"),
+                "tools": ("provider_metadata"
+                          if isinstance(row.get("trainedForToolUse"), bool)
+                          else "unknown"),
+                "json": "unknown",
             },
             "speed": "fast",
             "strengths": ["chat", "code", "reasoning",
@@ -905,6 +1072,23 @@ def registry_with_discovery(reg):
                     for k in _DISCOVERY_POLICY_KEYS:
                         if k in sm:
                             m[k] = sm[k]
+                elif isinstance(m.get("capabilities"), dict) \
+                        and not m.get("capability_sources"):
+                    # Overlay claims written before capability provenance are
+                    # unverified: the old merger synthesized tools/vision from
+                    # absent /models metadata (Groq/HF/NVIDIA) and hardcoded
+                    # json:true (and the Gemini default claimed flash-lite had
+                    # no tools). An unproven false locked whole providers out,
+                    # so treat it as unknown; the next probe or a measured call
+                    # records the real value.
+                    m = dict(m)
+                    caps = dict(m["capabilities"])
+                    for cap in ("tools", "json", "vision"):
+                        if cap == "json" or caps.get(cap) is False:
+                            caps[cap] = None
+                    m["capabilities"] = caps
+                    m["capability_sources"] = {
+                        cap: "unknown" for cap in ("tools", "json", "vision")}
                 merged.append(m)
             prov["models"] = merged
         if "retired" in ov:
@@ -1010,7 +1194,7 @@ def _llamaswap_url_candidates(server):
 def _llamaswap_health(url, timeout=1.2):
     try:
         req = urllib.request.Request(url + "/health")
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _http_open(req, timeout) as resp:
             return 200 <= resp.status < 300
     except urllib.error.HTTPError as e:
         # A keyed server is alive even when it wants a key: 401/403 means
@@ -1137,7 +1321,7 @@ def _llamaswap_catalog(url, key, timeout=5):
     """GET /v1/models; returns list of model dicts. Raises on error."""
     req = urllib.request.Request(
         url + "/v1/models", headers={"Authorization": "Bearer " + key})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with _http_open(req, timeout) as resp:
         data = json.loads(resp.read().decode("utf-8", errors="replace"))
     rows = data.get("data") if isinstance(data, dict) else None
     return [m for m in (rows or []) if isinstance(m, dict) and m.get("id")]
@@ -1241,9 +1425,31 @@ def _llamaswap_inventory_scan(servers=None):
                     # absent.
                     "vision": bool("image" in modalities)
                               or "vision" in meta["strengths"],
-                    "tools": bool(caps.get("function_calling")),
-                    "json": False,
+                    # Missing capability metadata is unknown (None), not False:
+                    # an omitted field is not evidence the server rejects tools
+                    # or JSON mode. Only an explicit bool rejects a need.
+                    "tools": _open_net_flag(
+                        caps, ("function_calling", "tools", "tool_calling")),
+                    "json": _open_net_flag(
+                        caps, ("structured_outputs", "structured_output",
+                               "response_format", "json_mode")),
                     "stream": True,
+                },
+                "capability_sources": {
+                    "vision": ("provider_metadata" if "image" in modalities
+                               else "inferred" if "vision" in meta["strengths"]
+                               else "unknown"),
+                    "tools": ("provider_metadata"
+                              if _open_net_flag(
+                                  caps, ("function_calling", "tools",
+                                         "tool_calling")) is not None
+                              else "unknown"),
+                    "json": ("provider_metadata"
+                             if _open_net_flag(
+                                 caps, ("structured_outputs",
+                                        "structured_output",
+                                        "response_format", "json_mode"))
+                             is not None else "unknown"),
                 },
             })
     return sorted(entries, key=lambda e: e["id"]), failed
@@ -1385,7 +1591,7 @@ def llamaswap_prewarm(server, api_model, key=None, url=None, timeout=30):
         url + "/v1/chat/completions", data=body,
         headers={"Content-Type": "application/json",
                  "Authorization": "Bearer " + key})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with _http_open(req, timeout) as resp:
         json.loads(resp.read().decode("utf-8", errors="replace"))
     return (_llamaswap_status_map(url, key).get(api_model) or "loaded")
 
@@ -1666,6 +1872,11 @@ def price_for(reg, ident, family):
 def compute_cost(reg, provider, ident, family, in_tok, out_tok):
     """Return (actual_or_None, notional_or_None). None = pricing unknown."""
     if provider in ("lmstudio-local", "llamaswap"):
+        return 0.0, 0.0
+    if provider == "copilot":
+        # Included in the GitHub plan: no per-token bill or notional cost.
+        # Keep this explicit so a custom registry without copilot pricing
+        # still books usage as $0 rather than "unpriced".
         return 0.0, 0.0
     entry = price_for(reg, ident, family)
     if not entry:
@@ -2269,7 +2480,7 @@ def cmd_list(args):
     rows = []
     live_local = _live_local_models(reg)
     for provider in ("gemini", "lmstudio-cloud", "lmstudio-local", "open-net",
-                     "llamaswap"):
+                     "llamaswap", "copilot"):
         for m in (reg.get(provider) or {}).get("models", []):
             # Check selectability per model: `m` is the current model here, not a
             # stale leftover from the previous provider (which made open-net
@@ -2354,7 +2565,7 @@ def cmd_connector_status(args):
     open_on = open_net_enabled()
     counts = {}
     for family in ("gemini", "lmstudio-cloud", "lmstudio-local", "open-net",
-                   "llamaswap"):
+                   "llamaswap", "copilot"):
         for m in (reg.get(family) or {}).get("models", []) or []:
             if not isinstance(m, dict):
                 continue
@@ -2364,6 +2575,10 @@ def cmd_connector_status(args):
             counts[cls] = counts.get(cls, 0) + 1
     gem_models = len(gem.get("models") or [])
     cloud_models = len(cloud.get("models") or [])
+    cop = reg.get("copilot") or {}
+    cop_models = len(cop.get("models") or [])
+    cop_catalog = load_copilot_catalog()
+    cop_configured = _copilot_configured()
     # One row per provider, same shape for every provider: the bottom strip
     # renders these directly instead of special-casing HF, Gemini, or a
     # catch-all "provider" class.
@@ -2383,6 +2598,11 @@ def cmd_connector_status(args):
          "class": "lmstudio-cloud", "kind": "hosted",
          "configured": cloud_models > 0, "has_key": False, "enabled": True,
          "models": cloud_models, "available": cloud_models > 0},
+        {"id": "copilot", "name": "GitHub Copilot", "class": "copilot",
+         "kind": "api", "configured": cop_configured,
+         "has_key": cop_configured, "enabled": True,
+         "probe": cop_catalog.get("kind") if cop_catalog else None,
+         "models": cop_models, "available": cop_models > 0},
     ]
     for ep in open_net_endpoints(reg):
         eid = (ep.get("id") or "").strip()
@@ -2404,6 +2624,7 @@ def cmd_connector_status(args):
             "available": bool(open_on and has_key and model_count > 0),
             "base_url": ep.get("base_url"),
         })
+    probe_age = open_net_probe_age_seconds()
     out = {
         "schema": 2,
         "providers": providers,
@@ -2411,7 +2632,9 @@ def cmd_connector_status(args):
                    "billing": bool(reg.get("billing_active"))},
         "lmstudio-cloud": {"models": cloud_models},
         "open-net": {"ok": sorted(ok), "auth": sorted(auth), "other": other,
-                     "fetched": probe.get("fetched"), "enabled": open_on},
+                     "fetched": probe.get("fetched"), "enabled": open_on,
+                     "stale": probe_age is None or probe_age > OPEN_NET_PROBE_TTL_SECONDS,
+                     "age_s": round(probe_age, 1) if probe_age is not None else None},
     }
     if args.json:
         print(json.dumps(out, indent=2))
@@ -2603,6 +2826,7 @@ PROVIDER_CLASS_LABELS = {
     "local": "Local",
     "lan": "LAN",
     "gemini": "Gemini",
+    "copilot": "GitHub Copilot",
     "lmstudio-cloud": "LM Studio Cloud",
     "huggingface": "HF",
     "openrouter": "OpenRouter",
@@ -2611,14 +2835,15 @@ PROVIDER_CLASS_LABELS = {
     "cerebras": "Cerebras",
     "together": "Together",
     "mistral": "Mistral",
+    "deepinfra": "DeepInfra",
     "github": "GitHub",
     "llamaswap": "llama-swap",
     "provider": "Provider",
 }
 PROVIDER_CLASS_ORDER = (
-    "local", "lan", "gemini", "lmstudio-cloud", "huggingface",
+    "local", "lan", "gemini", "copilot", "lmstudio-cloud", "huggingface",
     "openrouter", "nvidia", "groq", "cerebras", "together", "mistral",
-    "github", "llamaswap", "provider",
+    "deepinfra", "github", "llamaswap", "provider",
 )
 
 
@@ -2667,6 +2892,8 @@ def model_class(provider, m, server=None):
         return "lan" if (m.get("privacy") or "").lower() == "remote" else "local"
     if provider == "open-net":
         return (m.get("endpoint") or "").strip() or "provider"
+    if provider == "copilot":
+        return "copilot"
     if provider == "llamaswap":
         url = ""
         if server:
@@ -2737,7 +2964,13 @@ def _model_manifest_entry(reg, state, rt, provider, m, excluded,
     ident = m.get("name") or m.get("id")
     fam = m.get("family") or family_of(ident)
     tier = m.get("tier", "free")
-    caps = m.get("capabilities") or {"text": True}
+    caps = dict(m.get("capabilities") or {"text": True})
+    cap_sources = dict(m.get("capability_sources") or {})
+    for _cap in ("vision", "tools", "json"):
+        _learned = learned_capability(ident, _cap)
+        if _learned is not None:
+            caps[_cap] = _learned
+            cap_sources[_cap] = "measured"
     blacklisted = blacklist_models(rt)
     circuit = circuit_open(ident)
     reasons = []
@@ -2781,6 +3014,7 @@ def _model_manifest_entry(reg, state, rt, provider, m, excluded,
         "kind": m.get("kind", "chat"),
         "context": m.get("context"),
         "capabilities": caps,
+        "capability_sources": cap_sources or None,
         "speed": m.get("speed", "balanced"),
         "strengths": m.get("strengths", []),
         "privacy": m.get("privacy", "hosted"),
@@ -2803,7 +3037,7 @@ def dispatcher_manifest(reg=None, state=None, rt=None):
     models = []
     live_local = _live_local_models(reg)
     for provider in ("gemini", "lmstudio-cloud", "lmstudio-local", "open-net",
-                     "llamaswap"):
+                     "llamaswap", "copilot"):
         for m in (reg.get(provider) or {}).get("models", []):
             # Check selectability per model: `m` is the current model here, not a
             # stale leftover from the previous provider (which made open-net
@@ -3022,6 +3256,33 @@ MOBILE_INSTRUCTION = (
 )
 
 
+def apply_gemini_generation_limits(body, model, max_output_tokens=None,
+                                   thinking_budget=None):
+    """Merge CLI output/thinking caps into a Gemini body in place.
+
+    Both the prompt-built path and the full-JSON `--body-file` path use this,
+    so callers that send a body (title scans, research, approval review) keep
+    their `--max-output-tokens` / `--thinking-budget` caps instead of silently
+    losing them. Providers that reject thinkingBudget 0 are respected.
+    """
+    gc = body.get("generationConfig")
+    if not isinstance(gc, dict):
+        gc = {}
+        body["generationConfig"] = gc
+    if max_output_tokens is not None:
+        gc["maxOutputTokens"] = int(max_output_tokens)
+    if thinking_budget is not None and not (
+            thinking_budget <= 0 and not gemini_allows_zero_thinking(model)):
+        tc = gc.get("thinkingConfig")
+        if not isinstance(tc, dict):
+            tc = {}
+            gc["thinkingConfig"] = tc
+        tc["thinkingBudget"] = int(thinking_budget)
+    if not gc:
+        body.pop("generationConfig", None)
+    return body
+
+
 def _apply_mobile_gemini(body):
     """Cap a Gemini request and add the terse-reply instruction in place."""
     gc = body.setdefault("generationConfig", {})
@@ -3123,15 +3384,9 @@ def cmd_call(args):
         body = {"contents": [{"parts": [{"text": prompt}]}]}
         if args.system:
             body["systemInstruction"] = {"parts": [{"text": args.system}]}
-        gc = {}
-        if args.max_output_tokens is not None:
-            gc["maxOutputTokens"] = args.max_output_tokens
-        if args.thinking_budget is not None and not (
-                args.thinking_budget <= 0
-                and not gemini_allows_zero_thinking(model)):
-            gc["thinkingConfig"] = {"thinkingBudget": args.thinking_budget}
-        if gc:
-            body["generationConfig"] = gc
+
+    apply_gemini_generation_limits(body, model, args.max_output_tokens,
+                                   args.thinking_budget)
 
     if mobile_mode(args):
         _apply_mobile_gemini(body)
@@ -3265,7 +3520,7 @@ def cmd_call(args):
             headers={"Content-Type": "application/json", "x-goog-api-key": key})
         t0 = time.time()
         try:
-            with urllib.request.urlopen(req, timeout=args.timeout) as resp:
+            with _http_open(req, args.timeout) as resp:
                 raw = resp.read().decode("utf-8")
             try:
                 data = json.loads(raw)
@@ -3441,15 +3696,8 @@ def cmd_stream(args):
         body = {"contents": [{"parts": [{"text": prompt}]}]}
         if args.system:
             body["systemInstruction"] = {"parts": [{"text": args.system}]}
-        gc = {}
-        if args.max_output_tokens is not None:
-            gc["maxOutputTokens"] = args.max_output_tokens
-        if args.thinking_budget is not None and not (
-                args.thinking_budget <= 0
-                and not gemini_allows_zero_thinking(model)):
-            gc["thinkingConfig"] = {"thinkingBudget": args.thinking_budget}
-        if gc:
-            body["generationConfig"] = gc
+    apply_gemini_generation_limits(body, model, args.max_output_tokens,
+                                   args.thinking_budget)
     if mobile_mode(args):
         _apply_mobile_gemini(body)
 
@@ -3529,7 +3777,7 @@ def cmd_stream(args):
     text_len = 0
     got_data = False
     try:
-        with urllib.request.urlopen(req, timeout=args.timeout) as resp:
+        with _http_open(req, args.timeout) as resp:
             while True:
                 raw = resp.readline()
                 if not raw:
@@ -3705,7 +3953,7 @@ LMSTUDIO_DEFAULT_BASE = "http://127.0.0.1:1234/v1"
 def _registry_model(reg, selector):
     bare = (selector or "").replace("models/", "")
     for provider in ("gemini", "lmstudio-cloud", "lmstudio-local", "open-net",
-                     "llamaswap"):
+                     "llamaswap", "copilot"):
         for m in (reg.get(provider) or {}).get("models", []):
             # Check selectability per model: `m` is the current model here, not a
             # stale leftover from the previous provider (which made open-net
@@ -3733,7 +3981,7 @@ def _lmstudio_reachable(timeout=1.2):
         return _LMS_REACH_CACHE["ok"]
     try:
         req = urllib.request.Request(_lmstudio_base() + "/models")
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _http_open(req, timeout) as resp:
             ok = 200 <= resp.status < 300
     except Exception:  # noqa: BLE001 - offline is the expected miss
         ok = False
@@ -3781,7 +4029,7 @@ def _lmstudio_base():
     for candidate in candidates:
         base = "http://127.0.0.1:%d/v1" % candidate
         try:
-            with urllib.request.urlopen(base + "/models", timeout=0.6) as r:
+            with _http_open(base + "/models", 0.6) as r:
                 if r.status == 200:
                     _LMSTUDIO_PROBE.update(at=now, base=base)
                     return base
@@ -3849,7 +4097,7 @@ def _probe_local_models():
     """GET /v1/models and count ids (JIT lists every downloaded model)."""
     try:
         req = urllib.request.Request(_lmstudio_base() + "/models")
-        with urllib.request.urlopen(req, timeout=2) as resp:
+        with _http_open(req, 2) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="replace"))
     except Exception:  # noqa: BLE001 - a count is optional detail
         return None
@@ -3915,12 +4163,63 @@ def _reasoning_text(value):
         for part in value:
             if isinstance(part, dict):
                 text = part.get("text")
+                if not isinstance(text, str):
+                    text = part.get("summary")
+                if not isinstance(text, str):
+                    text = part.get("reasoning")
                 if isinstance(text, str):
                     parts.append(text)
             elif isinstance(part, str):
                 parts.append(part)
         return "".join(parts)
     return ""
+
+
+def finish_is_truncated(reason):
+    """True when a finish/stop reason means the output ceiling was hit."""
+    return str(reason or "").strip().lower() in _TRUNCATED_FINISH_REASONS
+
+
+def _usage_tokens(usage):
+    """(input, output) tokens across OpenAI and Gemini-style usage shapes."""
+    usage = usage if isinstance(usage, dict) else {}
+    tin = usage.get("prompt_tokens")
+    if tin is None:
+        tin = usage.get("input_tokens")
+    tout = usage.get("completion_tokens")
+    if tout is None:
+        tout = usage.get("output_tokens")
+    try:
+        return int(tin or 0), int(tout or 0)
+    except (TypeError, ValueError):
+        return 0, 0
+
+
+def _normalize_tool_calls(calls):
+    """Canonical OpenAI tool_calls: string arguments and a stable id.
+
+    Some providers return `function.arguments` as an object or omit the id;
+    both break the app and queue when the call is replayed."""
+    if not isinstance(calls, list):
+        return None
+    out = []
+    for call in calls:
+        if not isinstance(call, dict):
+            continue
+        fn = call.get("function") if isinstance(call.get("function"), dict) else {}
+        name = fn.get("name") or call.get("name")
+        if not name:
+            continue
+        args = fn.get("arguments")
+        if not isinstance(args, str):
+            args = json.dumps(args if args is not None else {})
+        digest = hashlib.sha256((str(name) + ":" + args).encode("utf-8")).hexdigest()[:16]
+        out.append({
+            "id": call.get("id") or ("call_" + digest),
+            "type": call.get("type") or "function",
+            "function": {"name": name, "arguments": args},
+        })
+    return out or None
 
 
 def _openai_message(data):
@@ -3940,8 +4239,274 @@ def _openai_message(data):
     reasoning = message.get("reasoning_content")
     if reasoning is None:
         reasoning = message.get("reasoning")
+    if reasoning is None:
+        reasoning = message.get("reasoning_details")
+    tool_calls = _normalize_tool_calls(message.get("tool_calls"))
+    if tool_calls is None:
+        # Legacy function_call shape (older OpenAI-compatible servers).
+        legacy = message.get("function_call")
+        if isinstance(legacy, dict) and legacy.get("name"):
+            tool_calls = _normalize_tool_calls([
+                {"type": "function", "function": legacy}])
     return (content or "", _reasoning_text(reasoning),
-            choice.get("finish_reason"), message.get("tool_calls"))
+            choice.get("finish_reason"), tool_calls)
+
+
+def _messages_have_image(messages):
+    for msg in messages or []:
+        if not isinstance(msg, dict):
+            continue
+        content = msg.get("content")
+        if isinstance(content, list):
+            for part in content:
+                if isinstance(part, dict) and str(part.get("type") or "").lower() \
+                        .startswith("image"):
+                    return True
+    return False
+
+
+_REJECTION_HINTS = (
+    "not supported", "unsupported", "does not support", "not allowed",
+    "not available", "unknown parameter", "unrecognized", "invalid",
+    "not enabled", "only supported", "cannot be used",
+)
+
+
+def _learn_capability_from_error(model, detail, tools_sent=False,
+                                 json_sent=False, image_sent=False):
+    """Turn a provider 400 naming a rejected capability into a measurement.
+
+    Providers word these differently; only a rejection that both looks like a
+    parameter rejection and names the capability is recorded. The observation
+    expires (see learned_capability) and a later success overrides it."""
+    low = str(detail or "").lower()
+    if not any(hint in low for hint in _REJECTION_HINTS):
+        return
+    if tools_sent and ("tool" in low or "function" in low):
+        record_capability_observation(model, "tools", False, detail)
+    if json_sent and ("response_format" in low or "json" in low):
+        record_capability_observation(model, "json", False, detail)
+    if image_sent and ("image" in low or "vision" in low or "image_url" in low):
+        record_capability_observation(model, "vision", False, detail)
+
+
+def _copilot_chat_body(body):
+    """Copilot chat/completions: GPT/reasoning ids need max_completion_tokens."""
+    model = str(body.get("model") or "")
+    if _copilot_uses_max_completion_tokens(model) and "max_tokens" in body:
+        if "max_completion_tokens" not in body:
+            body["max_completion_tokens"] = body["max_tokens"]
+        body.pop("max_tokens", None)
+    # llama.cpp/client-only extension Copilot rejects with a bare 400.
+    body.pop("chat_template_kwargs", None)
+    return body
+
+
+def _content_text(content):
+    """Flatten OpenAI content (string or typed parts) to plain text."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(
+            part if isinstance(part, str) else str(part.get("text") or "")
+            for part in content
+            if isinstance(part, str) or isinstance(part, dict))
+    return "" if content is None else str(content)
+
+
+def _copilot_responses_content(content, role):
+    """Translate chat content parts to Responses input content parts.
+
+    Chat uses `text`/`image_url`; Responses uses `input_text`/`input_image`
+    with a plain URL string. Assistant turns are flattened to text because
+    Responses input images are user-only."""
+    if not isinstance(content, list):
+        return "" if content is None else content
+    parts, texts = [], []
+    for part in content:
+        if isinstance(part, str):
+            texts.append(part)
+            continue
+        if not isinstance(part, dict):
+            continue
+        typ = str(part.get("type") or "").lower()
+        if typ in ("text", "input_text", "output_text"):
+            text = part.get("text")
+            if isinstance(text, str):
+                if role == "user":
+                    parts.append({"type": "input_text", "text": text})
+                else:
+                    texts.append(text)
+        elif typ in ("image_url", "input_image") and role == "user":
+            image = part.get("image_url")
+            detail = None
+            if isinstance(image, dict):
+                detail = image.get("detail")
+                url = image.get("url")
+            else:
+                url = image
+            if isinstance(url, str) and url:
+                item = {"type": "input_image", "image_url": url}
+                if isinstance(detail, str) and detail:
+                    item["detail"] = detail
+                parts.append(item)
+    if role == "user" and parts:
+        return parts
+    return "".join(texts)
+
+
+def _copilot_responses_body(body):
+    """Translate an OpenAI-chat body into Copilot's Responses API shape."""
+    out = {"model": body.get("model"), "stream": False, "store": False}
+    instructions = []
+    input_items = []
+    for msg in body.get("messages") or []:
+        if not isinstance(msg, dict):
+            continue
+        role = msg.get("role")
+        content = msg.get("content")
+        if role in ("system", "developer"):
+            text = _content_text(content)
+            if text:
+                instructions.append(text)
+            continue
+        if role == "assistant":
+            calls = msg.get("tool_calls") or []
+            text = _content_text(content)
+            if isinstance(calls, list) and calls:
+                if text and not text.startswith("[tool] "):
+                    input_items.append({"role": "assistant", "content": text})
+                for call in calls:
+                    if not isinstance(call, dict):
+                        continue
+                    fn = call.get("function") if isinstance(call.get("function"), dict) else {}
+                    args = fn.get("arguments")
+                    if not isinstance(args, str):
+                        args = json.dumps(args if args is not None else {})
+                    input_items.append({
+                        "type": "function_call",
+                        "call_id": call.get("id") or "",
+                        "name": fn.get("name") or "",
+                        "arguments": args,
+                    })
+            else:
+                input_items.append({"role": "assistant", "content": text})
+            continue
+        if role == "tool":
+            text = _content_text(content) if not isinstance(content, (dict, list)) \
+                else json.dumps(content)
+            input_items.append({"type": "function_call_output",
+                                "call_id": msg.get("tool_call_id") or "",
+                                "output": text})
+            continue
+        input_items.append({
+            "role": "user",
+            "content": _copilot_responses_content(content, "user"),
+        })
+    out["input"] = input_items
+    if instructions:
+        out["instructions"] = "\n\n".join(instructions)
+    if body.get("max_tokens") is not None:
+        out["max_output_tokens"] = body["max_tokens"]
+    elif body.get("max_completion_tokens") is not None:
+        out["max_output_tokens"] = body["max_completion_tokens"]
+    elif body.get("max_output_tokens") is not None:
+        out["max_output_tokens"] = body["max_output_tokens"]
+    tools = body.get("tools")
+    if isinstance(tools, list) and tools:
+        converted = []
+        for spec in tools:
+            if not isinstance(spec, dict):
+                continue
+            fn = spec.get("function") if isinstance(spec.get("function"), dict) else None
+            if fn and fn.get("name"):
+                item = {"type": "function", "name": fn["name"]}
+                if fn.get("description"):
+                    item["description"] = fn["description"]
+                if fn.get("parameters") is not None:
+                    item["parameters"] = fn["parameters"]
+                converted.append(item)
+            elif spec.get("type") == "function" and spec.get("name"):
+                converted.append(spec)
+        if converted:
+            out["tools"] = converted
+            if body.get("tool_choice"):
+                out["tool_choice"] = body["tool_choice"]
+    response_format = body.get("response_format")
+    if isinstance(response_format, dict):
+        kind = str(response_format.get("type") or "").lower()
+        if kind == "json_schema":
+            schema = response_format.get("json_schema") \
+                if isinstance(response_format.get("json_schema"), dict) else {}
+            fmt = {"type": "json_schema"}
+            if schema.get("name"):
+                fmt["name"] = schema["name"]
+            if schema.get("schema") is not None:
+                fmt["schema"] = schema["schema"]
+            if schema.get("strict") is not None:
+                fmt["strict"] = bool(schema["strict"])
+            if schema.get("description"):
+                fmt["description"] = schema["description"]
+            out["text"] = {"format": fmt}
+        elif kind == "json_object":
+            out["text"] = {"format": {"type": "json_object"}}
+    return out
+
+
+def _copilot_responses_message(data):
+    """(content, reasoning, finish_reason, tool_calls) from a Responses body."""
+    if not isinstance(data, dict):
+        return "", "", None, None
+    texts, reasoning_parts, calls = [], [], []
+    for item in data.get("output") or []:
+        if not isinstance(item, dict):
+            continue
+        itype = item.get("type")
+        if itype == "function_call" and item.get("name"):
+            args = item.get("arguments")
+            if not isinstance(args, str):
+                args = json.dumps(args if args is not None else {})
+            calls.append({"id": item.get("call_id") or item.get("id"),
+                          "type": "function",
+                          "function": {"name": item["name"],
+                                       "arguments": args}})
+        elif itype == "message":
+            for part in item.get("content") or []:
+                if isinstance(part, dict) and part.get("type") == "output_text" \
+                        and isinstance(part.get("text"), str):
+                    texts.append(part["text"])
+        elif itype == "reasoning":
+            for part in item.get("summary") or []:
+                if isinstance(part, dict) and isinstance(part.get("text"), str):
+                    reasoning_parts.append(part["text"])
+    status = str(data.get("status") or "").lower()
+    details = data.get("incomplete_details") \
+        if isinstance(data.get("incomplete_details"), dict) else {}
+    finish = "stop"
+    if status == "incomplete":
+        reason = str(details.get("reason") or "").lower()
+        finish = ("length" if reason in ("max_output_tokens", "")
+                  else "content_filter")
+    return ("".join(texts), "".join(reasoning_parts), finish,
+            _normalize_tool_calls(calls))
+
+
+def _copilot_error_from_responses(data):
+    """Error message from a Responses body, or None."""
+    if not isinstance(data, dict):
+        return None
+    err = data.get("error")
+    if isinstance(err, dict) and err.get("message"):
+        return str(err["message"])[:800]
+    if isinstance(err, str) and err:
+        return err[:800]
+    details = data.get("incomplete_details")
+    if str(data.get("status") or "").lower() == "incomplete" \
+            and isinstance(details, dict):
+        reason = str(details.get("reason") or "").lower()
+        if reason and reason != "max_output_tokens":
+            return "response incomplete (%s)" % reason
+    return None
 
 
 def apply_thinking_control(body, thinking_budget):
@@ -3969,10 +4534,10 @@ def cmd_openai_call(args):
     provider, entry = _registry_model(reg, args.model)
     provider = (entry or {}).get("provider") or provider
     if not entry or provider not in ("lmstudio-cloud", "lmstudio-local",
-                                     "open-net", "llamaswap"):
+                                     "open-net", "llamaswap", "copilot"):
         fail(EXIT_POLICY, "unknown_model",
-             "openai-call requires a registry cloud, local, open-net, or llamaswap model",
-             model=args.model)
+             "openai-call requires a registry cloud, local, open-net, llama-swap, "
+             "or Copilot model", model=args.model)
     if sensitive_mode():
         detail = sensitive_refusal(provider, entry, args.model)
         if detail:
@@ -4029,19 +4594,29 @@ def cmd_openai_call(args):
     body["model"] = api_model
     body["stream"] = False
     if args.body_file:
-        effective_budget, defaulted = explicit_budget, False
+        effective_budget = explicit_budget
     else:
-        effective_budget, defaulted = resolve_thinking_budget(
+        effective_budget, _ = resolve_thinking_budget(
             explicit_budget, classify_task(prompt[:2000]))
     args.thinking_budget = effective_budget
     if effective_budget is not None:
-        # The automatic code default is only sent to servers that accept
-        # chat_template_kwargs; explicit budgets are always forwarded.
-        if not defaulted or thinking_kwargs_supported(provider):
+        # chat_template_kwargs is a llama.cpp / LM Studio extension. Generic
+        # WAN providers reject unknown body fields with 400, so never send it
+        # unless the provider's adapter actually understands it (this also
+        # applies when a queued code job forwards its default 0 budget).
+        if thinking_kwargs_supported(provider):
             apply_thinking_control(body, effective_budget)
-    # An explicit CLI or body-file max_tokens is a caller budget: the
-    # empty-reply retry below must not silently widen it.
-    cap_locked = args.max_output_tokens is not None or "max_tokens" in body
+    # A body-file or queued job may carry the llama.cpp-only field; strip it for
+    # every adapter that does not understand it so strict WAN providers never
+    # answer a known-bad field with 400.
+    if not thinking_kwargs_supported(provider):
+        body.pop("chat_template_kwargs", None)
+    # An explicit CLI or body-file token cap is a caller budget: the
+    # empty-reply retry below must not silently widen it. Check every OpenAI
+    # cap key because some providers require max_completion_tokens.
+    _cap_keys = ("max_tokens", "max_completion_tokens", "max_output_tokens")
+    cap_locked = args.max_output_tokens is not None or any(
+        key in body for key in _cap_keys)
     if args.max_output_tokens is not None:
         body["max_tokens"] = args.max_output_tokens
     if mobile_mode(args):
@@ -4049,7 +4624,7 @@ def cmd_openai_call(args):
         # A LAN/LM Link model must never be silently truncated by the phone
         # transport; an explicit --max-output-tokens still sets a budget.
         if not is_local_or_lan_provider(provider, entry) \
-                and "max_tokens" not in body:
+                and not any(key in body for key in _cap_keys):
             body["max_tokens"] = MOBILE_OUTPUT_TOKENS
             cap_locked = True
         msgs = body.setdefault("messages", [])
@@ -4058,7 +4633,12 @@ def cmd_openai_call(args):
                                   + MOBILE_INSTRUCTION)
         else:
             msgs.insert(0, {"role": "system", "content": MOBILE_INSTRUCTION})
+    tools_sent = bool(body.get("tools"))
+    json_sent = body.get("response_format") is not None
+    image_sent = _messages_have_image(body.get("messages"))
     url_candidates = []
+    cap_key = "max_tokens"
+    is_copilot_responses = False
     if provider == "open-net":
         endpoint = next((e for e in open_net_endpoints(reg)
                          if e.get("id") == entry.get("endpoint")), None)
@@ -4076,6 +4656,24 @@ def cmd_openai_call(args):
             fail(EXIT_POLICY, "insecure_url",
                  "open network '%s' must use https (http only for loopback)"
                  % endpoint["id"], model=args.model)
+        if endpoint.get("id") == "openrouter" \
+                and ("tools" in body or "tool_choice" in body):
+            # OpenRouter may route to any provider that accepts the request;
+            # without require_parameters it can pick one that ignores `tools`
+            # and answer as a plain chat model. Keep caller prefs intact.
+            provider_prefs = body.get("provider")
+            if not isinstance(provider_prefs, dict):
+                provider_prefs = {}
+                body["provider"] = provider_prefs
+            provider_prefs.setdefault("require_parameters", True)
+        if _open_net_tokens_field(endpoint) == "max_completion_tokens":
+            # Even with no cap set yet, the truncation retry must write the
+            # field this endpoint accepts (Groq/Cerebras reject max_tokens).
+            cap_key = "max_completion_tokens"
+            if "max_tokens" in body:
+                if "max_completion_tokens" not in body:
+                    body["max_completion_tokens"] = body["max_tokens"]
+                body.pop("max_tokens", None)
         url = endpoint["base_url"].rstrip("/") + "/chat/completions"
         headers = {"Content-Type": "application/json"}
         headers.update(_open_net_headers(endpoint))
@@ -4127,12 +4725,43 @@ def cmd_openai_call(args):
                          % (server.get("id"), "; ".join(failing)))
         url_candidates = [b + "/v1/chat/completions" for b in bases]
         url = url_candidates.pop(0) if url_candidates else (bases[0] + "/v1/chat/completions")
+    elif provider == "copilot":
+        token = _copilot_token()
+        if not token:
+            fail(EXIT_POLICY, "api_key",
+                 "GitHub Copilot needs a gh login or GH_TOKEN/GITHUB_TOKEN",
+                 model=args.model)
+        base = _copilot_base_url()
+        if not _open_net_allowed(base):
+            fail(EXIT_POLICY, "insecure_url",
+                 "Copilot base URL must use https (http only for loopback)",
+                 model=args.model)
+        headers = _copilot_headers(token)
+        if (entry.get("transport") or "chat") == "responses":
+            # Responses-only Copilot models reject /chat/completions.
+            body = _copilot_responses_body(body)
+            is_copilot_responses = True
+            cap_key = "max_output_tokens"
+            url = base + "/responses"
+        else:
+            body = _copilot_chat_body(body)
+            cap_key = ("max_completion_tokens"
+                       if _copilot_uses_max_completion_tokens(api_model)
+                       else "max_tokens")
+            url = base + "/chat/completions"
     else:
         url = _lmstudio_base() + "/chat/completions"
         headers = {"Content-Type": "application/json"}
         key = os.environ.get("LMSTUDIO_API_KEY")
         if key:
             headers["Authorization"] = "Bearer " + key
+    # A body-file may supply a cap under a different OpenAI key; point the
+    # truncation retry at the key actually present in the outgoing body.
+    if cap_key not in body:
+        for _key in ("max_completion_tokens", "max_output_tokens"):
+            if _key in body:
+                cap_key = _key
+                break
     enforce_loop_guard(fam, request_fingerprint(fam, api_model, body),
                        klass=klass)
     t0 = time.time()
@@ -4150,9 +4779,19 @@ def cmd_openai_call(args):
             response = _NO_REDIRECT_OPENER.open(req, timeout=args.timeout)
             with response as resp:
                 data = json.loads(resp.read().decode("utf-8"))
+            if is_copilot_responses:
+                err = _copilot_error_from_responses(data)
+                if err:
+                    fail(EXIT_FAIL, "provider_error", err)
         except urllib.error.HTTPError as e:
             detail = e.read().decode("utf-8", errors="replace")[:1200]
             low = detail.lower()
+            # A rejection naming a capability teaches the router which quirks
+            # this model has, so later dispatch/gateway calls avoid the same
+            # request instead of repeating the 400 forever.
+            if e.code in (400, 422):
+                _learn_capability_from_error(args.model, detail, tools_sent,
+                                             json_sent, image_sent)
             # llama-swap says exactly what went wrong when a prompt is too big;
             # pass that through as its own kind so callers can pick a wider
             # model instead of parsing a provider blob.
@@ -4171,26 +4810,41 @@ def cmd_openai_call(args):
             fail(EXIT_FAIL, "network", str(e))
         if provider == "llamaswap":
             _llamaswap_mark_good(server, url.rsplit("/v1/chat/completions", 1)[0])
+        # The provider accepted the request with these extras; record them as
+        # measured capability facts (no-op when unchanged).
+        if tools_sent:
+            record_capability_observation(args.model, "tools", True,
+                                          "request with tools succeeded")
+        if json_sent:
+            record_capability_observation(args.model, "json", True,
+                                          "request with response_format succeeded")
+        if image_sent:
+            record_capability_observation(args.model, "vision", True,
+                                          "request with image input succeeded")
         usage = data.get("usage") or {}
-        in_tok += int(usage.get("prompt_tokens") or 0)
-        out_tok += int(usage.get("completion_tokens") or 0)
-        reply, reasoning, finish, tool_calls = _openai_message(data)
+        _tin, _tout = _usage_tokens(usage)
+        in_tok += _tin
+        out_tok += _tout
+        if is_copilot_responses:
+            reply, reasoning, finish, tool_calls = _copilot_responses_message(data)
+        else:
+            reply, reasoning, finish, tool_calls = _openai_message(data)
         if reply.strip() or tool_calls:
             break
-        cap = int(body.get("max_tokens") or 0)
+        cap = int(body.get(cap_key) or 0)
         bumped = min(max(cap * 2, 512), 8192)
         # Never widen a caller-specified or mobile-default budget.
-        if finish != "length" or bumped <= cap or cap_locked:
+        if not finish_is_truncated(finish) or bumped <= cap or cap_locked:
             break
-        body["max_tokens"] = bumped
+        body[cap_key] = bumped
     # Empty content is not success: an issuing model cannot distinguish a silent
     # provider from a real answer. Fail retryably so the queue rotates models.
     if not reply.strip() and not tool_calls:
-        kind = "truncated" if finish == "length" else "empty_reply"
+        kind = "truncated" if finish_is_truncated(finish) else "empty_reply"
         fail(EXIT_FAIL, kind,
              "provider returned no message content"
              + (" (stopped at max_output_tokens during reasoning)"
-                if finish == "length" else ""),
+                if finish_is_truncated(finish) else ""),
              finish_reason=finish,
              usage={"prompt_tokens": in_tok, "completion_tokens": out_tok})
     duration = round(time.time() - t0, 2)
@@ -4203,9 +4857,9 @@ def cmd_openai_call(args):
                     cost_actual=cost_actual, cost_notional=cost_notional,
                     ws=ws, klass=klass)
         save_json(STATE_PATH, state)
-    truncated = finish == "length"
-    warnings = (["reply truncated at max_output_tokens (finish_reason=length)"]
-                if truncated else [])
+    truncated = finish_is_truncated(finish)
+    warnings = (["reply truncated at max_output_tokens (finish_reason=%s)"
+                % (finish or "length")] if truncated else [])
     # llama-swap happily accepts a prompt larger than its advertised window and
     # reports truncated=false either way, so state the mismatch instead of
     # letting a silently mangled answer look healthy.
@@ -4228,8 +4882,8 @@ def cmd_openai_call(args):
                           "tool_calls": tool_calls or [],
                           "truncated": truncated, "warnings": warnings,
                           "usage": usage, "duration_s": duration,
-                          "tokens_in": (usage or {}).get("prompt_tokens"),
-                          "tokens_out": (usage or {}).get("completion_tokens"),
+                          "tokens_in": _usage_tokens(usage)[0] or None,
+                          "tokens_out": _usage_tokens(usage)[1] or None,
                           "paid": entry.get("tier") in ("paid", "gated"),
                           "cost_usd": cost_actual,
                           "notional_usd": cost_notional}, indent=2))
@@ -4470,11 +5124,13 @@ def cmd_log(args):
         fam, provider = "lmstudio-local", "lmstudio-local"
     elif model.startswith("open:"):
         fam, provider = "open-net", "open-net"
+    elif model.startswith("copilot:"):
+        fam, provider = "copilot", "copilot"
     else:
         found = None
         bare = model.replace("models/", "")
         for pkey in ("gemini", "lmstudio-cloud", "lmstudio-local", "open-net",
-                     "llamaswap"):
+                     "llamaswap", "copilot"):
             for m in (reg.get(pkey) or {}).get("models", []):
                 ident = m.get("name") or m.get("id") or ""
                 if ident.replace("models/", "") == bare:
@@ -4705,10 +5361,9 @@ def thinking_kwargs_supported(provider):
     """Providers whose OpenAI-compatible server understands chat_template_kwargs.
 
     llama-swap (llama.cpp) and LM Studio local/cloud map enable_thinking to the
-    chat template. Generic open-network endpoints may reject unknown body
-    fields, so the automatic default is not sent to them (an explicit
-    --thinking-budget still is, because the caller asked for it)."""
-    return provider in ("lmstudio-local", "lmstudio-cloud", "llamaswap")
+    chat template. Generic open-network endpoints and Copilot reject unknown
+    body fields with 400, so they never receive chat_template_kwargs."""
+    return provider in _THINKING_KWARGS_PROVIDERS
 
 
 def quality_stats(entries, task_class=None):
@@ -5207,7 +5862,7 @@ def cmd_dispatch(args):
     live_local = _live_local_models(reg)
     load_map = queue_load_by_model()
     for provider in ("gemini", "lmstudio-cloud", "lmstudio-local", "open-net",
-                     "llamaswap"):
+                     "llamaswap", "copilot"):
         for m in (reg.get(provider) or {}).get("models", []):
             # Check selectability per model: `m` is the current model here, not a
             # stale leftover from the previous provider (which made open-net
@@ -5303,14 +5958,27 @@ def cmd_dispatch(args):
                     and not allow_lite_high:
                 rejected[ident] = "capability floor (%s < %s)" % (cap_class, floor)
                 continue
-            caps = m.get("capabilities") or {}
-            if "vision" in needs and not caps.get("vision"):
+            # Capability claims combine provider metadata with fresh learned
+            # measurements. Only an explicit False rejects: unknown means the
+            # provider did not publish the capability (Groq/HF/NVIDIA omit
+            # supported_parameters), and treating unknown as false locked whole
+            # providers out of first-class dispatch. Unknown candidates are
+            # admitted but ranked below verified ones; real outcomes teach the
+            # capability store below.
+            caps = dict(m.get("capabilities") or {})
+            caps_sources = dict(m.get("capability_sources") or {})
+            for _cap in ("vision", "tools", "json"):
+                _learned = learned_capability(ident, _cap)
+                if _learned is not None:
+                    caps[_cap] = _learned
+                    caps_sources[_cap] = "measured"
+            if "vision" in needs and caps.get("vision") is False:
                 rejected[ident] = "vision required"
                 continue
-            if "tools" in needs and not caps.get("tools"):
+            if "tools" in needs and caps.get("tools") is False:
                 rejected[ident] = "tools required"
                 continue
-            if "json" in needs and not caps.get("json"):
+            if "json" in needs and caps.get("json") is False:
                 rejected[ident] = "structured output required"
                 continue
             context = int(m.get("context") or 0)
@@ -5360,6 +6028,10 @@ def cmd_dispatch(args):
                 score += min(10.0, avg_lat / 10.0) * float(weights.get("latency", 0.6))
             entry = price_for(reg, ident, fam)
             rate = None
+            if provider == "copilot":
+                # Included in the GitHub plan: cost is known $0, matching
+                # compute_cost, even when a custom registry omits pricing.
+                rate = 0.0
             if entry and entry.get("in_per_mtok") is not None:
                 try:
                     rate = (float(entry["in_per_mtok"])
@@ -5446,6 +6118,12 @@ def cmd_dispatch(args):
                 score += 1.0 * float(weights.get("privacy", 0.4))
             if risk == "high" and tier == "free" and provider == "lmstudio-cloud":
                 score -= 2.0
+            # Unknown capability is admissible but unverified: prefer a model
+            # whose provider metadata or a past measurement confirms the need.
+            for _cap in ("vision", "tools", "json"):
+                if _cap in needs and caps.get(_cap) is None:
+                    score += 2.0 * float(weights.get("quality", 1.0))
+                    rationale.append("%s capability unverified" % _cap)
             cands.append({"model": ident, "provider": m.get("provider") or provider,
                           "family": fam,
                           "tier": tier, "score": round(score, 1),
@@ -5454,6 +6132,7 @@ def cmd_dispatch(args):
                           "transport": transport,
                           "queue_executable": queue_executable,
                           "capability_class": cap_class,
+                          "capability_sources": caps_sources or None,
                           "speed": speed, "context": context, "privacy": privacy,
                           "strengths": sorted(strengths),
                           "avg_quality": stats["avg_quality"],
@@ -5482,7 +6161,8 @@ def cmd_dispatch(args):
     # alongside LM Studio local: they are your own hardware, so the model score
     # (capability/strength/specialty/price) decides between them, not provider.
     provider_rank = {"lmstudio-local": 0, "llamaswap": 0,
-                     "lmstudio-cloud": 1, "open-net": 1, "gemini": 1}
+                     "lmstudio-cloud": 1, "open-net": 1, "gemini": 1,
+                     "copilot": 1}
     cands.sort(key=lambda c: (tier_rank.get(c["tier"], 1),
                               provider_rank.get(c["provider"], 9),
                               c["score"], c["model"]))
@@ -5841,7 +6521,8 @@ def auto_review_pick(reg, job, primary=None):
     blacklisted = blacklist_models(runtime)
     live_local = _live_local_models(reg)
     ranked = []
-    for provider in ("lmstudio-local", "llamaswap", "gemini", "open-net"):
+    for provider in ("lmstudio-local", "llamaswap", "lmstudio-cloud",
+                     "gemini", "open-net", "copilot"):
         for m in (reg.get(provider) or {}).get("models") or []:
             if not isinstance(m, dict):
                 continue
@@ -5989,7 +6670,8 @@ def record_auto_review(job, reviewer_model, quality, reason=""):
     return True
 
 
-def _auto_review_invoke(provider, model, prompt, workspace, sensitive):
+def _auto_review_invoke(provider, model, prompt, workspace, sensitive,
+                        max_output_tokens=None, timeout=None):
     """One bounded reviewer call in a child process (quota, gates and usage
     accounting still apply). Returns the reply text or None."""
     fd, path = tempfile.mkstemp(prefix="auto_review_", suffix=".prompt")
@@ -6000,12 +6682,13 @@ def _auto_review_invoke(provider, model, prompt, workspace, sensitive):
         cmd = [sys.executable, "-B", os.path.abspath(__file__), sub,
                "--model", model, "--prompt-file", path, "--json",
                "--workspace", workspace,
-               "--max-output-tokens", str(AUTO_REVIEW_MAX_OUTPUT_TOKENS)]
+               "--max-output-tokens",
+               str(max_output_tokens or AUTO_REVIEW_MAX_OUTPUT_TOKENS)]
         try:
             proc = subprocess.run(
                 cmd, capture_output=True, text=True,
                 env=worker_env(workspace=workspace, sensitive=sensitive),
-                timeout=AUTO_REVIEW_TIMEOUT)
+                timeout=timeout or AUTO_REVIEW_TIMEOUT)
         except (OSError, subprocess.SubprocessError):
             return None
         if proc.returncode != 0:
@@ -6068,19 +6751,23 @@ _AUTO_REVIEW_SLOT_DIR = os.path.join(STATE_DIR, "auto_review_slots")
 _AUTO_REVIEW_SLOT_ENV = "COWCAT_AI_AUTO_REVIEW_SLOT"
 
 
-def _auto_review_slot_is_ours(path):
-    """True only for a slot file inside the slot directory.
+def _review_slot_is_ours(path, slot_dir):
+    """True only for a slot file inside the given slot directory.
 
     The slot path travels to the reviewer through the environment, so it must be
     validated before it is unlinked: otherwise `COWCAT_AI_AUTO_REVIEW_SLOT=/any
     /file router.py auto-review` deletes that file."""
     try:
         real = os.path.realpath(path)
-        base = os.path.realpath(_AUTO_REVIEW_SLOT_DIR)
+        base = os.path.realpath(slot_dir)
         return (os.path.dirname(real) == base
                 and os.path.basename(real).startswith("slot-"))
     except OSError:
         return False
+
+
+def _auto_review_slot_is_ours(path):
+    return _review_slot_is_ours(path, _AUTO_REVIEW_SLOT_DIR)
 
 
 def _pid_alive(pid):
@@ -6097,8 +6784,8 @@ def _pid_alive(pid):
         return False
 
 
-def _auto_review_slot():
-    """Reserve one of AUTO_REVIEW_MAX_CONCURRENT review slots, or None.
+def _review_slot_acquire(slot_dir, max_concurrent):
+    """Reserve one of `max_concurrent` review slots in `slot_dir`, or None.
 
     One detached reviewer per finished job is unbounded fan-out: a burst of
     successes used to spawn a reviewer each, every one making its own model
@@ -6106,12 +6793,12 @@ def _auto_review_slot():
     bound holds across worker processes and stale slots (crashed reviewers) are
     reclaimed. The reviewer deletes its own slot when it exits."""
     try:
-        os.makedirs(_AUTO_REVIEW_SLOT_DIR, mode=0o700, exist_ok=True)
-        os.chmod(_AUTO_REVIEW_SLOT_DIR, 0o700)
+        os.makedirs(slot_dir, mode=0o700, exist_ok=True)
+        os.chmod(slot_dir, 0o700)
     except OSError:
         return None
-    for i in range(AUTO_REVIEW_MAX_CONCURRENT):
-        path = os.path.join(_AUTO_REVIEW_SLOT_DIR, "slot-%d" % i)
+    for i in range(max(1, max_concurrent)):
+        path = os.path.join(slot_dir, "slot-%d" % i)
         for attempt in (0, 1):
             try:
                 fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
@@ -6133,6 +6820,10 @@ def _auto_review_slot():
             except OSError:
                 break
     return None
+
+
+def _auto_review_slot():
+    return _review_slot_acquire(_AUTO_REVIEW_SLOT_DIR, AUTO_REVIEW_MAX_CONCURRENT)
 
 
 def _auto_review_slot_set_pid(slot, pid):
@@ -6206,6 +6897,548 @@ def cmd_auto_review(args):
     return 0
 
 
+# ---------- interaction review (learned instructions) ----------
+#
+# Each completed chat turn appends a compact, bounded record (request, outcome,
+# errors, model) to state/interactions.jsonl. In the background a separate free
+# model reviews pending records and maintains a small list of learned
+# instructions in state/learned_instructions.json. The app injects those
+# instructions into every agent turn (AgentContext), so a correction or a
+# recurring failure sticks across sessions. Silent and bounded: no queue job, no
+# inbox notice, no transcripts; sensitive records only ever go to a local/LAN
+# reviewer (auto_review_pick enforces that from the record's sensitive flag).
+
+INTERACTIONS_PATH = os.path.join(STATE_DIR, "interactions.jsonl")
+LEARNED_INSTRUCTIONS_PATH = os.path.join(STATE_DIR, "learned_instructions.json")
+INTERACTION_REVIEW_STATE_PATH = os.path.join(STATE_DIR, "interaction_review.json")
+INTERACTION_MAX_RECORDS = 200
+INTERACTION_BATCH = 20
+INTERACTION_TEXT_CHARS = 400
+INTERACTION_REVIEW_MAX_OUTPUT_TOKENS = 400
+INTERACTION_REVIEW_TIMEOUT = 300
+INTERACTION_REVIEW_MIN_INTERVAL = 120.0
+INTERACTION_REVIEW_MAX_CONCURRENT = 1
+LEARNED_MAX_INSTRUCTIONS = 30
+LEARNED_MAX_CHARS = 280
+LEARNED_MAX_BYTES = 8000
+LEARNED_VERSION = 1
+_INTERACTION_REVIEW_SLOT_DIR = os.path.join(STATE_DIR, "interaction_review_slots")
+_INTERACTION_REVIEW_SLOT_ENV = "COWCAT_AI_INTERACTION_REVIEW_SLOT"
+
+_SECRET_PATTERNS = (
+    re.compile(r"\bsk-[A-Za-z0-9_-]{12,}\b"),
+    re.compile(r"\bAIza[0-9A-Za-z_-]{20,}\b"),
+    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
+    re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{8,}"),
+    re.compile(r"(?i)\b(?:api[_-]?key|access[_-]?token|secret|password)"
+               r"\s*[:=]\s*\S+"),
+)
+_EMAIL_RE = re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b")
+
+
+def interaction_review_enabled():
+    """Background interaction review shares the auto-review switch; it can be
+    disabled on its own with COWCAT_AI_INTERACTION_REVIEW=0. Installed app home
+    only - checkouts and tests never spawn background work."""
+    raw = os.environ.get("COWCAT_AI_INTERACTION_REVIEW", "").strip().lower()
+    if raw in ("0", "false", "off", "no"):
+        return False
+    if raw in ("1", "true", "on", "yes"):
+        return _AUTO_REVIEW_HARDCODED
+    return auto_review_enabled()
+
+
+def _compact_interaction_text(value, limit=INTERACTION_TEXT_CHARS):
+    if not isinstance(value, str):
+        return ""
+    text = " ".join(value.split())
+    for pat in _SECRET_PATTERNS:
+        text = pat.sub("[redacted]", text)
+    text = _EMAIL_RE.sub("[email]", text)
+    if len(text) > limit:
+        text = text[:limit] + "\u2026"
+    return text
+
+
+def sanitize_interaction(raw):
+    """Validate and bound one app-supplied interaction record, or None."""
+    if not isinstance(raw, dict):
+        return None
+    rec = {
+        "id": _compact_interaction_text(raw.get("id"), 64)
+        or "i" + secrets.token_hex(6),
+        "ts": _compact_interaction_text(raw.get("ts") or now_iso(), 40),
+        "workspace": _compact_interaction_text(
+            raw.get("workspace") or workspace_label(), 80),
+        "session": _compact_interaction_text(raw.get("session"), 64),
+        "provider": _compact_interaction_text(raw.get("provider"), 40),
+        "model": canonical_model(
+            _compact_interaction_text(raw.get("model"), 120)),
+        "status": _compact_interaction_text(raw.get("status") or "ok", 40),
+        "request": _compact_interaction_text(raw.get("request")),
+        "outcome": _compact_interaction_text(raw.get("outcome")),
+        "error": _compact_interaction_text(raw.get("error")),
+        "tool_errors": [],
+        "sensitive": bool(raw.get("sensitive")) or sensitive_mode(),
+    }
+    tool_errors = raw.get("tool_errors")
+    if isinstance(tool_errors, list):
+        for item in tool_errors[:3]:
+            cleaned = _compact_interaction_text(item, 200)
+            if cleaned:
+                rec["tool_errors"].append(cleaned)
+    if not (rec["request"] or rec["outcome"] or rec["error"]
+            or rec["tool_errors"]):
+        return None
+    return rec
+
+
+def load_interactions():
+    rows = []
+    try:
+        with open(INTERACTIONS_PATH, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(rec, dict) and rec.get("id"):
+                    rows.append(rec)
+    except OSError:
+        pass
+    return rows
+
+
+def record_interaction(raw):
+    """Append one compact interaction record to the bounded local log."""
+    rec = sanitize_interaction(raw)
+    if rec is None:
+        return None
+    with state_lock():
+        rows = [r for r in load_interactions() if r.get("id") != rec["id"]]
+        rows.append(rec)
+        rows = rows[-INTERACTION_MAX_RECORDS:]
+        os.makedirs(STATE_DIR, exist_ok=True)
+        tmp = "%s.%d.tmp" % (INTERACTIONS_PATH, os.getpid())
+        fd = os.open(tmp, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            try:
+                os.fchmod(f.fileno(), 0o600)
+            except OSError:
+                pass
+            for row in rows:
+                f.write(json.dumps(row, separators=(",", ":")) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, INTERACTIONS_PATH)
+        try:
+            dir_fd = os.open(os.path.dirname(INTERACTIONS_PATH) or ".",
+                             os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+        except OSError:
+            pass
+    return rec
+
+
+def _clean_instruction_text(value):
+    if not isinstance(value, str):
+        return ""
+    text = " ".join(value.split()).strip()
+    if not text:
+        return ""
+    if any(pat.search(text) for pat in _SECRET_PATTERNS) or _EMAIL_RE.search(text):
+        return ""  # never learn secrets or PII as a standing instruction
+    if len(text) > LEARNED_MAX_CHARS:
+        text = text[:LEARNED_MAX_CHARS - 1].rstrip() + "\u2026"
+    return text
+
+
+def load_learned_instructions():
+    """Read the bounded learned-instruction store (never raises)."""
+    raw = load_json(LEARNED_INSTRUCTIONS_PATH, {})
+    if not isinstance(raw, dict):
+        raw = {}
+    out = {"version": LEARNED_VERSION,
+           "updated": str(raw.get("updated") or "")[:40],
+           "instructions": [], "reviewed": []}
+    seen = set()
+    raw_instructions = raw.get("instructions")
+    for item in raw_instructions if isinstance(raw_instructions, list) else []:
+        if not isinstance(item, dict):
+            continue
+        text = _clean_instruction_text(item.get("text"))
+        key = text.lower()
+        if not text or key in seen:
+            continue
+        seen.add(key)
+        ident = str(item.get("id") or "").strip()[:24] \
+            or ("k" + secrets.token_hex(4))
+        created = str(item.get("created") or now_iso())[:40]
+        out["instructions"].append({
+            "id": ident, "text": text, "created": created,
+            "updated": str(item.get("updated") or created)[:40],
+        })
+    out["instructions"] = out["instructions"][-LEARNED_MAX_INSTRUCTIONS:]
+    raw_reviewed = raw.get("reviewed")
+    for rid in raw_reviewed if isinstance(raw_reviewed, list) else []:
+        if isinstance(rid, str) and rid and rid not in out["reviewed"]:
+            out["reviewed"].append(rid)
+    out["reviewed"] = out["reviewed"][-INTERACTION_MAX_RECORDS:]
+    return out
+
+
+def save_learned_instructions(data):
+    """Write the learned-instruction store, enforcing count and byte caps."""
+    data = dict(data or {})
+    instructions = []
+    seen = set()
+    raw_instructions = data.get("instructions")
+    for item in raw_instructions if isinstance(raw_instructions, list) else []:
+        if not isinstance(item, dict):
+            continue
+        text = _clean_instruction_text(item.get("text"))
+        if not text or text.lower() in seen:
+            continue
+        seen.add(text.lower())
+        created = str(item.get("created") or now_iso())[:40]
+        instructions.append({
+            "id": str(item.get("id") or "").strip()[:24]
+            or ("k" + secrets.token_hex(4)),
+            "text": text, "created": created,
+            "updated": str(item.get("updated") or created)[:40],
+        })
+    data = {"version": LEARNED_VERSION, "updated": now_iso(),
+            "instructions": instructions[-LEARNED_MAX_INSTRUCTIONS:],
+            "reviewed": [r for r in data.get("reviewed") or []
+                         if isinstance(r, str) and r][
+                             -INTERACTION_MAX_RECORDS:]}
+    while len(data["instructions"]) > 1:
+        encoded = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        if len(encoded) <= LEARNED_MAX_BYTES:
+            break
+        data["instructions"].pop(0)
+    with state_lock():
+        save_json(LEARNED_INSTRUCTIONS_PATH, data)
+    return data
+
+
+def parse_interaction_review(text):
+    """Validated reviewer delta: {"add", "update", "remove"} or None."""
+    if not isinstance(text, str):
+        return None
+    raw = text.strip()
+    if not raw:
+        return None
+    candidates = [raw]
+    fence = re.search(r"```(?:json)?\s*(.*?)```", raw, re.S | re.I)
+    if fence:
+        candidates.insert(0, fence.group(1).strip())
+    brace = re.search(r"\{.*\}", raw, re.S)
+    if brace:
+        candidates.append(brace.group(0))
+    for cand in candidates:
+        try:
+            obj = json.loads(cand)
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(obj, dict):
+            continue
+        if not any(k in obj for k in ("add", "update", "remove")):
+            continue
+        add = obj.get("add") or []
+        upd = obj.get("update") or []
+        rem = obj.get("remove") or []
+        if not all(isinstance(v, list) for v in (add, upd, rem)):
+            continue
+        return {"add": add, "update": upd, "remove": rem}
+    return None
+
+
+def apply_learned_instructions(data, update):
+    """Apply a validated delta to the store. Returns (data, counts)."""
+    rows = [dict(i) for i in (data.get("instructions") or [])
+            if isinstance(i, dict) and i.get("id")]
+    counts = {"add": 0, "update": 0, "remove": 0}
+    if not isinstance(update, dict):
+        return data, counts
+    by_id = {i["id"]: i for i in rows}
+    removed = set()
+    for rid in update.get("remove") or []:
+        if isinstance(rid, str) and rid in by_id:
+            removed.add(rid)
+    rows = [r for r in rows if r["id"] not in removed]
+    counts["remove"] = len(removed)
+    for item in update.get("update") or []:
+        if not isinstance(item, dict):
+            continue
+        rid = str(item.get("id") or "")
+        text = _clean_instruction_text(item.get("text"))
+        if rid in by_id and rid not in removed and text \
+                and by_id[rid]["text"].lower() != text.lower():
+            by_id[rid]["text"] = text
+            by_id[rid]["updated"] = now_iso()
+            counts["update"] += 1
+    existing = {r["text"].lower() for r in rows}
+    for item in update.get("add") or []:
+        raw_text = item if isinstance(item, str) \
+            else item.get("text") if isinstance(item, dict) else ""
+        text = _clean_instruction_text(raw_text)
+        if not text or text.lower() in existing:
+            continue
+        rows.append({"id": "k" + secrets.token_hex(4), "text": text,
+                     "created": now_iso(), "updated": now_iso()})
+        existing.add(text.lower())
+        counts["add"] += 1
+    data = dict(data or {})
+    data["instructions"] = rows[-LEARNED_MAX_INSTRUCTIONS:]
+    return data, counts
+
+
+def interaction_review_prompt(instructions, interactions):
+    """Compact reviewer prompt: current rules plus recent bounded records."""
+    current = instructions.get("instructions") or []
+    lines = [
+        "You maintain durable behavior instructions for an AI coding assistant.",
+        "Review RECENT INTERACTIONS (request, outcome, errors). Reply with ONLY "
+        "one JSON object: {\"add\": [\"...\"], \"update\": "
+        "[{\"id\": \"...\", \"text\": \"...\"}], \"remove\": [\"...\"]}.",
+        "Rules: add or update a rule ONLY when it would prevent a recurring "
+        "failure or a user correction. Each rule <= %d chars, general, testable, "
+        "no secrets, names, emails, transcript quotes or paths. No duplicate of "
+        "an existing rule - update it instead. Return empty arrays when nothing "
+        "new was learned." % LEARNED_MAX_CHARS,
+        "",
+        "CURRENT INSTRUCTIONS:",
+    ]
+    if current:
+        for item in current:
+            lines.append("- [%s] %s" % (item.get("id"), item.get("text")))
+    else:
+        lines.append("(none)")
+    lines += ["", "RECENT INTERACTIONS:"]
+    shown = 0
+    budget = 6000
+    used = sum(len(line) + 1 for line in lines)
+    for rec in interactions:
+        parts = ["[%s]" % rec.get("id", ""),
+                 "model=%s" % (rec.get("model") or "?"),
+                 "status=%s" % (rec.get("status") or "ok")]
+        if rec.get("request"):
+            parts.append("request=%r" % rec["request"])
+        if rec.get("error"):
+            parts.append("error=%r" % rec["error"])
+        if rec.get("tool_errors"):
+            parts.append("tool_errors=%r" % rec["tool_errors"])
+        if rec.get("outcome"):
+            parts.append("outcome=%r" % rec["outcome"])
+        line = "- " + " ".join(parts)
+        if len(line) > 500:
+            line = line[:500] + "\u2026"
+        if shown and used + len(line) + 1 > budget:
+            break
+        lines.append(line)
+        used += len(line) + 1
+        shown += 1
+    lines += ["", "Return only the JSON object."]
+    return "\n".join(lines)
+
+
+def _interaction_review_pick(reg, records):
+    """(provider, entry), sensitive for the reviewer, using auto-review's
+    picker so own-hardware preference and local-only sensitive rules apply."""
+    last_model = ""
+    for rec in reversed(records):
+        if rec.get("model"):
+            last_model = rec["model"]
+            break
+    sensitive = sensitive_mode() or any(r.get("sensitive") for r in records)
+    provider, entry = auto_review_pick(
+        reg, {"model": last_model, "sensitive": sensitive})
+    return (provider, entry), sensitive
+
+
+def interaction_review_job(force=False, invoke=None):
+    """Review pending interactions into learned instructions. Never raises for
+    reviewer/parse failures; returns a small summary dict."""
+    data = load_learned_instructions()
+    reviewed = set(data.get("reviewed") or [])
+    pending = [r for r in load_interactions() if r.get("id") not in reviewed]
+    pending = pending[:INTERACTION_BATCH]
+    if not pending:
+        return {"reviewed": 0, "skipped": "empty"}
+    try:
+        reg = load_registry_strict()
+    except SystemExit:
+        return {"reviewed": 0, "skipped": "registry"}
+    (provider, entry), sensitive = _interaction_review_pick(reg, pending)
+    if not entry:
+        return {"reviewed": 0, "skipped": "no_reviewer"}
+    reviewer = entry.get("name") or entry.get("id") or ""
+    prompt = interaction_review_prompt(data, pending)
+    ws = pending[-1].get("workspace") or workspace_label()
+    if invoke is None:
+        text = _auto_review_invoke(
+            provider, reviewer, prompt, ws, sensitive,
+            max_output_tokens=INTERACTION_REVIEW_MAX_OUTPUT_TOKENS,
+            timeout=INTERACTION_REVIEW_TIMEOUT)
+    else:
+        text = invoke(provider, reviewer, prompt, ws, sensitive)
+    update = parse_interaction_review(text)
+    if update is None:
+        return {"reviewed": 0, "skipped": "unparsed"}
+    data, counts = apply_learned_instructions(data, update)
+    ids = [r["id"] for r in pending]
+    seen = list(data.get("reviewed") or [])
+    for rid in ids:
+        if rid not in seen:
+            seen.append(rid)
+    data["reviewed"] = seen[-INTERACTION_MAX_RECORDS:]
+    save_learned_instructions(data)
+    return {"reviewed": len(ids), "reviewer": canonical_model(reviewer),
+            "add": counts["add"], "update": counts["update"],
+            "remove": counts["remove"]}
+
+
+def interaction_review_due(now=None, force=False):
+    if force:
+        return True
+    now = time.time() if now is None else now
+    # Cheap interval check first: every completed turn calls this, so the
+    # common not-due path must not scan the interaction log.
+    last = _interaction_review_last_launch()
+    if last > 0 and (now - last) < INTERACTION_REVIEW_MIN_INTERVAL:
+        return False
+    reviewed = set(load_learned_instructions().get("reviewed") or [])
+    return any(r.get("id") not in reviewed for r in load_interactions())
+
+
+def _interaction_review_last_launch():
+    raw = load_json(INTERACTION_REVIEW_STATE_PATH, {})
+    if isinstance(raw, dict):
+        try:
+            return float(raw.get("last_launch") or 0.0)
+        except (TypeError, ValueError):
+            return 0.0
+    return 0.0
+
+
+def _mark_interaction_review_launched(timestamp=None):
+    with state_lock():
+        save_json(INTERACTION_REVIEW_STATE_PATH,
+                  {"last_launch": timestamp if timestamp is not None
+                   else time.time()})
+
+
+def _interaction_review_launch(env=None, spawn=None, force=False):
+    """Spawn the detached interaction reviewer when due. Silent: no queue
+    entry, no inbox notification, no output. Never raises."""
+    if not interaction_review_enabled():
+        return False
+    if not interaction_review_due(force=force):
+        return False
+    slot = _review_slot_acquire(_INTERACTION_REVIEW_SLOT_DIR,
+                                INTERACTION_REVIEW_MAX_CONCURRENT)
+    if slot is None:
+        return False
+    try:
+        try:
+            _mark_interaction_review_launched()
+        except OSError:
+            pass
+        cmd = [sys.executable, "-B", os.path.abspath(__file__),
+               "interaction-review"]
+        child_env = dict(env if env is not None else os.environ)
+        child_env[_INTERACTION_REVIEW_SLOT_ENV] = slot["path"]
+        if spawn is not None:
+            spawn(cmd, child_env)
+            _auto_review_slot_set_pid(slot, os.getpid())
+        else:
+            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL,
+                                    start_new_session=True, close_fds=True,
+                                    env=child_env)
+            _auto_review_slot_set_pid(slot, proc.pid)
+        return True
+    except Exception:  # noqa: BLE001 - review must never break a turn
+        _auto_review_slot_release(slot)
+        return False
+
+
+_INTERACTION_REVIEW_CHECK_AT = {"at": 0.0}
+INTERACTION_REVIEW_CHECK_SECONDS = 30.0
+
+
+def schedule_interaction_review_if_due():
+    """Idle-runner hook: launch a bounded interaction review when due. The
+    check itself is throttled so the idle loop does not re-read state every
+    tick."""
+    now = time.time()
+    if now - _INTERACTION_REVIEW_CHECK_AT["at"] < INTERACTION_REVIEW_CHECK_SECONDS:
+        return False
+    _INTERACTION_REVIEW_CHECK_AT["at"] = now
+    return _interaction_review_launch()
+
+
+def cmd_record_interaction(args):
+    raw_text = getattr(args, "data", None)
+    if raw_text is None:
+        raw_text = sys.stdin.read(65536) if not sys.stdin.isatty() else ""
+    try:
+        raw = json.loads(raw_text or "")
+    except ValueError:
+        fail(EXIT_FAIL, "bad_json",
+             "record-interaction expects a JSON object on stdin or --data")
+    rec = record_interaction(raw)
+    if rec is None:
+        fail(EXIT_FAIL, "bad_record", "interaction record had no usable fields")
+    launched = False
+    try:
+        launched = _interaction_review_launch()
+    except Exception:  # noqa: BLE001
+        launched = False
+    if getattr(args, "json", False):
+        print(json.dumps({"recorded": True, "id": rec["id"],
+                          "review_launched": launched}, indent=2))
+    return 0
+
+
+def cmd_interaction_review(args):
+    # Detached internal command: silent by default (never prints to a user
+    # surface); exit 0 whether or not anything was learned.
+    slot_path = os.environ.get(_INTERACTION_REVIEW_SLOT_ENV)
+    force = bool(getattr(args, "force", False))
+    try:
+        if not force and not interaction_review_enabled():
+            # Checkouts/tests and disabled settings never call a model, even
+            # when the command is invoked directly; --force is the manual
+            # override.
+            summary = {"reviewed": 0, "skipped": "disabled"}
+        elif getattr(args, "if_due", False) and not force \
+                and not interaction_review_due():
+            summary = {"reviewed": 0, "skipped": "not_due"}
+        else:
+            summary = interaction_review_job(force=force)
+    except Exception:  # noqa: BLE001
+        summary = {"reviewed": 0, "skipped": "error"}
+    finally:
+        if slot_path and _review_slot_is_ours(
+                slot_path, _INTERACTION_REVIEW_SLOT_DIR):
+            try:
+                os.remove(slot_path)
+            except OSError:
+                pass
+    if getattr(args, "json", False):
+        print(json.dumps(summary, indent=2))
+    return 0
+
+
 # ---------- commands: maintenance ----------
 
 PROBE_CACHE_PATH = os.path.join(STATE_DIR, "gemini_probe.json")
@@ -6248,9 +7481,11 @@ def _default_registry_entry(m, tier="free"):
         "in": cap_in,
         "out": cap_out,
         "context": cap_in,
+        # Gemini API serves function calling for flash-lite and Gemma too;
+        # the old `fam != "gemini-flash-lite"` default wrongly rejected them
+        # whenever a caller used dispatch --needs tools.
         "capabilities": {"text": True, "vision": True,
-                         "tools": fam != "gemini-flash-lite",
-                         "json": True, "stream": True},
+                         "tools": True, "json": True, "stream": True},
         "speed": "fast" if lite else "balanced",
         "strengths": (["chat", "summarization", "extraction", "polling"]
                       if lite else ["chat", "code", "reasoning"]),
@@ -6268,7 +7503,7 @@ def _fetch_all_models(key):
         url = API_BASE + "?pageSize=1000" + (
             "&pageToken=" + urllib.parse.quote(token) if token else "")
         req = urllib.request.Request(url, headers={"x-goog-api-key": key})
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with _http_open(req, 30) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         models += data.get("models", [])
         token = data.get("nextPageToken")
@@ -6282,7 +7517,7 @@ def _probe_http(url, key, cfg, timeout):
     req = urllib.request.Request(
         url, data=json.dumps(body).encode("utf-8"),
         headers={"Content-Type": "application/json", "x-goog-api-key": key})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with _http_open(req, timeout) as resp:
         resp.read()
 
 
@@ -6399,7 +7634,7 @@ def _assist_registry_entries(added, reg, probes, hint, key, extra=()):
                     url, data=json.dumps(body).encode("utf-8"),
                     headers={"Content-Type": "application/json",
                              "x-goog-api-key": key})
-                with urllib.request.urlopen(req, timeout=60) as resp:
+                with _http_open(req, 60) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
                 parts = ((data.get("candidates") or [{}])[0]
                          .get("content", {}).get("parts") or [])
@@ -6520,19 +7755,6 @@ OPEN_NET_EXCLUDE_HINTS = ("embed", "rerank", "whisper", "tts",
                           "moderation", "guard", "dall-e", "stable-diffusion")
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """Refuse redirects on key-bearing requests: urllib copies headers to the
-    redirect target, which would forward a bearer token to another host."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        raise urllib.error.HTTPError(req.full_url, code,
-                                     "redirect refused (%s)" % newurl,
-                                     headers, fp)
-
-
-_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirect)
-
-
 def _open_net_allowed(base):
     """WAN endpoints must be https; plain http only for loopback (tests)."""
     parsed = urllib.parse.urlparse(base or "")
@@ -6566,37 +7788,377 @@ def _open_net_headers(endpoint):
     return headers
 
 
+def _open_net_tokens_field(endpoint):
+    """Completion-cap field name for an OpenAI-compatible endpoint.
+
+    Groq and Cerebras deprecate `max_tokens` in favour of
+    `max_completion_tokens`; other WAN providers keep `max_tokens`. An explicit
+    registry `max_tokens_field` wins so new quirks need no code change."""
+    endpoint = endpoint or {}
+    field = str(endpoint.get("max_tokens_field") or "").strip()
+    if field in ("max_tokens", "max_completion_tokens"):
+        return field
+    if str(endpoint.get("id") or "").lower() in _OPEN_NET_MAX_COMPLETION_TOKEN_ENDPOINTS:
+        return "max_completion_tokens"
+    return "max_tokens"
+
+
+def _open_net_number(value):
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if number != number or number in (float("inf"), float("-inf")):
+        return None
+    return number
+
+
+def _open_net_first_number(*values):
+    for value in values:
+        number = _open_net_number(value)
+        if number is not None:
+            return number
+    return None
+
+
+def _open_net_first_int(*values):
+    for value in values:
+        if isinstance(value, bool):
+            continue
+        try:
+            number = int(value)
+        except (TypeError, ValueError):
+            continue
+        if number > 0:
+            return number
+    return None
+
+
+def _open_net_rows(data):
+    """Rows from OpenAI-style, Together-style and bare-list catalogues."""
+    if isinstance(data, list):
+        return [row for row in data if isinstance(row, dict)]
+    if isinstance(data, dict):
+        for key in ("data", "models", "results"):
+            rows = data.get(key)
+            if isinstance(rows, list):
+                return [row for row in rows if isinstance(row, dict)]
+        if data.get("id") or data.get("name"):
+            return [data]
+    return []
+
+
+def _open_net_live_providers(row):
+    providers = row.get("providers") if isinstance(row, dict) else None
+    if not isinstance(providers, list):
+        return []
+    rows = [p for p in providers if isinstance(p, dict)]
+    live = [p for p in rows
+            if str(p.get("status") or "live").lower()
+            in ("live", "ok", "available", "ready")]
+    return live or rows
+
+
+def _open_net_flag(flags, keys):
+    if not isinstance(flags, dict):
+        return None
+    values = [flags[key] for key in keys if isinstance(flags.get(key), bool)]
+    return any(values) if values else None
+
+
+def _open_net_string_list(value):
+    if not isinstance(value, list):
+        return None
+    return [str(item) for item in value if isinstance(item, (str, int, float))]
+
+
+def _open_net_params(value):
+    if isinstance(value, list):
+        return [str(item) for item in value]
+    if isinstance(value, dict):
+        return [str(key) for key, enabled in value.items() if enabled is True]
+    return None
+
+
+def _open_net_pricing(raw, discount=None):
+    """Normalize a provider's pricing to USD per token.
+
+    OpenRouter/Groq/Cerebras publish per-token `prompt`/`completion` strings;
+    Together, DeepInfra and Hugging Face providers publish USD per million under
+    `input`/`output` or `input_tokens`/`output_tokens`."""
+    if not isinstance(raw, dict):
+        return {}
+    if raw.get("prompt") is not None or raw.get("completion") is not None:
+        prompt = _open_net_first_number(raw.get("prompt"))
+        completion = _open_net_first_number(raw.get("completion"))
+        cache = _open_net_first_number(raw.get("input_cache_read"),
+                                       raw.get("cache_read"))
+    else:
+        prompt = _open_net_first_number(raw.get("input"),
+                                        raw.get("input_tokens"))
+        completion = _open_net_first_number(raw.get("output"),
+                                            raw.get("output_tokens"))
+        cache = _open_net_first_number(raw.get("input_cache_read"),
+                                       raw.get("cache_read"),
+                                       raw.get("cache_read_tokens"),
+                                       raw.get("cached_input"))
+        if prompt is not None:
+            prompt /= 1e6
+        if completion is not None:
+            completion /= 1e6
+        if cache is not None:
+            cache /= 1e6
+    cut = _open_net_number(discount)
+    if cut is not None and 0.0 <= cut <= 1.0:
+        scale = 1.0 - cut
+        if prompt is not None:
+            prompt *= scale
+        if completion is not None:
+            completion *= scale
+        if cache is not None:
+            cache *= scale
+    out = {}
+    if prompt is not None and prompt >= 0:
+        out["prompt"] = prompt
+    if completion is not None and completion >= 0:
+        out["completion"] = completion
+    if cache is not None and cache >= 0:
+        out["input_cache_read"] = cache
+    return out
+
+
+def _open_net_provider_pricing(providers):
+    inputs, outputs, caches = [], [], []
+    for provider in providers:
+        raw = provider.get("pricing") if isinstance(provider, dict) else None
+        if not isinstance(raw, dict):
+            continue
+        pin = _open_net_first_number(raw.get("input"), raw.get("input_tokens"))
+        pout = _open_net_first_number(raw.get("output"), raw.get("output_tokens"))
+        cache = _open_net_first_number(raw.get("input_cache_read"),
+                                       raw.get("cache_read"),
+                                       raw.get("cache_read_tokens"),
+                                       raw.get("cached_input"))
+        if pin is not None:
+            inputs.append(pin)
+        if pout is not None:
+            outputs.append(pout)
+        if cache is not None:
+            caches.append(cache)
+    if not (inputs or outputs or caches):
+        if any(isinstance(p, dict) and p.get("is_free") is True
+               for p in providers):
+            return {"prompt": 0.0, "completion": 0.0}
+        return {}
+    return _open_net_pricing({
+        "input": min(inputs) if inputs else None,
+        "output": min(outputs) if outputs else None,
+        "input_cache_read": min(caches) if caches else None,
+    })
+
+
+def _open_net_provider_capability(providers, bool_key, param_keys):
+    explicit = [p.get(bool_key) for p in providers
+                if isinstance(p.get(bool_key), bool)]
+    if explicit:
+        return any(explicit)
+    lists = [_open_net_params(p.get("supported_parameters")) for p in providers]
+    lists = [set(str(x).lower() for x in values) for values in lists if values]
+    if not lists:
+        return None
+    if any(values & param_keys for values in lists):
+        return True
+    return False if len(lists) == len(providers) else None
+
+
+def _open_net_model_meta(row, endpoint_id=None):
+    """Normalize one provider catalogue row for dispatch and capability checks."""
+    if not isinstance(row, dict):
+        return None
+    mid = str(row.get("id") or row.get("name") or "").strip()
+    if not mid:
+        return None
+    arch = row.get("architecture") if isinstance(row.get("architecture"), dict) else {}
+    providers = _open_net_live_providers(row)
+    limits = row.get("limits") if isinstance(row.get("limits"), dict) else {}
+    metadata = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+    caps = row.get("capabilities") if isinstance(row.get("capabilities"), dict) else {}
+    model_type = str(row.get("type") or "").strip().lower() or None
+    tags = _open_net_string_list(metadata.get("tags") or row.get("tags")) or []
+    tag_set = {tag.lower() for tag in tags}
+    if not model_type and tags:
+        model_type = tags[0].lower()
+
+    params = _open_net_params(row.get("supported_parameters"))
+    features = _open_net_string_list(row.get("supported_features"))
+    params_from_providers = []
+    for provider in providers:
+        params_from_providers.extend(
+            _open_net_params(provider.get("supported_parameters")) or [])
+    if params_from_providers:
+        params = sorted(set((params or []) + params_from_providers))
+
+    reported = {}
+
+    def put_flag(name, value):
+        if isinstance(value, bool):
+            reported[name] = value
+
+    put_flag("tools", _open_net_flag(
+        caps, ("tools", "function_calling", "tool_calling")))
+    put_flag("json", _open_net_flag(
+        caps, ("structured_outputs", "structured_output",
+               "response_format", "json_mode")))
+    put_flag("vision", _open_net_flag(caps, ("vision",)))
+    put_flag("stream", _open_net_flag(caps, ("streaming", "stream")))
+    if "tools" not in reported and providers:
+        put_flag("tools", _open_net_provider_capability(
+            providers, "supports_tools", _OPEN_NET_TOOL_FEATURES))
+    if "json" not in reported and providers:
+        put_flag("json", _open_net_provider_capability(
+            providers, "supports_structured_output", _OPEN_NET_JSON_FEATURES))
+    if features is not None:
+        feature_set = {str(x).lower() for x in features}
+        if "tools" not in reported:
+            put_flag("tools", bool(feature_set & _OPEN_NET_TOOL_FEATURES))
+        if "json" not in reported:
+            put_flag("json", bool(feature_set & _OPEN_NET_JSON_FEATURES))
+    if params is not None:
+        param_set = {str(x).lower() for x in params}
+        if "tools" not in reported:
+            put_flag("tools", bool(param_set & _OPEN_NET_TOOL_FEATURES))
+        if "json" not in reported:
+            put_flag("json", bool(param_set & _OPEN_NET_JSON_FEATURES))
+
+    provider_contexts = [_open_net_first_int(p.get("context_length"))
+                         for p in providers]
+    provider_contexts = [n for n in provider_contexts if n]
+    context = _open_net_first_int(
+        row.get("context_length"),
+        row.get("context_window"),
+        row.get("max_context_length"),
+        row.get("max_model_len"),
+        limits.get("max_context_length"),
+        limits.get("max_context_window_tokens"),
+        metadata.get("context_length"),
+        min(provider_contexts) if provider_contexts else None,
+        (row.get("top_provider") or {}).get("context_length")
+        if isinstance(row.get("top_provider"), dict) else None,
+    )
+    provider_outputs = [_open_net_first_int(p.get("max_completion_tokens"))
+                        for p in providers]
+    provider_outputs = [n for n in provider_outputs if n]
+    max_out = _open_net_first_int(
+        row.get("max_completion_tokens"),
+        row.get("max_output_length"),
+        row.get("max_output_tokens"),
+        limits.get("max_completion_tokens"),
+        limits.get("max_output_tokens"),
+        metadata.get("max_tokens"),
+        min(provider_outputs) if provider_outputs else None,
+    )
+    # DeepInfra restates the context ceiling in `max_tokens`; that is not an
+    # output budget when the two are equal.
+    if max_out and context and max_out >= context:
+        max_out = None
+
+    inputs = arch.get("input_modalities")
+    if not isinstance(inputs, list):
+        inputs = row.get("input_modalities")
+    outputs = arch.get("output_modalities")
+    if not isinstance(outputs, list):
+        outputs = row.get("output_modalities")
+    inputs = list(inputs) if isinstance(inputs, list) else None
+    outputs = list(outputs) if isinstance(outputs, list) else None
+    modality = arch.get("modality") or row.get("modality")
+    modality = str(modality) if modality else None
+
+    if inputs is None and caps:
+        if caps.get("vision") is True:
+            inputs = ["text", "image"]
+        elif caps.get("completion_chat") or caps.get("completion_fim"):
+            inputs = ["text"]
+    if outputs is None and caps \
+            and (caps.get("completion_chat") or caps.get("completion_fim")):
+        outputs = ["text"]
+    if inputs is None and tag_set:
+        if tag_set & {"vision", "vlm"}:
+            inputs = ["text", "image"]
+        elif "stt" in tag_set:
+            inputs = ["audio"]
+        elif tag_set & {"chat", "embed", "tts"}:
+            inputs = ["text"]
+    if outputs is None and tag_set:
+        if "image-gen" in tag_set:
+            outputs = ["image"]
+        elif "video-gen" in tag_set:
+            outputs = ["video"]
+        elif "tts" in tag_set:
+            outputs = ["audio"]
+        elif "embed" in tag_set:
+            outputs = ["embeddings"]
+        elif "stt" in tag_set:
+            outputs = ["text"]
+        elif tag_set & {"chat", "vlm"}:
+            outputs = ["text"]
+    if model_type in ("embedding", "embed"):
+        outputs = outputs or ["embeddings"]
+        modality = modality or "embedding"
+    elif model_type in ("image", "image-gen", "image-generation"):
+        outputs = outputs or ["image"]
+        modality = modality or "image"
+    elif model_type in ("tts", "audio", "audio-gen"):
+        outputs = outputs or ["audio"]
+        modality = modality or "audio"
+    elif model_type in ("stt", "transcription"):
+        modality = modality or "transcription"
+    elif model_type in ("rerank", "reranker", "moderation", "guard",
+                        "video-gen"):
+        modality = modality or model_type
+    elif model_type in ("chat", "vlm", "language", "text"):
+        outputs = outputs or ["text"]
+        modality = modality or "text"
+
+    pricing = {}
+    if isinstance(metadata.get("pricing"), dict) and metadata.get("pricing"):
+        pricing = _open_net_pricing(metadata.get("pricing"),
+                                    metadata.get("discount"))
+    elif isinstance(row.get("pricing"), dict) and row.get("pricing"):
+        pricing = _open_net_pricing(row.get("pricing"))
+    elif providers:
+        pricing = _open_net_provider_pricing(providers)
+
+    return {
+        "context_length": context,
+        "max_output_tokens": max_out,
+        "input_modalities": inputs,
+        "output_modalities": outputs,
+        "modality": modality,
+        "pricing": pricing,
+        "supported_parameters": params,
+        "supported_features": features,
+        "reported_capabilities": reported or None,
+        "model_type": model_type,
+        "n_ctx": (row.get("meta") or {}).get("n_ctx")
+        if isinstance(row.get("meta"), dict) else None,
+    }
+
+
 def probe_open_network(endpoint, timeout=4):
     """WAN probe that costs nothing: one /models GET, no generation."""
     base = endpoint["base_url"].rstrip("/")
     if not _open_net_allowed(base):
         return {"status": -1, "kind": "insecure_url", "models": [], "ms": 0,
                 "detail": "endpoint must be https (http only for loopback)"}
-    req = urllib.request.Request(base + "/models",
+    url = _probe_models_url(base, endpoint.get("models_path"))
+    req = urllib.request.Request(url,
                                  headers=_open_net_headers(endpoint))
     t0 = time.time()
     try:
         with _NO_REDIRECT_OPENER.open(req, timeout=timeout) as resp:
-            data = json.loads(resp.read(1_500_000).decode("utf-8", "replace"))
-        rows = [m for m in (data.get("data") or [])
-                if isinstance(m, dict) and m.get("id")]
-        models = sorted({m["id"] for m in rows})
-        model_meta = {}
-        for m in rows:
-            arch = m.get("architecture") if isinstance(m.get("architecture"), dict) else {}
-            model_meta[m["id"]] = {
-                "context_length": m.get("context_length"),
-                "input_modalities": arch.get("input_modalities")
-                                    or m.get("input_modalities") or [],
-                "output_modalities": arch.get("output_modalities")
-                                     or m.get("output_modalities") or [],
-                "modality": arch.get("modality"),
-                "pricing": m.get("pricing") or {},
-                "supported_parameters": m.get("supported_parameters") or [],
-                "n_ctx": (m.get("meta") or {}).get("n_ctx"),
-            }
-        return {"status": 200, "kind": "ok", "models": models,
-                "model_meta": model_meta, "ms": int((time.time() - t0) * 1000)}
+            payload = resp.read(1_500_000).decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
         if e.code in (301, 302, 303, 307, 308):
             kind = "redirect"  # never followed: it could carry the key elsewhere
@@ -6608,19 +8170,59 @@ def probe_open_network(endpoint, timeout=4):
         kind = "timeout" if "timed out" in str(e).lower() else "unreachable"
         return {"status": -1, "kind": kind, "models": [],
                 "ms": int((time.time() - t0) * 1000), "detail": str(e)[:120]}
+    try:
+        data = json.loads(payload)
+    except ValueError:
+        return {"status": 200, "kind": "bad_response", "models": [],
+                "ms": int((time.time() - t0) * 1000),
+                "detail": "catalogue body is not JSON"}
+    rows = []
+    for row in _open_net_rows(data):
+        mid = str(row.get("id") or row.get("name") or "").strip()
+        if not mid:
+            continue
+        rows.append((mid, row))
+    models = sorted({mid for mid, _row in rows})
+    model_meta = {}
+    for mid, row in rows:
+        meta = _open_net_model_meta(row, endpoint.get("id"))
+        if meta:
+            model_meta[mid] = meta
+    return {"status": 200, "kind": "ok", "models": models,
+            "model_meta": model_meta, "ms": int((time.time() - t0) * 1000)}
 
 
 def _open_model_kind(mid, meta):
-    """Classify an open-net model. Metadata (output modality) takes precedence;
-    id hints are the fallback. Only chat and embedding are routed in v1."""
+    """Classify an open-net model from its output surface.
+
+    Input modalities matter for vision capability; they must not turn a
+    `text+image->text` chat model into an image-generation model."""
     meta = meta or {}
-    outs = " ".join(str(x).lower() for x in (meta.get("output_modalities") or []))
+    outs = " ".join(str(x).lower()
+                    for x in (meta.get("output_modalities") or []))
     modality = str(meta.get("modality") or "").lower()
-    if "embedding" in outs or "embeddings" in modality:
+    out_modality = modality.split("->", 1)[1] if "->" in modality else modality
+    model_type = str(meta.get("model_type") or "").lower()
+    if model_type in ("embedding", "embed"):
         return "embedding"
-    if "image" in outs or "image" in modality:
+    if model_type in ("image", "image-gen", "image-generation"):
         return "image"
-    if "audio" in outs or "audio" in modality:
+    if model_type in ("tts", "audio", "audio-gen"):
+        return "tts"
+    if model_type in ("stt", "transcription"):
+        return "transcribe"
+    if model_type in ("rerank", "reranker"):
+        return "rerank"
+    if model_type in ("moderation", "guard"):
+        return "moderation"
+    if model_type in ("video-gen",):
+        return "image"
+    surface = outs or out_modality
+    if "embedding" in surface or "embed" in surface:
+        return "embedding"
+    if "image" in surface or "video" in surface:
+        return "image"
+    if "audio" in surface or "speech" in surface:
         return "tts"
     low = str(mid).lower()
     if "guard" in low or "moderation" in low:
@@ -6652,10 +8254,164 @@ def _per_mtok(value):
         return None
 
 
+OPEN_CAPABILITY_TTL_DAYS = 14
+# A continued streak of successful calls refreshes the observation timestamp at
+# most once a day, so an actively used capability never expires while idle
+# facts still age out and get re-evaluated.
+CAPABILITY_REFRESH_SECONDS = 24 * 3600
+CAPABILITY_OBS_PATH = os.path.join(STATE_DIR, "capability_observations.json")
+
+
+def open_net_capabilities(meta, kind="chat"):
+    """(capabilities, sources) for one open-network model from /models.
+
+    Providers publish different metadata shapes: OpenRouter `supported_parameters`,
+    Groq `supported_features`, Cerebras/Mistral `capabilities`, Hugging Face
+    per-provider booleans, DeepInfra tags, and NVIDIA none at all. Absence is
+    `None` (unknown), never `False`: a missing parameter list is not evidence
+    that the model rejects tools, and treating it as false silently locked
+    whole providers out of `dispatch --needs tools`."""
+    meta = meta or {}
+    if kind == "embedding":
+        caps = {"text": True, "vision": False, "tools": False, "json": False,
+                "stream": False, "embedding": True}
+        sources = {k: "adapter" for k in ("vision", "tools", "json")}
+        return caps, sources
+    reported = meta.get("reported_capabilities")
+    reported = reported if isinstance(reported, dict) else {}
+
+    def reported_flag(name):
+        value = reported.get(name)
+        return value if isinstance(value, bool) else None
+
+    params = meta.get("supported_parameters")
+    params_known = isinstance(params, list)
+    param_set = {str(x).lower() for x in (params or [])}
+    features = meta.get("supported_features")
+    features_known = isinstance(features, list)
+    feature_set = {str(x).lower() for x in (features or [])}
+
+    def capability(name):
+        published = reported_flag(name)
+        if published is not None:
+            return published
+        names = (_OPEN_NET_TOOL_FEATURES if name == "tools"
+                 else _OPEN_NET_JSON_FEATURES)
+        if features_known:
+            return bool(feature_set & names)
+        if params_known:
+            return bool(param_set & names)
+        return None
+
+    inputs = meta.get("input_modalities")
+    inputs_known = isinstance(inputs, list) and len(inputs) > 0
+    input_set = {str(x).lower() for x in (inputs or [])}
+    modality = str(meta.get("modality") or "").lower()
+    if inputs_known:
+        vision = "image" in input_set
+    elif reported_flag("vision") is not None:
+        vision = reported_flag("vision")
+    elif "vision" in modality or "image" in modality:
+        vision = True
+    else:
+        vision = None
+    tools = capability("tools")
+    structured = capability("json")
+    stream = reported_flag("stream")
+    if stream is None:
+        stream = True
+    caps = {
+        "text": True,
+        "vision": vision,
+        "tools": tools,
+        "json": structured,
+        "stream": stream,
+        "embedding": False,
+    }
+    sources = {
+        "tools": "provider_metadata" if tools is not None else "unknown",
+        "json": "provider_metadata" if structured is not None else "unknown",
+        "vision": "provider_metadata" if vision is not None else "unknown",
+    }
+    return caps, sources
+
+
+def _capability_obs_load():
+    d = load_json(CAPABILITY_OBS_PATH, {"version": 1, "models": {}})
+    if not isinstance(d, dict) or not isinstance(d.get("models"), dict):
+        return {"version": 1, "models": {}}
+    return d
+
+
+def capability_observations():
+    """Learned capability measurements recorded from real call outcomes."""
+    return _capability_obs_load().get("models") or {}
+
+
+def record_capability_observation(model, capability, supported, evidence=None):
+    """Persist one measured capability fact (success or rejection)."""
+    model = canonical_model(model)
+    if not model:
+        return
+    with state_lock():
+        d = _capability_obs_load()
+        entry = d["models"].setdefault(model, {})
+        prev = entry.get(capability) if isinstance(entry.get(capability), dict) else {}
+        if prev.get("value") is supported and prev.get("evidence"):
+            age = _observation_age(prev.get("observed"))
+            if age is not None and age < CAPABILITY_REFRESH_SECONDS:
+                return  # same finding recorded already; avoid a write per call
+        entry[capability] = {
+            "value": bool(supported), "observed": now_iso(),
+            "evidence": (evidence or "")[:160],
+        }
+        d["models"][model] = entry
+        save_json(CAPABILITY_OBS_PATH, d)
+
+
+def _observation_age(observed, now=None):
+    """Seconds since an ISO observation timestamp, or None if unreadable."""
+    try:
+        when = datetime.fromisoformat(str(observed or ""))
+    except (TypeError, ValueError):
+        return None
+    now = now or datetime.now(PACIFIC)
+    if when.tzinfo is not None and now.tzinfo is None:
+        now = now.replace(tzinfo=when.tzinfo)
+    elif when.tzinfo is None and now.tzinfo is not None:
+        when = when.replace(tzinfo=now.tzinfo)
+    return (now - when).total_seconds()
+
+
+def learned_capability(model, capability, now=None):
+    """Fresh learned value for a capability, or None when absent/stale.
+
+    Observations expire after OPEN_CAPABILITY_TTL_DAYS so capability facts are
+    re-evaluated regularly instead of pinning a model after one bad call."""
+    obs = capability_observations().get(canonical_model(model)) or {}
+    item = obs.get(capability)
+    if not isinstance(item, dict) or not isinstance(item.get("value"), bool):
+        return None
+    age = _observation_age(item.get("observed"), now=now)
+    if age is None or age > OPEN_CAPABILITY_TTL_DAYS * 86400:
+        return None
+    return item["value"]
+
+
+def effective_capability(model, caps, capability):
+    """A fresh measurement wins over the registry claim; else the claim."""
+    learned = learned_capability(model, capability)
+    if learned is not None:
+        return learned
+    return (caps or {}).get(capability)
+
+
 def merge_open_networks(reg, results, limit_per_endpoint=12):
     """Add reachable endpoints' chat and embedding models with real metadata.
 
-    Metadata (context, vision/tools, pricing, kind) comes from /models. Non-chat,
+    Metadata (context, vision/tools, pricing, kind) comes from /models.
+    Capabilities the provider does not publish stay unknown (None) with their
+    source recorded; measured call outcomes can override them later. Non-chat,
     non-embedding models (rerank/audio/image/tts/moderation) are tagged by kind
     but not added yet. Deduped by open:<endpoint>:<model>; capped per kind."""
     prov = reg.setdefault("open-net", {})
@@ -6676,20 +8432,15 @@ def merge_open_networks(reg, results, limit_per_endpoint=12):
             if kind not in counts:
                 continue
             ident = "open:%s:%s" % (ep["id"], mid)
-            inputs = {str(x).lower() for x in (meta.get("input_modalities") or [])}
-            params = {str(x).lower() for x in (meta.get("supported_parameters") or [])}
             price = meta.get("pricing") or {}
             specialty = _open_model_specialty(mid)
+            caps, cap_sources = open_net_capabilities(meta, kind)
             fields = {
                 "api_model": mid, "endpoint": ep["id"], "kind": kind,
                 "context": int(meta.get("context_length") or meta.get("n_ctx") or 0) or None,
-                "capabilities": {
-                    "text": True,
-                    "vision": bool("image" in inputs),
-                    "tools": bool(params & {"tools", "tool_choice", "function_calling"}),
-                    "json": True, "stream": kind == "chat",
-                    "embedding": kind == "embedding",
-                },
+                "max_output_tokens": meta.get("max_output_tokens"),
+                "capabilities": caps,
+                "capability_sources": cap_sources,
                 "speed": "balanced",
                 "strengths": (["code", "reasoning", "chat"] if specialty == "code" else ["chat"]),
                 "specialty": specialty,
@@ -6697,7 +8448,8 @@ def merge_open_networks(reg, results, limit_per_endpoint=12):
                 "capability_class": "strong" if specialty == "code" else "standard",
                 "pricing": {"in_per_mtok": _per_mtok(price.get("prompt")),
                             "out_per_mtok": _per_mtok(price.get("completion"))},
-                "note": "open network %s (%s); metadata from /models" % (ep["id"], kind),
+                "note": ("open network %s (%s); metadata from /models"
+                         % (ep["id"], kind)),
             }
             existing_entry = next((m for m in models
                                    if isinstance(m, dict) and m.get("id") == ident), None)
@@ -6831,16 +8583,490 @@ def cmd_paid(args):
     return 0
 
 
+COPILOT_CACHE_PATH = os.path.join(STATE_DIR, "copilot_models.json")
+COPILOT_BASE_DEFAULT = "https://api.githubcopilot.com"
+COPILOT_USER_URL_DEFAULT = "https://api.github.com/copilot_internal/user"
+COPILOT_TOKEN_TTL_SECONDS = 60
+COPILOT_CACHE_TTL_SECONDS = 6 * 3600
+_COPILOT_TOKEN_CACHE = {"token": None, "at": 0.0}
+_COPILOT_REFRESH_AT = {"at": 0.0}
+_COPILOT_CHECK_AT = {"at": 0.0}
+
+
+def _copilot_base_url():
+    return (os.environ.get("COWCAT_AI_COPILOT_BASE_URL")
+            or COPILOT_BASE_DEFAULT).rstrip("/")
+
+
+def _copilot_user_url():
+    return (os.environ.get("COWCAT_AI_COPILOT_USER_URL")
+            or COPILOT_USER_URL_DEFAULT).rstrip("/")
+
+
+def _locate_gh():
+    candidates = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"]
+    for directory in (os.environ.get("PATH") or "").split(os.pathsep):
+        if directory:
+            candidates.append(os.path.join(directory, "gh"))
+    for cand in candidates:
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
+    return None
+
+
+def _copilot_token(force=False):
+    """GH_TOKEN/GITHUB_TOKEN, else `gh auth token` (cached briefly)."""
+    env = (os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+           or "").strip()
+    if env:
+        return env
+    now = time.time()
+    cached = _COPILOT_TOKEN_CACHE
+    if not force and cached.get("token") \
+            and now - float(cached.get("at") or 0) < COPILOT_TOKEN_TTL_SECONDS:
+        return cached["token"]
+    gh = _locate_gh()
+    if not gh:
+        return None
+    try:
+        proc = subprocess.run([gh, "auth", "token"], capture_output=True,
+                              text=True, timeout=5)
+    except Exception:  # noqa: BLE001 - auth lookup is best-effort
+        return None
+    token = (proc.stdout or "").strip() if proc.returncode == 0 else ""
+    if token:
+        _COPILOT_TOKEN_CACHE.update(token=token, at=now)
+    return token or None
+
+
+def _copilot_configured():
+    """Cheap configured check for status/manifest (never spawns gh)."""
+    if (os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+            or "").strip():
+        return True
+    if _COPILOT_TOKEN_CACHE.get("token"):
+        return True
+    if _locate_gh():
+        return True
+    return bool(load_copilot_catalog().get("models"))
+
+
+def _copilot_headers(token):
+    return {
+        "Authorization": "Bearer " + token,
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+        "User-Agent": "GitHubCopilotChat/0.26.7",
+        "Copilot-Integration-Id": "vscode-chat",
+        "Editor-Version": "vscode/1.100.0",
+        "X-GitHub-Api-Version": "2026-08-01",
+    }
+
+
+def _copilot_uses_max_completion_tokens(model):
+    """Copilot GPT/reasoning ids reject max_tokens with a bare 400."""
+    low = str(model or "").lower()
+    contains = provider_contract(
+        "copilot", "max_completion_tokens", "contains", default=[])
+    if any(str(part).lower() in low for part in contains):
+        return True
+    bare = low.rsplit("/", 1)[-1]
+    prefixes = provider_contract(
+        "copilot", "max_completion_tokens", "bare_prefixes", default=[])
+    return bare.startswith(tuple(str(p).lower() for p in prefixes))
+
+
+def _opt_int(value):
+    try:
+        return int(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _copilot_catalog_row(row, auto_only=False):
+    """Normalize one Copilot /models row for dispatch and calls."""
+    if not isinstance(row, dict):
+        return None
+    mid = str(row.get("id") or "").strip()
+    if not mid or "embedding" in mid.lower():
+        return None
+    caps = row.get("capabilities") if isinstance(row.get("capabilities"), dict) else {}
+    typ = str(caps.get("type") or "").lower()
+    if typ and typ != "chat":
+        return None
+    policy = row.get("policy") if isinstance(row.get("policy"), dict) else {}
+    if str(policy.get("state") or "").lower() == "disabled":
+        return None
+    endpoints = [str(e) for e in (row.get("supported_endpoints") or [])
+                 if isinstance(e, str)]
+    supports_chat = (not endpoints) or ("/chat/completions" in endpoints)
+    responses_only = (not supports_chat) and ("/responses" in endpoints)
+    if not supports_chat and not responses_only:
+        return None
+    if auto_only:
+        billing = row.get("billing") if isinstance(row.get("billing"), dict) else {}
+        prices = billing.get("token_prices") if isinstance(billing.get("token_prices"), dict) else {}
+        if (_opt_int(prices.get("batch_size")) or 0) > 0:
+            return None
+        restricted = billing.get("restricted_to")
+        if isinstance(restricted, list) and restricted \
+                and "free" not in [str(x).lower() for x in restricted]:
+            return None
+    limits = caps.get("limits") if isinstance(caps.get("limits"), dict) else {}
+    supports = caps.get("supports") if isinstance(caps.get("supports"), dict) else {}
+    tools = supports.get("tool_calls")
+    vision = supports.get("vision")
+    efforts = supports.get("reasoning_effort")
+    if isinstance(efforts, bool):
+        effort_list = ["low", "medium", "high"] if efforts else []
+    elif isinstance(efforts, list):
+        effort_list = [str(x) for x in efforts if isinstance(x, str)]
+    else:
+        effort_list = []
+    return {
+        "api_model": mid,
+        "transport": "responses" if responses_only else "chat",
+        "context": _opt_int(limits.get("max_context_window_tokens")),
+        "max_output_tokens": _opt_int(limits.get("max_output_tokens")),
+        "tools": tools if isinstance(tools, bool) else None,
+        "vision": vision if isinstance(vision, bool) else None,
+        "reasoning_effort": effort_list,
+    }
+
+
+def _copilot_registry_model(row):
+    mid = str(row.get("api_model") or "").strip()
+    if not mid:
+        return None
+    tools = row.get("tools") if isinstance(row.get("tools"), bool) else None
+    vision = row.get("vision") if isinstance(row.get("vision"), bool) else None
+    low = mid.lower()
+    specialty = "code" if ("codex" in low or "code" in low) else None
+    transport = row.get("transport") or "chat"
+    return {
+        "id": "copilot:%s" % mid,
+        "name": "copilot:%s" % mid,
+        "api_model": mid,
+        "provider": "copilot",
+        "tier": "free",
+        "family": "copilot",
+        "kind": "chat",
+        "context": row.get("context"),
+        "capabilities": {"text": True, "vision": vision, "tools": tools,
+                         "json": None, "stream": True},
+        "capability_sources": {
+            "tools": "provider_metadata" if tools is not None else "unknown",
+            "json": "unknown",
+            "vision": "provider_metadata" if vision is not None else "unknown",
+        },
+        "transport": transport,
+        "reasoning_effort": row.get("reasoning_effort") or [],
+        "max_output_tokens": row.get("max_output_tokens"),
+        "speed": "balanced",
+        "strengths": (["chat", "code", "reasoning"] if specialty == "code"
+                      else ["chat"]),
+        "specialty": specialty,
+        "privacy": "hosted",
+        "max_concurrency": 2,
+        "capability_class": "strong" if specialty == "code" else "standard",
+        "note": "GitHub Copilot (%s); catalog from /models" % transport,
+    }
+
+
+def probe_copilot(timeout=8):
+    """Fetch the GitHub Copilot model catalog (free /models GET)."""
+    token = _copilot_token()
+    if not token:
+        return {"kind": "no_token", "status": -1, "models": [], "ms": 0,
+                "detail": "no gh login or GH_TOKEN available"}
+    base = _copilot_base_url()
+    if not _open_net_allowed(base):
+        return {"kind": "insecure_url", "status": -1, "models": [], "ms": 0,
+                "detail": "Copilot base URL must be https (http only for loopback)"}
+    t0 = time.time()
+    try:
+        req = urllib.request.Request(base + "/models",
+                                     headers=_copilot_headers(token))
+        with _NO_REDIRECT_OPENER.open(req, timeout=timeout) as resp:
+            data = json.loads(resp.read(1_500_000).decode("utf-8", "replace"))
+    except urllib.error.HTTPError as e:
+        if e.code in (301, 302, 303, 307, 308):
+            kind = "redirect"
+        elif e.code in (401, 403):
+            kind = "auth"
+        else:
+            kind = "http_%d" % e.code
+        return {"kind": kind, "status": e.code, "models": [],
+                "ms": int((time.time() - t0) * 1000)}
+    except Exception as e:  # noqa: BLE001 - DNS/TLS/timeout are expected
+        kind = "timeout" if "timed out" in str(e).lower() else "unreachable"
+        return {"kind": kind, "status": -1, "models": [],
+                "ms": int((time.time() - t0) * 1000), "detail": str(e)[:120]}
+    rows = data.get("data") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        return {"kind": "bad_response", "status": 200, "models": [],
+                "ms": int((time.time() - t0) * 1000)}
+    auto_only = False
+    user_url = _copilot_user_url()
+    if _open_net_allowed(user_url):
+        try:
+            ureq = urllib.request.Request(user_url,
+                                          headers=_copilot_headers(token))
+            with _NO_REDIRECT_OPENER.open(ureq, timeout=timeout) as resp:
+                user = json.loads(resp.read(100_000).decode("utf-8", "replace"))
+            sku = str((user or {}).get("access_type_sku") or "").lower() \
+                if isinstance(user, dict) else ""
+            auto_only = any(x in sku for x in ("free", "educat", "student"))
+        except Exception:  # noqa: BLE001 - plan lookup is an optimization
+            auto_only = False
+    models = []
+    for row in rows:
+        item = _copilot_catalog_row(row, auto_only=auto_only)
+        if item:
+            models.append(item)
+    return {"kind": "ok", "status": 200, "models": models,
+            "auto_only_plan": auto_only,
+            "ms": int((time.time() - t0) * 1000)}
+
+
+def load_copilot_catalog():
+    d = load_json(COPILOT_CACHE_PATH, {})
+    return d if isinstance(d, dict) else {}
+
+
+def copilot_catalog_age_seconds(now=None):
+    fetched = _probe_fetched_epoch(load_copilot_catalog().get("fetched"))
+    if fetched is None:
+        return None
+    return max(0.0, (time.time() if now is None else now) - fetched)
+
+
+def copilot_catalog_stale(max_age_seconds=COPILOT_CACHE_TTL_SECONDS, now=None):
+    age = copilot_catalog_age_seconds(now=now)
+    return age is None or age > max_age_seconds
+
+
+def save_copilot_catalog(result):
+    payload = {
+        "fetched": now_iso(),
+        "kind": result.get("kind"),
+        "auto_only_plan": bool(result.get("auto_only_plan")),
+        "models": result.get("models") or [],
+    }
+    with state_lock():
+        save_json(COPILOT_CACHE_PATH, payload)
+    return payload
+
+
+def refresh_copilot_catalog(timeout=8):
+    res = probe_copilot(timeout=timeout)
+    if res.get("kind") == "ok":
+        save_copilot_catalog(res)
+    return res
+
+
+def schedule_copilot_refresh_if_stale(
+        max_age_seconds=COPILOT_CACHE_TTL_SECONDS, timeout=8):
+    """TTL re-probe of the Copilot catalog on a daemon thread (idle runner)."""
+    if sensitive_mode() or not _copilot_configured():
+        return False
+    now = time.time()
+    if now - _COPILOT_REFRESH_AT["at"] < min(60.0, max_age_seconds):
+        return False
+    if now - _COPILOT_CHECK_AT["at"] < OPEN_NET_CHECK_INTERVAL_SECONDS:
+        return False
+    _COPILOT_CHECK_AT["at"] = now
+    if not copilot_catalog_stale(max_age_seconds, now=now):
+        return False
+    _COPILOT_REFRESH_AT["at"] = now
+
+    def _run():
+        try:
+            refresh_copilot_catalog(timeout=timeout)
+        except Exception:  # noqa: BLE001 - best-effort re-evaluation
+            return
+
+    threading.Thread(target=_run, name="copilot-refresh", daemon=True).start()
+    return True
+
+
+def cmd_probe_copilot(args):
+    if sensitive_mode():
+        fail(EXIT_POLICY, "privacy_domain",
+             "sensitive mode is on; Copilot probing is blocked")
+    if getattr(args, "if_stale", None) is not None \
+            and not copilot_catalog_stale(float(args.if_stale)):
+        payload = {"probed": 0, "skipped": "fresh",
+                   "age_s": round(copilot_catalog_age_seconds() or 0.0, 1)}
+        if getattr(args, "json", False):
+            print(json.dumps(payload, indent=2))
+        else:
+            print("Copilot catalog is fresh (%.0fs old); skipped"
+                  % payload["age_s"])
+        return 0
+    res = probe_copilot(timeout=max(1, int(getattr(args, "timeout", 8))))
+    added = 0
+    if res.get("kind") == "ok":
+        save_copilot_catalog(res)
+        added = len(res.get("models") or [])
+    payload = {"probed": 1, "kind": res.get("kind"),
+               "models": added, "added": added,
+               "auto_only_plan": bool(res.get("auto_only_plan")),
+               "ms": res.get("ms")}
+    if res.get("detail"):
+        payload["detail"] = res["detail"]
+    if getattr(args, "json", False):
+        print(json.dumps(payload, indent=2))
+    elif res.get("kind") == "ok":
+        print("GitHub Copilot: %d model(s) catalogued (%s)"
+              % (added, "auto-only plan" if res.get("auto_only_plan")
+                 else "full plan"))
+    else:
+        print("GitHub Copilot probe: %s%s"
+              % (res.get("kind"), " (%s)" % res["detail"]
+                 if res.get("detail") else ""))
+    return 0
+
+
+OPEN_NET_PROBE_TTL_SECONDS = 6 * 3600
+_OPEN_NET_REFRESH_AT = {"at": 0.0}
+_OPEN_NET_CHECK_AT = {"at": 0.0}
+OPEN_NET_CHECK_INTERVAL_SECONDS = 300.0
+
+
+def _probe_fetched_epoch(fetched):
+    if not isinstance(fetched, str) or not fetched:
+        return None
+    try:
+        dt = datetime.fromisoformat(fetched)
+    except (TypeError, ValueError):
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=PACIFIC)
+    return dt.timestamp()
+
+
+def open_net_probe_age_seconds(now=None):
+    """Seconds since the last saved open-net probe, or None when never run."""
+    probe = load_json(OPEN_NET_PROBE_PATH, {})
+    fetched = _probe_fetched_epoch(
+        probe.get("fetched") if isinstance(probe, dict) else None)
+    if fetched is None:
+        return None
+    return max(0.0, (time.time() if now is None else now) - fetched)
+
+
+def open_net_probe_stale(max_age_seconds=OPEN_NET_PROBE_TTL_SECONDS, now=None):
+    age = open_net_probe_age_seconds(now=now)
+    return age is None or age > max_age_seconds
+
+
+def probe_all_open_net(reg, timeout=4):
+    results = {}
+    for ep in open_net_endpoints(reg):
+        results[ep["id"]] = probe_open_network(
+            ep, timeout=max(1, int(timeout)))
+        time.sleep(0.3)
+    return results
+
+
+def refresh_open_net_catalog(timeout=4, results=None):
+    """Re-probe every endpoint and refresh the stored catalog/overlay."""
+    reg = load_registry_strict()
+    results = results if results is not None else probe_all_open_net(reg, timeout)
+    with state_lock():
+        save_json(OPEN_NET_PROBE_PATH, {"fetched": now_iso(), "results": results})
+    for ep in open_net_endpoints(reg):
+        res = results.get(ep["id"]) or {}
+        ep["last_probe"] = {"kind": res.get("kind"),
+                            "models": len(res.get("models", [])),
+                            "ms": res.get("ms"), "at": pacific_today()}
+    # merge_open_networks refreshes existing entries in place, so a TTL refresh
+    # never drops history that a previous probe accumulated.
+    added = merge_open_networks(reg, results)
+    with state_lock():
+        overlay = load_discovery_overlay()
+        overlay.setdefault("providers", {})["open-net"] = reg.get("open-net") or {}
+        overlay["updated"] = pacific_today()
+        save_discovery_overlay(overlay)
+    return results, added
+
+
+def refresh_open_net_if_stale(max_age_seconds=OPEN_NET_PROBE_TTL_SECONDS,
+                              timeout=4):
+    """Opportunistic TTL re-probe for long-lived callers (queue runner idle).
+
+    Returns None when nothing was due, else the probe summary. Never raises:
+    provider endpoints being down must not take the caller down with them."""
+    if sensitive_mode() or not open_net_enabled():
+        return None
+    now = time.time()
+    if now - _OPEN_NET_REFRESH_AT["at"] < min(60.0, max_age_seconds):
+        return None
+    if not open_net_probe_stale(max_age_seconds, now=now):
+        return None
+    _OPEN_NET_REFRESH_AT["at"] = now
+    try:
+        reg = load_registry_strict()
+        if not any(_open_net_key(ep) for ep in open_net_endpoints(reg)):
+            return None
+        results, added = refresh_open_net_catalog(timeout=timeout)
+        return {"fetched": now_iso(),
+                "reachable": sorted(k for k, v in results.items()
+                                    if v.get("kind") == "ok"),
+                "added": len(added)}
+    except Exception:  # noqa: BLE001 - best-effort re-evaluation
+        return None
+
+
+def schedule_open_net_refresh_if_stale(
+        max_age_seconds=OPEN_NET_PROBE_TTL_SECONDS, timeout=4):
+    """Kick off a TTL re-probe on a daemon thread (off the critical path).
+
+    Long-lived runners call this while idle so provider metadata is
+    re-evaluated regularly without stalling job claims on dead endpoints."""
+    if sensitive_mode() or not open_net_enabled():
+        return False
+    now = time.time()
+    if now - _OPEN_NET_REFRESH_AT["at"] < min(60.0, max_age_seconds):
+        return False
+    # The probe file carries every model's metadata (hundreds of KB); the idle
+    # runner polls frequently, so read it only every few minutes.
+    if now - _OPEN_NET_CHECK_AT["at"] < OPEN_NET_CHECK_INTERVAL_SECONDS:
+        return False
+    _OPEN_NET_CHECK_AT["at"] = now
+    if not open_net_probe_stale(max_age_seconds, now=now):
+        return False
+    _OPEN_NET_REFRESH_AT["at"] = now
+
+    def _run():
+        try:
+            reg = load_registry_strict()
+            if not any(_open_net_key(ep) for ep in open_net_endpoints(reg)):
+                return
+            refresh_open_net_catalog(timeout=timeout)
+        except Exception:  # noqa: BLE001 - best-effort re-evaluation
+            return
+
+    threading.Thread(target=_run, name="open-net-refresh", daemon=True).start()
+    return True
+
+
 def cmd_probe_open_net(args):
     if sensitive_mode():
         fail(EXIT_POLICY, "privacy_domain",
              "sensitive mode is on; open-network probing is blocked")
     reg = load_registry_strict()
-    results = {}
-    for ep in open_net_endpoints(reg):
-        results[ep["id"]] = probe_open_network(
-            ep, timeout=max(1, int(getattr(args, "timeout", 4))))
-        time.sleep(0.3)
+    if getattr(args, "if_stale", None) is not None \
+            and not open_net_probe_stale(float(args.if_stale)):
+        payload = {"probed": 0, "skipped": "fresh",
+                   "age_s": round(open_net_probe_age_seconds() or 0.0, 1)}
+        if getattr(args, "json", False):
+            print(json.dumps(payload, indent=2))
+        else:
+            print("open-net probe is fresh (%.0fs old); skipped" % payload["age_s"])
+        return 0
+    results = probe_all_open_net(reg, timeout=max(1, int(getattr(args, "timeout", 4))))
     with state_lock():
         save_json(OPEN_NET_PROBE_PATH, {"fetched": now_iso(), "results": results})
     added = []
@@ -6931,12 +9157,19 @@ def _discovery_key_for_base(base_url):
     return (None, "none")
 
 
+_LEGACY_MODELS_PATHS = {
+    # GitHub Models retired on 2026-07-30; keep its historical catalogue path
+    # so old configs still get a reachable answer instead of a false 404.
+    "models.github.ai": "/catalog/models",
+}
+
+
 def _models_path_for_base(base):
     """Catalogue path a registry endpoint declares, when it is not the default.
 
-    Most OpenAI-compatible servers expose ``/v1/models``; GitHub Models serves
-    its catalogue at ``/catalog/models``, and a blanket suffix made every probe
-    of it look dead.
+    Most OpenAI-compatible servers expose ``/v1/models``; DeepInfra exposes
+    rich metadata at ``/v1/openai/models?filter=with_meta``, and legacy GitHub
+    Models configs declared ``/catalog/models``.
     """
     try:
         reg = load_registry_strict()
@@ -6947,7 +9180,8 @@ def _models_path_for_base(base):
         if _endpoint_origin(endpoint.get("base_url")) == origin:
             path = str(endpoint.get("models_path") or "").strip()
             return path or None
-    return None
+    host = (urllib.parse.urlparse(base or "").hostname or "").lower()
+    return _LEGACY_MODELS_PATHS.get(host)
 
 
 def _probe_models_url(base, models_path=None):
@@ -6961,7 +9195,8 @@ def _probe_models_url(base, models_path=None):
                                   else "/" + models_path)
     if text.endswith("/models"):
         return text
-    if text.endswith("/v1") or text.endswith("/inference"):
+    if text.endswith("/v1") or text.endswith("/inference") \
+            or text.endswith("/openai") or re.search(r"/v\d+/.+$", text):
         return text + "/models"
     return text + "/v1/models"
 
@@ -7179,7 +9414,7 @@ def _probe_cloud_model(entry, timeout=20):
         _lmstudio_base() + "/chat/completions",
         data=json.dumps(body).encode("utf-8"), headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _http_open(req, timeout) as resp:
             resp.read()
         return {"kind": "ok", "status": 200}
     except urllib.error.HTTPError as e:
@@ -7460,7 +9695,7 @@ def cmd_http(args):
         data=data, method=args.method,
         headers={"Content-Type": "application/json", "x-goog-api-key": key})
     try:
-        with urllib.request.urlopen(req, timeout=args.timeout) as resp:
+        with _http_open(req, args.timeout) as resp:
             body = resp.read()
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", errors="replace")[:2000]
@@ -8062,7 +10297,8 @@ _WORKER_ENV_KEYS = (
     # the caller shadow stdlib modules inside the node's worker process.
     "PATH", "HOME", "TMPDIR", "TZ", "LANG", "LC_ALL", "LC_CTYPE",
     "PYTHONDONTWRITEBYTECODE", "PYTHONIOENCODING", "SSL_CERT_FILE", "SSL_CERT_DIR",
-    "GEMINI_API_KEY", "MODEL_ROUTER_HOME", "MODEL_ROUTER_SCRIPT",
+    "GEMINI_API_KEY", "GH_TOKEN", "GITHUB_TOKEN",
+    "MODEL_ROUTER_HOME", "MODEL_ROUTER_SCRIPT",
     "MODEL_ROUTER_PYTHON", "MODEL_ROUTER_WORKSPACE",
     "MODEL_ROUTER_KEYCHAIN", "MODEL_ROUTER_PRIMARY_MODEL",
     "LMSTUDIO_BASE_URL", "LMSTUDIO_API_KEY",
@@ -9530,8 +11766,12 @@ def cmd_queue_run(args):
                                     idle_until = time.time() + args.idle_timeout
                                     continue
                                 break
-                            # Periodically refresh the LM Link client set while idle.
+                            # Periodically refresh provider metadata while idle:
+                            # LM Link clients and the open-net catalog TTL.
                             link_clients()
+                            schedule_open_net_refresh_if_stale()
+                            schedule_copilot_refresh_if_stale()
+                            schedule_interaction_review_if_due()
                             # Idle: sleep until a job file appears (kqueue) or 0.5 s.
                             watcher.wait(0.5)
                     except BaseException:
@@ -10577,7 +12817,7 @@ def resolve_model_class(reg, model, family=None):
     # today may exist only in the overlay, and it must still be recognised as
     # local or LAN (exempt) rather than hosted (bounded).
     candidates = [(p, m) for p in ("lmstudio-local", "lmstudio-cloud", "gemini",
-                                   "open-net", "llamaswap")
+                                   "open-net", "llamaswap", "copilot")
                   for m in (reg.get(p) or {}).get("models", [])]
     candidates += [("lmstudio-local", e) for e in
                    (load_json(os.path.join(STATE_DIR, "local_inventory.json"),
@@ -12223,9 +14463,19 @@ def main():
                         help="probe OpenAI-compatible public endpoints (free /models GET)")
     sp.add_argument("--update-registry", action="store_true",
                     help="add reachable endpoints' chat models to the open-net provider")
+    sp.add_argument("--if-stale", type=float, metavar="SECONDS",
+                    help="skip the probe when the saved probe is newer than SECONDS")
     sp.add_argument("--timeout", type=int, default=4)
     sp.add_argument("--json", action="store_true")
     sp.set_defaults(func=cmd_probe_open_net)
+
+    sp = sub.add_parser("probe-copilot",
+                        help="refresh the GitHub Copilot model catalog (free /models GET)")
+    sp.add_argument("--if-stale", type=float, metavar="SECONDS",
+                    help="skip the probe when the cached catalog is newer than SECONDS")
+    sp.add_argument("--timeout", type=int, default=8)
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_probe_copilot)
 
     sp = sub.add_parser("scan-keys",
                         help="API-key availability snapshot for scan (no secrets)")
@@ -12501,6 +14751,21 @@ def main():
                         help="silent post-job quality review (internal)")
     sp.add_argument("--id", required=True)
     sp.set_defaults(func=cmd_auto_review)
+
+    sp = sub.add_parser(
+        "record-interaction",
+        help="record one compact chat interaction for background review (internal)")
+    sp.add_argument("--data", help="JSON record (default: read stdin)")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_record_interaction)
+
+    sp = sub.add_parser(
+        "interaction-review",
+        help="silent background review of interactions into learned instructions (internal)")
+    sp.add_argument("--if-due", dest="if_due", action="store_true")
+    sp.add_argument("--force", action="store_true")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_interaction_review)
 
     sp = sub.add_parser(
         "peers",

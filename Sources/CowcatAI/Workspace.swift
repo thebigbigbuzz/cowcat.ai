@@ -260,7 +260,7 @@ enum WorkspaceStore {
             req.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
         }
         do {
-            let (data, resp) = try await URLSession.shared.data(for: req)
+            let (data, resp) = try await ProviderHTTP.session.data(for: req)
             guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
                 return (false, 0)
             }

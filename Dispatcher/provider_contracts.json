@@ -1,0 +1,69 @@
+{
+  "schema": 1,
+  "description": "Shared provider wire contracts consumed by both Dispatcher/router.py and the Swift app (Sources/CowcatAI/ProviderContracts.swift). Change provider quirks here; parity tests keep the embedded Python fallback and Swift defaults identical.",
+  "truncated_finish_reasons": [
+    "length",
+    "max_tokens",
+    "max_output_tokens",
+    "max_token",
+    "max_tokens_reached",
+    "token_limit"
+  ],
+  "thinking_kwargs_providers": [
+    "lmstudio-local",
+    "lmstudio-cloud",
+    "llamaswap"
+  ],
+  "open_net": {
+    "max_completion_tokens_endpoints": [
+      "groq",
+      "cerebras"
+    ],
+    "tool_feature_keys": [
+      "tools",
+      "tool_choice",
+      "function_calling",
+      "tool_calling"
+    ],
+    "json_feature_keys": [
+      "json_mode",
+      "structured_outputs",
+      "structured_output",
+      "response_format"
+    ]
+  },
+  "copilot": {
+    "max_completion_tokens": {
+      "contains": [
+        "gpt"
+      ],
+      "bare_prefixes": [
+        "o1",
+        "o3",
+        "o4"
+      ]
+    },
+    "chat_stream": {
+      "stream_options": true,
+      "reasoning_effort": {
+        "catalog_capability": true,
+        "fallback_bare_prefixes": [
+          "o1",
+          "o3",
+          "o4",
+          "codex"
+        ],
+        "fallback_contains": [
+          "gpt-5",
+          "gpt-6"
+        ]
+      }
+    }
+  },
+  "lmstudio": {
+    "chat_stream": {
+      "stream_options": true,
+      "reasoning_effort": true
+    }
+  }
+}

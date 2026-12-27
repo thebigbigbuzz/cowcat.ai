@@ -75,7 +75,8 @@ class ContextErrorTest(unittest.TestCase):
             mod._LLAMASWAP_SYNC_AT["at"] = None
             mod.sync_llamaswap_inventory(force=True)
             import subprocess, sys
-            env = dict(os.environ, MODEL_ROUTER_HOME=tmp)
+            env = dict(os.environ, MODEL_ROUTER_HOME=tmp,
+                       COWCAT_AI_WAKE_LOCAL_MODELS="0")
             proc = subprocess.run(
                 [sys.executable, os.path.join(tmp, "router.py"), "openai-call",
                  "--model", "llamaswap:s:tiny", "--prompt", "hello " * 2000,

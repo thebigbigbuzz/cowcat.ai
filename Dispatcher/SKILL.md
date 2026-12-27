@@ -7,8 +7,9 @@ description: Hand delegated work to free, local, and cloud models through one sh
 # Dispatcher
 
 **Where this copy runs.** This folder is the canonical source for the cowcat.ai
-Dispatcher skill: `Dispatcher/SKILL.md`, `router.py`, `registry.json`, `docs/`,
-and `VERSION` all match the dispatcher release. A release snapshot installs the
+Dispatcher skill: `Dispatcher/SKILL.md`, `router.py`, `registry.json`,
+`provider_contracts.json`, `docs/`, and `VERSION` all match the dispatcher
+release. A release snapshot installs the
 same files as the global Bionic skill `~/.lmstudio/skills/dispatcher` (via
 `scripts/sync_dispatcher_skill.sh`, which also writes a `bundle.json` of content
 hashes so the release gate can detect drift). Inside cowcat.ai.app, the bundle's
@@ -117,7 +118,7 @@ router.py log --model M [--family F] [--tokens-in N --tokens-out N --requests N]
 router.py list [--provider …] [--tier free|paid|gated] [--name S] [--all] [--json]
               # --provider accepts a family or a provider class (huggingface, gemini, …)
               # blacklisted rows carry "manual_only": true; --all adds paid/excluded/offline
-router.py connector-status [--json]  # uniform per-provider availability (schema 2)
+router.py connector-status [--json]  # uniform per-provider availability (schema 2; includes copilot)
 router.py status [--workspace W] [--json]  # usage, totals, feed, open tasks, reservations
 router.py cost [--days N] [--json]         # actual vs notional spend, cache hits, unpriced markers
 router.py optimize [--json]                # quota/latency/cache/reservation/dispatch recommendations
@@ -157,6 +158,9 @@ router.py key status|set|clear|list [--json] [--reveal]
 router.py paid status|enable|disable [--json]  # shared machine-local paid toggle (off by default)
 router.py probe-open-net [--update-registry] [--timeout S] [--json]
                  # probe registry.open_networks.endpoints' /models; ingest with a key
+router.py probe-copilot [--if-stale S] [--timeout S] [--json]
+                 # refresh the GitHub Copilot model catalog (free /models GET);
+                 # models become a first-class `copilot` provider (chat + responses)
 router.py scan-keys [--json]   # presence-only API-key snapshot for scans (no secrets)
 router.py probe-endpoint --url URL [--timeout S] [--json]
                  # probe one endpoint's /models with its configured Bearer key
@@ -419,8 +423,9 @@ The queue is a file-backed, multi-worker request broker under `state/queue/`:
   LM Studio / llama-swap requests get `chat_template_kwargs.enable_thinking:
   false`; Gemini requests get `thinkingBudget: 0`, except flash-lite / Gemma
   models which reject 0 (the config is omitted for them instead of failing).
-  The automatic default is not sent to generic open-network endpoints (they
-  may reject unknown fields); pass an explicit budget there if needed. Jobs
+  `chat_template_kwargs` is never sent to generic open-network endpoints or
+  Copilot (they reject unknown fields with HTTP 400); a budget recorded for
+  those providers is reported but does not add a non-portable body field. Jobs
   record `task_class`, `thinking_budget` and `thinking_explicit`; pass
   `thinking_budget > 0` to allow reasoning for a code task. `dispatch` reports
   the recommended `thinking_budget` / `thinking_default`; `interact` and
@@ -556,6 +561,29 @@ When checking session-driven work (LM Studio cloud/local):
 - Use `introspection.list_projects` / `list_sessions` to resolve identifiers
   before reading.
 
+## Interaction review (learned instructions)
+
+Every completed cowcat.ai chat turn records a compact, bounded interaction
+(`record-interaction`: request, outcome, error and tool-error text, model,
+provider, workspace, session) in `state/interactions.jsonl` — at most 200
+records, secrets redacted, fields clipped, no transcript or successful tool
+output. When due (at least one unreviewed record, 120 s since the last launch,
+single detached slot), a separate free model reviews the pending batch with
+`interaction-review` and returns strictly validated JSON
+(`{"add": [...], "update": [{"id", "text"}], "remove": [...]}`). Learned
+rules are bounded (30 rules, 280 chars each, 8 KB store; secrets/emails
+rejected; duplicates collapsed) and stored in `state/learned_instructions.json`.
+cowcat.ai injects them, plus its **Interaction review** core rule, into every
+agent turn via `AgentContext`, so corrections persist without editing a skill.
+
+The reviewer is chosen by `auto_review_pick`: own hardware first, never the
+judged or primary model, and local/LAN only when the record is sensitive or
+Sensitive mode is on. The loop is silent (no queue job, no inbox notice) and
+shares the Settings auto-review switch; `COWCAT_AI_INTERACTION_REVIEW=0`
+disables only interaction review. The idle queue runner also triggers it when
+due. `record-interaction` and `interaction-review` are internal commands;
+`--json` on either prints a small summary for manual inspection.
+
 ## cowcat.ai integration
 
 cowcat.ai must use `RouterClient.swift`, which launches this CLI with `MODEL_ROUTER_WORKSPACE` set to the project id:
@@ -568,6 +596,7 @@ cowcat.ai must use `RouterClient.swift`, which launches this CLI with `MODEL_ROU
 - research leases → `announce … --json`
 - async handoffs → `interact --delivery … --controller …` then `queue wait/updates/inbox/watch`
 - durable delivery → `queue claim` → insert result → `queue ack`
+- interaction review → `record-interaction` after each completed turn; learned rules are read from `state/learned_instructions.json`
 
 `status --json` exposes `gemini_key_present`, `billing_active`, per-family quota, workspaces, open tasks, blacklist, and reservation health for the app dashboard. cowcat.ai also uses this for its Router Dashboard, dispatch-driven research roles, paid-approval poll, private research leases, and the managed-research `http` proxy.
 
@@ -606,6 +635,22 @@ cowcat.ai must use `RouterClient.swift`, which launches this CLI with `MODEL_ROU
   without a key are reported but not added. With a key present (named env var or
   `config.json open_net_keys.<id>`) their chat models are added to the
   `open-net` provider as `open:<endpoint>:<model>` and become dispatch choices.
+  Active endpoints: OpenRouter, Groq, Cerebras, Together, Mistral, DeepInfra,
+  Hugging Face Router and NVIDIA (GitHub Models was retired upstream on
+  2026-07-30; use the first-class `copilot` provider). Each endpoint may declare
+  `models_path` and `max_tokens_field`; the probe accepts `data`/`models`/bare
+  array/single-row catalogs and normalizes each provider's metadata shapes
+  (OpenRouter `supported_parameters`, Groq `supported_features`, Cerebras
+  `capabilities`/`limits`, Mistral `capabilities`/`max_context_length`,
+  Together bare arrays, HF Router `providers[]` aggregation, DeepInfra
+  `metadata`) with pricing stored as USD per token. Groq/Cerebras calls send
+  `max_completion_tokens`.
+- `probe-copilot` refreshes the GitHub Copilot catalog from the account's
+  `/models` (token from `GH_TOKEN`/`GITHUB_TOKEN` or `gh auth token`; no
+  generation). Models are listed, dispatched and called as `copilot:<model>`;
+  chat-completions and Responses-only rows are both supported, GPT/reasoning
+  ids get `max_completion_tokens`, and the idle queue runner re-probes the
+  catalog on a 6-hour TTL.
 - Quota guards: `check_quota` enforces RPD, RPM, input-TPM and the daily
   input-token cap (`tpd_input`, 1M/day on the free flash families); dispatch
   skips families whose daily budget is spent and falls through the waterfall.

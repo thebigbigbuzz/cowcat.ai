@@ -15,7 +15,7 @@ import shutil
 import tempfile
 import unittest
 
-from test_router import _Harness
+from _router_support import _Harness
 
 ROUTER = os.path.join(os.path.dirname(__file__), "..", "router.py")
 

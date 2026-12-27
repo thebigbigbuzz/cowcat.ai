@@ -74,9 +74,11 @@ policy entries are filtered too.
 
 ## Limits / follow-ups
 
-- Copilot is a chat provider: the dispatcher's own model catalog
-  (`list --provider copilot`, research worker pool, delegation) does not list
-  Copilot models. Chat, tools, titles and model-check review work.
+- Copilot is now a first-class dispatcher provider (`probe-copilot`,
+  `list --provider copilot`, `dispatch`, `openai-call`, queue, connector
+  status). Follow-up: dispatcher-side Copilot Auto (`/auto`) selection is not
+  implemented; Responses input/output translation covers text, tools, images
+  and structured output.
 - The Copilot API is the client endpoint (not a documented public API), so
   programmatic use is subject to GitHub's terms; Free-tier quota applies.
 - `claude-haiku-4.5` appears in the picker on the Free plan but the API

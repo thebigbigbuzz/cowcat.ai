@@ -1390,7 +1390,9 @@ final class ChatModel: ObservableObject {
                 let openNet = try? await router.listOpenNetModels() {
                 catalog += openNet.map {
                     AppModel.openNetwork(id: $0.id, endpoint: $0.endpoint,
-                                         name: $0.name)
+                                         name: $0.name,
+                                         contextLength: $0.context,
+                                         supportsTools: $0.supportsTools)
                 }
             }
         }
@@ -1767,11 +1769,91 @@ final class ChatModel: ObservableObject {
                 self.status = "connected"
             }
             self.saveCurrentDebounced()
+            // Feed the dispatcher's background interaction review with a small,
+            // bounded record of this turn. Best-effort and silent.
+            self.recordInteractionForReview(turnStart: turnStartIndex,
+                                            modelID: modelId,
+                                            cancelled: Task.isCancelled)
             // After the first turn, name the chat with one tiny scan. Silent:
             // the fallback title stays if the scan fails or the model is busy.
             self.maybeNameChat()
             // Jobs still in flight: watch for completions while the pane is idle.
             self.ensureDispatcherWatch()
+        }
+    }
+
+    // MARK: - Background interaction review
+
+    /// Compact record handed to the dispatcher's background interaction review
+    /// for one finished turn. Pure and bounded: only the turn's user request,
+    /// final outcome text, errors and model identity are kept (never the
+    /// transcript or successful tool output), so WAN review tokens stay small.
+    nonisolated static func interactionReviewRecord(
+        messages: [Message], turnStartIndex: Int, status: String,
+        modelID: String, workspaceID: String, sessionID: String,
+        cancelled: Bool, sensitive: Bool,
+        id: String = UUID().uuidString
+    ) -> [String: Any]? {
+        let start = max(0, min(turnStartIndex, messages.count))
+        let slice = messages[start..<messages.count]
+        func clip(_ text: String, _ limit: Int) -> String {
+            let one = text.split(whereSeparator: \.isNewline)
+                .joined(separator: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return one.count > limit ? String(one.prefix(limit)) + "…" : one
+        }
+        let request = slice.first(where: { $0.role == .user })
+            .map { clip($0.text, 400) } ?? ""
+        let outcome = slice.last(where: {
+            $0.role == .assistant && !$0.isError && !$0.text.isEmpty
+        }).map { clip($0.text, 400) } ?? ""
+        var error = ""
+        if status.hasPrefix("error") {
+            error = clip(status, 400)
+        } else if let failed = slice.last(where: {
+            $0.role == .assistant && $0.isError && !$0.text.isEmpty
+        }) {
+            error = clip(failed.text, 400)
+        }
+        let toolErrors = slice.filter {
+            $0.role == .tool && $0.text.hasPrefix("ERROR:")
+        }.suffix(3).map { clip($0.text, 200) }
+        guard !request.isEmpty || !outcome.isEmpty || !error.isEmpty
+                || !toolErrors.isEmpty else { return nil }
+        let (provider, modelName) = AppModel.parse(modelID)
+        var record: [String: Any] = [
+            "id": id,
+            "workspace": workspaceID,
+            "session": sessionID,
+            "provider": provider.rawValue,
+            "model": modelName,
+            "status": cancelled ? "cancelled" : (error.isEmpty ? "ok" : "error"),
+            "request": request,
+            "outcome": outcome,
+            "error": error,
+            "sensitive": sensitive,
+        ]
+        if !toolErrors.isEmpty { record["tool_errors"] = toolErrors }
+        return record
+    }
+
+    /// Best-effort handoff to the dispatcher; never blocks or alters the turn.
+    private func recordInteractionForReview(turnStart: Int, modelID: String,
+                                            cancelled: Bool) {
+        guard RouterControlSettings.shared.enabled, DispatcherTools.isAvailable,
+              !modelID.isEmpty else { return }
+        guard let record = Self.interactionReviewRecord(
+            messages: messages, turnStartIndex: turnStart, status: status,
+            modelID: modelID,
+            workspaceID: RouterClient.sanitizedWorkspaceID(activeWorkspaceID),
+            sessionID: currentSessionId,
+            cancelled: cancelled,
+            sensitive: RouterControlSettings.sensitiveModeEnabled()
+        ) else { return }
+        let payload = record
+        Task.detached(priority: .utility) {
+            guard let router = RouterClient() else { return }
+            _ = await router.recordInteraction(payload)
         }
     }
 
@@ -2105,6 +2187,42 @@ final class ChatModel: ObservableObject {
     }
 
 
+    /// Build the streaming transport for one primary turn. Provider quirks
+    /// (routed vs direct LM Studio, Copilot Responses-only and capability
+    /// metadata) live here so every caller makes the same decision.
+    private func primaryStream(provider: Provider,
+                               modelName: String,
+                               modelId: String,
+                               history: [ChatMessage],
+                               tools: [[String: Any]]?,
+                               reasoning: String?) -> AsyncThrowingStream<StreamEvent, Error> {
+        switch provider {
+        case .lmstudio where routesToDispatcher(modelName, provider: provider):
+            // Open-network, llama-swap and LM Link models route through
+            // the dispatcher's `openai-call` with the same tools as any
+            // other primary.
+            return client.streamOpenNetwork(routerModel: modelName,
+                                            messages: history, tools: tools)
+        case .lmstudio:
+            // A local model on This Mac streams from the local OpenAI
+            // endpoint: same server, no subprocess per turn.
+            return client.streamChat(model: localEndpointModel(modelName),
+                                     messages: history, tools: tools,
+                                     reasoning: reasoning)
+        case .gemini:
+            return client.streamGemini(model: modelName, messages: history,
+                                       tools: tools)
+        case .copilot:
+            // Responses-only Copilot models (e.g. gpt-5.4-nano on Free)
+            // must be called on /responses, not /chat/completions.
+            let matched = models.first { $0.id == modelId || $0.name == modelName }
+            return client.streamCopilot(model: modelName,
+                                        messages: history, tools: tools,
+                                        responsesOnly: matched?.copilotResponsesOnly ?? false,
+                                        reasoningEffortSupported: matched?.supportsReasoningEffort)
+        }
+    }
+
     private func streamOnce(modelId: String, token: UUID,
                             serverRetried: Bool = false) async -> [ToolCall] {
         // The user's chosen model always runs the conversation. Dispatch mode
@@ -2150,7 +2268,15 @@ final class ChatModel: ObservableObject {
             // left (they used to be added after trimming, which could overflow
             // a small local window even with a short conversation).
             let promptBudget = self.promptBudget(for: effectiveModelId)
+            // A model whose provider says it cannot call tools (Authoritative
+            // metadata: Copilot `capabilities.supports.tool_calls`, OpenRouter
+            // `supported_parameters`) gets no tool specs, workspace tool
+            // block, or dispatcher guidance: paying ~5k tool tokens on every
+            // round only for the model to ignore them wastes request budget.
+            let supportsTools = models.first(where: { $0.id == effectiveModelId })?
+                .supportsTools ?? true
             let toolsEnabled = ToolPreferences.shared.executionPolicy != .off
+                && supportsTools
             let dispatcherActive = RouterControlSettings.shared.enabled
                 && DispatcherTools.isAvailable && toolsEnabled
             var prefixes: [String] = []
@@ -2279,36 +2405,12 @@ final class ChatModel: ObservableObject {
             // transcript and session files stay free of injected context.
             let history = AgentContext.apply(prefixes: prefixes,
                                              to: windowMessages)
-            let stream: AsyncThrowingStream<StreamEvent, Error>
-            switch provider {
-            case .lmstudio where routesToDispatcher(modelName, provider: provider):
-                // Open-network, llama-swap and LM Link models route through
-                // the dispatcher's `openai-call` with the same tools as any
-                // other primary.
-                stream = client.streamOpenNetwork(routerModel: modelName,
-                                                  messages: history,
-                                                  tools: toolSpecs)
-            case .lmstudio:
-                // A local model on This Mac streams from the local OpenAI
-                // endpoint: same server, no subprocess per turn.
-                stream = client.streamChat(model: localEndpointModel(modelName),
-                                           messages: history,
-                                           tools: toolSpecs,
-                                           reasoning: reasoning)
-            case .gemini:
-                stream = client.streamGemini(model: modelName, messages: history,
-                                             tools: toolSpecs)
-            case .copilot:
-                // Responses-only Copilot models (e.g. gpt-5.4-nano on Free)
-                // must be called on /responses, not /chat/completions.
-                let responsesOnly = models.first {
-                    $0.id == modelId || $0.name == modelName
-                }?.copilotResponsesOnly ?? false
-                stream = client.streamCopilot(model: modelName,
-                                              messages: history,
-                                              tools: toolSpecs,
-                                              responsesOnly: responsesOnly)
-            }
+            let stream = primaryStream(provider: provider,
+                                       modelName: modelName,
+                                       modelId: modelId,
+                                       history: history,
+                                       tools: toolSpecs,
+                                       reasoning: reasoning)
             // Coalesce streamed tokens: publish UI/transcript updates at ~20 Hz
             // instead of once per token (keeps long transcripts responsive).
             var pendingText = ""
@@ -2584,22 +2686,12 @@ final class ChatModel: ObservableObject {
                                             tools: nil, reasoning: "off"))
         }
         func runPrimary() async -> Result<String, Error> {
-            if provider == .gemini {
-                return await collect(client.streamGemini(model: primaryName,
-                                                         messages: reviewMessages,
-                                                         tools: nil))
-            }
-            if provider == .copilot {
-                return await collect(client.streamCopilot(model: primaryName,
-                                                          messages: reviewMessages,
-                                                          tools: nil))
-            }
-            if routesToDispatcher(primaryName, provider: provider) {
-                return await collect(client.streamOpenNetwork(routerModel: primaryName,
-                                                              messages: reviewMessages,
-                                                              tools: nil))
-            }
-            return await runSecondary(localEndpointModel(primaryName))
+            await collect(primaryStream(provider: provider,
+                                        modelName: primaryName,
+                                        modelId: selectedModel,
+                                        history: reviewMessages,
+                                        tools: nil,
+                                        reasoning: "off"))
         }
 
         var reviewerNote = ""

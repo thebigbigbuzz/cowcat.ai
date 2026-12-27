@@ -23,6 +23,15 @@ struct AppModel: Identifiable, Hashable {
     /// GitHub Copilot row whose catalog entry lists only the Responses API
     /// (`/responses`, no `/chat/completions`). Calls must use streamResponses.
     var copilotResponsesOnly: Bool = false
+    /// Provider-published tool-calling capability. nil means "not reported"
+    /// (keep tools enabled); false means the provider says this model cannot
+    /// call tools, so offering tool specs would only waste tokens.
+    var supportsTools: Bool? = nil
+    /// Provider-published `reasoning_effort` capability (Copilot `/models`
+    /// carries it). nil means "not reported" and falls back to the shared
+    /// provider contract; false means the model rejects `reasoning_effort`
+    /// with a 400, so the field is never attached.
+    var supportsReasoningEffort: Bool? = nil
 
     var isCloud: Bool { provider == .gemini || provider == .copilot }
     /// LM Studio-hosted cloud models surfaced by the local server (`cloud:`
@@ -34,7 +43,9 @@ struct AppModel: Identifiable, Hashable {
     init(id: String, provider: Provider, name: String, label: String,
          origin: ModelOrigin = .unknown, contextLength: Int? = nil,
          maxOutputTokens: Int? = nil, apiModel: String? = nil,
-         copilotResponsesOnly: Bool = false) {
+         copilotResponsesOnly: Bool = false,
+         supportsTools: Bool? = nil,
+         supportsReasoningEffort: Bool? = nil) {
         self.id = id
         self.provider = provider
         self.name = name
@@ -44,6 +55,8 @@ struct AppModel: Identifiable, Hashable {
         self.maxOutputTokens = maxOutputTokens
         self.apiModel = apiModel
         self.copilotResponsesOnly = copilotResponsesOnly
+        self.supportsTools = supportsTools
+        self.supportsReasoningEffort = supportsReasoningEffort
     }
 
     static func lmStudio(name: String, origin: ModelOrigin,
@@ -63,14 +76,18 @@ struct AppModel: Identifiable, Hashable {
     /// It is not served here — chat routes it back through the dispatcher — so
     /// the label clearly marks where it lives, and `id.hasPrefix("open:")` is the
     /// marker the picker group and send path use.
-    static func openNetwork(id: String, endpoint: String, name: String) -> AppModel {
+    static func openNetwork(id: String, endpoint: String, name: String,
+                            contextLength: Int? = nil,
+                            supportsTools: Bool? = nil) -> AppModel {
         // Friendly agent-bar label ("Hugging Face · model"); the router id on
         // `id` remains the raw `open:<endpoint>:<model>` value.
         let provider = endpoint.lowercased() == "huggingface"
             ? "Hugging Face" : ModelClass.named(endpoint).title
         return AppModel(id: id, provider: .lmstudio, name: name,
                         label: "\(provider) · \(ModelName.descriptive(name, includeOwner: true))",
-                        origin: .remoteEndpoint(name: endpoint))
+                        origin: .remoteEndpoint(name: endpoint),
+                        contextLength: contextLength,
+                        supportsTools: supportsTools)
     }
 
     /// A Local/LAN model discovered through the dispatcher's catalog rather
@@ -744,12 +761,26 @@ enum ModelCatalog {
             let limits = caps?["limits"] as? [String: Any]
             let context = limits?["max_context_window_tokens"] as? Int
             let maxOutput = limits?["max_output_tokens"] as? Int
+            let supports = caps?["supports"] as? [String: Any]
+            let supportsTools = supports?["tool_calls"] as? Bool
+            // Copilot publishes `reasoning_effort` as a bool or a list of
+            // supported efforts; either form collapses to "can take the field".
+            let reasoningEffort: Bool?
+            if let flag = supports?["reasoning_effort"] as? Bool {
+                reasoningEffort = flag
+            } else if let list = supports?["reasoning_effort"] as? [Any] {
+                reasoningEffort = !list.isEmpty
+            } else {
+                reasoningEffort = nil
+            }
             out.append(AppModel(id: AppModel.qualify(provider: .copilot, name: id),
                                 provider: .copilot, name: id,
                                 label: ModelName.descriptive(id),
                                 contextLength: context,
                                 maxOutputTokens: maxOutput,
-                                copilotResponsesOnly: responsesOnly))
+                                copilotResponsesOnly: responsesOnly,
+                                supportsTools: supportsTools,
+                                supportsReasoningEffort: reasoningEffort))
         }
         if autoOnlyPlan {
             // Free/Student plans are auto-only: the official path is Copilot's
@@ -784,7 +815,7 @@ enum ModelCatalog {
         var req = URLRequest(url: CopilotAuth.baseURL.appendingPathComponent("models"))
         req.timeoutInterval = 8
         CopilotAuth.applyHeaders(&req, token: token)
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+        guard let (data, resp) = try? await ProviderHTTP.session.data(for: req),
               let http = resp as? HTTPURLResponse else { return lastGoodCopilot }
         if http.statusCode == 401 || http.statusCode == 403 {
             CopilotAuth.invalidate()

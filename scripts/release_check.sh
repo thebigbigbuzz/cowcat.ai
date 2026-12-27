@@ -41,6 +41,43 @@ fi
 # 2. CHANGELOG must document the current app version.
 grep -q "^## v$APP_VERSION" CHANGELOG.md || fail "CHANGELOG.md has no '## v$APP_VERSION' entry"
 
+# 2b. User/developer docs must name the current app version (no drift after a
+# VERSION bump). Published-release download links intentionally stay on the
+# tagged release; only the live version markers move.
+for doc in README.md GUIDE.md docs/ROADMAP.md docs/DEVELOPING.md; do
+  grep -qF "$APP_VERSION" "$doc" \
+    || fail "$doc does not mention the current app version ($APP_VERSION)"
+done
+
+# 2c. The shared provider-contract file must exist and carry every key both
+# the Python dispatcher and the Swift app consume. Parity with the embedded
+# fallbacks is enforced by the dispatcher and Swift test suites.
+python3 - "$ROOT/Dispatcher/provider_contracts.json" <<'PY' \
+  || fail "Dispatcher/provider_contracts.json is missing required contract keys"
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as fh:
+    data = json.load(fh)
+assert data.get("schema") == 1, "schema"
+for key in ("truncated_finish_reasons", "thinking_kwargs_providers"):
+    assert isinstance(data.get(key), list) and data[key], key
+open_net = data["open_net"]
+for key in ("max_completion_tokens_endpoints", "tool_feature_keys",
+            "json_feature_keys"):
+    assert isinstance(open_net.get(key), list) and open_net[key], key
+copilot = data["copilot"]
+assert isinstance(copilot["max_completion_tokens"]["contains"], list)
+assert isinstance(copilot["max_completion_tokens"]["bare_prefixes"], list)
+chat = copilot["chat_stream"]
+assert isinstance(chat["stream_options"], bool), "copilot.stream_options"
+reasoning = chat["reasoning_effort"]
+assert reasoning.get("catalog_capability") is True
+assert isinstance(reasoning.get("fallback_bare_prefixes"), list)
+assert isinstance(reasoning.get("fallback_contains"), list)
+lm = data["lmstudio"]["chat_stream"]
+assert isinstance(lm["stream_options"], bool), "lmstudio.stream_options"
+assert isinstance(lm["reasoning_effort"], bool), "lmstudio.reasoning_effort"
+PY
+
 # 3. Every registered test flag is exercised by CI or explicitly excluded.
 APP_FLAGS=$(grep -oE '"--[a-z0-9-]*(test|selftest|ping|state|timeout)"' \
             Sources/CowcatAI/CowcatAIApp.swift | tr -d '"' | sort -u)

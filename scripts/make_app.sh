@@ -29,8 +29,8 @@ lipo -info "$APP/Contents/MacOS/cowcat.ai" 2>/dev/null || true
 # sibling checkout or on a copy installed in a skill folder.
 DISPATCHER_DST="$APP/Contents/Resources/Dispatcher"
 mkdir -p "$DISPATCHER_DST"
-cp Dispatcher/router.py Dispatcher/VERSION Dispatcher/SKILL.md \
-   Dispatcher/config.example.json "$DISPATCHER_DST/"
+cp Dispatcher/router.py Dispatcher/provider_contracts.json Dispatcher/VERSION \
+   Dispatcher/SKILL.md Dispatcher/config.example.json "$DISPATCHER_DST/"
 # Distribution copy: drop LM Link device-segmented entries (real device ids).
 python3 scripts/sanitize_registry.py Dispatcher/registry.json \
     "$DISPATCHER_DST/registry.json" >/dev/null

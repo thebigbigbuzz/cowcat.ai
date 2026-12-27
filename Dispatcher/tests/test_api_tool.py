@@ -12,7 +12,7 @@ import threading
 import time
 import unittest
 
-from test_router import _Harness, ROOT
+from _router_support import _Harness, ROOT
 
 
 class HTTPStub:
@@ -145,6 +145,30 @@ class APIToolMatrix(_Harness):
             self.assertIn("Hello", proc.stdout)
             self.assertIn("world", proc.stdout)
 
+    def test_gemini_body_file_honors_generation_limits(self):
+        payload = {"contents": [{"role": "user", "parts": [{"text": "hi"}]}]}
+        path = self.tmp + "/gemini-body.json"
+        with open(path, "w") as f:
+            json.dump(payload, f)
+        with HTTPStub(body=gemini_body()) as stub:
+            self.set_gemini_base(stub.port)
+            proc = self.run_router("call", "--model", "models/gemini-flash-lite-latest",
+                                   "--body-file", path,
+                                   "--max-output-tokens", "96", "--json")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            sent = json.loads(stub.last_body)
+            self.assertEqual(sent["generationConfig"]["maxOutputTokens"], 96)
+        frames = ('data: {"candidates":[{"content":{"parts":[{"text":"ok"}]},'
+                  '"finishReason":"STOP"}]}\n\n')
+        with HTTPStub(body=frames, content_type="text/event-stream") as stub:
+            self.set_gemini_base(stub.port)
+            proc = self.run_router("stream", "--model", "models/gemini-flash-lite-latest",
+                                   "--body-file", path,
+                                   "--max-output-tokens", "96")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            sent = json.loads(stub.last_body)
+            self.assertEqual(sent["generationConfig"]["maxOutputTokens"], 96)
+
     def test_gemini_cache_hit(self):
         with HTTPStub(body=gemini_body()) as stub:
             self.set_gemini_base(stub.port)
@@ -273,6 +297,39 @@ class APIToolMatrix(_Harness):
             self.assertEqual(ok.returncode, 0, ok.stderr)
             self.assertIn("openai-ok", ok.stdout)
 
+    def test_openrouter_tool_requests_require_parameters(self):
+        endpoint = {"id": "openrouter", "name": "OpenRouter",
+                    "base_url": "http://127.0.0.1:%d/v1",
+                    "key_env": "COWCAT_AI_TEST_OPENNET_KEY"}
+        body = {
+            "messages": [{"role": "user", "content": "hi"}],
+            "tools": [{"type": "function", "function": {
+                "name": "run_shell",
+                "parameters": {"type": "object"},
+            }}],
+            "provider": {"allow_fallbacks": False},
+        }
+        path = self.tmp + "/openrouter-tools-body.json"
+        with open(path, "w") as f:
+            json.dump(body, f)
+        with HTTPStub(body=openai_body()) as stub:
+            endpoint["base_url"] = endpoint["base_url"] % stub.port
+            self.set_registry(**{
+                "open_networks": {"endpoints": [endpoint]},
+                "open-net": {"models": [{
+                    "id": "open:openrouter:stub-model", "api_model": "stub-model",
+                    "endpoint": "openrouter", "tier": "free", "family": "open-net",
+                    "capabilities": {"text": True, "stream": True},
+                    "privacy": "hosted", "max_concurrency": 1}]}})
+            proc = self.run_router("openai-call", "--model",
+                                   "open:openrouter:stub-model",
+                                   "--body-file", path, "--json",
+                                   env={"COWCAT_AI_TEST_OPENNET_KEY": "test"})
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            sent = json.loads(stub.last_body)
+            self.assertIs(sent["provider"]["require_parameters"], True)
+            self.assertIs(sent["provider"]["allow_fallbacks"], False)
+
     def test_openai_call_forwards_agent_context_and_tools(self):
         """The agent's workspace block, compact memory index and tool
         descriptions must reach the provider verbatim — including in mobile
@@ -326,6 +383,7 @@ class APIToolMatrix(_Harness):
                 self.assertEqual(sent["tools"][0]["function"]["name"], "run_shell")
                 self.assertEqual(sent["tools"][0]["function"]["description"], shell)
                 self.assertEqual(sent.get("tool_choice"), "auto")
+                self.assertNotIn("provider", sent)
                 if mobile:
                     self.assertGreater(len(system["content"]), len(body["messages"][0]["content"]),
                                        "mobile instruction should be appended, not replace")

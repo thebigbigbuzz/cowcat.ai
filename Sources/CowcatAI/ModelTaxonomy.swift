@@ -72,6 +72,10 @@ struct ModelClass: Hashable, Identifiable {
         id: "mistral", title: "Mistral", subtitle: "Mistral API, your key",
         offlineCapable: false, keyCustody: "your key", cost: "metered",
         trust: "Mistral sees prompts")
+    static let deepInfra = ModelClass(
+        id: "deepinfra", title: "DeepInfra", subtitle: "DeepInfra API, your key",
+        offlineCapable: false, keyCustody: "your key", cost: "metered",
+        trust: "DeepInfra sees prompts")
     static let github = ModelClass(
         id: "github", title: "GitHub",
         subtitle: "GitHub Models API, your key",
@@ -87,7 +91,8 @@ struct ModelClass: Hashable, Identifiable {
     /// fallback for any unlisted endpoint.
     static let allCases: [ModelClass] = [
         .local, .lan, .gemini, .copilot, .lmStudioCloud, .huggingFace, .openRouter,
-        .nvidia, .groq, .cerebras, .together, .mistral, .github, .provider
+        .nvidia, .groq, .cerebras, .together, .mistral, .deepInfra, .github,
+        .provider
     ]
 
     static func named(_ raw: String) -> ModelClass {
@@ -104,6 +109,7 @@ struct ModelClass: Hashable, Identifiable {
         case "cerebras": return .cerebras
         case "together": return .together
         case "mistral": return .mistral
+        case "deepinfra", "deep-infra": return .deepInfra
         case "github": return .github
         case "", "provider": return .provider
         default:
