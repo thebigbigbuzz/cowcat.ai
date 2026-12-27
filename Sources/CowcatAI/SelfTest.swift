@@ -1271,6 +1271,27 @@ enum SelfTest {
             StoredMessage.self,
             from: JSONEncoder().encode(storedError)))?.isError == true
         checks["error_message_roundtrip"] = decodedError
+        // A credits failure carries the router's free/local fallback model; a
+        // generic provider failure must never claim to have one.
+        let creditsFailure = RouterClient.failure(
+            from: Data("{\"error\":\"credits\",\"code\":4,\"detail\":\"provider credits exhausted\",\"fallback\":\"local:test/model\"}".utf8),
+            code: 4)
+        checks["credits_failure_fallback"] = creditsFailure.kind == "credits"
+            && creditsFailure.code == 4
+            && creditsFailure.fallbackModel == "local:test/model"
+        let plainFailure = RouterClient.failure(
+            from: Data("{\"error\":\"http_500\",\"code\":1,\"detail\":\"boom\"}".utf8),
+            code: 1)
+        checks["generic_failure_no_fallback"] = plainFailure.fallbackModel == nil
+        // The automatic model swap is announced as a NOTICE, not an ERROR and
+        // not as a COWCAT reply.
+        let noticeBlock = TranscriptBuilder.block(
+            for: ChatModel.Message(role: .assistant,
+                                   text: "Credits exhausted — retrying with local:test/model.",
+                                   isNotice: true),
+            theme: .softAmberCRT, size: 19.2)
+        checks["credits_notice_rendered"] = noticeBlock.string.contains("NOTICE")
+            && !noticeBlock.string.contains("COWCAT")
 
         // Replies carry a small timestamp + total work-time note, role names
         // use complementary colours, and every line shares the left edge.

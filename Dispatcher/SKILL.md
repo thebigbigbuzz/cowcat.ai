@@ -131,7 +131,7 @@ router.py note-running --model ID [--device D] [--state running|loaded|idle]
 router.py decision --topic T --approves N --denies M [--used] [--note N] [--json]
 router.py feedback --model M|--task-id T [--success true|false] [--quality 1..5] [--note N]
 router.py quality [--json]              # aggregate per-model score/success
-router.py compact [--dry-run] [--task-days 30] [--keep-days 7]  # manual; runner/watcher auto-run every 6h
+router.py compact [--dry-run] [--task-days 30] [--keep-days 7]  # manual; runner/watcher auto-run every 6h (also prunes fitness for un-routable models)
 router.py refresh [--probe] [--probe-cloud] [--update-registry] [--assist-model auto]
 router.py sync-local [--force] [--json]  # push lms local + LM Link inventory into the overlay
 router.py link [--json]  # LM Link clients (status/loaded) + remote cloud LM hosts
@@ -286,7 +286,7 @@ model polls `dispatcher_result` / `dispatcher_updates` and synthesises.
 4. Execute: Gemini via `call`; LM Studio via Bionic sessions + `log`.
 5. `feedback --model … --quality 1..5 --success true|false` → quality telemetry (≥3 samples adjusts dispatch scoring). Every completed queue job is also reviewed automatically: a separate free model grades the answer 1-5 in the background and the rating is appended to `evals.json` (silent: no queue entry, no notification).
 6. `announce --event finish --id T` (owner only; `--force` to override another workspace's task).
-7. Periodically: `optimize`, `cost` (stale-state compaction is automatic every 6 h in the queue runner / peers watcher; `compact` is the manual override).
+7. Periodically: `optimize`, `cost` (stale-state compaction is automatic every 6 h in the queue runner / peers watcher; `compact` is the manual override). Compaction also prunes `fitness.json` entries for models the registry can no longer route (entries with an event in the last ≥7 days are kept; a corrupt/missing registry skips the prune). Observed p95 latency carries a steep latency penalty (cap 40 points × the policy latency weight, rationale `very slow observed p95` at ≥600 s), so a many-minute tail loses primary.
 
 ## Durable reservations & retries
 
@@ -431,6 +431,20 @@ The queue is a file-backed, multi-worker request broker under `state/queue/`:
   the recommended `thinking_budget` / `thinking_default`; `interact` and
   `queue submit` report the applied fields. The capabilities prompt and app
   tool specs tell agents the same rule.
+- **llama-swap prompt caching.** `openai-call` sends `"cache_prompt": true` to
+  `llamaswap` models (llama.cpp's KV-cache prefix-reuse hint) so repeated agent
+  rounds over a long unchanged prefix skip a full prefill. The field is never
+  sent to other providers (unknown keys get HTTP 400) and is stripped from
+  explicit body-files for them.
+- **Credits exhaustion is a named failure.** HTTP 402 (OpenRouter
+  `weight_exceeds_budget`) and credit/quota markers (`insufficient_quota`, …)
+  fail with exit `4` and error `credits` instead of a generic `http_402`; the
+  stderr JSON also carries `fallback`: the best free/local model for the same
+  request (fitted to the task class, own hardware first, never the primary's
+  llama-swap server, blacklisted, circuit-open, or WAN in sensitive mode).
+  cowcat.ai chat retries the turn once on that fallback with a visible NOTICE
+  and keeps using it for the rest of the turn. Other 4xx/5xx errors remain
+  `http_<code>` at exit 1.
 - **Submission returns ids, never results.** `queue submit`, `queue batch` and
   `interact` print the job ids and exit immediately; they do not block. Collect
   with `queue wait --id JOB --timeout S` (blocks, polls internally at 0.5 s,

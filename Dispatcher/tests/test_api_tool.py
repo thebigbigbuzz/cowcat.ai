@@ -12,7 +12,7 @@ import threading
 import time
 import unittest
 
-from _router_support import _Harness, ROOT
+from _router_support import _Harness, ROOT, load_router_module
 
 
 class HTTPStub:
@@ -329,6 +329,207 @@ class APIToolMatrix(_Harness):
             sent = json.loads(stub.last_body)
             self.assertIs(sent["provider"]["require_parameters"], True)
             self.assertIs(sent["provider"]["allow_fallbacks"], False)
+            # Strict WAN providers reject unknown body fields: the
+            # llama.cpp-only cache_prompt hint must never leak to them.
+            self.assertNotIn("cache_prompt", sent)
+
+    def test_openrouter_402_reports_credits_with_free_fallback(self):
+        """Out-of-credits (HTTP 402 / weight_exceeds_budget) is its own error:
+        exit 4 (billing), kind credits, and a free/local model id to retry on."""
+        endpoint = {"id": "openrouter", "name": "OpenRouter",
+                    "base_url": "", "key_env": "COWCAT_AI_TEST_OPENNET_KEY"}
+        body = json.dumps({"error": {
+            "message": "This request's maximum cost exceeds your available credits.",
+            "code": 402,
+            "metadata": {"reason": "weight_exceeds_budget"}}})
+        with HTTPStub(status=402, body=body) as stub:
+            endpoint["base_url"] = "http://127.0.0.1:%d/v1" % stub.port
+            self.set_registry(**{
+                "open_networks": {"endpoints": [endpoint]},
+                "open-net": {"models": [{
+                    "id": "open:openrouter:stub-paid",
+                    "api_model": "stub-paid", "endpoint": "openrouter",
+                    "tier": "paid", "family": "open-net",
+                    "capabilities": {"text": True},
+                    "privacy": "hosted", "max_concurrency": 1,
+                    "capability_class": "strong"}]}})
+            proc = self.run_router(
+                "openai-call", "--model", "open:openrouter:stub-paid",
+                "--prompt", "write a Swift function and tests", "--json",
+                env={"COWCAT_AI_TEST_OPENNET_KEY": "test"})
+        self.assertEqual(proc.returncode, 4, proc.stderr)
+        err = json.loads(proc.stderr)
+        self.assertEqual(err["error"], "credits")
+        self.assertEqual(err["code"], 4)
+        self.assertIn("credits exhausted", err["detail"])
+        self.assertEqual(err["model"], "open:openrouter:stub-paid")
+        fallback = err.get("fallback")
+        self.assertTrue(fallback, err)
+        self.assertNotEqual(fallback, "open:openrouter:stub-paid")
+        self.assertTrue(fallback.startswith(("local:", "llamaswap:")), fallback)
+
+    def _clear_local_inventory(self):
+        """No local models are served: the seeded fixture overlay would
+        otherwise re-add registry models to lmstudio-local on every read."""
+        from datetime import datetime, timezone
+        with open(self.tmp + "/state/local_inventory.json", "w") as f:
+            json.dump({"schema": 1,
+                       "generated": datetime.now(timezone.utc)
+                       .astimezone().isoformat(),
+                       "hash": "fixture", "entries": []}, f)
+
+    def test_credits_fallback_respects_sensitive_mode(self):
+        """The credits fallback is a routing decision too: in sensitive mode
+        it must never suggest a hosted free open-net model (WAN egress)."""
+        endpoint = {"id": "openrouter", "name": "OpenRouter",
+                    "base_url": "", "key_env": "COWCAT_AI_TEST_OPENNET_KEY"}
+        body = json.dumps({"error": {
+            "message": "This request's maximum cost exceeds your available credits.",
+            "code": 402}})
+        self._clear_local_inventory()
+        with HTTPStub(status=402, body=body) as stub:
+            endpoint["base_url"] = "http://127.0.0.1:%d/v1" % stub.port
+            self.set_registry(**{
+                "lmstudio-local": {"models": []},
+                "llamaswap": {"models": []},
+                "open_networks": {"endpoints": [endpoint]},
+                "open-net": {"models": [
+                    {"id": "open:openrouter:stub-paid",
+                     "api_model": "stub-paid", "endpoint": "openrouter",
+                     "tier": "paid", "family": "open-net",
+                     "capabilities": {"text": True},
+                     "privacy": "hosted", "max_concurrency": 1},
+                    {"id": "open:openrouter:stub-free",
+                     "api_model": "stub-free", "endpoint": "openrouter",
+                     "tier": "free", "family": "open-net",
+                     "capabilities": {"text": True},
+                     "privacy": "hosted", "max_concurrency": 1}]}})
+            normal = self.run_router(
+                "openai-call", "--model", "open:openrouter:stub-paid",
+                "--prompt", "hi", "--json",
+                env={"COWCAT_AI_TEST_OPENNET_KEY": "test"})
+            self.assertEqual(normal.returncode, 4, normal.stderr)
+            self.assertEqual(json.loads(normal.stderr).get("fallback"),
+                             "open:openrouter:stub-free")
+        # Sensitive mode refuses a WAN request outright, so exercise the
+        # fallback chooser directly: an open-net free model is still WAN
+        # egress and must never be suggested.
+        import os
+        prev_sensitive = os.environ.get("COWCAT_AI_SENSITIVE")
+        prev_key = os.environ.get("COWCAT_AI_TEST_OPENNET_KEY")
+        os.environ["COWCAT_AI_SENSITIVE"] = "1"
+        os.environ["COWCAT_AI_TEST_OPENNET_KEY"] = "test"
+        try:
+            mod = load_router_module(self.tmp, "router_credits_sensitive")
+            reg = {
+                "lmstudio-local": {"models": []},
+                "llamaswap": {"models": []},
+                "open_networks": {"endpoints": [endpoint]},
+                "open-net": {"models": [{
+                    "id": "open:openrouter:stub-free",
+                    "api_model": "stub-free", "endpoint": "openrouter",
+                    "tier": "free", "family": "open-net",
+                    "capabilities": {"text": True},
+                    "privacy": "hosted", "max_concurrency": 1}]},
+            }
+            self.assertIsNone(mod._credits_fallback(
+                reg, "open:openrouter:stub-paid", "hi"))
+            # Without sensitive mode the same free model is a valid fallback.
+            os.environ.pop("COWCAT_AI_SENSITIVE", None)
+            self.assertEqual(mod._credits_fallback(
+                reg, "open:openrouter:stub-paid", "hi"),
+                "open:openrouter:stub-free")
+        finally:
+            if prev_sensitive is None:
+                os.environ.pop("COWCAT_AI_SENSITIVE", None)
+            else:
+                os.environ["COWCAT_AI_SENSITIVE"] = prev_sensitive
+            if prev_key is None:
+                os.environ.pop("COWCAT_AI_TEST_OPENNET_KEY", None)
+            else:
+                os.environ["COWCAT_AI_TEST_OPENNET_KEY"] = prev_key
+
+    def test_credits_fallback_skips_disconnected_local_model(self):
+        """A registry local model missing from the live inventory cannot
+        serve the retry; the fallback must skip it."""
+        endpoint = {"id": "openrouter", "name": "OpenRouter",
+                    "base_url": "", "key_env": "COWCAT_AI_TEST_OPENNET_KEY"}
+        body = json.dumps({"error": {"message": "payment required",
+                                     "code": 402}})
+        with HTTPStub(status=402, body=body) as stub:
+            endpoint["base_url"] = "http://127.0.0.1:%d/v1" % stub.port
+            # One live model (in the seeded inventory) plus one stale registry
+            # entry that no connected machine actually serves.
+            self.set_registry(**{
+                "lmstudio-local": {"models": [
+                    {"id": "local:lmstudio-community/Qwen3-14B-MLX-4bit",
+                     "api_model": "qwen3-14b-mlx", "family": "lmstudio-local",
+                     "tier": "free", "privacy": "local",
+                     "capabilities": {"text": True},
+                     "capability_class": "standard"},
+                    {"id": "local:lmstudio-community/not-installed",
+                     "api_model": "not-installed", "family": "lmstudio-local",
+                     "tier": "free", "privacy": "local",
+                     "capabilities": {"text": True},
+                     "capability_class": "strong", "strengths": ["code"]}]},
+                "llamaswap": {"models": []},
+                "open_networks": {"endpoints": [endpoint]},
+                "open-net": {"models": [
+                    {"id": "open:openrouter:stub-paid",
+                     "api_model": "stub-paid", "endpoint": "openrouter",
+                     "tier": "paid", "family": "open-net",
+                     "capabilities": {"text": True},
+                     "privacy": "hosted", "max_concurrency": 1},
+                    {"id": "open:openrouter:stub-free",
+                     "api_model": "stub-free", "endpoint": "openrouter",
+                     "tier": "free", "family": "open-net",
+                     "capabilities": {"text": True},
+                     "privacy": "hosted", "max_concurrency": 1}]}})
+            proc = self.run_router(
+                "openai-call", "--model", "open:openrouter:stub-paid",
+                "--prompt", "hi", "--json",
+                env={"COWCAT_AI_TEST_OPENNET_KEY": "test"})
+            # The live inventory serves only Qwen; the stale registry entry is
+            # not listed and must never be suggested for the retry.
+            from datetime import datetime, timezone
+            with open(self.tmp + "/state/local_inventory.json", "w") as f:
+                json.dump({"schema": 1,
+                           "generated": datetime.now(timezone.utc)
+                           .astimezone().isoformat(),
+                           "hash": "fixture", "entries": [{
+                               "id": "local:lmstudio-community/Qwen3-14B-MLX-4bit",
+                               "api_model": "qwen3-14b-mlx",
+                               "family": "lmstudio-local",
+                               "tier": "free"}]}, f)
+            proc = self.run_router(
+                "openai-call", "--model", "open:openrouter:stub-paid",
+                "--prompt", "hi", "--json",
+                env={"COWCAT_AI_TEST_OPENNET_KEY": "test"})
+        self.assertEqual(proc.returncode, 4, proc.stderr)
+        fallback = json.loads(proc.stderr).get("fallback")
+        self.assertEqual(fallback, "local:lmstudio-community/Qwen3-14B-MLX-4bit")
+
+    def test_generic_http_errors_never_claim_credits(self):
+        endpoint = {"id": "openrouter", "name": "OpenRouter",
+                    "base_url": "", "key_env": "COWCAT_AI_TEST_OPENNET_KEY"}
+        with HTTPStub(status=500, body='{"error":{"message":"boom"}}') as stub:
+            endpoint["base_url"] = "http://127.0.0.1:%d/v1" % stub.port
+            self.set_registry(**{
+                "open_networks": {"endpoints": [endpoint]},
+                "open-net": {"models": [{
+                    "id": "open:openrouter:stub-model",
+                    "api_model": "stub-model", "endpoint": "openrouter",
+                    "tier": "free", "family": "open-net",
+                    "capabilities": {"text": True},
+                    "privacy": "hosted", "max_concurrency": 1}]}})
+            proc = self.run_router(
+                "openai-call", "--model", "open:openrouter:stub-model",
+                "--prompt", "hi", "--json",
+                env={"COWCAT_AI_TEST_OPENNET_KEY": "test"})
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        err = json.loads(proc.stderr)
+        self.assertEqual(err["error"], "http_500")
+        self.assertNotIn("fallback", err)
 
     def test_openai_call_forwards_agent_context_and_tools(self):
         """The agent's workspace block, compact memory index and tool

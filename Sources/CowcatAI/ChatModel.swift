@@ -360,6 +360,9 @@ final class ChatModel: ObservableObject {
     private var runToken = UUID()
     /// AgentContext built once per run (keyed by runToken); see streamOnce.
     private var runContextCache: (token: UUID, text: String)?
+    /// Router-suggested free/local model that took over after the selected
+    /// model failed with exhausted provider credits; cleared at the next turn.
+    private var billingFallbackModelId: String?
     /// Throttles dispatcher inbox polls (each is a router subprocess).
     private var lastInboxPoll = Date.distantPast
     /// Current chat title: the first-message fallback until the AI
@@ -1706,6 +1709,7 @@ final class ChatModel: ObservableObject {
         let turnStarted = Date()
         turnStartedAt = turnStarted
         turnStartIndex = messages.count
+        billingFallbackModelId = nil
         isStreaming = true
         status = "thinking via \(modelName) (\(provider.rawValue))"
         streamTask = Task { [weak self] in
@@ -1725,7 +1729,8 @@ final class ChatModel: ObservableObject {
                 // round's tool calls and report a false limit error.
                 lastRoundHadCalls = false
                 toolRoundDepth = rounds - 1
-                let calls = await self.streamOnce(modelId: modelId, token: token)
+                let calls = await self.streamOnce(modelId: self.billingFallbackModelId ?? modelId,
+                                                  token: token)
                 if Task.isCancelled || calls.isEmpty { break }
                 lastRoundHadCalls = true
                 for call in calls {
@@ -2286,7 +2291,8 @@ final class ChatModel: ObservableObject {
     }
 
     private func streamOnce(modelId: String, token: UUID,
-                            serverRetried: Bool = false) async -> [ToolCall] {
+                            serverRetried: Bool = false,
+                            billingFallback: Bool = false) async -> [ToolCall] {
         // The user's chosen model always runs the conversation. Dispatch mode
         // only adds delegation tools; it never swaps the model.
         let effectiveModelId = modelId
@@ -2326,7 +2332,10 @@ final class ChatModel: ObservableObject {
         do {
             // Error notices are for the user, not the model: keep them out
             // of the request so a failed turn does not poison the next one.
-            let rawHistory = messages.dropLast().filter { !$0.isError }
+            // The assistant notice announcing a credits fallback is UI text
+            // too; only user-role dispatcher notices still travel to the model.
+            let rawHistory = messages.dropLast()
+                .filter { !$0.isError && !($0.isNotice && $0.role == .assistant) }
                 .map { chatMessage($0) }
             // Never send more than the model can hold: an over-long prompt
             // surfaces as a connection/HTTP error and loses the turn. The
@@ -2530,6 +2539,31 @@ final class ChatModel: ObservableObject {
                 return []
             }
             flushThinking()   // keep partial reasoning visible on failure
+            // Provider credits are exhausted: the router suggests a free or
+            // local model so the turn can finish instead of failing flat.
+            // Retry once per turn and keep using the fallback for any
+            // remaining tool rounds; a visible notice explains the swap.
+            if !billingFallback, !Task.isCancelled,
+               let failure = error as? RouterClient.Failure,
+               failure.kind == "credits",
+               let fallback = failure.fallbackModel,
+               !fallback.isEmpty, fallback != effectiveModelId {
+                if let last = messages.indices.last,
+                   messages[last].role == .assistant,
+                   messages[last].text.isEmpty, messages[last].toolCalls.isEmpty {
+                    messages.removeLast()
+                }
+                messages.append(Message(
+                    role: .assistant,
+                    text: "Credits exhausted for \(effectiveModelId) — retrying this turn with \(fallback).",
+                    isNotice: true))
+                refreshTranscript()
+                billingFallbackModelId = fallback
+                status = "credits exhausted - retrying with \(fallback)"
+                return await streamOnce(modelId: fallback, token: token,
+                                        serverRetried: serverRetried,
+                                        billingFallback: true)
+            }
             // Local and linked-device models ride on the LM Studio server. If
             // it is down, start it once and retry instead of failing the turn.
             if provider == .lmstudio,
@@ -3280,7 +3314,11 @@ enum TranscriptBuilder {
             }
         case .assistant:
             if m.text.isEmpty && m.toolCalls.isEmpty { return out }
-            if m.isError {
+            if m.isNotice {
+                appendLabel("NOTICE", color: theme.dim, size: size, to: out)
+                out.append(MarkdownRenderer.attributed(from: m.text, baseSize: size,
+                                                      theme: theme))
+            } else if m.isError {
                 appendLabel("ERROR", color: Self.errorColor, size: size, to: out)
                 let body = NSMutableAttributedString(
                     attributedString: MarkdownRenderer.attributed(

@@ -557,6 +557,32 @@ extension SelfTest {
         checks["write supplies frontmatter"] = noteText.contains("name: memory-tool-probe")
             && noteText.contains("type: feedback") && noteText.contains("created: ")
 
+        // A trailing .md is the filename, not part of the slug: a model passing
+        // `md-suffix-probe.md` must create the same note instead of failing the
+        // kebab-case check (seen in session data: invalid name '…md').
+        let mdArgs = "{\"name\":\"md-suffix-probe.md\",\"type\":\"reference\","
+            + "\"description\":\"md suffix probe\",\"body\":\"Suffix handled.\","
+            + "\"scope\":\"master\"}"
+        let mdWrote: Bool = {
+            if case .ok = MasterMemoryTools.execute(name: "memory_write",
+                                                    argumentsJSON: mdArgs) {
+                return true
+            }
+            return false
+        }()
+        let mdNote = root.appendingPathComponent("md-suffix-probe.md")
+        checks["write strips a .md suffix"] = mdWrote
+            && fm.fileExists(atPath: mdNote.path)
+            && !fm.fileExists(atPath: root.appendingPathComponent("md-suffix-probe.md.md").path)
+        checks["read accepts a .md suffix"] = {
+            if case .ok(let text) = MasterMemoryTools.execute(
+                name: "memory_read",
+                argumentsJSON: "{\"name\":\"md-suffix-probe.md\",\"scope\":\"master\"}") {
+                return text.contains("Suffix handled")
+            }
+            return false
+        }()
+
         // refusals: overwrite without replace, bad type, delete, oversized note
         var refusedExisting = false
         if case .error = MasterMemoryTools.execute(name: "memory_write", argumentsJSON: writeArgs) {

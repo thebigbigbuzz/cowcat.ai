@@ -1119,6 +1119,41 @@ class RouterTest(unittest.TestCase):
             "high-complexity task routed to a free-tier model; verify quality",
             payload.get("warnings") or [])
 
+    def test_observed_very_slow_model_loses_primary(self):
+        """A model whose observed p95 latency is many minutes must lose
+        primary: the old capped latency term let a 20+ min p95 LAN model keep
+        winning jobs that then hit worker_timeout."""
+        model = "local:lmstudio-community/Qwen3-14B-MLX-4bit"
+        now = datetime.now(timezone.utc).isoformat()
+
+        def write_fitness(latency_s):
+            events = [{"ts": now, "task_class": "code", "ok": True,
+                       "latency_s": latency_s, "empty": False,
+                       "truncated": False, "retries": 0}
+                      for _ in range(5)]
+            os.makedirs(os.path.join(self.tmp, "state"), exist_ok=True)
+            with open(os.path.join(self.tmp, "state", "fitness.json"), "w") as f:
+                json.dump({"version": 1, "models": {model: {
+                    "events": events,
+                    "classes": {"code": {
+                        "n": 5, "ok": 5, "empty": 0, "truncated": 0,
+                        "retries": 0, "latencies": [latency_s] * 5}}}}}, f)
+
+        def dispatch_primary():
+            p = self.run_router("dispatch", "--task",
+                                "write a Swift function and tests",
+                                "--complexity", "high", "--json")
+            self.assertEqual(p.returncode, 0, p.stderr)
+            return json.loads(p.stdout)
+
+        # Fast observed p95 (the success bonus outweighs the latency term):
+        # the model keeps primary.
+        write_fitness(2.0)
+        self.assertEqual(dispatch_primary()["primary"]["model"], model)
+        # 25-minute observed p95: it must no longer be primary.
+        write_fitness(1500.0)
+        self.assertNotEqual(dispatch_primary()["primary"]["model"], model)
+
 
 class DevicePolicyTest(unittest.TestCase):
     """Local device policy merge: the machine-local cowcat.ai policy file

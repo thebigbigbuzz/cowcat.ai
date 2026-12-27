@@ -4523,6 +4523,103 @@ def apply_thinking_control(body, thinking_budget):
     return body
 
 
+_CREDITS_MARKERS = (
+    "exceeds your available credits", "insufficient credit", "insufficient credits",
+    "credit balance is too low", "out of credits", "add credits",
+    "exceeds your balance", "weight_exceeds_budget", "insufficient_quota",
+)
+
+
+def _credits_error(code, detail):
+    """True when a provider refused a call for lack of credits/balance.
+
+    HTTP 402 is the standard payment-required signal (OpenRouter answers it
+    with `weight_exceeds_budget`); some providers report credit exhaustion as
+    a 429 `insufficient_quota`. Anything else is an ordinary HTTP error."""
+    if code == 402:
+        return True
+    low = (detail or "").lower()
+    return any(marker in low for marker in _CREDITS_MARKERS)
+
+
+def _last_user_text(body):
+    """Text of the last user message: the task the credits fallback must fit."""
+    for msg in reversed(body.get("messages") or []):
+        if not isinstance(msg, dict) or msg.get("role") != "user":
+            continue
+        content = msg.get("content")
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            return " ".join(str(part.get("text") or "")
+                            for part in content
+                            if isinstance(part, dict) and part.get("text"))
+    return ""
+
+
+def _credits_fallback(reg, requested_model, prompt_text=""):
+    """Best free/local model that can run an openai-call for this request.
+
+    Returned with the credits error so a caller (the app's chat, a CLI user)
+    can retry the same turn on a model that costs nothing. Only
+    openai-call-able providers are considered (This Mac, LAN, free
+    open-network) so the id can be passed straight back to `openai-call`.
+    Returns a registry model id or None when nothing is available."""
+    task_class = classify_task((prompt_text or "")[:2000])
+    rt = load_runtime()
+    banned = blacklist_models(rt)
+    sensitive = sensitive_mode()
+    primary = _primary_model_ident()
+    class_rank = {"strong": 0, "standard": 1, "lite": 2}
+    live_local = _live_local_models(reg)
+    excluded = excluded_devices(reg)
+    load_map = queue_load_by_model()
+    best = None
+    for prov in ("lmstudio-local", "llamaswap", "open-net"):
+        for m in (reg.get(prov) or {}).get("models", []) or []:
+            if not isinstance(m, dict):
+                continue
+            ident = m.get("id") or m.get("name")
+            if not ident or ident == requested_model:
+                continue
+            if prov == "open-net":
+                if (m.get("kind") or "chat") != "chat":
+                    continue
+                if m.get("tier") not in (None, "", "free"):
+                    continue
+                if not open_net_selectable(reg, m):
+                    continue
+            if prov == "lmstudio-local" and (
+                    model_excluded(m, excluded)
+                    or not _local_model_live(m, live_local)):
+                continue
+            if prov == "llamaswap" and not llamaswap_selectable(reg, m):
+                continue
+            if prov == "llamaswap" and _is_primary_llamaswap_server(
+                    prov, m, primary):
+                continue
+            # Sensitive mode applies to every provider, open-net included: a
+            # hosted free model is still WAN egress.
+            if sensitive and not _privacy_allows(prov, "trusted-LAN", m):
+                continue
+            if canonical_model(ident) in banned or blacklist_refusal(ident):
+                continue
+            if circuit_open(ident):
+                continue
+            strengths = set(m.get("strengths") or [])
+            fit = task_class in strengths or m.get("specialty") == task_class
+            load_now = load_map.get(canonical_model(ident), 0)
+            saturated = load_now >= int(m.get("max_concurrency") or 1)
+            rank = (0 if fit else 1,
+                    0 if prov in ("lmstudio-local", "llamaswap") else 1,
+                    1 if saturated else 0,
+                    class_rank.get(m.get("capability_class", "standard"), 1),
+                    ident)
+            if best is None or rank < best[0]:
+                best = (rank, ident)
+    return best[1] if best else None
+
+
 def cmd_openai_call(args):
     explicit_budget, _ = explicit_thinking_budget(args)
     args.thinking_budget = explicit_budget
@@ -4611,6 +4708,16 @@ def cmd_openai_call(args):
     # answer a known-bad field with 400.
     if not thinking_kwargs_supported(provider):
         body.pop("chat_template_kwargs", None)
+    # llama.cpp's server (behind llama-swap) reuses the KV cache for an
+    # unchanged prompt prefix when cache_prompt is true. Multi-round agent
+    # chats re-send the same 50-70k-token prefix every round; without the
+    # hint a full prefill is recomputed each time. Only llama-swap gets the
+    # field: generic WAN providers reject unknown body keys with 400 and LM
+    # Studio manages prefix caching itself.
+    if provider == "llamaswap":
+        body["cache_prompt"] = True
+    else:
+        body.pop("cache_prompt", None)
     # An explicit CLI or body-file token cap is a caller budget: the
     # empty-reply retry below must not silently widen it. Check every OpenAI
     # cap key because some providers require max_completion_tokens.
@@ -4798,6 +4905,15 @@ def cmd_openai_call(args):
             if ("exceed_context" in low or "context size" in low
                     or "context length" in low or "n_ctx" in low and "token" in low):
                 fail(EXIT_FAIL, "context_exceeded", detail)
+            # Credits exhaustion is not a generic outage: name it, and name a
+            # free/local model the caller can retry the same turn on.
+            if _credits_error(e.code, detail):
+                fallback = _credits_fallback(reg, args.model,
+                                             _last_user_text(body))
+                fail(EXIT_BILLING, "credits",
+                     "provider credits exhausted (HTTP %d): %s"
+                     % (e.code, detail[:500]),
+                     model=args.model, fallback=fallback)
             fail(EXIT_FAIL, "http_%d" % e.code, detail)
         except Exception as e:  # noqa: BLE001
             # The JIT box may have left the network between selection and the
@@ -6061,8 +6177,15 @@ def cmd_dispatch(args):
                 score += (fit["empty_rate"] * 5.0
                           + fit["truncation_rate"] * 4.0) * float(weights.get("quality", 1.0))
                 if fit["p95_latency"]:
-                    score += min(10.0, fit["p95_latency"] / 10.0) \
+                    # p95 latency is the timeout statistic: a model whose slow
+                    # tail runs many minutes must lose clearly, not by a capped
+                    # 10 points. The old cap let a 20+ min p95 model stay
+                    # primary and then burn a 2 h worker_timeout on LAN jobs.
+                    score += min(40.0, fit["p95_latency"] / 5.0) \
                         * float(weights.get("latency", 0.5))
+                    if fit["p95_latency"] >= 600:
+                        rationale.append("very slow observed p95 %.0fs"
+                                         % fit["p95_latency"])
                 rationale.append("observed %.0f%% ok n=%d empty %.0f%% p95 %.0fs"
                                  % (fit["success"] * 100, fit["n"],
                                     fit["empty_rate"] * 100, fit["p95_latency"] or 0))
@@ -9595,6 +9718,41 @@ def cmd_refresh(args):
     return 0
 
 
+def _fitness_known_ids():
+    """Canonical model ids the current registry can route, with the local,
+    llama-swap and discovered catalogs merged. None when the registry is
+    unavailable so a prune pass is skipped instead of risking live history."""
+    try:
+        reg = load_registry_strict()
+    except SystemExit:
+        return None
+    known = set()
+    for prov in ("gemini", "lmstudio-cloud", "lmstudio-local", "open-net",
+                 "llamaswap", "copilot"):
+        for m in (reg.get(prov) or {}).get("models", []) or []:
+            if not isinstance(m, dict):
+                continue
+            for key in ("id", "name", "api_model"):
+                value = m.get(key)
+                if value:
+                    known.add(canonical_model(value))
+    return known
+
+
+def _fitness_newest_event(entry):
+    newest = None
+    for ev in (entry or {}).get("events") or []:
+        if not isinstance(ev, dict):
+            continue
+        try:
+            ts = datetime.fromisoformat(ev.get("ts", ""))
+        except (TypeError, ValueError):
+            continue
+        if newest is None or ts > newest:
+            newest = ts
+    return newest
+
+
 COMPACT_STAMP_PATH = os.path.join(STATE_DIR, "compact.stamp")
 # Auto-compaction runs at most this often from the idle runner / peers watcher,
 # so stale tasks and reservations stay bounded without a manual CLI call.
@@ -9614,7 +9772,11 @@ def _compact_plan(task_days, keep_days, dry_run=False):
     plan = {"reservations_unknown": 0, "reservations_removed": 0,
             "tasks_expired": 0, "tasks_removed": 0,
             "call_times_pruned": 0, "decisions_truncated": 0,
-            "cache_removed": 0, "idempotency_removed": 0}
+            "cache_removed": 0, "idempotency_removed": 0,
+            "fitness_removed": 0}
+    # Resolve the registry before taking the state lock: the registry read
+    # touches overlays and link inventory and must never extend the lock.
+    fitness_known = _fitness_known_ids()
     with state_lock():
         st = load_state()
         rf = load_reservations()
@@ -9679,11 +9841,28 @@ def _compact_plan(task_days, keep_days, dry_run=False):
                         plan["cache_removed"] += 1
                 except OSError:
                     pass
+        # Fitness entries for models the registry can no longer route are dead
+        # weight (retired gemini-2.5-*, removed llama-swap models, ...). Keep
+        # anything with a recent event in case a model is only temporarily
+        # offline. A missing/corrupt registry skips the prune.
+        fit = fitness_load()
+        if fitness_known is not None and isinstance(fit.get("models"), dict):
+            recent_cut = now - timedelta(days=max(keep_days, 7))
+            for mid, entry in list(fit["models"].items()):
+                if canonical_model(mid) in fitness_known:
+                    continue
+                newest = _fitness_newest_event(entry)
+                if newest is not None and newest >= recent_cut:
+                    continue
+                del fit["models"][mid]
+                plan["fitness_removed"] += 1
         if not dry_run:
             save_json(STATE_PATH, st)
             save_reservations(rf)
             save_tasks(tasks)
             save_idem(idem)
+            if plan["fitness_removed"]:
+                save_json(FITNESS_PATH, fit)
     return plan
 
 

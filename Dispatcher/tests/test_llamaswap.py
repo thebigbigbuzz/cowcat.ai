@@ -486,6 +486,20 @@ class CliTest(unittest.TestCase):
                             "loaded model should not be prewarmed")
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_openai_call_sends_cache_prompt_to_llamaswap(self):
+        """llama.cpp reuses the prompt KV cache only when cache_prompt is
+        true; agent rounds re-send the same 50-70k-token prefix each time."""
+        with Stub() as s:
+            tmp = make_home({"servers": [{"id": "jaspurr", "base_url": s.base()}],
+                             "llamaswap_keys": {"jaspurr": "sekret"}})
+            run_cli(tmp, "llamaswap", "sync", "--json")
+            p = run_cli(tmp, "openai-call", "--model",
+                        "llamaswap:jaspurr:qwen4-35b", "--prompt", "hi", "--json")
+            self.assertEqual(p.returncode, 0, p.stderr)
+            sent = json.loads(s.last_body)
+            self.assertIs(sent.get("cache_prompt"), True, sent)
+            shutil.rmtree(tmp, ignore_errors=True)
+
 
 class SensitiveLlamaswapTest(unittest.TestCase):
     """Sensitive mode: fully LAN-only llama-swap servers are allowed with a

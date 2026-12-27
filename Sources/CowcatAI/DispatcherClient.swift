@@ -91,14 +91,19 @@ public struct RouterClient: Sendable {
         public let code: Int32
         public let kind: String
         public let detail: String
+        /// For `credits` failures the router suggests a free/local model that
+        /// can serve the turn instead, so chat can retry automatically.
+        public let fallbackModel: String?
         public var errorDescription: String? {
             "router \(kind) (exit \(code)): \(detail)"
         }
 
-        public init(code: Int32, kind: String, detail: String) {
+        public init(code: Int32, kind: String, detail: String,
+                    fallbackModel: String? = nil) {
             self.code = code
             self.kind = kind
             self.detail = detail
+            self.fallbackModel = fallbackModel
         }
     }
 
@@ -1270,11 +1275,12 @@ public struct RouterClient: Sendable {
         }
     }
 
-    private static func failure(from data: Data, code: Int32) -> Failure {
+    static func failure(from data: Data, code: Int32) -> Failure {
         if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             return Failure(code: code,
                            kind: obj["error"] as? String ?? "error",
-                           detail: obj["detail"] as? String ?? "router failed")
+                           detail: obj["detail"] as? String ?? "router failed",
+                           fallbackModel: obj["fallback"] as? String)
         }
         let text = String(decoding: data, as: UTF8.self)
             .trimmingCharacters(in: .whitespacesAndNewlines)

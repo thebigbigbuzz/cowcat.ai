@@ -114,6 +114,20 @@ failing with exit `1` and error `truncated` (hit the cap) or `empty_reply`. The
 queue treats both as retryable, so it rotates to the next fallback model rather
 than reporting a silent success.
 
+**Credits exhaustion is its own failure.** HTTP 402 (the standard
+Payment Required signal, e.g. OpenRouter `weight_exceeds_budget`) and
+credit/quota markers such as `insufficient_quota` fail with exit `4` and error
+`credits`, plus a `fallback` field naming a free or local model that can run
+the request (fitted to the task class, own hardware first, never the primary's
+llama-swap server, blacklisted/circuit-open models, or WAN models in sensitive
+mode). Other HTTP 4xx/5xx responses remain `http_<code>` at exit 1 and never
+claim to be a credits failure.
+
+**Prompt-cache hint for llama-swap.** Requests sent to `llamaswap` models
+include `"cache_prompt": true`, llama.cpp's KV-cache prefix-reuse hint. It is
+sent only to llama-swap: generic WAN providers reject unknown body keys with
+400, and LM Studio manages prefix caching itself.
+
 ### Dispatch and coordination
 
 | Command | Purpose |
@@ -131,7 +145,7 @@ than reporting a silent success.
 | `peers status\|sync\|snapshot\|ingest\|watch` | LAN dispatcher peer snapshots (see §6) |
 | `queue claim --id J [--controller C] [--lease S]` | Atomically claim a ready handoff for delivery |
 | `queue ack --id J --token T [--via MODE]` | Acknowledge durable delivery of a claimed handoff |
-| `compact [--dry-run]` | Expire/prune state manually; the queue runner and peers watcher also run the same pass automatically every 6 h (stamp: `state/compact.stamp`) |
+| `compact [--dry-run]` | Expire/prune state manually (including fitness entries for models the registry can no longer route); the queue runner and peers watcher also run the same pass automatically every 6 h (stamp: `state/compact.stamp`) |
 
 ---
 
@@ -143,7 +157,7 @@ than reporting a silent success.
 | 1 | Request/IO/provider failure |
 | 2 | Quota refused |
 | 3 | Task conflict (missing/closed/duplicate/not-owner) |
-| 4 | Gated model but billing unverified |
+| 4 | Gated model but billing unverified, or provider credits exhausted (`error: credits`) |
 | 5 | Gated model but no approving poll |
 | 6 | Policy/registry/state unreadable |
 | 7 | Idempotency conflict (same key in flight) |
@@ -153,6 +167,10 @@ Errors are emitted as one JSON object on stderr:
 ```json
 {"error":"kind","code":6,"detail":"...","warnings":[]}
 ```
+
+Some failures add fields: a `credits` failure (exit 4) carries
+`"model"` and `"fallback"` — the best free/local model that can serve the same
+request — so callers can retry the turn instead of failing.
 
 ---
 
@@ -374,6 +392,17 @@ Sparse models shrink toward neutral priors and receive an exploration bonus.
 
 Inspect it with `python3 router.py dispatch --task ... --json` (the `observed`
 block) or read the file directly. No model participates in scoring.
+
+The observed `p95_latency` is the timeout statistic and carries a steeper,
+wider cap (`min(40, p95/5)` × the policy latency weight, plus a
+`very slow observed p95` rationale at ≥600 s) so a model with a many-minute
+tail loses primary instead of burning a worker timeout.
+
+`compact` prunes fitness entries for models the current registry can no
+longer route (retired Gemini ids, removed llama-swap models, …). Entries with
+any event in the last `max(keep_days, 7)` days are kept in case the model is
+only temporarily offline; if the registry cannot be loaded the prune is
+skipped rather than risking live history.
 
 ### Handoffs and delivery (claim/ack)
 

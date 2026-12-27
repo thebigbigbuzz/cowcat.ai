@@ -129,6 +129,39 @@ class AutoCompactTest(unittest.TestCase):
         self.assertTrue(any("auto-compact skipped" in line for line in logs),
                         logs)
 
+    def test_fitness_pruned_for_retired_models(self):
+        mod, tmp = fresh_router()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        known = mod._fitness_known_ids()
+        self.assertTrue(known)
+        known_id = sorted(known)[0]
+        now = datetime.datetime.now(PACIFIC)
+        old = (now - datetime.timedelta(days=30)).isoformat()
+        recent = now.isoformat()
+        mod.save_json(mod.FITNESS_PATH, {"version": 1, "models": {
+            known_id: {"classes": {}, "events": []},
+            "gemini-2.5-retired": {"events": [
+                {"ts": old, "task_class": "code", "ok": True,
+                 "latency_s": 2.0}]},
+            "llamaswap:fatbob:gone-model": {"events": [
+                {"ts": recent, "task_class": "code", "ok": True,
+                 "latency_s": 2.0}]},
+            "open:old-endpoint:gone": {"classes": {"chat": {"n": 1}}},
+        }})
+        dry = mod._compact_plan(30, 7, dry_run=True)
+        self.assertGreaterEqual(dry["fitness_removed"], 1)
+        models = mod.fitness_load()["models"]
+        self.assertIn("open:old-endpoint:gone", models,
+                      "dry-run must not write fitness changes")
+        plan = mod._compact_plan(30, 7)
+        self.assertGreaterEqual(plan["fitness_removed"], 1)
+        models = mod.fitness_load()["models"]
+        self.assertIn(known_id, models, "a known model keeps its fitness")
+        self.assertNotIn("gemini-2.5-retired", models)
+        self.assertNotIn("open:old-endpoint:gone", models)
+        self.assertIn("llamaswap:fatbob:gone-model", models,
+                      "a recently seen model is kept even when absent")
+
     def test_manual_compact_cli_still_works(self):
         mod, tmp = fresh_router()
         self.addCleanup(shutil.rmtree, tmp, True)

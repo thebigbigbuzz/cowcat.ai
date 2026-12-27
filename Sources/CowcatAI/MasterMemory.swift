@@ -42,7 +42,7 @@ enum MasterMemory {
             case .missingStore:
                 return "master memory is not installed at \(root.path)"
             case .badSlug(let s):
-                return "invalid name '\(s)': use kebab-case (a-z, 0-9, hyphen), at most 60 characters"
+                return "invalid name '\(s)': use kebab-case (a-z, 0-9, hyphen), at most 60 characters (no .md suffix)"
             case .badType(let t):
                 return "invalid type '\(t)': use user, feedback, project or reference"
             case .badDescription:
@@ -76,6 +76,16 @@ enum MasterMemory {
     static func slugIsValid(_ slug: String) -> Bool {
         guard !slug.isEmpty, slug.count <= 60, slug != "MEMORY" else { return false }
         return slug.range(of: "^[a-z0-9]+(-[a-z0-9]+)*$", options: .regularExpression) != nil
+    }
+
+    /// Canonical note name: trimmed, lowercased, and without a trailing
+    /// filename extension. Models naturally pass the note's filename
+    /// (`my-note.md`); the `.md` is storage detail, not part of the slug, so
+    /// strip it instead of refusing the call for a cosmetic suffix.
+    static func normalizedSlug(_ raw: String) -> String {
+        var slug = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if slug.hasSuffix(".md") { slug = String(slug.dropLast(3)) }
+        return slug
     }
 
     static func indexText(limit: Int = hardIndexBytes, in store: URL? = nil) -> String? {
@@ -178,10 +188,11 @@ enum MasterMemory {
         return hits
     }
 
-    static func read(_ slug: String, in store: URL? = nil,
+    static func read(_ rawSlug: String, in store: URL? = nil,
                      limit: Int = 64_000) throws -> String {
         let root = store ?? Self.root
-        guard slugIsValid(slug) else { throw MemoryError.badSlug(slug) }
+        let slug = normalizedSlug(rawSlug)
+        guard slugIsValid(slug) else { throw MemoryError.badSlug(rawSlug) }
         let url = root.appendingPathComponent(slug + ".md")
         guard let text = try? String(contentsOf: url, encoding: .utf8) else {
             throw MemoryError.refused("no note named '\(slug)' in \(root.path)")
@@ -195,7 +206,7 @@ enum MasterMemory {
                       scope: String? = nil, replace: Bool = false,
                       in store: URL? = nil) throws -> String {
         let root = store ?? Self.root
-        let slug = slug.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let slug = normalizedSlug(slug)
         guard slug != "memory" else {
             throw MemoryError.refused("'memory' is the index file, not a note name")
         }
