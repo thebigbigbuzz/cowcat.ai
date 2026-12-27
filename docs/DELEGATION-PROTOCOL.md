@@ -10,10 +10,12 @@ going while that work runs. Available to a model only when the pane is in
   folder shown in the app bar). The working directory is the workspace, paths
   are sandbox-checked (symlinks resolved, escapes rejected), and output is
   captured.
-- Default wall clock is **30 s** (`COWCAT_AI_SHELL_TIMEOUT` raises it; the legacy
-  `BIONIC_METAL_SHELL_TIMEOUT` / `METAL_BIONIC_SHELL_TIMEOUT` still work). On
-  timeout the whole process group is killed, so nothing keeps running behind
-  the agent's back.
+- Default wall clock is **120 s**. The agent can request up to 600 s per call
+  via `timeout_seconds`; `COWCAT_AI_SHELL_TIMEOUT` overrides the default for
+  tests and advanced setups (the legacy `BIONIC_METAL_SHELL_TIMEOUT` /
+  `METAL_BIONIC_SHELL_TIMEOUT` names are still read as fallbacks). On timeout
+  the whole process group is killed, so nothing keeps running behind the
+  agent's back.
 - Long-running work therefore belongs in the dispatcher, not in `run_shell`.
   Short local steps (a test, a git status) stay local because they are faster
   than a round trip.
@@ -34,14 +36,21 @@ going while that work runs. Available to a model only when the pane is in
    calls with **no tools, shell or filesystem**: never tell a worker to open a
    file or run a command — include the content, or pass a task object
    `{path, instruction}` (file inside the workspace folder, up to 256 KB;
-   raise `max_prompt_chars` to fit) or `{ref: "memory:<slug>"}` so the
-   dispatcher reads the text into the prompt.
+   raise `max_prompt_chars` to fit), `{ref: "memory:<slug>"}` (this workspace's
+   store), or `{ref: "memory:master:<slug>"}` (the shared store) so the
+   dispatcher reads the text into the prompt without it entering this
+   conversation. Items may also override `delivery` or `thinking_budget`.
 4. **Completion, then acceptance.** The primary reports the ids and ends its
    turn. When the job finishes the app appends a `DISPATCHER` completion
    notice (id, state, model, error - never the payload) and, for the default
    `push` delivery, starts a new turn so the primary is notified. The primary
    accepts the data explicitly with `dispatcher_result {id}`; reading a
-   terminal result also acknowledges the handoff so it never re-delivers.
+   terminal result also acknowledges the handoff so it never re-delivers. By
+   default `dispatcher_result` returns a compact **digest** (state, size, hash,
+   record path, short head) and the rest is paged with `dispatcher_slice`;
+   `mode=inline` returns text up to `max_chars` (400 default, 200 in a batch,
+   max 8,000) and `mode=handle` returns metadata only. `ids[]` polls a batch.
+   Progress events for one job are available from `dispatcher_updates`.
 5. **The primary stays free.** Nothing waits inside the turn, so the user can
    keep typing while jobs run, the primary can take new commands or do other
    work, and a completion wakes the conversation only when it is idle (a
@@ -53,10 +62,15 @@ an idle pane with the notice), `inject` (notice waits for the next turn), and
 `COWCAT_AI_DELIVERY_INJECT=1` and `COWCAT_AI_PUSH_WATCH=1` on every dispatcher
 subprocess because it runs both consumers.
 
-`dispatcher_result {id, max_chars?: 800, timeout_seconds?: 0}`: `timeout_seconds`
-is a short bounded wait (0-30 s) for when the user is waiting on that exact
-result; it is not for watching background jobs. Polls with timeout 0 return at
-once.
+The Dispatch-mode tools mirror this protocol: `dispatcher_plan`,
+`dispatcher_interact`, `dispatcher_updates`, `dispatcher_result`,
+`dispatcher_slice`, `dispatcher_jobs`, `dispatcher_inbox`, `dispatcher_cancel`,
+and `dispatcher_refresh_registry`.
+
+`dispatcher_result {id, mode?, max_chars?, timeout_seconds?}`: `timeout_seconds`
+is a bounded wait (0-600 s) only for when the user is explicitly awaiting that
+exact result; it is not for watching background jobs. Polls with timeout 0
+return at once.
 
 ## 3. Control dialogue (v2)
 
@@ -67,8 +81,9 @@ Every exchange uses the same compact shape, short keys, no prose:
 | plan | `{job_types: [..6]}` | one line per type: `pick model [provider/tier/class/privacy ctxN] | also ...` |
 | submit | `{task, prompt?, model?, complexity?, needs?, delivery?}` | `{id, state}` |
 | **batch submit** | `{tasks: [..8 prompts or {prompt|path|ref, instruction?, delivery?}]}` | one `id:state` line per subtask; add `:clipped` when the prompt hit `max_prompt_chars`, and `:fallback:<mode>` when delivery fell back |
-| poll / accept | `{id, max_chars?}` | `{id, state, result?: {reply, reply_chars, truncated}, error?}` |
-| **batch poll** | `{ids: [..16], include_done?: false}` | `id:state[:text]` lines; finished jobs omitted by default, so an all-finished batch returns a notice instead of the replies — pass `include_done: true` or poll one id to read them (`ids[]` ignores `mode`) |
+| poll / accept | `{id, mode?, max_chars?, timeout_seconds?}` | digest (state, size, hash, record path, short head) by default; `mode=inline` returns `result: {reply, reply_chars, truncated}`, `mode=handle` metadata only; `error?` |
+| slice | `{id, offset?, limit?}` | a slice of a finished reply (default 2,000 chars, max 8,000) — page instead of re-reading whole replies |
+| **batch poll** | `{ids: [..16], include_done?: false, max_chars?}` | `id:state[:text]` lines; finished jobs omitted by default, so an all-finished batch returns a notice instead of the replies — pass `include_done: true` or poll one id to read them (`ids[]` ignores `mode`) |
 | list | `{limit?, detail?: false}` | `id:state model` lines |
 | wait | `{id, timeout_seconds}` | same as poll, blocks at most the timeout |
 | cancel | `{id}` | `{id, state}` |
@@ -95,8 +110,10 @@ Nothing about the review is shown to the user and it creates no queue entry or
 notification. Each job snapshots the setting at submission.
 
 States: `queued -> running -> succeeded | failed`. `failed` carries `error`;
-`succeeded` carries `result.reply` (truncated to `max_chars`, 800 by default,
-with `reply_chars` and `truncated` telling the agent whether to ask for more).
+`succeeded` stores the full reply in `result.reply`. The `dispatcher_result`
+tool returns a compact digest by default; `mode=inline` caps the returned text
+at `max_chars` (400 default, 200 in a batch, max 8,000) with `reply_chars` and
+`truncated` telling the agent whether to page with `dispatcher_slice`.
 
 ## 4. Token budget rules
 

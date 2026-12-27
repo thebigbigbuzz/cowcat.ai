@@ -13,7 +13,12 @@ Run these steps in order. The release gate enforces most of them automatically.
    `DispatcherClient.swift`.
 4. **Changelog:** add `## v<app version> — <date>` to `CHANGELOG.md`; note
    dispatcher changes in `Dispatcher/CHANGELOG.md`. Headings use an em dash.
-5. **Refresh `docs/ROADMAP.md`:** move completed items out of the pending table.
+5. **Refresh docs:** update the download links and version markers in
+   `README.md` and `GUIDE.md`, update capabilities/status in `SECURITY.md`,
+   `docs/WHAT-IS-THE-DISPATCHER.md`, `docs/GOOGLE-DRIVE.md` and
+   `docs/ROADMAP.md` as needed, and move completed items out of the roadmap's
+   pending table. The release gate checks that README, GUIDE, ROADMAP and
+   DEVELOPING name the current `VERSION`.
 6. **Build and verify:** `./scripts/make_app.sh`, install to `/Applications`,
    then run the selftests from the installed bundle and smoke test chat,
    workspaces and the model server.

@@ -1,16 +1,20 @@
-> **Pre-release alpha (2026-12-26).** The current development version is app
+> **Pre-release alpha (2026-12-27).** The current development version is app
 > **0.72.10.50** / dispatcher **0.14.35**; the latest published release is
-> **v0.72.10.50**. The 2026-12-20 feature freeze is no longer in force;
+> **v0.72.10.50**. The `main` branch adds an unreleased Google Drive connector
+> on top of that release. The 2026-12-20 feature freeze is no longer in force;
 > maintainer-directed features and fixes ship as patch-level bumps. See
 > `docs/DEVELOPING.md` for the change policy.
 
 # Status and roadmap
 
 Current version: **0.72.10.50** (dispatcher **0.14.35**); latest published release is
-**v0.72.10.50** (app 0.72.10.50, dispatcher 0.14.35). The release ships signed
-app `.zip` artifacts for Apple silicon (arm64) and Intel (x86_64) (development
-identity, not notarized) and unsigned `.pkg` installers. Both architectures are
-officially supported. The app is self-contained — it bundles its own Python runtime. LM Studio is optional —
+**v0.72.10.50** (app 0.72.10.50, dispatcher 0.14.35). The `main` branch adds
+the Google Drive connector described under “Working today” (dispatcher
+0.14.35, app `VERSION` still 0.72.10.50); it is not in the latest tagged
+release yet. The release ships signed app `.zip` artifacts for Apple silicon
+(arm64) and Intel (x86_64) (development identity, not notarized) and unsigned
+`.pkg` installers. Both architectures are officially supported. The app is
+self-contained — it bundles its own Python runtime. LM Studio is optional —
 models can come from any OpenAI-compatible server on the network, found
 through discovery in Settings; LM Link peers require the user-installed
 llmster. LM Link is being replaced by the Tailscale + SSH model fabric below.
@@ -18,25 +22,31 @@ llmster. LM Link is being replaced by the Tailscale + SSH model fabric below.
 ## Working today
 
 Chat (local, LM Link, remote endpoints, Gemini, GitHub Copilot including the
-Auto router and Responses API), first-run without LM Studio,
-network model discovery, wake-local-models (server start + JIT queries before
-dispatch), agent tools with approval and an **Unlimited tool rounds** toggle, a
-read-only `web_search` agent tool (public web results with title, URL and
-snippet; blocked in Sensitive mode), an opt-in Google Drive connector
-(Settings → Connectors; native OAuth 2.0 desktop flow + Drive API v3 tools for
-files, shared drives, permissions, comments, replies, and revisions; blocked in
-Sensitive mode and local-only once it returns data), persistent memory under
+Auto router and Responses API, and enabled open-network providers — Hugging
+Face, OpenRouter, NVIDIA, Groq, Cerebras, Together, Mistral, DeepInfra),
+first-run without LM Studio, network model discovery, wake-local-models
+(server start + JIT queries before dispatch), agent tools with approval and an
+**Unlimited tool rounds** toggle, a read-only `web_search` agent tool (public
+web results with title, URL and snippet; blocked in Sensitive mode), an opt-in
+Google Drive connector (on `main`, unreleased: Settings → Connectors; native
+OAuth 2.0 desktop flow + Drive API v3 tools for files, shared drives,
+permissions, comments, replies, and revisions; blocked in Sensitive mode and
+local-only once it returns data), persistent memory under
 `~/Documents/Master-Memory` (per-workspace stores, per-workspace master grants,
-PII guard, ballots), deep research with citations, split transcript panes,
-per-pane font sizes, workspaces (folders, LM Link devices, SSH, remote HTTP),
-skills, model server management for linked devices, dispatcher routing with
-layered per-family bounds and cost tracking, code dispatches defaulting to
-thinking off, a configurable LAN/local job timeout, an optional silent
-post-job review, a dispatcher-owned 0600 Gemini key (no Keychain prompts),
-automatic server recovery, and the mobile chat pane (⇧⌘B) that serves one
-workspace to a phone over SSH/screen. The mobile chat runs in a detached `screen` session (it
-survives quitting the app) and exposes a scripted one-shot mode
-(`Mobile/wsk.py --once`), which is the current external cron/launchd workaround.
+PII guard, ballots), Data Mining deep research with citations, split transcript
+panes, per-pane font sizes, workspaces (folders, LM Link devices, SSH, remote
+HTTP), skills, model server management for linked devices, dispatcher routing
+with layered per-family bounds and cost tracking (including GitHub Copilot as
+a first-class dispatcher provider, DeepInfra as an open-network provider,
+shared provider wire contracts, and measured capability observations), code
+dispatches defaulting to thinking off, a configurable LAN/local job timeout,
+an optional silent post-job review plus background interaction review that
+learns standing instructions, a dispatcher-owned 0600 Gemini key (no Keychain
+prompts), automatic server recovery, and the mobile chat pane (⇧⌘B) that
+serves one workspace to a phone over SSH/screen. The mobile chat runs in a
+detached `screen` session (it survives quitting the app) and exposes a
+scripted one-shot mode (`Mobile/wsk.py --once`), which is the current external
+cron/launchd workaround.
 LM Link and linked-device model management are legacy and are removed at T4.
 The visible shell is still the custom dark/amber UI; the native macOS redesign
 is tracked as U0–U5 below.
@@ -61,7 +71,7 @@ does not have yet.
 | Request | State | Notes |
 | --- | --- | --- |
 | Telegram / Discord bridge | Planned | "If they add telegram it will become my main harness" - remote control of a running session |
-| Phone companion (Android / iPhone) | Partially covered | 0.49.0 serves one workspace to a phone over SSH/screen (⇧⌘B); the detached `screen` session survives quitting the app, and `Mobile/wsk.py --once` supports scripted runs. A native app or LAN chat is still open; LAN-first |
+| Phone companion (Android / iPhone) | Partially covered | Mobile chat (⇧⌘B, client 2.9.4) serves one workspace to a phone over SSH/screen; the detached `screen` session survives quitting the app, and `Mobile/wsk.py --once` supports scripted runs. A native app or LAN chat is still open; LAN-first |
 | Scheduled jobs (cron) | Partial | Dispatcher has a one-shot schedule/hold verb (`--schedule at:<ISO>` / `--run-after`) for held model calls; there is no in-app recurring scheduler, automation UI, or file-change trigger. External launchd/cron can drive `Mobile/wsk.py --once` as a workaround |
 | Model load progress percentage | Nice to have | Loads report start/finish today; a percentage needs the CLI's TTY stream |
 | Multi-user auth | Not planned | Deliberately single-user; LAN-first with optional ACL-restricted Tailscale; conflicting goals |
@@ -81,7 +91,7 @@ cowcat.ai. Milestones run in order; each has its own exit criteria.
 | --- | --- | --- | --- |
 | M0 | Verification pass | CLI part done; GUI waits for U2 | Every requirement below has recorded evidence; gaps confirmed or corrected |
 | M1 | Memory & skills continuity | **Shipped in 0.50.0** (`--agent-context-test`, 12 checks) | The agent applies the standing rules without being told where memory lives |
-| M2 | Import fidelity | **In progress (lmstudio/m2-import-fidelity)** | An imported session round-trips visibly identical, tool calls included; this is the gate for moving the workflow in, so it supersedes U/UI work. **Hard constraint (2026-12-18): LM Studio endpoints are allowed, but NO LM Studio or LM Link code or resources may ever be used — not on the import path, not anywhere.** Import now preserves reasoning/hidden/order/tool-execution state + skill import (newer-or-absent). |
+| M2 | Import fidelity | **In progress** | An imported session round-trips visibly identical, tool calls included; this is the gate for moving the workflow in, so it supersedes U/UI work. **Hard constraint (2026-12-18): LM Studio endpoints are allowed, but NO LM Studio or LM Link code or resources may ever be used — not on the import path, not anywhere.** Import now preserves reasoning/hidden/order/tool-execution state + skill import (newer-or-absent). |
 | M3 | Release-workflow parity | Proposed | Build → dist → publish stays inside cowcat.ai on the U2 command/settings surface, including local install/relaunch and update steps; publishing still gated on order. Prerequisites: raise the agent shell timeout above the local build time (done 2026-12-24: 120 s default, 600 s max per call via `timeout_seconds`; the build is ~50 s), document the privilege/TCC boundary (no sudo or System Settings changes by the agent), and require no silent self-update |
 | M4 | Cutover & rollback | Not started | Two consecutive real tasks completed in cowcat.ai end to end, including one build → test → install → relaunch cycle of cowcat.ai itself; includes a rollback path and an explicit statement of what remains interactive versus always-on |
 
@@ -211,11 +221,11 @@ strict host-key checking; no LAN bind; `tailscale serve` not required.
 | Tailscale + SSH model fabric | Design written | Replaces LM Link with tailnet topology + SSH-forwarded loopback `/v1` endpoints |
 | CI coverage for new selftests | **Enforced** | Release gate `scripts/release_check.sh` (a CI step) fails any release whose registered selftests are not run by CI |
 | LmStudio parity milestones | Partially superseded | Migration and capability parity now tracked as M0–M4 above; the remaining workflow-parity list stays open |
-| Open-network providers | Inactive | Endpoints for 8 providers are defined but disabled with zero models; enable with your own keys |
+| Open-network providers | Opt-in | Endpoints for 8 providers (Hugging Face, OpenRouter, NVIDIA, Groq, Cerebras, Together, Mistral, DeepInfra) are defined but disabled with zero models; enable **Open-network models** in Settings → Dispatcher and add your own keys |
 | Intel Mac builds | **Supported** | Intel (x86_64) is officially supported alongside Apple silicon since 0.72.10.49; matching arm64 and x86_64 artifacts ship from one version |
 | Fully portable single binary | Considered for future expansion | A single self-contained binary with the workspace fully self-contained (bundled Python runtime, dispatcher, models/runtime state, and workspace carried together) so the app runs from anywhere with no install or external runtime |
 | Windows builds | Declined | macOS only (Apple silicon and Intel); Windows is documented as unsupported |
-| Release history | — | See `CHANGELOG.md` and the GitHub releases page; only the current prerelease is tracked here |
+| Release history | — | See `CHANGELOG.md` (latest release plus unreleased changes) and the GitHub releases page; older history is in Git |
 
 ## Security posture
 
@@ -228,7 +238,9 @@ guard (see [MEMORY.md](MEMORY.md)), and dispatcher queue reads are scoped to the
 submitting workspace unless an operator overrides explicitly.
 
 **Sensitive mode** is an application-level egress policy for cowcat.ai's own
-model and dispatcher traffic only — not a firewall, VPN, or OS sandbox. It does
-not block the agent's `web_search` tool or shell commands you approve, other
-apps, or LM Studio itself. See [`docs/SENSITIVE.md`](SENSITIVE.md) for the full
+model and dispatcher traffic only — not a firewall, VPN, or OS sandbox. It
+blocks the agent's `web_search` tool and Google Drive connector, but does not
+block shell commands you approve, other apps, or LM Studio itself. A chat that
+has read Google Drive data stays on on-device/LAN-only models even when
+Sensitive mode is off. See [`docs/SENSITIVE.md`](SENSITIVE.md) for the full
 can/cannot definition.

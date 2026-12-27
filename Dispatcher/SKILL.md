@@ -10,13 +10,13 @@ description: Hand delegated work to free, local, and cloud models through one sh
 Dispatcher skill: `Dispatcher/SKILL.md`, `router.py`, `registry.json`,
 `provider_contracts.json`, `docs/`, and `VERSION` all match the dispatcher
 release. A release snapshot installs the
-same files as the global Bionic skill `~/.lmstudio/skills/dispatcher` (via
+same files as the global LmStudio skill `~/.lmstudio/skills/dispatcher` (via
 `scripts/sync_dispatcher_skill.sh`, which also writes a `bundle.json` of content
 hashes so the release gate can detect drift). Inside cowcat.ai.app, the bundle's
 `Resources/Dispatcher` is authoritative; from a checkout, `Dispatcher/` here is.
 A copy under `~/.lmstudio/skills/` always uses the app's single canonical home
-(`~/Library/Application Support/cowcat.ai/dispatcher/`), so a skill run and the
-app share one key, quota ledger and queue. `MODEL_ROUTER_HOME` overrides.
+(`~/.cowcat.ai/dispatcher/`), so a skill run and the app share one key, quota
+ledger and queue. `MODEL_ROUTER_HOME` overrides.
 
 **Local inventory.** `lms ls` and `lms link status` are synced into an overlay
 (`state/local_inventory.json`) that every registry read merges, so local and
@@ -49,7 +49,7 @@ Single source of truth for choosing and budgeting LLM calls across **all workspa
 python3 <this-skill-folder>/router.py <command> [options]
 ```
 
-All state lives in the dispatcher home's `state/` — beside the script from a checkout, or `~/Library/Application Support/cowcat.ai/dispatcher/` when bundled in the app or installed as a skill (`MODEL_ROUTER_HOME` overrides) — so every session on every project shares one ledger. Writes are serialized by an advisory `flock` on `state/.lock`; files are written via unique per-PID temp files, `fsync`, then atomic rename. Corrupt state files are quarantined (`*.corrupt-<ts>`) with a loud warning instead of being silently overwritten.
+All state lives in the dispatcher home's `state/` — beside the script from a checkout, or `~/.cowcat.ai/dispatcher/` when bundled in the app or installed as a skill (`MODEL_ROUTER_HOME` overrides) — so every session on every project shares one ledger. Writes are serialized by an advisory `flock` on `state/.lock`; files are written via unique per-PID temp files, `fsync`, then atomic rename. Corrupt state files are quarantined (`*.corrupt-<ts>`) with a loud warning instead of being silently overwritten.
 
 ## Cost policy (user directives)
 
@@ -509,15 +509,17 @@ record — the single canonical state, no second store:
 
 ## cowcat.ai dispatcher control
 
-cowcat.ai exposes a persisted **Dispatcher controls routing** switch in the
-Router Dashboard (on unless the user turns it off). When enabled:
+cowcat.ai exposes a persisted Single/Dispatch protocol setting
+(`CowcatAIDispatcherControlsRouting`) chosen with the **Protocol** picker in the
+Dispatcher dashboard (⇧⌘D) or the Single/Dispatch toggles in the thinking menu
+(**EXECUTION** section). When Dispatcher is selected:
 
-- Every chat and Deep Research request carries the dispatcher protocol block
+- Every chat and Data Mining request carries the dispatcher protocol block
   (`capabilities --prompt`) as a per-request system message, so each session
   knows how to delegate without reading this file first.
 - Chat keeps the model the user selected as the primary conversation partner
   and adds delegation tools; it never swaps the model.
-- Deep Research/Data Mining uses the dispatcher’s primary/fallback assignment
+- Data Mining uses the dispatcher’s primary/fallback assignment
   for Lead, Workers, and Verifier, and threads the composer's **Priority**
   (`normal`/`high`) and **On-device only** controls through routing.
 - Research tasks continue to mirror into private router leases.
@@ -540,8 +542,8 @@ returns:
   strengths, privacy, pricing, quota, circuit availability
 
 `capabilities --prompt` returns a compact Markdown context. cowcat.ai injects
-this context into chat system messages and all Deep Research lead/worker/
-verifier calls whenever **Dispatcher controls routing** is enabled. The model is
+this context into chat system messages and all Data Mining lead/worker/
+verifier calls whenever the dispatcher protocol is enabled. The model is
 told that model selection is automatic and must state missing capabilities
 instead of assuming it can switch models mid-task.
 
@@ -598,7 +600,7 @@ cowcat.ai must use `RouterClient.swift`, which launches this CLI with `MODEL_ROU
 - durable delivery → `queue claim` → insert result → `queue ack`
 - interaction review → `record-interaction` after each completed turn; learned rules are read from `state/learned_instructions.json`
 
-`status --json` exposes `gemini_key_present`, `billing_active`, per-family quota, workspaces, open tasks, blacklist, and reservation health for the app dashboard. cowcat.ai also uses this for its Router Dashboard, dispatch-driven research roles, paid-approval poll, private research leases, and the managed-research `http` proxy.
+`status --json` exposes `gemini_key_present`, `billing_active`, per-family quota, workspaces, open tasks, blacklist, and reservation health for the app dashboard. cowcat.ai also uses this for its Dispatcher dashboard, dispatch-driven research roles, paid-approval poll, private research leases, and the managed-research `http` proxy.
 
 ## Paid models: shared toggle and priority ladder
 
@@ -608,9 +610,9 @@ cowcat.ai must use `RouterClient.swift`, which launches this CLI with `MODEL_ROU
   tier order. `--priority high` may raise the cost-ladder threshold but never
   removes the hard gates above.
 - **Paid toggle: off by default.** One machine-local setting in the dispatcher
-  `config.json` (0600), shared by every cowcat.ai instance on the Mac — a
-  toggle in the Router Dashboard or `router.py paid enable|disable|status`
-  flips all instances at once. While off, paid/gated models are rejected with
+  `config.json` (0600), shared by every cowcat.ai instance on the Mac — the
+  **Paid** switch in the Dispatcher dashboard or
+  `router.py paid enable|disable|status` flips all instances at once. While off, paid/gated models are rejected with
   `paid disabled`, hidden from `list` (unless `--all`), flagged `paid_disabled`
   in the manifest, and refused by `call`/`openai-call`/the queue.
 - **Reporting:** paid calls always return `tokens_in`, `tokens_out`, `paid`,
@@ -712,7 +714,7 @@ Behaviour:
 
 ## Notes
 
-- **Device exclusions:** machine-local configuration. The dispatcher merges `registry.policy.excluded_devices` (keep empty) with the shared cowcat.ai device policy file at `~/Library/Application Support/cowcat.ai/device-policy.json`; `list`, `dispatch`, and `capabilities` honor both. Exclusion rules carry an `identifier` (matched against local model IDs, which embed their source-device segment) and a case-insensitive `name_pattern`. Nothing deployment-specific is hardcoded in this repo.
+- **Device exclusions:** machine-local configuration. The dispatcher merges `registry.policy.excluded_devices` (keep empty) with the shared cowcat.ai device policy file at `~/.cowcat.ai/device-policy.json` (legacy Application Support files are migrated once); `list`, `dispatch`, and `capabilities` honor both. Exclusion rules carry an `identifier` (matched against local model IDs, which embed their source-device segment) and a case-insensitive `name_pattern`. Nothing deployment-specific is hardcoded in this repo.
 - API keys: `GEMINI_API_KEY`/provider `key_env` env vars, else the dispatcher's `config.json` (mode 0600) under `api_key`, `open_net_keys.<id>`, and `llamaswap_keys.<id>`. Store Gemini with `router.py key set` (reads stdin), inspect with `key status`, and list every provider with `key list --json` (values are omitted unless `--reveal` is passed). Only Python reads the config; Swift calls `stream`/`call`.
 - Re-run `refresh` weekly; re-scan LM Studio via `sync-local` and update `registry.json` when the catalog changes.
 - Thinking: code dispatches default to no thinking (override with `thinking_budget` / `--thinking-budget`; `--no-thinking` forces it off). Gemini flash-lite and Gemma reject `thinkingBudget: 0` (HTTP 400); the router omits the thinking config for them instead of failing, while flash/pro accept 0.

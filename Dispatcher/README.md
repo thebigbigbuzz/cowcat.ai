@@ -4,12 +4,14 @@ Shared model-dispatch layer used by the cowcat.ai app.
 
 ## Contents
 
-- `router.py` / `SKILL.md` / `registry.json` — the `model-router` skill: quota
-  reservations, paid gate, dispatch, cost ledger, task leases and the narrow
-  Gemini HTTP proxy.
+- `router.py` / `SKILL.md` / `registry.json` / `provider_contracts.json` — the
+  `dispatcher` skill: quota reservations, paid gate, dispatch, cost ledger,
+  task leases, durable queue, LAN peer sharing and the narrow Gemini HTTP
+  proxy.
 - `Sources/CowcatAI/DispatcherClient.swift` — the Swift process bridge used by
-  cowcat.ai for `call`, `stream`, `http`, `list`, `dispatch`, `announce`,
-  `decision`, `status`, `cost`, blacklist and usage logging.
+  cowcat.ai for `list`, `call`, `stream`, `openai-call`, `http`, `dispatch`,
+  `interact`, `queue`, `announce`, `decision`, `status`, `bounds`, `cost`,
+  `peers`, key management, blacklist and usage logging.
 - **LAN dispatcher node sharing (`peers`)** — nodes on the same LAN share
   sanitized model inventory, statistics and quality reviews in the background.
   SSH remote-exec only (stdin JSON / stdout JSON): no dispatcher port is bound
@@ -25,7 +27,11 @@ Shared model-dispatch layer used by the cowcat.ai app.
 - Async interaction broker: `interact` dispatches and enqueues external-model
   work, returning immediately; `queue updates/watch/inbox` provide progress and
   completion notifications.
-- OpenAI-compatible LM Studio cloud/local adapter (`openai-call`).
+- OpenAI-compatible provider adapter (`openai-call`) covering LM Studio
+  cloud/local, llama-swap, GitHub Copilot (first-class `copilot:<model>`, chat
+  and Responses-only models) and open-network endpoints including DeepInfra.
+- Shared provider wire contracts (`provider_contracts.json`), measured
+  capability observations with expiry, and no-redirect keyed HTTP.
 - `llamaswap` provider family: one or more llama-swap servers as routing models
   with catalog metadata and hot/cold load control (`llamaswap sync/status/load`;
   family visible only when a server is configured with a key).
@@ -33,10 +39,11 @@ Shared model-dispatch layer used by the cowcat.ai app.
   retries/backoff, model fallback rotation, attempts, heartbeats, cancellation,
   status/results, retry and purge.
 - `tests/` — stdlib regression tests for router hardening, queue concurrency,
-  read isolation, output draining, and the review fixes (`test_router_*.py`,
-  split by domain with shared fixtures in `_router_support.py`;
-  `test_review_fixes.py`, and related suites).
-- `review/` — the multi-model review, QA evidence and remediation report.
+  read isolation, output draining, provider contracts, and the review fixes
+  (`test_router_*.py`, split by domain with shared fixtures in
+  `_router_support.py`; `test_review_fixes.py`, and related suites).
+- `docs/` — the CLI/API reference (`API.md`) and the model-intelligence design
+  note.
 
 ## API reference
 
@@ -56,11 +63,12 @@ checkout), then any legacy `~/.lmstudio/skills/model-router/` copy.
 
 Runtime state and the API key live *outside* the bundle. The canonical home is
 `~/.cowcat.ai/dispatcher/` (`config.json`, `state/`); from a checkout it is
-this directory unless `MODEL_ROUTER_HOME` overrides it. Existing state and keys are adopted from a legacy skill copy or the old
-standalone checkout on first run. The pre-rename `pre-rename/dispatcher` folder
-is merged once — missing files only, the canonical ledger always wins — and then
-archived. The key lives in `config.json` mode 0600 and is written from stdin by
-`router.py key set`, so it never appears in argv.
+this directory unless `MODEL_ROUTER_HOME` overrides it. Existing state and keys
+are adopted from a legacy skill copy or the old standalone checkout on first
+run. A pre-rename legacy dispatcher folder is merged once — missing files only,
+the canonical ledger always wins — and then archived. The key lives in
+`config.json` mode 0600 and is written from stdin by `router.py key set`, so it
+never appears in argv.
 
 ## Queue
 
@@ -97,9 +105,10 @@ requeues interrupted jobs (or fails them after `max_attempts`).
 
 ## cowcat.ai control mode
 
-The Router Dashboard exposes **Dispatcher controls routing**. When enabled,
-chat and Deep Research let the dispatcher choose models; the dashboard also
-shows queue counts/jobs with cancel and retry controls.
+The Dispatcher dashboard’s **Protocol** picker selects **Single model** or
+**Dispatcher**. When Dispatcher is selected, chat and Data Mining let the
+dispatcher choose models; the dashboard also shows queue counts/jobs with
+cancel and retry controls.
 
 ## Verify
 

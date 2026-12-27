@@ -4,8 +4,10 @@
 | --- | --- |
 | App version | 0.72.10.50 (dispatcher 0.14.35) |
 | Latest release | v0.72.10.50 (alpha) |
-| Guide revision | 123 |
-| Updated | 2026-12-26 |
+| Updated | 2026-12-27 |
+
+> This guide documents the current `main` source. The Google Drive connector
+> described below is on `main` and ships in the next release after v0.72.10.50.
 
 ## Welcome
 
@@ -29,10 +31,12 @@ and smart model routing on top. This guide explains how to use it.
   llama.cpp, an LM Link / LAN peer, or Gemini.
 - Models somewhere reachable: [LM Studio](https://lmstudio.ai) on this Mac, an
   OpenAI-compatible server on your network (Ollama, llama.cpp, vLLM, and
-  others), an LM Link peer (requires llmster), Gemini with your own API key, or
-  GitHub Copilot models when the `gh` CLI is logged in (`gh auth login`) or
-  `GH_TOKEN` / `GITHUB_TOKEN` is set. LM Studio is optional. Copilot is a cloud
-  provider: it is blocked while Sensitive mode is on. Only models cowcat.ai can
+  others), an LM Link peer (requires llmster), Gemini or an enabled open-network
+  provider (Hugging Face, OpenRouter, NVIDIA, Groq, Cerebras, Together, Mistral,
+  DeepInfra) with your own API key, or GitHub Copilot models when the `gh` CLI
+  is logged in (`gh auth login`) or `GH_TOKEN` / `GITHUB_TOKEN` is set. LM
+  Studio is optional. Copilot and the open-network providers are cloud
+  providers: they are blocked while Sensitive mode is on. Only models cowcat.ai can
   call appear: `/chat/completions` models directly, plus the server-side
   **Auto** router on Copilot Free/Student auto-only plans (Auto picks a model
   per session and cowcat.ai speaks both `/chat/completions` and `/responses`).
@@ -92,8 +96,10 @@ The model list refreshes automatically when you start the server or load a model
   middle level instead of making you click through a menu of one.
 - The **model menu** groups models by where they live: this Mac, a linked
   device, or a remote server. Cloud models get their own sections — Gemini's
-  free tier, and LM Studio cloud models when the server offers them. Because
-  the machine menu already names the origin, a model's row shows just the model.
+  free tier, GitHub Copilot models (including the server-side **Auto** router),
+  LM Studio Cloud when the server offers it, and any enabled open-network
+  provider. Because the machine menu already names the origin, a model's row
+  shows just the model.
 - **Sensitive** is the shield button at the left of the bottom strip, before
   the **PROVIDERS** list — dark muted red at rest, bright lit red with a glow
   while engaged. While it is on, both the
@@ -110,10 +116,10 @@ The model list refreshes automatically when you start the server or load a model
   workspace sources, and the dispatcher receives `COWCAT_AI_SENSITIVE=1` so no
   dispatcher call can widen the model boundary. Click the button again to turn
   it off. Hover the button for a one-line reminder of what it does.
-  The agent's `web_search` tool is disabled while Sensitive is on; shell
-  commands you approve (e.g. `curl`) can still reach the internet, and other
-  apps or LM Studio itself are unaffected — Sensitive mode is not a firewall.
-  GitHub Copilot models are blocked as a WAN provider. See
+  The agent's `web_search` tool and Google Drive connector are disabled while
+  Sensitive is on; shell commands you approve (e.g. `curl`) can still reach the
+  internet, and other apps or LM Studio itself are unaffected — Sensitive mode
+  is not a firewall. GitHub Copilot models are blocked as a WAN provider. See
   [docs/SENSITIVE.md](docs/SENSITIVE.md) for the complete security definition.
 - **Single / Dispatch** live in the **thinking menu** under the **EXECUTION**
   heading — both answer “how is this reply produced”, so they sit together in
@@ -121,8 +127,8 @@ The model list refreshes automatically when you start the server or load a model
   **Single** sends every message to the model you selected. **Dispatch** adds
   delegation: the agent can hand work to the dispatcher — policy-based model
   choice, durable queue, retries — and keep chatting while it runs. The
-  dispatcher's policy and its **Dispatcher controls routing** switch live in
-  the Dispatcher dashboard (⇧⌘D).
+  dispatcher's policy and the matching **Protocol** picker (**Single model** /
+  **Dispatcher**) live in the Dispatcher dashboard (⇧⌘D).
 - **LAN dispatcher nodes** share sanitized model information, statistics
   (usage totals, decayed fitness, queue counts) and quality reviews with other
   cowcat.ai dispatchers on the same network, in the background. This is
@@ -178,7 +184,9 @@ The model list refreshes automatically when you start the server or load a model
 
 ## The Models window
 
-Open it from the **Models** button in the top bar or `⇧⌘L`. It lists every model available to the app:
+Open it from the **Models** button in the top bar or `⇧⌘L`. It lists this Mac's
+local models, LM Link devices, and remote endpoints; Gemini, Copilot, and
+open-network models are chosen from the **model menu** instead:
 
 - **This Mac — available models** — loaded local models first, then the rest of
   the downloaded local LLMs. **Load** a model (with context length, GPU offload,
@@ -223,11 +231,14 @@ name — no `machine - vendor - model` prefixes. A class with a single origin
 names it in the section header instead ("LAN: Mac-mini.lan"). Menu copy
 uses colons, never em dashes: "High: deepest, slowest", "Thinking: Auto".
 
-The status strip has one chip per provider — Local, LAN, HF, Gemini, OpenRouter,
-NVIDIA, Groq, … — shown when configured or reachable, and the tooltip on a model
-row answers the three questions people actually ask: *will it cost me, does it
-work offline, is my data safe*. Every provider is listed, dispatched, and
-accounted through the same dispatcher path.
+The status strip has one chip per provider class — Local, LAN, Gemini, Copilot,
+LM Studio Cloud, and each open-network provider (Hugging Face, OpenRouter,
+NVIDIA, Groq, Cerebras, Together, Mistral, DeepInfra). A provider appears once
+it is configured, reachable, or has models, and visible chips are never dropped
+or truncated. The tooltip on a model row answers the three questions people
+actually ask: *will it cost me, does it work offline, is my data safe*. Every
+provider is listed, dispatched, and accounted through the same dispatcher
+path.
 
 Only **Local** and **LAN** may carry real material — see the priority rule on
 hosted models.
@@ -289,25 +300,26 @@ first and its cost is booked.
 The dashboard opens with the dispatcher's **role and live mode**: whether chat
 is in Single or Dispatch mode, the routing policy (`balanced`, `fastest`,
 `cheapest`, `best quality`, `private`, `high stakes`), and switches for
-**mobile routing**, **wake models** and **paid models** — the same switches
-are also in Settings. Below that it shows Routing today (free-tier quota per
+**Mobile routing**, **Wake models**, and **Paid**. Mobile routing and Wake
+models are also in Settings → Dispatcher; **Paid** is a machine-wide switch
+shown only here. Below that it shows Routing today (free-tier quota per
 provider), open tasks, the request queue with cancel and retry, the fleet of
 workspaces active today, the model blacklist, and actual/notional cost from the
 shared ledger.
 
-With routing control on, chat and Data Mining let the dispatcher choose
-models; with it off, your selected model leads and only delegated work follows
-dispatcher policy.
+With **Dispatcher** selected, chat and Data Mining let the dispatcher choose
+models; with **Single model**, your selected model leads and only delegated
+work follows dispatcher policy.
 
 The dashboard refreshes while it is open. Queued and running jobs carry their
 workspace; a workspace sees its own queue, and an operator can inspect the whole
 queue with `router.py queue ... --force` or `COWCAT_AI_OPERATOR=1`.
 
-**Wake local models** (Settings, on by default) starts the LM Studio server
-when it is down and queries `/v1/models` before the dispatcher acts, so local
-and LM Link models are visible and load just in time on first use. The models
-from this Mac and connected LM Link devices are indexed for routing
-automatically (device-policy exclusions apply). Turn it off
+**Wake local models before dispatch** (Settings → Dispatcher, on by default)
+starts the LM Studio server when it is down and queries `/v1/models` before the
+dispatcher acts, so local and LM Link models are visible and load just in time
+on first use. The models from this Mac and connected LM Link devices are
+indexed for routing automatically (device-policy exclusions apply). Turn it off
 to keep the machine from starting a server on its own.
 
 **Dispatcher behaviour in Settings:**
@@ -327,8 +339,16 @@ to keep the machine from starting a server on its own.
   llama-swap model). An explicit per-job timeout still wins.
 - **Daily token caps** is a master switch plus per-class toggles. Turn a class
   off (or the master off) to remove only its daily token ceiling; request,
-  rate, spend and duplicate-loop bounds stay in force. The Router Dashboard
+  rate, spend and duplicate-loop bounds stay in force. The Dispatcher dashboard
   labels a switched-off family **daily token cap off**.
+- **Open-network models** (off by default) enables the keyed open-network
+  endpoints: Hugging Face, OpenRouter, NVIDIA, Groq, Cerebras, Together, Mistral,
+  and DeepInfra. A configured key is also required.
+- **Sensitive mode: on-device and LAN-only** is the same persisted switch as
+  the bottom-strip button; enabling it here restricts the app and dispatcher to
+  This Mac and fully LAN-only servers.
+- **Always-allowed tools** lists every tool granted *Always allow*, each with a
+  Revoke button.
 - **Code dispatches default to thinking off.** The dispatcher classifies each
   dispatch; code tasks run with the thinking budget set to 0 unless the agent
   explicitly asks for reasoning. Non-code tasks keep the model default.
@@ -373,10 +393,10 @@ the workspace, uploads and downloads are capped at 100 MiB, and paths stay
 inside the workspace. Drive results are treated as untrusted data and carry
 sensitive taint: a chat that has read Drive data stays on This Mac or a
 LAN-only model (dispatcher delegation is refused for that chat), and while
-Sensitive mode is on the Drive tools are blocked. By
-default the connector requests the full Drive scope, which can see and change
-all files your account can access; Google treats that as a restricted scope
-(see the Drive guide for verification and CASA notes).
+Sensitive mode is on the Drive tools are blocked. The connector requests the
+full Drive scope, which can see and change all files your account can access;
+Google treats that as a restricted scope (see the Drive guide for verification
+and CASA notes).
 
 **Always allow.** The approval card offers *Always allow <tool>*, which
 approves the current call and stops future prompts for that tool. Settings
@@ -388,8 +408,9 @@ rounds** in Settings → Tools (or the tool menu) for long multi-file tasks; Sto
 still ends the turn.
 
 **Tool calls are hidden by default.** The transcript shows the answer, not the
-machinery; turn on **Show tool calls** in the tool menu (or Settings) to see
-each call and its result. Approvals always appear, whatever the switch says.
+machinery; turn on **Show tool calls** in the tool menu (the cat with the
+shield badge) to see each call and its result. Approvals always appear,
+whatever the switch says.
 
 Safety rules:
 
@@ -460,9 +481,9 @@ report with citations.
 ## Workspaces
 
 cowcat.ai can switch between different contexts using the workspace menu. The
-menu is grouped by the machine that owns each workspace — **THIS MAC**,
-**LM LINK** and **REMOTE** — and each row shows its state (models loaded,
-online or offline, SSH host) with a checkmark on the active one:
+menu is grouped by the machine that owns each workspace — **This Mac**, each
+linked device, each remote host, and each SSH host — and the active workspace
+carries a checkmark:
 
 - **This Mac** — models on LM Studio running here, and files in your local folder.
 - **Linked devices** — models on another Mac shared through LM Link. Picking a
@@ -526,7 +547,8 @@ Your originals are never written to or removed; delete them whenever you like.
 ### Find skills online
 
 **Skills → Find skills…** searches the open web (DuckDuckGo, no account needed)
-for `SKILL.md` files and installs one into this workspace's `skills/` folder.
+for `SKILL.md` files and installs one into the app's skill library
+(`~/Library/Application Support/cowcat.ai/skills/`).
 
 - Only `https://github.com` and `https://raw.githubusercontent.com` are accepted;
   any other host, scheme, suffix look-alike (`github.com.evil…`) or non-`https`
@@ -669,21 +691,24 @@ Good to know:
 | `⌘N` | New chat |
 | `⇧⌘N` | New window |
 | `⌘T` | New tab |
+| `⌘W` | Close window |
+| `` ⌘` `` | Cycle windows |
+| `⌃⌘F` | Enter full screen |
 | `⌘,` | Settings |
 | `⇧⌘M` | Markdown viewer |
 | `⇧⌘K` | Skills manager |
 | `⇧⌘L` | Models window (This Mac & LM Link) |
 | `⇧⌘B` | Mobile chat |
 | `⇧⌘R` | Data Mining |
-| `⇧⌘D` | Usage & routing dashboard |
+| `⇧⌘D` | Dispatcher dashboard |
 | `⌥⌘/` | Keyboard shortcuts |
 | `⌘↩` | Send message |
 | `Esc` | Close a window or decline an approval |
 | `⇧⌘A` | Show or hide the activity panel |
 
 The bottom strip starts with **Sensitive**, then the **PROVIDERS** tag and one
-chip per provider — all providers stay visible, and the strip scrolls
-horizontally only when the window is too narrow. The right side groups
+chip per configured or reachable provider — chips are never dropped or
+truncated, and the strip scrolls horizontally when the window is too narrow. The right side groups
 **context meter**, **cloud ctx** (the cloud context-limit pulldown:
 Auto / 8k / 16k / 32k / 64k / 128k; caps prompt tokens sent to cloud models,
 including Copilot models with their own published windows and answer reserves;
@@ -726,10 +751,12 @@ apply to a desktop chat app. Nothing here needs a configuration flag.
   folder, workspaces list, appearance), **Models** (model server, network
   discovery, and provider keys — Gemini key entry plus a per-provider key list
   with values masked until **Show key values** is on), **Connectors** (Google
-  Drive OAuth client, connect/disconnect), **Dispatcher** (behaviour,
-  LAN/local timeout, finished-job reviews, always-allowed tools), **Tools**
-  (including **Unlimited tool rounds**), **Skills**, **Memory** (store layout,
-  master grant, validation), and **Version**. The Version tab lists the
+  Drive OAuth client, connect/disconnect — new on `main`), **Dispatcher**
+  (behaviour, LAN/local timeout, finished-job reviews, daily token caps,
+  open-network models, Sensitive mode, always-allowed tools), **Tools**
+  (Markdown viewer, keyboard shortcuts, remote workspace files, and
+  **Unlimited tool rounds**), **Skills**, **Memory** (store layout, master
+  grant, validation), and **Version**. The Version tab lists the
   cowcat.ai version, build stamp and dispatcher core version, each with a Copy
   button.
 - **Contrast.** Body and UI text are at least 4.5:1 on their surface (long-form

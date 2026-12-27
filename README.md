@@ -15,8 +15,9 @@ Chromium runtime getting in the way.
 [GPL-2.0](LICENSE)
 
 **Project status: pre-release alpha** (v0.72.10.50, dispatcher 0.14.35).
-cowcat.ai is under active development; see the [changelog](CHANGELOG.md) and
-[roadmap](docs/ROADMAP.md).
+The `main` branch adds a Google Drive connector that is not in the latest
+tagged release yet. cowcat.ai is under active development; see the
+[changelog](CHANGELOG.md) and [roadmap](docs/ROADMAP.md).
 
 ![cowcat.ai showing a conversation beside thinking and tool activity](docs/images/main.png)
 
@@ -27,9 +28,11 @@ cowcat.ai is under active development; see the [changelog](CHANGELOG.md) and
   rendering is limited to the visible viewport. There is no Electron or Chromium
   runtime and no third-party Swift package dependency.
 - **Your models, your choice.** Connect to LM Studio on your Mac, LM Link devices,
-  an OpenAI-compatible server, optional Gemini cloud models, or GitHub Copilot
+  an OpenAI-compatible server, optional Gemini cloud models, GitHub Copilot
   models through your existing `gh` login (including the server-side **Auto**
-  router on Copilot Free/Student plans). You can start or stop the local
+  router on Copilot Free/Student plans), or an enabled open-network provider
+  (Hugging Face, OpenRouter, NVIDIA, Groq, Cerebras, Together, Mistral,
+  DeepInfra) with your own API key. You can start or stop the local
   server and load or unload models without switching apps.
 - **Sensitive mode when it matters.** One click on the bottom-strip
   **Sensitive** button (muted red at rest, lit red while engaged) keeps both
@@ -42,8 +45,10 @@ cowcat.ai is under active development; see the [changelog](CHANGELOG.md) and
 - **An agent that works where you choose.** Ask it to read files, draft changes,
   or run commands inside a project workspace. Writes and commands require
   approval under the default policy, and workspace boundaries block file escapes.
-  The shell tool allows up to 600 s per call, and an **Unlimited tool rounds**
-  toggle removes the eight-round cap for long multi-file tasks.
+  The agent can also search the public web (read-only `web_search`; blocked in
+  Sensitive mode). The shell tool allows up to 600 s per call, and an
+  **Unlimited tool rounds** toggle removes the eight-round cap for long
+  multi-file tasks.
 - **Memory that stays on your Mac.** Every store lives under
   `~/Documents/Master-Memory`: master notes at the root and a private store per
   workspace under `workspaces/`. A workspace reaches the shared master store
@@ -54,9 +59,12 @@ cowcat.ai is under active development; see the [changelog](CHANGELOG.md) and
 - **Background work without the babysitting.** The dispatcher can match tasks to
   models, enforce quotas and spending limits, retry failed work, and keep a
   durable queue while you continue chatting. Code dispatches default to thinking
-  off, LAN/local jobs get a long timeout you can raise for slow servers, and the
-  silent post-job quality review can be turned off in Settings.
-- **Google Drive when you connect it.** Bring your own Google Cloud Desktop
+  off, LAN/local jobs get a long timeout you can raise for slow servers, the
+  silent post-job quality review can be turned off in Settings, and a background
+  interaction review turns recurring corrections into learned instructions for
+  future turns.
+- **Google Drive when you connect it** (on `main`; ships in the next release).
+  Bring your own Google Cloud Desktop
   OAuth client in **Settings → Connectors** to give the model complete access
   to your Drive — search, read, create, edit, share, comment, manage shared
   drives — following Google's OAuth 2.0 desktop and Drive API v3 specifications.
@@ -64,8 +72,9 @@ cowcat.ai is under active development; see the [changelog](CHANGELOG.md) and
   or LAN-only models, and Sensitive mode blocks the connector. See
   [docs/GOOGLE-DRIVE.md](docs/GOOGLE-DRIVE.md).
 - **A workflow you can extend.** Add reusable skills, keep separate workspaces
-  and conversations, read Markdown reports in the app, and connect over SSH when
-  your projects live on another Mac.
+  and conversations, read Markdown reports in the app, serve one workspace to
+  your phone over SSH (⇧⌘B), and connect to other Macs over SSH when your
+  projects live elsewhere.
 
 ## Made for macOS
 
@@ -104,12 +113,16 @@ Choose a workspace, connect a server, adjust text sizes, review allowed tools,
 manage memory grants, and manage optional providers from one Settings window
 with eight tabs: **General** (workspace, workspaces, appearance), **Models**
 (model server, network discovery, provider keys), **Connectors** (Google Drive
-OAuth client, connect/disconnect), **Dispatcher** (behaviour,
-LAN/local timeout, finished-job reviews, allowed tools), **Tools** (tool policy,
-unlimited tool rounds), **Skills**, **Memory** (store layout, master grant,
-validation), and **Version**.
+OAuth client, connect/disconnect — new on `main`), **Dispatcher** (behaviour,
+LAN/local timeout, finished-job reviews, daily token caps, open-network models,
+Sensitive mode, always-allowed tools), **Tools** (Markdown viewer, keyboard
+shortcuts, remote workspace files, unlimited tool rounds), **Skills**,
+**Memory** (store layout, master grant, validation), and **Version**. The
+v0.72.10.50 release has seven tabs; **Connectors** ships in the next release.
 
 ![cowcat.ai Settings open to the Dispatcher tab using a generic demo workspace](docs/images/settings.png)
+
+*Screenshot from the seven-tab v0.72.10.50 build; `main` adds the **Connectors** tab.*
 
 ## Get cowcat.ai
 
@@ -222,8 +235,11 @@ review approvals, and cross-check answers before relying on them.
 - [Memory system](docs/MEMORY.md) — the single memory root, workspace grants, ballots, PII rules, and tools
 - [Sensitive mode](docs/SENSITIVE.md) — what the Sensitive button does and doesn't do (security definition)
 - [Google Drive connector](docs/GOOGLE-DRIVE.md) — setup, OAuth details, model tools, scopes, and the local-only taint rule
+- [Dispatcher delegation protocol](docs/DELEGATION-PROTOCOL.md) — how the agent hands work to the dispatcher and accepts results
+- [Dispatcher core API](Dispatcher/docs/API.md) — CLI, queue, capability, and Swift bridge reference
 - [Changelog](CHANGELOG.md) — what changed in the latest release (earlier history is in Git)
 - [Developing](docs/DEVELOPING.md) — architecture, build, and test instructions
+- [Releasing](docs/RELEASING.md) — release checklist
 - [Roadmap](docs/ROADMAP.md) — planned and completed work
 - [Third-party software](docs/THIRD-PARTY.md) — bundled components and licenses
 

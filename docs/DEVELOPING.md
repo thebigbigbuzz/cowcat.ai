@@ -26,10 +26,11 @@ and [README.md](../README.md); release steps in
 | Path | Purpose |
 | --- | --- |
 | `Sources/CowcatAI/` | SwiftUI app and Metal transcript renderer (one app target, no SwiftPM dependencies) |
-| `Dispatcher/` | Python model router: capability/policy routing, quota, cost ledger, durable queue, dispatch broker, narrow Gemini proxy |
-| `scripts/` | Build, packaging, and the release consistency gate |
+| `Dispatcher/` | Python model router: capability/policy routing, quota, cost ledger, durable queue, dispatch broker, narrow Gemini proxy (API reference in `Dispatcher/docs/`) |
+| `Mobile/` | SSH/screen mobile chat client (`wsk.py`, tested by `Mobile/tests/`; version in `Mobile/VERSION`) |
+| `scripts/` | Build, packaging, QA gates, and the release consistency gate |
 | `docs/` | ROADMAP, DEVELOPING, RELEASING, SENSITIVE, MEMORY, GOOGLE-DRIVE, DELEGATION-PROTOCOL, WHAT-IS-THE-DISPATCHER, THIRD-PARTY, screenshots, license texts |
-| `.github/workflows/ci.yml` | CI: release gate, dispatcher tests, debug build, self-tests, release build |
+| `.github/workflows/ci.yml` | CI: identity + privacy checks, release gate, dispatcher and mobile tests, debug build, self-tests, release build and Intel cross-compile |
 
 Key runtime pieces:
 
@@ -38,10 +39,16 @@ Key runtime pieces:
   rasterisation on a background queue. Not a terminal emulator; escapes other
   than colour are stripped.
 - **Chat and streaming** — `LLMClient.swift` (OpenAI-compatible streaming for
-  LM Studio local/LM Link/remote endpoints; Gemini through the dispatcher;
-  GitHub Copilot via `CopilotAuth.swift` / `CopilotAuto.swift` and the
-  OpenAI-compatible and Responses API client, including the server-side Auto
-  router).
+  LM Studio local/LM Link/remote endpoints and open-network providers; Gemini
+  through the dispatcher; GitHub Copilot via `CopilotAuth.swift` /
+  `CopilotAuto.swift` and the OpenAI-compatible and Responses API client,
+  including the server-side Auto router). Shared provider wire contracts live
+  in `ProviderContracts.swift` / `Dispatcher/provider_contracts.json`.
+- **Data Mining** — `ResearchStore.swift`, `ResearchModels.swift`,
+  `ResearchServices.swift`, and `ResearchView.swift` (plan review, workers,
+  citation audit, resumable checkpoints).
+- **Mobile chat** — `MobileSession.swift` / `MobileView.swift` drive the
+  detached `screen` session, and `Mobile/wsk.py` is the phone-side client.
 - **Dispatcher bridge** — `DispatcherClient.swift` shells out to `router.py`
   with JSON contracts. Auto-approved `dispatcher_*` tools let a model delegate
   work and keep going (`DispatcherTools.swift`).
@@ -115,15 +122,22 @@ App self-tests run headlessly, print JSON, and exit non-zero on failure. CI
 runs the full registered set:
 
 ```sh
-.build/debug/CowcatAI --selftest            --skills-test
-.build/debug/CowcatAI --model-server-test   --ui-test
-.build/debug/CowcatAI --research-test       --shelltimeout
-.build/debug/CowcatAI --ws-switch-test      --model-selection-test
+.build/debug/CowcatAI --selftest             --skills-test
+.build/debug/CowcatAI --model-server-test    --lmstudio-import-test
+.build/debug/CowcatAI --ui-test              --ui-ux-test
+.build/debug/CowcatAI --data-mining-test     --research-test
+.build/debug/CowcatAI --api-tool-test        --web-search-test
+.build/debug/CowcatAI --google-drive-test    --mobile-test
+.build/debug/CowcatAI --agent-context-test   --shelltimeout
+.build/debug/CowcatAI --ws-switch-test       --model-selection-test
 .build/debug/CowcatAI --dispatch-catalog-test
-.build/debug/CowcatAI --device-policy-test  --import-lmstudio-test
-.build/debug/CowcatAI --always-allow-test   --dispatcher-log-test
-.build/debug/CowcatAI --discovery-test      --stream-tail-test
-.build/debug/CowcatAI --google-drive-test
+.build/debug/CowcatAI --device-policy-test   --import-lmstudio-test
+.build/debug/CowcatAI --import-skills-test   --import-skills-cli-test
+.build/debug/CowcatAI --skills-storage-test  --memory-tool-test
+.build/debug/CowcatAI --memory-approval-test --defaults-migration-test
+.build/debug/CowcatAI --session-delete-test  --always-allow-test
+.build/debug/CowcatAI --dispatcher-log-test  --discovery-test
+.build/debug/CowcatAI --stream-tail-test     --cancel-test
 ```
 
 Live/networked checks are allowlisted in `scripts/release_check.sh` and run
@@ -218,7 +232,10 @@ still carry historical names are migrated once via `DefaultsMigration`.
   `~/.cowcat.ai` (`CowcatAIPaths.secureRoot`): the dispatcher home is
   `~/.cowcat.ai/dispatcher/` with `config.json` (0600, holds the Gemini key) and
   `state/` (queue, ledger); the device policy is `~/.cowcat.ai/device-policy.json`.
-  `MODEL_ROUTER_HOME` overrides the dispatcher home.
+  `MODEL_ROUTER_HOME` overrides the dispatcher home. Google Drive OAuth tokens
+  live in the login Keychain; the OAuth client ID/secret and connection flag
+  live in UserDefaults (`GoogleDriveOAuthClientID`, `GoogleDriveOAuthClientSecret`,
+  `GoogleDriveConnected`, `GoogleDriveConnectedEmail`).
 - Logs: `~/Library/Logs/cowcat.ai`.
 - Never commit `Dispatcher/config.json`, `Dispatcher/state/`, or `*.pyc`.
 

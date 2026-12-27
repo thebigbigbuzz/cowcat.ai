@@ -6,11 +6,11 @@ In this version, the service runs on your Mac as an internal command-line helper
 
 ## What happens when you turn it on
 
-You control the Dispatcher through the cowcat menu using the **Dispatch controls routing** switch. 
+You control the Dispatcher with the **Protocol** picker in the Dispatcher dashboard (⇧⌘D): **Single model** or **Dispatcher**. The thinking menu’s **EXECUTION** section offers the same Single/Dispatch choice, and Data Mining has a **Dispatcher protocol** toggle.
 
-When the switch is off, the app talks to your selected model directly. The right pane shows the message "Dispatcher is off". In this mode, your selected model handles every step of the conversation and execution itself.
+When **Single model** is selected, the app talks to your selected model directly and the **Dispatcher** pane in the activity column reads **off**. In this mode, your selected model handles every step of the conversation and execution itself.
 
-When you turn the switch on, the right pane updates to show "Dispatcher armed". In this mode, cowcat.ai divides labor between two distinct roles:
+When **Dispatcher** is selected, the pane reads **armed** (and **live** while a reply streams). In this mode, cowcat.ai divides labor between two distinct roles:
 
 *   **Primary agent:** This is the model you chose in the chat dropdown. It talks with you, directs the work, makes every tool call, and organizes the solution. It is never replaced mid-conversation.
 *   **Dispatcher:** This service receives delegated work requests from the primary agent. It chooses the best target model, runs the job, tracks usage, and returns the result back to your conversation. The Dispatcher never talks to you directly, and it never calls tools itself.
@@ -24,7 +24,7 @@ When your primary agent delegates a subtask, the request moves through a structu
 The lifecycle of a single request follows these steps:
 
 1.  **Request submission:** The primary agent submits a subtask description and prompt, specifying any technical requirements such as vision or JSON formatting.
-2.  **Model discovery:** The Dispatcher checks available model sources. These include local models in LM Studio on This Mac, connected LM Link devices, local-network llama-swap servers, Gemini, GitHub Copilot models (through your `gh` login, including the server-side Auto router), LM Studio Cloud, Hugging Face, and any optional open-network endpoints you enabled in Settings.
+2.  **Model discovery:** The Dispatcher checks available model sources. These include local models in LM Studio on This Mac, connected LM Link devices, local-network llama-swap servers, Gemini, GitHub Copilot models (through your `gh` login, including the server-side Auto router), LM Studio Cloud, Hugging Face, DeepInfra, and any optional open-network endpoints you enabled in Settings.
 3.  **Hard filtering and scoring:** Unqualified models are filtered out based on rules, context size, and privacy settings. The remaining models are scored, producing one primary choice and up to three ranked fallbacks.
 4.  **Quota admission:** The service checks your limits before making any network call. Quotas track requests and input tokens per minute and per day (resetting at midnight Pacific time). If an admission limit is hit, the request is stopped immediately so you do not burn quota.
 5.  **Execution:** The Dispatcher runs the request through the selected model provider. If the model fails with a temporary error, the Dispatcher automatically retries or switches models.
@@ -71,7 +71,9 @@ The Dispatcher enforces data boundaries using explicit network domains rather th
 ### Sensitive mode
 When you engage Sensitive mode with the button at the bottom left of the window, the Dispatcher applies a strict privacy boundary. In this mode, work can only run on an on-device LM Studio model or a fully local-network server whose addresses are strictly private (such as loopback, `.local`, or `.lan`). 
 
-Under Sensitive mode, WAN models, Gemini, GitHub Copilot, LM Studio Cloud, open-network endpoints, and any server using an internet tunnel are completely blocked. LM Link devices are also blocked because their communication can relay over the internet. Any request violating this boundary fails with an immediate refusal and makes no outside connections. Sensitive mode also blocks the primary agent's `web_search` tool, though shell commands you approve can still reach the network.
+Under Sensitive mode, WAN models, Gemini, GitHub Copilot, LM Studio Cloud, open-network endpoints, and any server using an internet tunnel are completely blocked. LM Link devices are also blocked because their communication can relay over the internet. Any request violating this boundary fails with an immediate refusal and makes no outside connections. Sensitive mode also blocks the primary agent's `web_search` tool and Google Drive connector, though shell commands you approve can still reach the network.
+
+Independently of Sensitive mode, a chat that has read Google Drive data is pinned to on-device or LAN-only models, and dispatcher delegation is refused for that chat.
 
 ### Local network peer sharing
 If you have multiple Macs running cowcat.ai on the same local network, they can share basic performance telemetry over an authenticated SSH connection. 
@@ -117,15 +119,15 @@ When the service is disabled, the pane confirms that the app is connecting direc
 
 ![Dispatcher off, with the guide link](images/dispatcher-off.png)
 
-When you turn the feature on in the cowcat menu, the pane arms itself and shows the live protocol trace: each handoff from the primary to the dispatcher, and the result that comes back.
+When you turn the feature on in the Dispatcher dashboard or Settings, the pane reads **armed** (and **live** while a reply streams) and shows the live protocol trace: each handoff from the primary to the dispatcher, and the result that comes back.
 
 ![Dispatcher armed](images/dispatcher-on.png)
 
-At the very bottom of the window, a status strip shows the live readiness of your configured providers, including Local, LAN, Gemini, GitHub Copilot, Hugging Face, OpenRouter, NVIDIA, and Groq.
+At the very bottom of the window, a status strip shows the live readiness of your configured providers — Local, LAN, Gemini, GitHub Copilot, LM Studio Cloud, and open-network providers such as Hugging Face, OpenRouter, NVIDIA, Groq, Cerebras, Together, Mistral, and DeepInfra.
 
 ## Cost and limits
 
-The Dispatcher is designed to keep external model costs predictable and transparent. Free models and your own hardware are always used first. Paid models are only engaged when you turn on the shared paid switch and the task complexity justifies the cost.
+The Dispatcher is designed to keep external model costs predictable and transparent. Free models and your own hardware are always used first. Paid models are only engaged when you turn on the shared **Paid** switch in the Dispatcher dashboard and the task complexity justifies the cost.
 
 Admission checks calculate request limits and token totals before dialing a provider. If a call is blocked at the gate, it spends zero quota. Similarly, cached answers are served at no cost and consume no quota. A monthly spending cap can also be configured to block paid requests once your budget threshold is reached.
 
@@ -146,7 +148,7 @@ No. When no delegated work is running, the Dispatcher consumes no tokens, makes 
 If a model returns a retryable error, such as a temporary connection drop or rate limit, autoswitch re-routes the identical subtask to the next ranked fallback model immediately. If a model returns an empty reply or runs out of room while reasoning, the Dispatcher first tries a larger output budget, then lets the job switch models or fail with the reason. If all configured fallbacks fail, the job halts safely and returns the exact error.
 
 **Does turning off the Dispatcher delete my history or queue?**  
-No. Turning the switch off simply stops new subtasks from being routed through the Dispatcher. Your past conversations, completed task records, cache files, and private logs remain safely saved on your Mac in `~/.cowcat.ai/dispatcher`.
+No. Switching to **Single model** simply stops new subtasks from being routed through the Dispatcher. Your past conversations, completed task records, cache files, and private logs remain safely saved on your Mac in `~/.cowcat.ai/dispatcher`.
 
 **Can the Dispatcher read or browse my private files?**  
 No. The Dispatcher has no tool-execution capabilities and cannot read your file system or execute commands. It only processes the prompt text explicitly handed to it by your primary chat model for a subtask.
@@ -157,10 +159,10 @@ No. If you work offline or without internet access, you can use `this-device` or
 **What happens if no available model qualifies for a task?**  
 The Dispatcher will never quietly swap in an unqualified model or send private data to an unapproved server. Instead, it stops, refuses the request, and provides a clear diagnostic message explaining why no candidate passed (such as missing vision support, token limits, or closed circuits).
 
-For more controls, provider toggles, and limit settings, open the cowcat menu and choose Settings.
+For more controls, provider toggles, and limit settings, open Settings (⌘,).
 
 ## How this page is kept current
 
-This page is written from the dispatcher's own technical documentation and checked against the source for each release. If a sentence here disagrees with the app, the app is right: open the cowcat menu, choose Settings, and check the current version.
+This page is written from the dispatcher's own technical documentation and checked against the source for each release. If a sentence here disagrees with the app, the app is right: open Settings (⌘,) and check the current version.
 
-Last checked against the dispatcher core in cowcat.ai 0.72.10.50 (dispatcher 0.14.35), 26 December 2026.
+Last checked against the dispatcher core in cowcat.ai 0.72.10.50 (dispatcher 0.14.35), 27 December 2026.

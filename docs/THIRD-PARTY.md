@@ -46,9 +46,12 @@ directed). Verification performed for this release:
 - every Swift import is an Apple SDK module; `Package.swift` declares **no
   package dependencies**;
 - the Python dispatcher imports only the standard library;
-- `git log --diff-filter=A` lists 85 files, all authored here - no vendored
-  files, archives, fonts, or binaries are tracked;
-- no LM Studio or Bionic SDK identifiers appear anywhere in the sources.
+- every tracked file (`git ls-files`) was authored here - no vendored files,
+  archives, fonts, or third-party binaries are tracked (the documentation
+  screenshots are made by this project);
+- no LM Studio or Bionic SDK is linked or bundled; those names appear only in
+  documentation and in the session-import/migration code that reads the user's
+  own LM Studio data.
 
 ## 5. Source availability and license texts
 

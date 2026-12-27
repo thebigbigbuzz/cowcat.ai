@@ -3,7 +3,7 @@
   "billing_active": false,
   "_billing_note": "Set true ONLY after verifying paid tier at https://aistudio.google.com/rate-limit (pro models returned free-tier 429 on 2026-12-13). While false, actual cost = $0 and notional tracks what paid rates would be.",
   "policy": {
-    "_exclusion_note": "Device exclusions are machine-local configuration: the cowcat.ai app and this dispatcher both read ~/Library/Application Support/cowcat.ai/device-policy.json. Keep this list empty; nothing deployment-specific is hardcoded here.",
+    "_exclusion_note": "Device exclusions are machine-local configuration: the cowcat.ai app and this dispatcher both read ~/.cowcat.ai/device-policy.json. Keep this list empty; nothing deployment-specific is hardcoded here.",
     "excluded_devices": [],
     "waterfall": [
       "1. FREE first for speed/volume: gemini-flash-lite, gemma4-api, lmstudio-local",

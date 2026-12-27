@@ -108,8 +108,10 @@ These are guarantees Sensitive mode does **not** make:
    dispatcher's Gemini key is an owner-only (`0600`) file under
    `~/.cowcat.ai/dispatcher/`; memory stores are plain Markdown under
    `~/Documents/Master-Memory` (the memory write path refuses unencrypted PII
-   and credential shapes, but it is not encryption). There is no encryption at
-   rest, no account, and no multi-user auth.
+   and credential shapes, but it is not encryption). Google Drive OAuth tokens
+   live in the login Keychain and the OAuth client ID/secret in app
+   preferences; everything else has no encryption at rest, no account, and no
+   multi-user auth.
 6. **It is not tamper-proof.** The setting lives in your macOS UserDefaults for
    your user. Any process or local user that can run the app or the dispatcher
    can turn it off or launch `router.py` without `COWCAT_AI_SENSITIVE`. Think

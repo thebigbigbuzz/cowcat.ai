@@ -3,6 +3,9 @@
 > Security definition and user guide for the Google Drive integration. Linked
 > from the README and [GUIDE.md](../GUIDE.md).
 
+> **Status:** this connector is on `main` and ships in the next release after
+> v0.72.10.50; the v0.72.10.50 download does not include it yet.
+
 Google Drive is a **built-in connector**: the model can search, read, create,
 edit, share, comment on, and delete Drive files with the user's own Google
 account, using the full Drive OAuth scope. It is opt-in — nothing is contacted
@@ -97,8 +100,10 @@ never asks for a different set.
 | OAuth client ID and client secret | App preferences (`UserDefaults` keys `GoogleDriveOAuthClientID`, `GoogleDriveOAuthClientSecret`) | Google states the desktop-app client secret is not confidential; treat it as an identifier, not a password |
 | Connected flag and display email | App preferences (`GoogleDriveConnected`, `GoogleDriveConnectedEmail`) | Non-secret mirrors so deciding whether to offer the tools never touches the Keychain |
 
-The connector never contacts any host other than `accounts.google.com`,
-`oauth2.googleapis.com`, and `www.googleapis.com`. No telemetry is sent.
+The connector contacts only `accounts.google.com`, `oauth2.googleapis.com`,
+and `www.googleapis.com` (plus the resumable-upload session URI Google returns,
+which must be HTTPS on `googleapis.com` or `*.googleapis.com`). No telemetry is
+sent.
 
 > **Note:** CowcatAI does not yet have a Gmail connector; this document covers
 > Google Drive only.

@@ -20,20 +20,36 @@ release’s signing and installation notes.
 cowcat.ai is a single-user macOS app with no telemetry and no cowcat.ai account
 system. The security-relevant surfaces are:
 
-- **Agent tools** (file read/write, shell) — sandboxed to the workspace folder;
-  writes and commands are approval-gated by default. See `docs/ROADMAP.md`
-  (“Security posture”).
+- **Agent tools** — `list_dir`, `read_file`, and `write_file` only touch files
+  inside the workspace folder (symlinks resolved, escapes rejected). `run_shell`
+  is a normal user shell starting in the workspace folder and is **not**
+  confined to it; it runs locally or on the configured SSH host, is
+  approval-gated by default, and caps output at 64 KB. The read-only
+  `web_search` tool queries the public web and is disabled in Sensitive mode.
+  See `docs/ROADMAP.md` (“Security posture”).
 - **Memory stores** — all memory lives under `~/Documents/Master-Memory`: master
   notes and `MEMORY.md` at the root, per-workspace private stores under
-  `workspaces/`. Stores are plain text, kept outside repositories, injected into
-  prompts, and mirrored to the user's Drive; the write path refuses unencrypted
-  PII and credential shapes, validation reports existing hits, and master access
-  is granted per workspace. See `docs/MEMORY.md`.
+  `workspaces/`. Stores are plain text, kept outside repositories, and injected
+  into prompts; the write path refuses unencrypted PII and credential shapes,
+  validation reports existing hits, and master access is granted per workspace.
+  See `docs/MEMORY.md`.
 - **Provider keys** — the dispatcher stores the Gemini key (and any optional
   open-network provider keys) in a 0600 file under `~/.cowcat.ai/dispatcher/`,
   owned by the Python dispatcher; the app never reads them and they never appear
   in process arguments. GitHub Copilot uses the user's `gh` CLI login and stores
   no key in cowcat.ai.
+- **Google Drive connector (opt-in; on `main`)** — OAuth 2.0 for Desktop Apps
+  with PKCE S256 and a one-shot loopback listener on `127.0.0.1`; the system
+  browser performs consent. Access and refresh tokens live in the login
+  Keychain (service `ai.cowcat.google-drive`), the OAuth client ID/secret and
+  connection flag live in app preferences, and tokens never appear in prompts,
+  tool output, logs, or preferences. HTTP refuses redirects, resumable-upload
+  session URIs must be HTTPS on `googleapis.com`, and the connector contacts
+  only Google's OAuth and Drive endpoints. It requests the full Drive scope
+  (`https://www.googleapis.com/auth/drive`) because the model is intended to
+  have complete access; disconnecting revokes the refresh token. Drive results
+  are tagged sensitive and pin the chat to on-device/LAN-only models, and
+  Sensitive mode blocks the connector entirely. See `docs/GOOGLE-DRIVE.md`.
 - **Dispatcher queue records** — jobs and results belong to the workspace that
   submitted them: queue reads, waits, updates and watches are restricted to that
   workspace unless an operator explicitly passes `--force` or sets
@@ -73,10 +89,12 @@ system. The security-relevant surfaces are:
 
   **What it does not do:** Sensitive mode is an application-level egress policy
   for cowcat.ai's own model/dispatcher traffic, not a firewall, VPN, or OS
-  sandbox. It blocks the agent's `web_search` tool, but does **not** block shell
-  commands you approve (e.g. `curl`), other apps, or LM Studio itself; it does
-  not encrypt LAN traffic or data at rest; and “LAN-only” is a hostname policy
-  rather than a verified network path. See
+  sandbox. It blocks the agent's `web_search` tool and Google Drive connector,
+  but does **not** block shell commands you approve (e.g. `curl`), other apps,
+  or LM Studio itself; it does not encrypt LAN traffic or data at rest; and
+  “LAN-only” is a hostname policy rather than a verified network path.
+  Independently of Sensitive mode, a chat that has read Google Drive data is
+  pinned to on-device/LAN-only models. See
   [`docs/SENSITIVE.md`](docs/SENSITIVE.md) for the complete can/cannot
   definition.
 

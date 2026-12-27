@@ -1,6 +1,6 @@
 # cowcat.ai Dispatcher Core — API Reference
 
-**Version:** 0.8.0
+**Version:** 0.14.35 (dispatcher `VERSION`)
 **Protocol:** `dispatcher`
 **Status:** local-first, stdlib Python core bundled in the app
 
@@ -18,10 +18,11 @@ The dispatcher is the model-selection, quota, accounting, queueing, and task-dis
 | Python CLI | `router.py` |
 | Skill instructions | `SKILL.md` |
 | Model/policy registry | `registry.json` |
+| Shared provider contracts | `provider_contracts.json` |
 | Runtime state | `state/` |
 | Swift bridge | `Sources/CowcatAI/DispatcherClient.swift` |
 | App bundle copy | `cowcat.ai.app/Contents/Resources/Dispatcher/` |
-| Runtime home (app) | `~/Library/Application Support/cowcat.ai/dispatcher/` |
+| Runtime home (app / skill install) | `~/.cowcat.ai/dispatcher/` |
 | Runtime home (checkout) | this directory (`MODEL_ROUTER_HOME` overrides) |
 
 The Python core is stdlib-only and requires Python 3.9+.
@@ -34,21 +35,29 @@ The Python core is stdlib-only and requires Python 3.9+.
 | `MODEL_ROUTER_WORKSPACE` | Stable workspace attribution |
 | `MODEL_ROUTER_SCRIPT` | Explicit `router.py` path for the Swift bridge |
 | `MODEL_ROUTER_PYTHON` | Explicit Python interpreter |
+| `MODEL_ROUTER_HOME` | Override the dispatcher home (state + `config.json`) |
+| `MODEL_ROUTER_KEYCHAIN` | `1` enables the opt-in login Keychain Gemini fallback (off by default — macOS prompts for access) |
+| `COWCAT_AI_SENSITIVE` | `1` enforces the Sensitive-mode on-device/LAN-only privacy boundary |
+| `COWCAT_AI_LAN_TIMEOUT` | Default per-job timeout for local/LAN work (seconds) |
+| `COWCAT_AI_AUTO_REVIEW` | `0` disables the silent post-job review and interaction review |
+| `COWCAT_AI_LAN_PEERS` | `0` disables LAN dispatcher peer sharing |
 
 `config.json` may contain `api_key` for Gemini and is always written mode 0600.
 The repository copy is intentionally sanitized; the live copy lives in the
-dispatcher home. Precedence is `GEMINI_API_KEY`, then the (opt-in) login
-Keychain, then `config.json` — the app passes no key and never reads one.
+dispatcher home. Precedence is `GEMINI_API_KEY`, then the login Keychain only
+when `MODEL_ROUTER_KEYCHAIN=1` (off by default), then `config.json` — the app
+passes no key on the command line and never reads the config file.
 
 ---
 
 ## 2. CLI commands
 
 ```text
-router.py list status connector-status blacklist note-running call stream http log cost
-          optimize dispatch announce decision feedback quality compact
-          refresh sync-local capabilities key paid probe-open-net probe-copilot openai-call
-          interact queue
+router.py list status connector-status link blacklist note-running call stream http
+          openai-call embed log authorize bounds cost optimize dispatch announce decision
+          feedback quality compact capabilities sync-local llamaswap refresh paid key
+          probe-open-net probe-copilot scan-keys probe-endpoint endpoint-key interact queue
+          auto-review record-interaction interaction-review peers
 ```
 
 ### Read / discovery
@@ -58,6 +67,11 @@ router.py list status connector-status blacklist note-running call stream http l
 | `list [--provider P] [--tier T] [--name S] [--all] [--json]` | Unified model catalog and quota headroom; `P` is a family (`open-net`, `llamaswap`, …) or a provider class (`huggingface`, `gemini`, `openrouter`, …); each row carries its provider `class` |
 | `connector-status [--json]` | Uniform per-provider availability snapshot (schema 2 `providers` array: local, lan, gemini, copilot, lmstudio-cloud, and every open-network endpoint with key/probe/model counts) |
 | `probe-copilot [--if-stale S] [--timeout S] [--json]` | Refresh the GitHub Copilot `/models` catalog cached for the first-class `copilot` provider (`copilot:<model>`; chat and Responses-only models) |
+| `bounds [--daily-token-cap CLASS=ON\|OFF] [--json]` | Strict-bounds caps and headroom per family; Local and LAN print as **EXEMPT**. `--daily-token-cap` toggles one class or `all=on\|off` |
+| `link [--json]` | LM Link clients and remote cloud LM hosts |
+| `scan-keys [--json]` | Which provider keys exist (never their values) |
+| `probe-endpoint --url URL [--timeout S] [--json]` | Free `/models` GET against one OpenAI-compatible endpoint with its configured key |
+| `endpoint-key --url URL [--json]` | Resolve the configured bearer key for an endpoint |
 | `probe-open-net [--update-registry] [--if-stale S] [--timeout S] [--json]` | Probe every `open_networks.endpoints` catalog with one free `/models` GET (honors per-endpoint `models_path`; accepts `data`, `models`, bare-array or single-row JSON; non-JSON 200 reported as `bad_response`). With a key present, models join the `open-net` provider, normalized across OpenRouter, Groq, Cerebras, Together, Mistral, DeepInfra, Hugging Face Router and NVIDIA metadata shapes |
 | `status [--workspace W] [--json]` | Quota, workspaces, tasks, reservations, queue, circuits |
 | `capabilities [--json|--prompt] [--model M]` | Dispatcher capability manifest |
@@ -73,7 +87,8 @@ router.py list status connector-status blacklist note-running call stream http l
 |---|---|
 | `call --model M [...]` | Non-streaming Gemini call with quota reservation |
 | `stream --model M [...]` | Gemini SSE passthrough |
-| `openai-call --model M [...]` | OpenAI-compatible LM Studio cloud/local call (also routes `llamaswap` models) |
+| `openai-call --model M [...]` | OpenAI-compatible call covering LM Studio cloud/local, `llamaswap`, GitHub Copilot (chat and Responses-only models) and open-network endpoints including DeepInfra |
+| `authorize [--family F] [--model M] [--tokens N] [--json]` | Grant one session-managed turn under strict bounds |
 | `llamaswap sync [--force] [--json]` | Refresh the llama-swap inventory overlay from configured servers |
 | `llamaswap status [--json]` | Live load status (`loaded`/`unloaded`) per llama-swap model |
 | `llamaswap load MODEL [--server ID]` | Force-load a llama-swap model (manual override) |
@@ -109,7 +124,11 @@ than reporting a silent success.
 | `feedback --model M --success true\|false --quality 1..5` | Record outcome telemetry |
 | `blacklist --add\|--remove --model M` | Hide models from dispatch |
 | `note-running --model M [--device D]` | Record observed running model |
-| `interact --task "..." [--privacy …] [--private-only] [--priority …] [--schedule …] [--prompt-stdin\|--prompt-file] [--delivery …] [--controller …]` | Dispatch + enqueue an async external-model interaction |
+| `interact --task "..." [--policy …] [--privacy …] [--private-only] [--priority …] [--schedule …] [--prompt\|--prompt-stdin\|--prompt-file] [--delivery …] [--controller …]` | Dispatch + enqueue an async external-model interaction |
+| `auto-review --id J` | Internal: silent post-job quality review of a succeeded job |
+| `record-interaction --data JSON [--json]` | Record one compact completed chat turn for background review |
+| `interaction-review [--if-due\|--force] [--json]` | Internal: turn pending interaction records into learned instructions |
+| `peers status\|sync\|snapshot\|ingest\|watch` | LAN dispatcher peer snapshots (see §6) |
 | `queue claim --id J [--controller C] [--lease S]` | Atomically claim a ready handoff for delivery |
 | `queue ack --id J --token T [--via MODE]` | Acknowledge durable delivery of a claimed handoff |
 | `compact [--dry-run]` | Expire/prune state |
@@ -227,7 +246,7 @@ The JSON manifest contains:
 - queue state
 - per-model capabilities, context, strengths, privacy, pricing, quota, circuit state, availability, and blocking reasons
 
-`--prompt` returns compact Markdown suitable for model context. cowcat.ai injects this into chat system context and Deep Research role prompts when the dispatcher protocol is selected.
+`--prompt` returns compact Markdown suitable for model context. cowcat.ai injects this into chat system context and Data Mining (deep research) role prompts when the dispatcher protocol is selected.
 
 ---
 
@@ -268,16 +287,18 @@ enqueues one job per payload file per model in a single call.
 
 Jobs are durable JSON files. The runner is single-owner with a thread pool; interrupted jobs are requeued after restart or failed after `max_attempts`.
 
-**Silent post-job review (hardcoded).** When a job reaches `succeeded` with a
-non-empty reply, the runner spawns a detached `auto-review --id JOB` process:
+**Silent post-job review (on by default).** When a job reaches `succeeded` with
+a non-empty reply, the runner spawns a detached `auto-review --id JOB` process:
 a separate free chat model (never the judged model, never the primary
 conversation model; local/LAN only when the judged job was sensitive or ran on
 own hardware) grades the answer 1-5 and the rating is appended to
 `state/evals.json` with `source: "auto"`, `reviewer`, `success: true` and the
 job's task class. It creates no queue job, no inbox notification and leaves the
-job record untouched; failures are silent and skipped. It only runs for the
-installed app home (`COWCAT_AI_AUTO_REVIEW=0` is a break-glass off switch).
-The command is internal: `router.py auto-review --id JOB`.
+job record untouched; failures are silent and skipped. It can be turned off in
+Settings → Dispatcher, with `config.json` → `auto_review: false`, or with
+`COWCAT_AI_AUTO_REVIEW=0`; each job snapshots the setting at submission. It
+only runs for the installed app home. The command is internal:
+`router.py auto-review --id JOB`.
 
 **Interaction review -> learned instructions (background).** cowcat.ai records a
 compact, bounded record of each completed chat turn (`record-interaction`:
@@ -437,10 +458,14 @@ router.py peers watch [--once]
 | `state/interactions.jsonl` | Compact chat-turn records for background review (200 max) |
 | `state/learned_instructions.json` | Learned behavior rules injected into agent turns |
 | `state/interaction_review.json` | Last interaction-review launch timestamp |
-| `state/circuits.json` | Failure circuits |
 | `state/cache/` | Response/idempotency cache |
 | `state/queue/` | Queue index, jobs, bodies, runner log |
 | `state/gemini_models.json` | Refreshed Gemini catalog |
+| `state/copilot_models.json` | Cached GitHub Copilot model catalog |
+| `state/open_net_probe.json` | Latest open-network endpoint probe results |
+| `state/capability_observations.json` | Measured provider quirks (per-model, 14-day expiry) |
+| `state/local_inventory.json`, `state/discovery_overlay.json`, `state/link_clients.json`, `state/llamaswap_inventory.json` | Local, LAN/LM Link and llama-swap inventory caches |
+| `state/session_usage.json`, `state/leases.json` | Session-managed usage log and private research task leases |
 | `state/lan_peers.json` | Received LAN peer snapshots + host sync status |
 | `state/lan_peer_node.json` | Stable opaque id for this dispatcher node |
 | `state/lan_peer_node.tmp` / `lan_peers.lock` / `lan_peers.pid` | Atomic node id / watcher singleton / watcher pid |
@@ -452,7 +477,7 @@ Writes are serialized with `flock`; files use temp-file + `fsync` + atomic renam
 
 ## 8. Swift API
 
-Package: the in-repo dispatcher core (Swift bridge target `cowcat.ai`)
+Package: the in-repo Swift app target (`Sources/CowcatAI/`), which wraps this dispatcher core
 
 ```swift
 RouterClient()
@@ -495,11 +520,13 @@ Errors decode to `RouterClient.Failure` with `code`, `kind`, and `detail`.
 ## 9. cowcat.ai integration
 
 - **Single model** protocol uses the selected model.
-- **Dispatcher** protocol overrides model choice in chat and research.
+- **Dispatcher** protocol overrides model choice in chat and Data Mining.
 - Capability manifest is injected into model context when dispatcher mode is active.
-- Router Dashboard shows quota, models, tasks, queue, circuits, cost, and policy selection.
-- Deep Research uses dispatcher role assignment and private task leases.
+- The Dispatcher dashboard shows quota, models, tasks, queue, circuits, cost, and policy selection.
+- Data Mining uses dispatcher role assignment and private task leases.
 - Gemini chat/research and managed Gemini research route through the dispatcher; Swift never handles the Gemini key.
+- Chat turns record compact interaction summaries (`record-interaction`); the background interaction review writes `learned_instructions.json`, which the app injects into agent turns.
+- Session-managed turns request a bounded lease (`authorize`) before execution and report usage afterwards (`log --tokens-only`).
 
 ---
 
@@ -530,4 +557,10 @@ Session introspection ergonomics: `wait_for_session` requires
   snapshots are allowlist-sanitized on both send and receive, and received
   snapshots are isolated in `state/lan_peers.json` — they never change local
   routing, usage or evals.
+- **Keyed HTTP never follows redirects**: every provider request goes through
+  the module-level no-redirect opener (`_http_open`), and a provider key is
+  attached only to its matching configured origin, so a bearer token cannot be
+  replayed to another host.
+- **Sensitive mode**: with `COWCAT_AI_SENSITIVE=1` all WAN providers, LM Link
+  and non-LAN servers are refused before any request is made (see §4).
 
