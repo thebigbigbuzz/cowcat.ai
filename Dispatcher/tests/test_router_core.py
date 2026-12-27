@@ -25,6 +25,7 @@ from _router_support import (  # noqa: F401
     StubServer,
     seed_local_inventory,
     _GetServer,
+    _ModelsStub,
 )
 
 
@@ -1081,9 +1082,14 @@ class RouterTest(unittest.TestCase):
         because the user owns them, not because a provider caps them. The
         hosted free-tier warning fired on 95/200 recent routes (local models
         included) and drowned out real warnings."""
-        p = self.run_router("dispatch", "--task",
-                            "write a Swift function and tests",
-                            "--complexity", "high", "--json")
+        # Hermetic: point LM Studio at a local /v1/models stub so the test
+        # never depends on a server running on the CI machine.
+        with _ModelsStub() as stub:
+            p = self.run_router(
+                "dispatch", "--task", "write a Swift function and tests",
+                "--complexity", "high", "--json",
+                env={"LMSTUDIO_BASE_URL":
+                     "http://127.0.0.1:%d/v1" % stub.port})
         self.assertEqual(p.returncode, 0, p.stderr)
         payload = json.loads(p.stdout)
         self.assertEqual(payload["primary"]["provider"], "lmstudio-local")
@@ -1139,20 +1145,28 @@ class RouterTest(unittest.TestCase):
                         "n": 5, "ok": 5, "empty": 0, "truncated": 0,
                         "retries": 0, "latencies": [latency_s] * 5}}}}}, f)
 
-        def dispatch_primary():
-            p = self.run_router("dispatch", "--task",
-                                "write a Swift function and tests",
-                                "--complexity", "high", "--json")
-            self.assertEqual(p.returncode, 0, p.stderr)
-            return json.loads(p.stdout)
+        # Hermetic: a local /v1/models stub stands in for LM Studio so the
+        # test routes to local models even on a CI machine with no server.
+        with _ModelsStub() as stub:
+            base_env = {"LMSTUDIO_BASE_URL":
+                        "http://127.0.0.1:%d/v1" % stub.port}
 
-        # Fast observed p95 (the success bonus outweighs the latency term):
-        # the model keeps primary.
-        write_fitness(2.0)
-        self.assertEqual(dispatch_primary()["primary"]["model"], model)
-        # 25-minute observed p95: it must no longer be primary.
-        write_fitness(1500.0)
-        self.assertNotEqual(dispatch_primary()["primary"]["model"], model)
+            def dispatch_primary():
+                p = self.run_router("dispatch", "--task",
+                                    "write a Swift function and tests",
+                                    "--complexity", "high", "--json",
+                                    env=base_env)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                return json.loads(p.stdout)
+
+            # Fast observed p95 (the success bonus outweighs the latency
+            # term): the model keeps primary.
+            write_fitness(2.0)
+            self.assertEqual(dispatch_primary()["primary"]["model"], model)
+            # 25-minute observed p95: it must no longer be primary.
+            write_fitness(1500.0)
+            self.assertNotEqual(dispatch_primary()["primary"]["model"],
+                                model)
 
 
 class DevicePolicyTest(unittest.TestCase):

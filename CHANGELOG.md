@@ -4,6 +4,14 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.53 — 2026-12-27
+### Fixed
+- **Hermetic routing tests.** The new own-hardware warning test and slow-model
+  routing test now point LM Studio at a local `/v1/models` stub, so CI no
+  longer depends on an LM Studio server running on the runner (both passed
+  locally only because the build Mac's server was reachable). App and
+  dispatcher behavior are unchanged from v0.72.10.52.
+
 ## v0.72.10.52 — 2026-12-27
 ### Added
 - **Credits-exhaustion auto-fallback.** Provider payment failures (HTTP 402,

@@ -10,11 +10,11 @@ supported.** Chat with the models you already use, give an agent a job, run
 cited research, and route background work—without an Electron shell or a
 Chromium runtime getting in the way.
 
-[Download v0.72.10.52](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.52) ·
+[Download v0.72.10.53](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.53) ·
 [User guide](GUIDE.md) · [Build from source](#build-from-source) ·
 [GPL-2.0](LICENSE)
 
-**Project status: pre-release alpha** (v0.72.10.52, dispatcher 0.14.36).
+**Project status: pre-release alpha** (v0.72.10.53, dispatcher 0.14.36).
 cowcat.ai is under active development; see the
 [changelog](CHANGELOG.md) and [roadmap](docs/ROADMAP.md).
 
@@ -119,26 +119,26 @@ shortcuts, remote workspace files, unlimited tool rounds), **Skills**,
 
 ![cowcat.ai Settings open to the Dispatcher tab using a generic demo workspace](docs/images/settings.png)
 
-*Screenshot of the Settings window (Dispatcher tab) from the v0.72.10.52 build.*
+*Screenshot of the Settings window (Dispatcher tab) from the v0.72.10.53 build.*
 
 ## Get cowcat.ai
 
 ### Download
 
 The latest published GitHub release is
-[cowcat.ai v0.72.10.52](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.52).
+[cowcat.ai v0.72.10.53](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.53).
 
 Apple silicon (arm64):
 
-- [cowcat.ai-0.72.10.52-arm64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.52/cowcat.ai-0.72.10.52-arm64.pkg)
-- [cowcat.ai-0.72.10.52-arm64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.52/cowcat.ai-0.72.10.52-arm64.sha256)
-- [cowcat.ai-0.72.10.52-arm64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.52/cowcat.ai-0.72.10.52-arm64.txt)
+- [cowcat.ai-0.72.10.53-arm64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.53/cowcat.ai-0.72.10.53-arm64.pkg)
+- [cowcat.ai-0.72.10.53-arm64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.53/cowcat.ai-0.72.10.53-arm64.sha256)
+- [cowcat.ai-0.72.10.53-arm64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.53/cowcat.ai-0.72.10.53-arm64.txt)
 
 Intel (x86_64):
 
-- [cowcat.ai-0.72.10.52-x86_64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.52/cowcat.ai-0.72.10.52-x86_64.pkg)
-- [cowcat.ai-0.72.10.52-x86_64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.52/cowcat.ai-0.72.10.52-x86_64.sha256)
-- [cowcat.ai-0.72.10.52-x86_64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.52/cowcat.ai-0.72.10.52-x86_64.txt)
+- [cowcat.ai-0.72.10.53-x86_64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.53/cowcat.ai-0.72.10.53-x86_64.pkg)
+- [cowcat.ai-0.72.10.53-x86_64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.53/cowcat.ai-0.72.10.53-x86_64.sha256)
+- [cowcat.ai-0.72.10.53-x86_64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.53/cowcat.ai-0.72.10.53-x86_64.txt)
 
 **This release is a pre-release alpha.** Both `.pkg` installers are signed
 with the project's Developer ID certificates (**Developer ID Application** for
@@ -149,7 +149,7 @@ verify the checksum, and only install it if you are comfortable running
 pre-release software.
 
 ```sh
-shasum -a 256 -c cowcat.ai-0.72.10.52-arm64.sha256
+shasum -a 256 -c cowcat.ai-0.72.10.53-arm64.sha256
 ```
 
 For the newest development code, build the app yourself instead.
