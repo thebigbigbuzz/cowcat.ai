@@ -28,7 +28,7 @@ and [README.md](../README.md); release steps in
 | `Sources/CowcatAI/` | SwiftUI app and Metal transcript renderer (one app target, no SwiftPM dependencies) |
 | `Dispatcher/` | Python model router: capability/policy routing, quota, cost ledger, durable queue, dispatch broker, narrow Gemini proxy |
 | `scripts/` | Build, packaging, and the release consistency gate |
-| `docs/` | ROADMAP, DEVELOPING, RELEASING, DELEGATION-PROTOCOL, THIRD-PARTY, screenshots, license texts |
+| `docs/` | ROADMAP, DEVELOPING, RELEASING, SENSITIVE, MEMORY, GOOGLE-DRIVE, DELEGATION-PROTOCOL, WHAT-IS-THE-DISPATCHER, THIRD-PARTY, screenshots, license texts |
 | `.github/workflows/ci.yml` | CI: release gate, dispatcher tests, debug build, self-tests, release build |
 
 Key runtime pieces:
@@ -149,6 +149,13 @@ The provider wire contracts in `Dispatcher/provider_contracts.json` are shared
 by the Python dispatcher and the Swift app (`ProviderContracts.swift`); both
 test suites assert the loaded JSON matches their embedded fallback. The
 pre-release gate also runs a release Swift build.
+
+Heavier local QA gates are also available: `./scripts/pre_release_test.sh` runs
+the static/release checks, privacy sweep, dispatcher and mobile tests, a clean
+Swift build, and every headless selftest, writing a report under `dist/`;
+`./scripts/qa_lock.sh` repeats the full verification battery (including the
+AX-driven UI suite and end-to-end journey) until consecutive clean loops pass.
+Both need a built app and local models and are not part of CI.
 
 ## Change policy
 

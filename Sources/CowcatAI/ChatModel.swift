@@ -11,7 +11,7 @@ struct StoredMessage: Codable {
     // M2 fidelity fields — additive but their Codable is hand-written so an
     // older stored session without them still decodes (no migration). A
     // `var x: T = default` still synthesizes a required key, so these must be
-    // decodeIfPresent below. See docs/superpowers/specs/...-m2-import-fidelity-design.md
+    // decodeIfPresent below.
     var order: Int = 0
     var reasoning: String? = nil
     var hidden: Bool = false

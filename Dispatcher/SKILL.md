@@ -620,7 +620,7 @@ cowcat.ai must use `RouterClient.swift`, which launches this CLI with `MODEL_ROU
 ## Open networks and registry upkeep
 
 - `refresh --probe --update-registry [--assist-model auto]` reconciles the Gemini
-  catalog (see CHANGELOG v0.4.1). `refresh --probe-cloud --update-registry` checks
+  catalog. `refresh --probe-cloud --update-registry` checks
   every `lmstudio-cloud` entry with a 1-token call and retires stale IDs.
 - Security: open-network endpoints must be https (loopback may use http);
   key-bearing requests never follow redirects, so a token cannot be bounced

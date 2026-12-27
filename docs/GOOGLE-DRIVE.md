@@ -100,9 +100,8 @@ never asks for a different set.
 The connector never contacts any host other than `accounts.google.com`,
 `oauth2.googleapis.com`, and `www.googleapis.com`. No telemetry is sent.
 
-> **Note:** CowcatAI does not yet have a Gmail connector. The research note in
-> [research-drive-gmail-connectors.md](research-drive-gmail-connectors.md)
-> covers both; this document covers Drive only.
+> **Note:** CowcatAI does not yet have a Gmail connector; this document covers
+> Google Drive only.
 
 ## Model tools
 

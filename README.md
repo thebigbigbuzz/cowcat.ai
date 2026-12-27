@@ -222,7 +222,7 @@ review approvals, and cross-check answers before relying on them.
 - [Memory system](docs/MEMORY.md) — the single memory root, workspace grants, ballots, PII rules, and tools
 - [Sensitive mode](docs/SENSITIVE.md) — what the Sensitive button does and doesn't do (security definition)
 - [Google Drive connector](docs/GOOGLE-DRIVE.md) — setup, OAuth details, model tools, scopes, and the local-only taint rule
-- [Changelog](CHANGELOG.md) — what changed in each version
+- [Changelog](CHANGELOG.md) — what changed in the latest release (earlier history is in Git)
 - [Developing](docs/DEVELOPING.md) — architecture, build, and test instructions
 - [Roadmap](docs/ROADMAP.md) — planned and completed work
 - [Third-party software](docs/THIRD-PARTY.md) — bundled components and licenses

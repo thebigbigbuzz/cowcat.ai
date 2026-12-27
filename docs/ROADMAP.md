@@ -81,14 +81,13 @@ cowcat.ai. Milestones run in order; each has its own exit criteria.
 | --- | --- | --- | --- |
 | M0 | Verification pass | CLI part done; GUI waits for U2 | Every requirement below has recorded evidence; gaps confirmed or corrected |
 | M1 | Memory & skills continuity | **Shipped in 0.50.0** (`--agent-context-test`, 12 checks) | The agent applies the standing rules without being told where memory lives |
-| M2 | Import fidelity | **In progress (lmstudio/m2-import-fidelity)** | An imported session round-trips visibly identical, tool calls included; this is the gate for moving the workflow in, so it supersedes U/UI work. **Hard constraint (2026-12-18): LM Studio endpoints are allowed, but NO LM Studio or LM Link code or resources may ever be used — not on the import path, not anywhere.** Import now preserves reasoning/hidden/order/tool-execution state + skill import (newer-or-absent); spec `docs/superpowers/specs/2026-12-18-m2-import-fidelity-design.md`, plan `docs/superpowers/plans/2026-12-18-m2-import-fidelity.md`. |
+| M2 | Import fidelity | **In progress (lmstudio/m2-import-fidelity)** | An imported session round-trips visibly identical, tool calls included; this is the gate for moving the workflow in, so it supersedes U/UI work. **Hard constraint (2026-12-18): LM Studio endpoints are allowed, but NO LM Studio or LM Link code or resources may ever be used — not on the import path, not anywhere.** Import now preserves reasoning/hidden/order/tool-execution state + skill import (newer-or-absent). |
 | M3 | Release-workflow parity | Proposed | Build → dist → publish stays inside cowcat.ai on the U2 command/settings surface, including local install/relaunch and update steps; publishing still gated on order. Prerequisites: raise the agent shell timeout above the local build time (done 2026-12-24: 120 s default, 600 s max per call via `timeout_seconds`; the build is ~50 s), document the privilege/TCC boundary (no sudo or System Settings changes by the agent), and require no silent self-update |
 | M4 | Cutover & rollback | Not started | Two consecutive real tasks completed in cowcat.ai end to end, including one build → test → install → relaunch cycle of cowcat.ai itself; includes a rollback path and an explicit statement of what remains interactive versus always-on |
 
-Verification steps V1–V6 and the gap register live with the milestone plan.
-The first three are already true today: any folder opens as a workspace, file
-and shell tools run inside it behind a sandbox, and LmStudio sessions import
-(`--import-lmstudio`).
+The first three exit criteria are already true today: any folder opens as a
+workspace, file and shell tools run inside it behind a sandbox, and LmStudio
+sessions import (`--import-lmstudio`).
 
 **Self-maintenance gaps folded into M3/M4 (2026-12-23).** M3's release parity
 must cover the local maintenance loop as well as distribution: longer shell
@@ -111,9 +110,7 @@ Goal: replace the custom dark/amber chrome with a fully macOS-compliant
 interface — system window chrome, toolbar, sidebar, inspector, a real Settings
 window, tool windows, full menu-bar coverage, semantic colors/type, and an
 accessible transcript — without changing chat, dispatcher, or workspace
-behavior. Spec: `docs/MACOS-UI-COMPLIANCE.md`. Plan:
-`docs/superpowers/plans/2026-12-18-macos-native-gui.md` (19 tasks). External
-review: `.plans/review-gemini-2026-12-18-macos-ui-plan.md`.
+behavior.
 
 U0 can start now and runs alongside M2: it is a lint ratchet, a semantic
 palette, a compliance selftest, and a transcript-engine benchmark, with no
@@ -122,8 +119,7 @@ U3–U5 overlap M3–M4; M3's release controls build on the U2 command/settings
 interfaces instead of the old sheets. T1–T4 are unaffected and remain after M4.
 
 Dependencies: U0 → U1 → U2 → U3 → U4 → U5. Task 15 is in U0 and gates the
-transcript hosting in U1/U4. The 2026-12-18 external review is reflected in
-U0's early spike and U3's single-instance tool windows.
+transcript hosting in U1/U4.
 
 Compliance coverage: U1 carries R1–R3 (windows, toolbar, navigation), U2
 R4–R5 (menu bar, Settings), U3 R6 (modality/tool windows), U4 R7–R11
@@ -180,8 +176,7 @@ market work are deliberately excluded.
 Direction chosen 2026-12-18 (Option 1): keep the runtime external — LM Studio or
 any OpenAI-compatible `/v1` server — and replace LM Link with explicit Tailscale
 topology plus SSH-forwarded, loopback-bound model endpoints. No built-in model
-loader; cowcat.ai stays a front end/orchestrator. Design:
-`docs/superpowers/specs/2026-12-18-tailnet-ssh-design.md`.
+loader; cowcat.ai stays a front end/orchestrator.
 
 Prerequisites: SSH key auth and `known_hosts` entries on peers; an
 OpenAI-compatible server bound to `127.0.0.1:<port>` on each peer. T3 additionally
@@ -208,18 +203,18 @@ strict host-key checking; no LAN bind; `tailscale serve` not required.
 | --- | --- | --- |
 | Sensitive button documentation | Resolved in-repo | README and SECURITY link [`docs/SENSITIVE.md`](SENSITIVE.md) directly; it is the canonical security definition of what Sensitive mode can and cannot do. No separate GitHub wiki/Pages page is required. |
 | Notarized distribution | Deferred | Current releases use the project's stable development identity (not notarized); first launch needs right-click Open. Notarization via `COWCAT_AI_NOTARIZE=1` when the notary profile is configured |
-| Peer workspace access | Not started | Read-only browse and chat between cowcat.ai instances over the LAN; design and plan written |
-| Agent-orchestrated workers and research | Future milestone | Primary agents can set up and determine workers with the help of the dispatcher, and initiate deep research jobs directly from the main window. Dispatched jobs are text-only today; tool-enabled workers require the ToolRegistry/ToolPolicy and taint-gate path (see M8) |
-| Always-on / full-time operation | Not started | Launch at login/background agent service, recurring timers and file-change triggers, and headless wake; currently the GUI must stay open, while detached mobile chat plus `Mobile/wsk.py --once` (external cron/launchd) is the only long-running option. Tracked as M9 in `docs/MILESTONES-0.72.md` |
+| Peer workspace access | Not started | Read-only browse and chat between cowcat.ai instances over the LAN |
+| Agent-orchestrated workers and research | Future milestone | Primary agents can set up and determine workers with the help of the dispatcher, and initiate deep research jobs directly from the main window. Dispatched jobs are text-only today; tool-enabled workers require the ToolRegistry/ToolPolicy and the Sensitive-mode taint gate |
+| Always-on / full-time operation | Not started | Launch at login/background agent service, recurring timers and file-change triggers, and headless wake; currently the GUI must stay open, while detached mobile chat plus `Mobile/wsk.py --once` (external cron/launchd) is the only long-running option |
 | Self-update / local install loop | Partially covered by M3 | Build script produces the app locally, but there is no in-app auto-update or self-relaunch; replacing a root-owned bundle, granting Accessibility/TCC permissions, and System Settings changes remain user actions. The desktop shell timeout is 120 s by default, with up to 600 s per call via `timeout_seconds` |
-| Native macOS UI | Spec + plan written; U0 ready; 2026-12-25 review integrated | U0–U5 replace the custom shell with a native toolbar/sidebar/inspector, Settings window, tool windows, and accessible content; the review adds explicit decomposition, concurrency-inventory, onboarding/status-clarity, and transcript accessibility gates; plan `docs/superpowers/plans/2026-12-18-macos-native-gui.md` |
-| Tailscale + SSH model fabric | Design written | Replaces LM Link with tailnet topology + SSH-forwarded loopback `/v1` endpoints; spec `docs/superpowers/specs/2026-12-18-tailnet-ssh-design.md` |
+| Native macOS UI | Planned | U0–U5 replace the custom shell with a native toolbar/sidebar/inspector, Settings window, tool windows, and accessible content, with explicit decomposition, concurrency-inventory, onboarding/status-clarity, and transcript accessibility gates |
+| Tailscale + SSH model fabric | Design written | Replaces LM Link with tailnet topology + SSH-forwarded loopback `/v1` endpoints |
 | CI coverage for new selftests | **Enforced** | Release gate `scripts/release_check.sh` (a CI step) fails any release whose registered selftests are not run by CI |
 | LmStudio parity milestones | Partially superseded | Migration and capability parity now tracked as M0–M4 above; the remaining workflow-parity list stays open |
 | Open-network providers | Inactive | Endpoints for 8 providers are defined but disabled with zero models; enable with your own keys |
-| Intel Mac builds | Considered for future expansion | Apple silicon only today; Intel (x86_64) support is a candidate if demand warrants — requires an x86_64 build target, re-verified Metal/CPU paths and bundled runtime for both architectures (universal binary or separate artifact) |
+| Intel Mac builds | **Supported** | Intel (x86_64) is officially supported alongside Apple silicon since 0.72.10.49; matching arm64 and x86_64 artifacts ship from one version |
 | Fully portable single binary | Considered for future expansion | A single self-contained binary with the workspace fully self-contained (bundled Python runtime, dispatcher, models/runtime state, and workspace carried together) so the app runs from anywhere with no install or external runtime |
-| Windows builds | Declined | Apple silicon only; documented as unsupported |
+| Windows builds | Declined | macOS only (Apple silicon and Intel); Windows is documented as unsupported |
 | Release history | — | See `CHANGELOG.md` and the GitHub releases page; only the current prerelease is tracked here |
 
 ## Security posture
