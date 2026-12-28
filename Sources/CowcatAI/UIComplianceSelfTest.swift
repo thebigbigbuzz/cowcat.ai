@@ -94,6 +94,9 @@ enum UIComplianceSelfTest {
         // R7.1 is judged at U1 (shell replacement): forced dark appearance is
         // the pre-U1 status quo, so until then it is a PENDING census, not a
         // failure. U1 flips this to PASS only when the count reaches 0.
+        // U1 Task 3b: shell chrome no longer forces dark; the remaining
+        // violations are tool windows owned by U3/U4, so this stays PENDING
+        // until those views shed forced dark too.
         record(CheckResult(
             id: "R7.1", title: "Forced dark scheme",
             state: darkViolations.isEmpty ? "PASS" : "PENDING",

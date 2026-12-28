@@ -12,6 +12,10 @@ RULES = [
     "custom-app-bar",
 ]
 
+# Files that define, test, or report on the rules themselves (not chrome).
+SELF_FILES = {"UIComplianceSelfTest.swift", "TranscriptBench.swift",
+              "ShellState.swift"}
+
 ALLOWLIST_DARK = {"ShortcutsView.swift", "RouterDashboardView.swift"}
 
 def check_line(filename, line_num, line_content):
@@ -57,6 +61,8 @@ def run_lint(root_path):
     if sources_dir.exists():
         for path in sources_dir.rglob("*.swift"):
             filename = path.name
+            if filename in SELF_FILES:
+                continue
             try:
                 with open(path, "r", encoding="utf-8") as f:
                     for idx, line in enumerate(f, 1):

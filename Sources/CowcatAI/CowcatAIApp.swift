@@ -225,12 +225,12 @@ struct CowcatAIApp: App {
 
     var body: some Scene {
         WindowGroup("cowcat.ai", id: CowcatAIApp.mainWindowID) {
+            // U1 Task 3b (R7.1): shell chrome follows the system appearance.
+            // The transcript keeps its own theme inside its allowlisted
+            // subtree; views that still need forced dark (tool windows until
+            // U3/U4) carry it locally.
             ContentView()
-                .frame(minWidth: 760, minHeight: 520)
-                // Hard-coded dark surfaces: pin the whole window to dark so
-                // system controls, scroll indicators and sheets resolve dark
-                // on a Mac in Light Mode.
-                .preferredColorScheme(.dark)
+                .frame(minWidth: 980, minHeight: 640)
         }
         .defaultSize(width: 960, height: 640)
         .commands {
