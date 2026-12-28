@@ -6990,3 +6990,55 @@ else:
         exit(checks.values.allSatisfy { $0 } ? 0 : 1)
     }
 }
+
+// MARK: - U1 Task 3a: shell state headless test
+
+extension SelfTest {
+    @MainActor
+    static func shellStateTest() -> Bool {
+        var failures: [String] = []
+        func check(_ cond: Bool, _ msg: String) {
+            if !cond { failures.append(msg) }
+        }
+
+        let store = InMemoryDefaultsStore()
+        let state = ShellState(defaults: store)
+        check(state.selection == nil, "initial selection should be nil")
+        check(state.inspectorVisible == false, "initial inspector should be hidden")
+        check(state.sidebarColumnVisible == true, "initial sidebar should be visible")
+
+        state.select(.dispatcher)
+        check(state.selection == .dispatcher, "select should set selection")
+
+        state.toggleInspector()
+        check(state.inspectorVisible == true, "toggleInspector should show")
+        state.toggleInspector()
+        check(state.inspectorVisible == false, "toggleInspector should hide")
+
+        state.toggleSidebarColumn()
+        check(state.sidebarColumnVisible == false, "toggleSidebarColumn should hide")
+
+        // Persistence round-trip through the same store.
+        let reopened = ShellState(defaults: store)
+        check(reopened.selection == .dispatcher, "selection should persist")
+        check(reopened.inspectorVisible == state.inspectorVisible,
+              "inspector should persist")
+        check(reopened.sidebarColumnVisible == state.sidebarColumnVisible,
+              "sidebar should persist")
+
+        // Reset restores defaults and clears storage.
+        state.reset()
+        check(state.selection == nil, "reset clears selection")
+        check(state.inspectorVisible == false, "reset hides inspector")
+        check(state.sidebarColumnVisible == true, "reset shows sidebar")
+        let afterReset = ShellState(defaults: store)
+        check(afterReset.selection == nil, "reset clears persisted selection")
+
+        if failures.isEmpty {
+            print("shell-state-test: OK")
+            return true
+        }
+        for f in failures { print("shell-state-test FAIL: \(f)") }
+        return false
+    }
+}

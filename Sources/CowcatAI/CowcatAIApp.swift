@@ -108,6 +108,10 @@ struct CowcatAIApp: App {
             exit(UIComplianceSelfTest.run(
                 repoRoot: FileManager.default.currentDirectoryPath))
         }
+        if args.contains("--shell-state-test") {
+            let ok = MainActor.assumeIsolated { SelfTest.shellStateTest() }
+            exit(ok ? 0 : 1)
+        }
         if args.contains("--transcript-bench") {
             exit(TranscriptBench.run())
         }

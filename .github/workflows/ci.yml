@@ -57,6 +57,9 @@ jobs:
       - name: UI compliance selftest (U0 evidence)
         run: .build/debug/CowcatAI --ui-compliance-test || true
 
+      - name: Shell state selftest (U1)
+        run: .build/debug/CowcatAI --shell-state-test
+
       - name: Verify skill settings editing
         run: .build/debug/CowcatAI --skills-test
 
