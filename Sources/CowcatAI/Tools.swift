@@ -86,13 +86,13 @@ final class ToolRegistry: @unchecked Sendable {
                                "required": ["path", "content"]]]],
             ["type": "function", "function": [
                 "name": "run_shell",
-                "description": "Run a shell command on the machine that owns the workspace (this Mac or SSH host), starting in the workspace folder. A normal user shell, not confined to the workspace, so it can inspect the rest of the system (64 KB output cap). Default 120 s; timeout_seconds up to 600 for builds or test suites. May require approval based on tool policy.",
+                "description": "Run a shell command on the machine that owns the workspace (this Mac or SSH host), starting in the workspace folder. A normal user shell, not confined to the workspace, so it can inspect the rest of the system (64 KB output cap). Default 300 s; timeout_seconds up to 600 for builds or test suites. May require approval based on tool policy.",
                 "parameters": ["type": "object",
                                "properties": [
                                    "command": ["type": "string"],
                                    "timeout_seconds": [
                                        "type": "integer",
-                                       "description": "seconds before the command is terminated (1-600, default 120)"]],
+                                       "description": "seconds before the command is terminated (1-600, default 300)"]],
                                "required": ["command"]]]],
         ]
         let webTools: [[String: Any]] = [

@@ -4,7 +4,7 @@
 > from the README and [GUIDE.md](../GUIDE.md).
 
 > **Status:** shipped since v0.72.10.51 in **Settings → Connectors → Google
-> Drive**; current release v0.72.10.55.
+> Drive**; current release v0.72.10.56.
 
 Google Drive is a **built-in connector**: the model can search, read, create,
 edit, share, comment on, and delete Drive files with the user's own Google

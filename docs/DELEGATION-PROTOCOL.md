@@ -10,8 +10,8 @@ going while that work runs. Available to a model only when the pane is in
   folder shown in the app bar). The working directory is the workspace, paths
   are sandbox-checked (symlinks resolved, escapes rejected), and output is
   captured.
-- Default wall clock is **120 s**. The agent can request up to 600 s per call
-  via `timeout_seconds`; `COWCAT_AI_SHELL_TIMEOUT` overrides the default for
+- Default wall clock is **300 s** (five minutes). The agent can request up to
+  600 s per call via `timeout_seconds`; `COWCAT_AI_SHELL_TIMEOUT` overrides the default for
   tests and advanced setups (the legacy `BIONIC_METAL_SHELL_TIMEOUT` /
   `METAL_BIONIC_SHELL_TIMEOUT` names are still read as fallbacks). On timeout
   the whole process group is killed, so nothing keeps running behind the

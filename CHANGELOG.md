@@ -4,6 +4,16 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.56 — 2026-12-27
+### Fixed
+- **Longer default command timeout for the agent's shell tool.** `run_shell`
+  now defaults to 300 s (five minutes; previously 120 s), so builds and full
+  test suites finish without an explicit timeout. The `timeout_seconds`
+  parameter still accepts 1–600 s, `COWCAT_AI_SHELL_TIMEOUT` still overrides
+  the default, and the tool description the model sees advertises the new
+  default. `--shelltimeout` now asserts that the default is strictly longer
+  than 120 s, no more than the 600 s cap, and matches the schema text.
+
 ## v0.72.10.55 — 2026-12-27
 ### Fixed
 - **Failed turns no longer answer out of sequence.** A turn that failed (error

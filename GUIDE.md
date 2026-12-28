@@ -2,8 +2,8 @@
 
 | | |
 | --- | --- |
-| App version | 0.72.10.55 (dispatcher 0.14.37) |
-| Latest release | v0.72.10.55 (alpha) |
+| App version | 0.72.10.56 (dispatcher 0.14.37) |
+| Latest release | v0.72.10.56 (alpha) |
 | Updated | 2026-12-27 |
 
 ## Welcome
@@ -19,8 +19,12 @@ and smart model routing on top. This guide explains how to use it.
 > direction and may contain mistakes. Watch what it does, review every approval,
 > keep backups of important work, and verify its answers before acting on them.
 
-### What's new in v0.72.10.55
+### Highlights
 
+- **Longer default command timeout.** Shell commands run up to 300 s (five
+  minutes) by default, up from 120 s, so builds and full test suites finish
+  without asking for more time. The agent can still pass `timeout_seconds`
+  (up to 600 s).
 - **Failed turns are no longer answered later, out of order.** If a message
   fails, is stopped, or is interrupted mid-task, it stays visible in the
   transcript as a red `ERROR` block, but it is left out of the history sent to
@@ -61,20 +65,20 @@ Full details are in the release notes and [CHANGELOG.md](CHANGELOG.md).
 ## Install
 
 The latest published release is
-[cowcat.ai v0.72.10.55](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.55).
+[cowcat.ai v0.72.10.56](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.56).
 It is an **alpha pre-release**. Both `.pkg` installers are signed with the
 project's Developer ID certificates (**Developer ID Application** for
 `cowcat.ai.app`, **Developer ID Installer** for the package), notarized by Apple,
 and stapled. It is intended for evaluation, not important production work.
 
-1. Download the installer for your Mac. Apple silicon: [cowcat.ai-0.72.10.55-arm64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.55/cowcat.ai-0.72.10.55-arm64.pkg),
-   [cowcat.ai-0.72.10.55-arm64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.55/cowcat.ai-0.72.10.55-arm64.sha256),
-   [cowcat.ai-0.72.10.55-arm64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.55/cowcat.ai-0.72.10.55-arm64.txt).
-   Intel: [cowcat.ai-0.72.10.55-x86_64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.55/cowcat.ai-0.72.10.55-x86_64.pkg),
-   [cowcat.ai-0.72.10.55-x86_64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.55/cowcat.ai-0.72.10.55-x86_64.sha256),
-   [cowcat.ai-0.72.10.55-x86_64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.55/cowcat.ai-0.72.10.55-x86_64.txt).
+1. Download the installer for your Mac. Apple silicon: [cowcat.ai-0.72.10.56-arm64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.56/cowcat.ai-0.72.10.56-arm64.pkg),
+   [cowcat.ai-0.72.10.56-arm64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.56/cowcat.ai-0.72.10.56-arm64.sha256),
+   [cowcat.ai-0.72.10.56-arm64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.56/cowcat.ai-0.72.10.56-arm64.txt).
+   Intel: [cowcat.ai-0.72.10.56-x86_64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.56/cowcat.ai-0.72.10.56-x86_64.pkg),
+   [cowcat.ai-0.72.10.56-x86_64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.56/cowcat.ai-0.72.10.56-x86_64.sha256),
+   [cowcat.ai-0.72.10.56-x86_64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.56/cowcat.ai-0.72.10.56-x86_64.txt).
 2. Verify the download with
-   `shasum -a 256 -c cowcat.ai-0.72.10.55-arm64.sha256` (or the `-x86_64` file).
+   `shasum -a 256 -c cowcat.ai-0.72.10.56-arm64.sha256` (or the `-x86_64` file).
 3. Read the release notes. Only continue if you are comfortable installing
    pre-release software.
 4. Double-click the `.pkg` to install `cowcat.ai.app` in `/Applications`, then
@@ -452,9 +456,9 @@ Safety rules:
   the workspace folder and **not** confined to it — that is how the agent can
   inspect the rest of your system, including external drives under `/Volumes`,
   when a task needs a path outside the workspace. Approve shell commands with
-  that in mind. Commands run up to 120 s by default; the agent can pass
-  `timeout_seconds` (up to 600) for builds or full test suites, and
-  `COWCAT_AI_SHELL_TIMEOUT` changes the default.
+  that in mind. Commands run up to 300 s (five minutes) by default; the agent
+  can pass `timeout_seconds` (up to 600) for longer builds or full test
+  suites, and `COWCAT_AI_SHELL_TIMEOUT` changes the default.
 - Approval is default-deny: **Esc** declines, and there is deliberately no
   keyboard shortcut for Approve, so a stray Return cannot approve a call.
 - Never approve a command you don't trust.
@@ -827,6 +831,6 @@ followed by its hint.
 
 ## Revision history
 
-This guide describes cowcat.ai **0.72.10.55** (dispatcher **0.14.37**), the
+This guide describes cowcat.ai **0.72.10.56** (dispatcher **0.14.37**), the
 current version. Earlier revisions are recorded in the Git history of
 `GUIDE.md` and in the release notes.

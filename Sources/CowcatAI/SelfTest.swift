@@ -4257,15 +4257,28 @@ enum SelfTest {
         exit(ok ? 0 : 1)
     }
 
-    /// `--shelltimeout`: verifies the timeout contract (120 s default, 600 s
-    /// cap, per-call timeout_seconds wins, env override for tests) and that a
-    /// timed-out command and its grandchildren do not survive.
+    /// `--shelltimeout`: verifies the timeout contract (300 s default, 600 s
+    /// cap, per-call timeout_seconds wins, env override for tests, and the
+    /// run_shell schema advertises the same default) and that a timed-out
+    /// command and its grandchildren do not survive.
     static func shellTimeout() -> Never {
         unsetenv("COWCAT_AI_SHELL_TIMEOUT")
         unsetenv("BIONIC_METAL_SHELL_TIMEOUT")
         unsetenv("METAL_BIONIC_SHELL_TIMEOUT")
         let defaultOK = ShellLimits.timeout(requested: nil) == ShellLimits.defaultTimeout
-            && ShellLimits.defaultTimeout >= 120
+            && ShellLimits.defaultTimeout > 120
+            && ShellLimits.defaultTimeout <= ShellLimits.maxTimeout
+        // The run_shell schema the model reads must advertise the real default.
+        let defaultSeconds = Int(ShellLimits.defaultTimeout)
+        let shellSpec = ToolRegistry.specs(includeWorkspace: true, includeDispatcher: false)
+            .compactMap { $0["function"] as? [String: Any] }
+            .first { $0["name"] as? String == "run_shell" }
+        let shellDescription = shellSpec?["description"] as? String ?? ""
+        let shellParams = shellSpec?["parameters"] as? [String: Any]
+        let timeoutSpec = (shellParams?["properties"] as? [String: Any])?["timeout_seconds"] as? [String: Any]
+        let timeoutDescription = timeoutSpec?["description"] as? String ?? ""
+        let schemaOK = shellDescription.contains("Default \(defaultSeconds) s")
+            && timeoutDescription.contains("default \(defaultSeconds)")
         let explicitOK = ShellLimits.timeout(requested: 30) == 30
             && ShellLimits.timeout(requested: 9_999) == ShellLimits.maxTimeout
             && ShellLimits.timeout(requested: 0.1) == 1
@@ -4309,11 +4322,12 @@ enum SelfTest {
         }
         try? FileManager.default.removeItem(at: sandbox)
         let ok = timedOut && survivors == 0 && defaultOK && explicitOK && envOK
-            && explicitWins && hintOK
+            && explicitWins && hintOK && schemaOK
         emit(["status": ok ? "ok" : "error",
               "timed_out": timedOut, "survivors": survivors,
-              "default_120": defaultOK, "explicit_clamped": explicitOK,
-              "env_override": envOK, "explicit_wins": explicitWins, "hint": hintOK])
+              "default_ok": defaultOK, "explicit_clamped": explicitOK,
+              "env_override": envOK, "explicit_wins": explicitWins, "hint": hintOK,
+              "schema": schemaOK])
         exit(ok ? 0 : 1)
     }
 

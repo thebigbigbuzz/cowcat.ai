@@ -181,7 +181,7 @@ Both need a built app and local models and are not part of CI.
 
 ## Change policy
 
-**Pre-release development (2026-12-27).** The app is at 0.72.10.55 and the
+**Pre-release development (2026-12-27).** The app is at 0.72.10.56 and the
 dispatcher at 0.14.37. The 2026-12-20 feature freeze is no longer in force:
 maintainer-directed features, settings, UI, and dispatcher capabilities ship as
 patch-level bumps (0.72.10.xx; dispatcher 0.14.xx) and run the normal tests.
@@ -206,7 +206,7 @@ plus release gate enforce that each Swift constant matches its version file.
 | `COWCAT_AI_WORKSPACE` | Default workspace folder |
 | `COWCAT_AI_BASE_URL` | LM Studio server URL |
 | `COWCAT_AI_MEMORY_ROOT` | Override the `~/Documents/Master-Memory` root (tests) |
-| `COWCAT_AI_SHELL_TIMEOUT` | `run_shell` default wall clock (default 120 s, max 600 s per call) |
+| `COWCAT_AI_SHELL_TIMEOUT` | `run_shell` default wall clock (default 300 s, max 600 s per call) |
 | `COWCAT_AI_SENSITIVE` | Force Sensitive mode for a dispatcher subprocess (`1` = on-device/LAN only) |
 | `COWCAT_AI_LAN_TIMEOUT` | Default per-job timeout for local/LAN dispatcher jobs (seconds) |
 | `COWCAT_AI_AUTO_REVIEW` | `0` disables silent post-job quality reviews (same as Settings toggle) |

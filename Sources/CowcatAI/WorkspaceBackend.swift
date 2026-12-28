@@ -8,11 +8,11 @@ protocol WorkspaceBackend: Sendable {
     func run(command: String, timeout: TimeInterval?) -> ToolResult
 }
 
-/// Bounds for the agent's `run_shell` tool. The old 30 s default killed a
-/// normal release build (~50 s) and any real test suite; long commands can
-/// still ask for more time explicitly with `timeout_seconds`.
+/// Bounds for the agent's `run_shell` tool. The default is five minutes so a
+/// normal release build or test suite fits without an explicit timeout; long
+/// commands can still ask for more time with `timeout_seconds`.
 enum ShellLimits {
-    static let defaultTimeout: TimeInterval = 120
+    static let defaultTimeout: TimeInterval = 300
     static let maxTimeout: TimeInterval = 600
     static let outputBytes = 64 * 1024
 
