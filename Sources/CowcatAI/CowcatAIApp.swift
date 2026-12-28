@@ -14,6 +14,11 @@ struct CowcatAIApp: App {
     /// open another window (the default File > New Window loses its slot to
     /// New Chat, which is the action a chat app's Cmd+N should perform).
     static let mainWindowID = "cowcat.main"
+
+    /// U1 Task 3c: shell state (sidebar selection, column + inspector
+    /// visibility) owned by the app and injected into every window.
+    @StateObject private var shellState = ShellState()
+
     init() {
         DefaultsMigration.run()
         DefaultsMigration.migrateSkillsOnce()
@@ -230,9 +235,10 @@ struct CowcatAIApp: App {
             // subtree; views that still need forced dark (tool windows until
             // U3/U4) carry it locally.
             ContentView()
+                .environmentObject(shellState)
                 .frame(minWidth: 980, minHeight: 640)
         }
-        .defaultSize(width: 960, height: 640)
+        .defaultSize(width: 980, height: 640)
         .commands {
             CowcatCommands()
         }

@@ -349,17 +349,17 @@ private struct ComposerActions: View {
             // Resend sits next to Send on the right; hidden in an empty chat
             // (nothing to regenerate). While streaming it becomes Stop.
             if chat.isStreaming {
-                AppBarAction(icon: "stop.fill", help: "Stop response",
+                ComposerIconButton(icon: "stop.fill", help: "Stop response",
                              identifier: "pane.stop") { chat.stop() }
             } else if !chat.messages.isEmpty {
-                AppBarAction(icon: "arrow.counterclockwise", help: "Regenerate response",
+                ComposerIconButton(icon: "arrow.counterclockwise", help: "Regenerate response",
                              identifier: "pane.regenerate") { chat.regenerate() }
             }
         }
     }
 }
 
-private struct AppBarAction: View {
+private struct ComposerIconButton: View {
     let icon: String
     var title: String? = nil
     let help: String
@@ -565,6 +565,7 @@ private struct PaneBanner<Trailing: View>: View {
 struct ContentView: View {
     @StateObject private var panes = PaneStore()
     @StateObject private var ui = UIState()
+    @EnvironmentObject private var shellState: ShellState
     @StateObject private var modelServer = LMSServerStore()
     @StateObject private var discovery = DiscoveryStore()
     @ObservedObject private var fontPrefs = FontPreferences.shared
@@ -573,14 +574,92 @@ struct ContentView: View {
     /// (⌘N New Chat) act on the window they came from, not every open window.
     @State private var hostWindow: NSWindow?
 
+    private var columnVisibilityBinding: Binding<NavigationSplitViewVisibility> {
+        Binding(
+            get: { shellState.sidebarColumnVisible ? .all : .detailOnly },
+            set: { shellState.sidebarColumnVisible = ($0 != .detailOnly) })
+    }
+
+    private var modelServerBadgeText: String? {
+        if modelServer.server == nil { return nil }
+        return modelServer.isRunning ? "\u{25CF}" : "!"
+    }
+
+    private var contextTitle: String {
+        let workspace = panes.primary.activeWorkspace.name
+        let session = ChatTitle.short(
+            panes.primary.sessions.first { $0.id == panes.primary.currentSessionId }?.title
+                ?? "New Chat")
+        return "\(workspace) \u{00B7} \(session)"
+    }
+
+    private func handleSidebarSelection(_ selection: ShellState.ShellSelection) {
+        switch selection {
+        case .chats:
+            break
+        case .modelServer:
+            ui.showModelServer = true
+        case .dataMining:
+            ui.showResearch = true
+        case .dispatcher:
+            ui.showRouter = true
+        case .skills, .markdown, .mobile, .remoteFiles:
+            break
+        }
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            appBar
+        NavigationSplitView(columnVisibility: columnVisibilityBinding) {
+            SidebarView(shellState: shellState, modelServer: modelServer,
+                        onSelectTool: handleSidebarSelection)
+        } detail: {
             ChatPaneView(chat: panes.primary, panes: panes,
                          onManageWorkspaces: { ui.showSettings = true })
-            statusStrip
+                .inspector(isPresented: $shellState.inspectorVisible) {
+                    InspectorPaneView(chat: panes.primary,
+                                      modelServer: modelServer, panes: panes)
+                }
+                .toolbar {
+                    ToolbarItem(placement: .principal) {
+                        Text(contextTitle)
+                            .font(.headline)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .accessibilityIdentifier("toolbar.context")
+                    }
+                    ToolbarItemGroup(placement: .primaryAction) {
+                        Button { ui.showResearch = true } label: {
+                            Label("Data Mining", systemImage: "binoculars.fill")
+                        }
+                        .help("Data Mining (Shift+Cmd+R)")
+                        .keyboardShortcut("r", modifiers: [.shift, .command])
+                        .accessibilityIdentifier("toolbar.research")
+                        Button { ui.showRouter = true } label: {
+                            Label("Dispatcher", systemImage: "chart.bar.doc.horizontal")
+                        }
+                        .help("Dispatcher dashboard (Shift+Cmd+D)")
+                        .keyboardShortcut("d", modifiers: [.shift, .command])
+                        .accessibilityIdentifier("toolbar.dispatcher")
+                        Button { ui.showModelServer = true } label: {
+                            Label("Models", systemImage: "square.stack.3d.up")
+                        }
+                        .badge(modelServerBadgeText)
+                        .help("Models: This Mac & LM Link (Shift+Cmd+L)")
+                        .keyboardShortcut("l", modifiers: [.shift, .command])
+                        .accessibilityIdentifier("toolbar.models")
+                        Button { shellState.toggleInspector() } label: {
+                            Label("Inspector", systemImage: "sidebar.right")
+                        }
+                        .help("Toggle Inspector")
+                        .accessibilityIdentifier("toolbar.inspector")
+                        Button { ui.showSettings = true } label: {
+                            Label("Settings", systemImage: "gearshape")
+                        }
+                        .help("Settings")
+                        .accessibilityIdentifier("toolbar.settings")
+                    }
+                }
         }
-        .background(AppTheme.surface.ignoresSafeArea())
         .background(WindowTabbingAccessor { hostWindow = $0 })
         .overlay {
             if !setupIssues.isEmpty { setupOverlay }
@@ -687,10 +766,6 @@ struct ContentView: View {
         }
     }
 
-    private var statusStrip: some View {
-        StatusStripView(chat: panes.primary, modelServer: modelServer, panes: panes)
-    }
-
     /// First-launch environment check. LM Studio is optional (models can come
     /// from the network); only an incomplete app bundle blocks startup.
     private func checkSetup() {
@@ -723,73 +798,6 @@ struct ContentView: View {
                 .stroke(AppTheme.border, lineWidth: 1))
         }
         .transition(.opacity)
-    }
-
-    private var appBar: some View {
-        HStack(spacing: 10) {
-            // The mark is drawn, not an SF Symbol: a bolt said "power", not
-            // the tool this app is named for.
-            CowcatAIMark(size: 16)
-            Text("cowcat.ai")
-                .font(AppTheme.Text.heading)
-            Spacer(minLength: 8)
-            AppBarAction(icon: "binoculars.fill",
-                         help: "Data Mining (Shift+Cmd+R)",
-                         identifier: "appbar.research") {
-                ui.showResearch = true
-            }
-            AppBarAction(icon: "chart.bar.doc.horizontal",
-                         help: "Dispatcher dashboard (Shift+Cmd+D)",
-                         identifier: "appbar.dispatcher") {
-                ui.showRouter = true
-            }
-            AppBarAction(
-                icon: "square.stack.3d.up",
-                title: "Models",
-                help: "Models: This Mac & LM Link (Shift+Cmd+L)",
-                badge: modelServer.server == nil
-                    ? AppTheme.textTertiary
-                    : (modelServer.isRunning ? AppTheme.ok : AppTheme.danger),
-                identifier: "appbar.models"
-            ) {
-                ui.showModelServer = true
-            }
-            AppBarAction(icon: "gearshape", help: "Settings",
-                         identifier: "appbar.settings") {
-                ui.showSettings = true
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(AppTheme.surface)
-        // The centered workspace · chat anchor fills the toolbar's middle
-        // without stealing clicks from the controls on either side.
-        .overlay { AppBarContextTitle(chat: panes.primary) }
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(AppTheme.separator).frame(height: 1)
-        }
-    }
-}
-
-/// Centered top-bar context: workspace · current chat. Observes the chat
-/// directly so renaming/switching a chat updates the title immediately.
-private struct AppBarContextTitle: View {
-    @ObservedObject var chat: ChatModel
-
-    var body: some View {
-        let workspace = chat.activeWorkspace.name
-        let session = ChatTitle.short(
-            chat.sessions.first { $0.id == chat.currentSessionId }?.title ?? "New Chat")
-        (Text(workspace).foregroundStyle(AppTheme.textTertiary)
-         + Text("  ·  ").foregroundStyle(AppTheme.textTertiary)
-         + Text(session).foregroundStyle(AppTheme.textSecondary))
-            .font(AppTheme.Text.label)
-            .lineLimit(1)
-            .truncationMode(.middle)
-            .frame(maxWidth: 380)
-            .allowsHitTesting(false)
-            .accessibilityLabel("Workspace \(workspace), chat \(session)")
-            .accessibilityIdentifier("appbar.context")
     }
 }
 
