@@ -170,7 +170,7 @@ the full §9 verification matrix.
 
 | # | Milestone | State | Tasks | Exit criterion |
 | --- | --- | --- | --- | --- |
-| U0 | Foundation | Ready to start | 1–2, 15 | UI lint ratchet in CI (baseline may only shrink); `--ui-compliance-test` green; transcript-engine memo with a migration/optimization decision |
+| U0 | Foundation | **Done** (2026-12-28) | 1–2, 15–16 | UI lint ratchet in CI (baseline may only shrink); `--ui-compliance-test` green; transcript-engine memo with a migration/optimization decision |
 | U1 | Native shell | Proposed | 3–6 | No custom app bar or bottom status strip; system toolbar, sidebar, inspector, composer, and 1 pt split divider; usable at 980×640 |
 | U2 | Commands & Settings | Proposed | 7–8 | Every toolbar action is in the menu bar with a unique standard shortcut; Settings is a `Settings` scene at ⌘, with six panes, last-pane restore, and a single Settings item |
 | U3 | Tool windows | Proposed | 9–13 | Model Server, Data Mining, Dispatcher, Skills, Markdown, Mobile, and Remote Files are single-instance windows; only LmStudio import remains a sheet (approval becomes one in U4); each names its workspace |
@@ -178,9 +178,17 @@ the full §9 verification matrix.
 | U5 | Identity & verification | Proposed | 18–19 | Layered icon + About/Help/plist; Accessibility Inspector, VoiceOver, Full Keyboard Access, and Light/Dark/Increase Contrast matrix pass; evidence and GUIDE/README/CHANGELOG updated |
 
 **Hard gate:** U4's transcript work (Task 16) cannot claim R11.4 until
-selection, copy, find, and VoiceOver all work. If TextKit 2 misses the
-performance floor, optimize it first; a Metal fallback that lacks selection is a
-separate plan, and U5 cannot mark the migration complete.
+selection, copy, find, and VoiceOver all work. The U0 engine memo
+(`docs/transcript-engine-memo.md`) decided: keep the Metal renderer (floor met
+with ~30x headroom); U4 must add a selection/copy/find/VoiceOver layer or run
+the TextKit 2 fallback branch before claiming R11.4.
+
+U0 deliverables (landed 2026-12-28): `scripts/ui_lint.py` ratchet with frozen
+baseline (33 violations) in CI; `--ui-compliance-test` selftest writing
+`docs/ui-compliance-evidence.md`; `docs/transcript-engine-memo.md` with the
+benchmark (`scripts/transcript_bench.py`, `--transcript-bench`);
+`docs/concurrency-inventory.md` stub; requirements defined in
+`docs/UI-REQUIREMENTS.md` (R1–R12, §9 matrix).
 
 **Not in this workstream:** notarization/signing, dispatcher or mobile behavior
 changes, and new third-party dependencies. The deployment floor stays macOS 14;
