@@ -342,6 +342,10 @@ struct ModelServerView: View {
                 HStack(spacing: 6) {
                     Text(item.title)
                         .font(AppTheme.Text.bodyStrong)
+                    if let level = contextHeadroom(for: item) {
+                        TokenHeadroomDot(level: level, size: 7,
+                                         helpPrefix: "Remaining context for this chat")
+                    }
                     if item.loaded {
                         Text("LOADED")
                             .font(AppTheme.Text.microStrong)
@@ -573,6 +577,22 @@ struct ModelServerView: View {
 
     private func itemDetails(_ item: ModelAvailability.Item) -> String {
         Self.detailText(for: item)
+    }
+
+    /// Remaining conversation context for one model row: a traffic-light dot
+    /// when the model's context window is known, and nothing when it is not
+    /// (some linked-device rows carry no context metadata).
+    static func remainingContextLevel(contextLength: Int?,
+                                      usedTokens: Int) -> TokenHeadroom? {
+        TokenHeadroom.contextLevel(usedTokens: usedTokens, contextLength: contextLength)
+    }
+
+    /// The context window a loaded model actually runs with wins over the
+    /// model's maximum; either one may be absent.
+    private func contextHeadroom(for item: ModelAvailability.Item) -> TokenHeadroom? {
+        Self.remainingContextLevel(
+            contextLength: item.running?.contextLength ?? item.info?.maxContextLength,
+            usedTokens: chat.contextEstimate)
     }
 
     /// Stats line for one model row. Context is shown once: the loaded runtime

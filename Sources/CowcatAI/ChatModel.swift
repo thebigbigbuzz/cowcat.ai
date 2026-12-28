@@ -3076,6 +3076,45 @@ final class ChatModel: ObservableObject {
         status = "session deleted"
     }
 
+    /// Rename a chat. A user-chosen title wins: it is cleaned and capped like
+    /// every other chat title, the background AI naming scan is marked done
+    /// so it can never replace the name, and the change is written to both
+    /// the transcript and the index. Works for the open chat and for any chat
+    /// listed in the menu without switching to it.
+    @MainActor func renameSession(_ id: String, to rawTitle: String,
+                                  workspaceID: String? = nil) {
+        guard let safe = safeSessionID(id),
+              let title = ChatTitle.userTitle(rawTitle) else { return }
+        let workspace = workspaceID ?? activeWorkspaceID
+        if workspace == activeWorkspaceID, safe == currentSessionId {
+            titleScanTask?.cancel()
+            titleScanTask = nil
+            titleScanInFlight = false
+            titleScanDone = true
+            sessionTitle = title
+            // The debounced save may carry the old title; cancel it so it
+            // cannot overwrite the rename a moment later.
+            saveTask?.cancel()
+            saveCurrent()
+            status = "chat renamed"
+        } else {
+            if workspace == activeWorkspaceID,
+               let i = sessions.firstIndex(where: { $0.id == safe }) {
+                sessions[i].title = title
+                sessions[i].titleGenerated = true
+            }
+            let state = stateDir(workspaceID: workspace)
+            Self.sessionIOQueue.async { [weak self] in
+                let result = SessionFiles.rename(id: safe, title: title, stateDir: state)
+                // Only claim success once something actually reached disk.
+                let saved = result.transcriptRenamed || result.entriesRenamed > 0
+                Task { @MainActor in
+                    self?.status = saved ? "chat renamed" : "rename could not be saved"
+                }
+            }
+        }
+    }
+
     /// Session ids come from an on-disk index; never let one reach the path
     /// unvalidated (defense-in-depth against a tampered index.json).
     func safeSessionID(_ id: String) -> String? {
@@ -3608,6 +3647,15 @@ enum ChatTitle {
         guard !trimmed.isEmpty else { return "New Chat" }
         guard trimmed.count > limit else { return trimmed }
         return String(trimmed.prefix(limit - 1)) + "…"
+    }
+
+    /// A title the user typed in the rename prompt. Empty input is rejected
+    /// (nil) rather than silently becoming "New Chat"; anything else is
+    /// trimmed and capped like every other chat title.
+    static func userTitle(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return short(trimmed)
     }
 
     /// The fallback title for a chat: its first user message, flattened to one

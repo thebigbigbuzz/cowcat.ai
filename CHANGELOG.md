@@ -4,6 +4,29 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.57 — 2026-12-27
+### Added
+- **Rename a chat.** The chat menu now offers **Rename this chat…** for the
+  open chat, and every chat row in the menu has **Open / Rename… / Delete…**,
+  so any chat can be renamed without opening it first (including chats in
+  other workspaces on the same machine). The typed name is trimmed and capped
+  at the existing 20-character title budget, rejected when empty, written to
+  both the transcript and the index, and marked as a generated title so the
+  background AI naming scan can never overwrite it. `SessionFiles.rename`
+  updates both files and leaves other chats untouched; `--ui-test` and
+  `--session-delete-test` cover the title rules and the file contract.
+- **Remaining-token traffic light in the model picker.** The model picker now
+  shows a small red/yellow/green dot — never a number — when the dispatcher
+  knows the model's remaining daily input-token quota: green from half the
+  budget left, yellow from a fifth, red below that or when the request quota
+  is spent. The dot appears on each model row, the provider submenu label and
+  the selected-model capsule; providers without a reported token quota (local,
+  LAN, Copilot, open-network, LM Studio Cloud, Gemma) show no dot. The Models
+  window (⇧⌘L) uses the same style of dot next to a model when its context
+  window is known, reflecting how much of the current chat's context remains.
+  `TokenQuota.swift` holds the pure thresholds, parser and family mapping;
+  `--ui-test` covers them.
+
 ## v0.72.10.56 — 2026-12-27
 ### Fixed
 - **Longer default command timeout for the agent's shell tool.** `run_shell`

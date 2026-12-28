@@ -1640,6 +1640,102 @@ enum SelfTest {
         checks["chat_title_ai_capped"] = ChatTitle.aiTitle(
             from: String(repeating: "d", count: 40))?.count == ChatTitle.limit
 
+        // User-chosen chat titles: trimmed, capped, empty rejected.
+        checks["chat_title_user_ok"] = ChatTitle.userTitle("  Debug quota  ") == "Debug quota"
+            && ChatTitle.userTitle("Plan") == "Plan"
+        checks["chat_title_user_rejects_empty"] =
+            ChatTitle.userTitle("") == nil && ChatTitle.userTitle(" \n ") == nil
+        checks["chat_title_user_capped"] =
+            ChatTitle.userTitle(String(repeating: "e", count: 40))?.count == ChatTitle.limit
+            && ChatTitle.userTitle(String(repeating: "e", count: 40))?.hasSuffix("…") == true
+
+        // Remaining-token traffic light (red/yellow/green, never numbers):
+        // green from half the budget left, yellow from a fifth, red below.
+        checks["token_headroom_thresholds"] =
+            TokenHeadroom.level(remaining: 600, capacity: 1000) == .plenty
+            && TokenHeadroom.level(remaining: 500, capacity: 1000) == .plenty
+            && TokenHeadroom.level(remaining: 499, capacity: 1000) == .low
+            && TokenHeadroom.level(remaining: 200, capacity: 1000) == .low
+            && TokenHeadroom.level(remaining: 199, capacity: 1000) == .critical
+            && TokenHeadroom.level(remaining: 0, capacity: 1000) == .critical
+            && TokenHeadroom.level(remaining: 10, capacity: 0) == nil
+        checks["token_headroom_no_numbers"] = {
+            let helps = [TokenHeadroom.plenty, .low, .critical].map(\.help)
+            return helps.allSatisfy { !$0.contains(where: \.isNumber) }
+        }()
+        // Context-fit dots in the Models window share the context-meter
+        // thresholds and are absent when the context window is unknown.
+        checks["model_context_headroom"] =
+            ModelServerView.remainingContextLevel(contextLength: 32_000, usedTokens: 1_000) == .plenty
+            && ModelServerView.remainingContextLevel(contextLength: 32_000, usedTokens: 24_000) == .low
+            && ModelServerView.remainingContextLevel(contextLength: 32_000, usedTokens: 30_000) == .critical
+            && ModelServerView.remainingContextLevel(contextLength: nil, usedTokens: 1_000) == nil
+        // Dispatcher quota -> per-model dots. Only a family with a real daily
+        // token quota yields a level; others stay dotless ("when available").
+        let quotaStatus: [String: Any] = [
+            "families": [
+                "gemini-flash-lite": ["tpd_input": 1_000_000, "input_tokens": 250_000,
+                                      "rpd": 500, "requests": 5,
+                                      "daily_token_cap_enabled": true,
+                                      "quota_configured": true],
+                "gemini-flash": ["tpd_input": 1_000_000, "input_tokens": 900_000,
+                                 "rpd": 20, "requests": 5,
+                                 "daily_token_cap_enabled": true,
+                                 "quota_configured": true],
+                "gemma4-api": ["tpd_input": NSNull(), "input_tokens": 0,
+                               "rpd": 14400, "requests": 0,
+                               "daily_token_cap_enabled": true,
+                               "quota_configured": true],
+                "lmstudio-local": ["tpd_input": NSNull(), "input_tokens": 0,
+                                   "rpd": NSNull(), "requests": 0,
+                                   "daily_token_cap_enabled": true,
+                                   "quota_configured": true],
+                "open-net": ["tpd_input": 100_000, "input_tokens": 10_000,
+                             "rpd": 100, "requests": 1,
+                             "daily_token_cap_enabled": false,
+                             "quota_configured": true],
+                "gemini-pro": ["tpd_input": NSNull(), "input_tokens": 0,
+                               "rpd": 0, "requests": 0,
+                               "daily_token_cap_enabled": true,
+                               "quota_configured": true]
+            ]
+        ]
+        let quota = TokenQuotaSnapshot.parse(status: quotaStatus)
+        checks["token_quota_parse"] =
+            quota.families["gemini-flash-lite"] == .plenty
+            && quota.families["gemini-flash"] == .critical
+            && quota.families["gemma4-api"] == nil
+            && quota.families["lmstudio-local"] == nil
+            && quota.families["open-net"] == nil
+            && quota.families["gemini-pro"] == .critical
+        let liteModel = AppModel(id: "gemini:models/gemini-3.1-flash-lite",
+                                 provider: .gemini, name: "gemini-3.1-flash-lite", label: "x")
+        let flashModel = AppModel(id: "gemini:models/gemini-3.8-flash",
+                                  provider: .gemini, name: "gemini-3.8-flash", label: "x")
+        let localModelForQuota = AppModel(id: "lmstudio:qwen3", provider: .lmstudio,
+                                          name: "qwen3", label: "x", origin: .local)
+        checks["token_quota_model_headroom"] =
+            quota.headroom(for: liteModel, geminiFamilies: [:]) == .plenty
+            && quota.headroom(for: flashModel, geminiFamilies: [:]) == .critical
+            && quota.headroom(for: localModelForQuota, geminiFamilies: [:]) == nil
+        checks["token_quota_family_map_wins"] =
+            TokenQuotaSnapshot.family(for: flashModel,
+                                      geminiFamilies: ["gemini-3.8-flash": "gemini-flash-lite"])
+                == "gemini-flash-lite"
+        checks["token_quota_worst"] =
+            quota.worst(for: [liteModel, flashModel], geminiFamilies: [:]) == .critical
+            && quota.worst(for: [liteModel], geminiFamilies: [:]) == .plenty
+            && quota.worst(for: [localModelForQuota], geminiFamilies: [:]) == nil
+        checks["token_quota_request_exhausted"] = {
+            let exhausted = TokenQuotaSnapshot.parse(status: ["families": [
+                "gemini-flash-lite": ["tpd_input": 1_000_000, "input_tokens": 0,
+                                      "rpd": 5, "requests": 5,
+                                      "daily_token_cap_enabled": true,
+                                      "quota_configured": true]
+            ]])
+            return exhausted.families["gemini-flash-lite"] == .critical
+        }()
+
         // Model names: no dashes, no paths, no quant noise, capped at 20.
         checks["model_name_qwen4"] = ModelName.display(
             "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf") == "Qwen 4 35b"
@@ -5519,6 +5615,68 @@ extension SelfTest {
         let broken = SessionFiles.delete(id: "aaa111", stateDir: dir)
         checks["corrupt_index_is_tolerated"] = broken.transcriptRemoved
             && broken.entriesRemoved == 0
+
+        // Rename: updates the transcript and the index entry, marks the title
+        // as generated so the naming scan never overwrites it, and leaves
+        // other chats untouched.
+        let renameDir = fm.temporaryDirectory
+            .appendingPathComponent("cowcat-session-rename-\(UUID().uuidString.prefix(6))")
+        let rSessions = SessionFiles.sessionsDir(stateDir: renameDir)
+        try? fm.createDirectory(at: rSessions, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let storedA = StoredSession(id: "aaa111", title: "Old A", model: "m",
+                                    messages: [StoredMessage(role: "user", text: "hello")],
+                                    updated: Date(timeIntervalSince1970: 100),
+                                    reasoning: "auto", titleGenerated: false)
+        let storedB = StoredSession(id: "bbb222", title: "Old B", model: "m",
+                                    messages: [], updated: Date(timeIntervalSince1970: 200),
+                                    reasoning: nil, titleGenerated: false)
+        for stored in [storedA, storedB] {
+            try! encoder.encode(stored).write(
+                to: rSessions.appendingPathComponent(stored.id + ".json"), options: .atomic)
+        }
+        let renameIndex = [
+            SessionIndexEntry(id: "aaa111", title: "Old A",
+                              updated: Date(timeIntervalSince1970: 100),
+                              workspace: "local|/tmp/ws", model: "m", titleGenerated: false),
+            SessionIndexEntry(id: "bbb222", title: "Old B",
+                              updated: Date(timeIntervalSince1970: 200),
+                              workspace: "local|/tmp/ws", model: "m", titleGenerated: false)
+        ]
+        try! encoder.encode(renameIndex).write(
+            to: SessionFiles.indexURL(stateDir: renameDir), options: .atomic)
+
+        let renamed = SessionFiles.rename(id: "aaa111", title: "Quota debug",
+                                          stateDir: renameDir)
+        let readA = try! JSONDecoder().decode(StoredSession.self, from:
+            Data(contentsOf: rSessions.appendingPathComponent("aaa111.json")))
+        let readB = try! JSONDecoder().decode(StoredSession.self, from:
+            Data(contentsOf: rSessions.appendingPathComponent("bbb222.json")))
+        let readIndex = try! JSONDecoder().decode([SessionIndexEntry].self, from:
+            Data(contentsOf: SessionFiles.indexURL(stateDir: renameDir)))
+        let indexA = readIndex.first { $0.id == "aaa111" }
+        let indexB = readIndex.first { $0.id == "bbb222" }
+        checks["rename_updates_transcript"] = renamed.transcriptRenamed
+            && readA.title == "Quota debug" && readA.titleGenerated == true
+            && readA.messages.count == 1 && readA.model == "m"
+        checks["rename_updates_index"] = renamed.entriesRenamed == 1
+            && indexA?.title == "Quota debug" && indexA?.titleGenerated == true
+        checks["rename_leaves_other_chats_untouched"] =
+            readB.title == "Old B" && readB.titleGenerated == false
+            && indexB?.title == "Old B"
+        let missing = SessionFiles.rename(id: "zzz999", title: "Nope", stateDir: renameDir)
+        checks["rename_missing_is_noop"] = missing == SessionFiles.RenameResult()
+        try? Data("{ not json".utf8).write(
+            to: rSessions.appendingPathComponent("bbb222.json"), options: .atomic)
+        let corrupt = SessionFiles.rename(id: "bbb222", title: "Still Index",
+                                          stateDir: renameDir)
+        let readCorrupt = String(decoding: (try? Data(contentsOf:
+            rSessions.appendingPathComponent("bbb222.json"))) ?? Data(), as: UTF8.self)
+        checks["rename_corrupt_transcript_keeps_index"] =
+            !corrupt.transcriptRenamed && corrupt.entriesRenamed == 1
+            && readCorrupt == "{ not json"
+        try? fm.removeItem(at: renameDir)
 
         try? fm.removeItem(at: dir)
         emit(["status": checks.values.allSatisfy { $0 } ? "ok" : "error", "checks": checks])

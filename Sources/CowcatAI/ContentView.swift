@@ -878,7 +878,10 @@ struct ChatPaneView: View {
     @ObservedObject var panes: PaneStore
     @ObservedObject private var toolPrefs = ToolPreferences.shared
     @ObservedObject private var routerControl = RouterControlSettings.shared
+    @StateObject private var tokenQuota = TokenQuotaStore()
     @State private var sessionPendingDelete: SessionIndexEntry?
+    @State private var sessionPendingRename: RenameTarget?
+    @State private var renameDraft = ""
     @State private var dropActive = false
     /// Width of the right-hand activity panel; drag the divider to resize.
     @State private var activityWidth: CGFloat = 420
@@ -1200,11 +1203,14 @@ struct ChatPaneView: View {
                 // keyboardShortcut inside this dropdown never took effect and
                 // collided with SwiftUI's default New Window).
                 Button("New chat") { chat.newSession() }
-                if chat.sessions.contains(where: { $0.id == chat.currentSessionId }) {
+                if let current = chat.sessions.first(where: {
+                    $0.id == chat.currentSessionId
+                }) {
+                    Button("Rename this chat…") {
+                        beginRename(current, workspaceID: chat.activeWorkspaceID)
+                    }
                     Button("Delete this chat…", role: .destructive) {
-                        sessionPendingDelete = chat.sessions.first {
-                            $0.id == chat.currentSessionId
-                        }
+                        sessionPendingDelete = current
                     }
                 }
                 Divider()
@@ -1257,6 +1263,33 @@ struct ChatPaneView: View {
         } message: { _ in
             Text("Deletes this chat and its transcript permanently.")
         }
+        .alert(
+            "Rename chat",
+            isPresented: Binding(
+                get: { sessionPendingRename != nil },
+                set: { if !$0 { sessionPendingRename = nil } }),
+            presenting: sessionPendingRename) { target in
+            TextField("Chat name", text: $renameDraft)
+                .accessibilityIdentifier("chat.rename.field")
+            Button("Rename") {
+                chat.renameSession(target.sessionID, to: renameDraft,
+                                   workspaceID: target.workspaceID)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Shown in the chat menu and capped at \(ChatTitle.limit) characters.")
+        }
+    }
+
+    private struct RenameTarget: Identifiable {
+        let sessionID: String
+        let workspaceID: String
+        var id: String { workspaceID + "/" + sessionID }
+    }
+
+    private func beginRename(_ session: SessionIndexEntry, workspaceID: String) {
+        renameDraft = session.title == "New Chat" ? "" : session.title
+        sessionPendingRename = RenameTarget(sessionID: session.id, workspaceID: workspaceID)
     }
 
     @ViewBuilder
@@ -1271,6 +1304,10 @@ struct ChatPaneView: View {
             // "delete this session" fail for every other one.
             Menu {
                 Button("Open") { openSession(ws, sessionID: session.id) }
+                Button("Rename…") {
+                    beginRename(session, workspaceID: ws.id)
+                }
+                .accessibilityIdentifier("chat.rename.\(session.id)")
                 Button("Delete…", role: .destructive) {
                     sessionPendingDelete = session
                 }
@@ -1329,6 +1366,24 @@ struct ChatPaneView: View {
             .stroke(AppTheme.separator, lineWidth: 1))
         .onAppear { DispatcherActivityStore.shared.retain() }
         .onDisappear { DispatcherActivityStore.shared.release() }
+        // Remaining-token dots in the model picker: refresh when the catalog
+        // changes, and poll so the dot follows usage through the day.
+        .task(id: chat.models.count) {
+            while !Task.isCancelled {
+                await tokenQuota.refresh()
+                do {
+                    try await Task.sleep(nanoseconds: 20_000_000_000)
+                } catch {
+                    break
+                }
+            }
+        }
+        .onChange(of: chat.isStreaming) { _, streaming in
+            if !streaming { Task { await tokenQuota.refresh() } }
+        }
+        .onChange(of: chat.activeWorkspaceID) { _, _ in
+            Task { await tokenQuota.refresh() }
+        }
     }
 
     private func paneBarRow(compact: Bool) -> some View {
@@ -1375,6 +1430,8 @@ struct ChatPaneView: View {
             // instead of one long flat dropdown. LAN with more than one
             // machine gets one more gate per machine.
             ForEach(ModelTaxonomy.menuGroups(selectableModels), id: \.cls) { group in
+                let groupModels = group.origins.flatMap(\.models)
+                let level = tokenQuota.worst(for: groupModels)
                 Menu {
                     if group.origins.count > 1 {
                         ForEach(group.origins, id: \.name) { origin in
@@ -1386,12 +1443,20 @@ struct ChatPaneView: View {
                         modelChoiceRows(origin.models)
                     }
                 } label: {
-                    Text(group.cls.title)
+                    HStack(spacing: 5) {
+                        if let level {
+                            Image(nsImage: level.menuImage())
+                        }
+                        Text(group.cls.title)
+                    }
                 }
             }
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: "cpu")
+                if let level = selectedModelHeadroom {
+                    TokenHeadroomDot(level: level, size: 7)
+                }
                 Text(modelTitle)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -1422,12 +1487,29 @@ struct ChatPaneView: View {
 
     private func modelChoiceRow(_ model: AppModel, title rowTitle: String) -> some View {
         let title = (model.id == chat.selectedModel ? "✓ " : "") + rowTitle
+        let level = tokenQuota.headroom(for: model)
         return Button {
             chat.selectModel(model.id)
         } label: {
-            Text(title)
+            if let level {
+                HStack(spacing: 6) {
+                    Image(nsImage: level.menuImage())
+                    Text(title)
+                }
+            } else {
+                Text(title)
+            }
         }
-        .help(ModelTaxonomy.facts(for: model))
+        .help(ModelTaxonomy.facts(for: model)
+              + (level.map { " · " + $0.help } ?? ""))
+    }
+
+    /// Remaining-token dot for the selected model, when the dispatcher knows
+    /// its provider's daily token quota.
+    private var selectedModelHeadroom: TokenHeadroom? {
+        guard let model = chat.models.first(where: { $0.id == chat.selectedModel })
+        else { return nil }
+        return tokenQuota.headroom(for: model)
     }
 
     /// Execution + thinking menu: the icon-only cowcat changes costume as

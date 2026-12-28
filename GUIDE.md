@@ -2,8 +2,8 @@
 
 | | |
 | --- | --- |
-| App version | 0.72.10.56 (dispatcher 0.14.37) |
-| Latest release | v0.72.10.56 (alpha) |
+| App version | 0.72.10.57 (dispatcher 0.14.37) |
+| Latest release | v0.72.10.57 (alpha) |
 | Updated | 2026-12-27 |
 
 ## Welcome
@@ -21,6 +21,13 @@ and smart model routing on top. This guide explains how to use it.
 
 ### Highlights
 
+- **Rename any chat.** Give a chat a name of your own from the chat menu or
+  the chat list — pick **Rename this chat…** or **Rename…** — and the name you
+  choose is kept even when the automatic title scan runs later.
+- **Remaining-token traffic light.** The model menu shows a small
+  green/yellow/red dot for your remaining daily token quota (no numbers), and
+  the Models window shows the same kind of dot for how much context the open
+  chat has left. See [Chatting](#chatting).
 - **Longer default command timeout.** Shell commands run up to 300 s (five
   minutes) by default, up from 120 s, so builds and full test suites finish
   without asking for more time. The agent can still pass `timeout_seconds`
@@ -65,20 +72,20 @@ Full details are in the release notes and [CHANGELOG.md](CHANGELOG.md).
 ## Install
 
 The latest published release is
-[cowcat.ai v0.72.10.56](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.56).
+[cowcat.ai v0.72.10.57](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.57).
 It is an **alpha pre-release**. Both `.pkg` installers are signed with the
 project's Developer ID certificates (**Developer ID Application** for
 `cowcat.ai.app`, **Developer ID Installer** for the package), notarized by Apple,
 and stapled. It is intended for evaluation, not important production work.
 
-1. Download the installer for your Mac. Apple silicon: [cowcat.ai-0.72.10.56-arm64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.56/cowcat.ai-0.72.10.56-arm64.pkg),
-   [cowcat.ai-0.72.10.56-arm64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.56/cowcat.ai-0.72.10.56-arm64.sha256),
-   [cowcat.ai-0.72.10.56-arm64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.56/cowcat.ai-0.72.10.56-arm64.txt).
-   Intel: [cowcat.ai-0.72.10.56-x86_64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.56/cowcat.ai-0.72.10.56-x86_64.pkg),
-   [cowcat.ai-0.72.10.56-x86_64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.56/cowcat.ai-0.72.10.56-x86_64.sha256),
-   [cowcat.ai-0.72.10.56-x86_64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.56/cowcat.ai-0.72.10.56-x86_64.txt).
+1. Download the installer for your Mac. Apple silicon: [cowcat.ai-0.72.10.57-arm64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.57/cowcat.ai-0.72.10.57-arm64.pkg),
+   [cowcat.ai-0.72.10.57-arm64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.57/cowcat.ai-0.72.10.57-arm64.sha256),
+   [cowcat.ai-0.72.10.57-arm64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.57/cowcat.ai-0.72.10.57-arm64.txt).
+   Intel: [cowcat.ai-0.72.10.57-x86_64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.57/cowcat.ai-0.72.10.57-x86_64.pkg),
+   [cowcat.ai-0.72.10.57-x86_64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.57/cowcat.ai-0.72.10.57-x86_64.sha256),
+   [cowcat.ai-0.72.10.57-x86_64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.57/cowcat.ai-0.72.10.57-x86_64.txt).
 2. Verify the download with
-   `shasum -a 256 -c cowcat.ai-0.72.10.56-arm64.sha256` (or the `-x86_64` file).
+   `shasum -a 256 -c cowcat.ai-0.72.10.57-arm64.sha256` (or the `-x86_64` file).
 3. Read the release notes. Only continue if you are comfortable installing
    pre-release software.
 4. Double-click the `.pkg` to install `cowcat.ai.app` in `/Applications`, then
@@ -107,8 +114,11 @@ The model list refreshes automatically when you start the server or load a model
   **Add workspace on …** at the end of each machine's submenu.
 - The **chat menu**, immediately to its right, shows the open chat's title and
   lists this workspace's chats with a checkmark on the open one. It also holds
-  **New chat** (also **File → New Chat**, ⌘N), **Delete this chat…**,
-  **Add workspace on …**, and **Show/Hide activity** (⇧⌘A). File → New Window
+  **New chat** (also **File → New Chat**, ⌘N), **Rename this chat…**,
+  **Delete this chat…**, **Add workspace on …**, and **Show/Hide activity**
+  (⇧⌘A). Each chat row in the list has its own **Open**, **Rename…**, and
+  **Delete…** items. A renamed chat keeps its name — the automatic title scan
+  will not overwrite it. File → New Window
   (⇧⌘N) opens another window and File → New Tab (⌘T) opens a tab. A machine
   with a single workspace skips the
   middle level instead of making you click through a menu of one.
@@ -117,7 +127,13 @@ The model list refreshes automatically when you start the server or load a model
   free tier, GitHub Copilot models (including the server-side **Auto** router),
   LM Studio Cloud when the server offers it, and any enabled open-network
   provider. Because the machine menu already names the origin, a model's row
-  shows just the model.
+  shows just the model. When the dispatcher reports a daily token quota for a
+  model family, its row also shows a small **green/yellow/red dot** for how
+  much of today's input-token allowance is left: green at 50% or more left,
+  yellow from 20% to 50%, red below 20% or once the daily request limit is
+  used up. The same dot appears on the provider submenu and next to the
+  selected model. There are no numbers, and models without quota data show
+  no dot.
 - **Sensitive** is the shield button at the left of the bottom strip, before
   the **PROVIDERS** list — dark muted red at rest, bright lit red with a glow
   while engaged. While it is on, both the
@@ -238,7 +254,11 @@ open-network models are chosen from the **model menu** instead:
   plus a filter and a refresh button.
 
 Models are labelled by where they come from: **This Mac**, **LM Link ·
-device**, or **Remote endpoint · workspace**.
+device**, or **Remote endpoint · workspace**. When a model's context length
+is known, its row also shows a small **green/yellow/red dot** for how much
+context the open chat has left: green below 70% used, yellow from 70% to 90%,
+and red at 90% or more (the same thresholds as the context meter). No dot is
+shown when the context length is unknown.
 
 ## Where a model runs
 
@@ -831,6 +851,6 @@ followed by its hint.
 
 ## Revision history
 
-This guide describes cowcat.ai **0.72.10.56** (dispatcher **0.14.37**), the
+This guide describes cowcat.ai **0.72.10.57** (dispatcher **0.14.37**), the
 current version. Earlier revisions are recorded in the Git history of
 `GUIDE.md` and in the release notes.

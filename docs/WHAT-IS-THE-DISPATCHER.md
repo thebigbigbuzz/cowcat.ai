@@ -131,6 +131,8 @@ The Dispatcher is designed to keep external model costs predictable and transpar
 
 Admission checks calculate request limits and token totals before dialing a provider. If a call is blocked at the gate, it spends zero quota. Interactive chat and research requests that hit only the rolling per-minute window wait for the next slot instead of failing (with a live status note), and a transient provider 429/5xx on stream open is retried briefly before anything is shown. Similarly, cached answers are served at no cost and consume no quota. A monthly spending cap can also be configured to block paid requests once your budget threshold is reached.
 
+The app's model menu shows the remaining daily token quota the Dispatcher reports as a simple green/yellow/red dot (green at 50% or more left, yellow from 20% to 50%, red below 20% or exhausted) — never as numbers.
+
 To maintain safety and operational boundaries, the Dispatcher has strict functional limits:
 
 *   It never executes tools, edits local files, or runs scripts on your computer (only your primary chat agent can do that).
@@ -165,4 +167,4 @@ For more controls, provider toggles, and limit settings, open Settings (⌘,).
 
 This page is written from the dispatcher's own technical documentation and checked against the source for each release. If a sentence here disagrees with the app, the app is right: open Settings (⌘,) and check the current version.
 
-Last checked against the dispatcher core in cowcat.ai 0.72.10.56 (dispatcher 0.14.37), 27 December 2026.
+Last checked against the dispatcher core in cowcat.ai 0.72.10.57 (dispatcher 0.14.37), 27 December 2026.

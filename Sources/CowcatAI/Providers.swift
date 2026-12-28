@@ -691,6 +691,10 @@ enum ModelCatalog {
     /// Last router-reported Gemini tiers, keyed by canonical model name.
     nonisolated(unsafe) static var geminiTiers: [String: String] = [:]
 
+    /// Last router-reported Gemini quota families, keyed by canonical model
+    /// name: the model picker reads remaining-token quota per family.
+    nonisolated(unsafe) static var geminiFamilies: [String: String] = [:]
+
     /// Last successful Gemini listing. A transient router failure (slow CLI,
     /// locked state) must not blank the cloud section of the model picker.
     nonisolated(unsafe) static var lastGoodGemini: [RouterClient.ModelInfo] = []
@@ -703,6 +707,9 @@ enum ModelCatalog {
             includeBlacklisted: includeBlacklisted), !models.isEmpty {
             lastGoodGemini = models
             geminiTiers = Dictionary(uniqueKeysWithValues: models.map { ($0.name, $0.tier) })
+            geminiFamilies = models.reduce(into: [String: String]()) { out, model in
+                out[model.name] = model.family
+            }
             return models
         }
         return lastGoodGemini

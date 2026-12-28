@@ -46,4 +46,54 @@ enum SessionFiles {
         }
         return result
     }
+
+    struct RenameResult: Equatable {
+        var transcriptRenamed = false
+        var entriesRenamed = 0
+    }
+
+    /// Give one session a user-chosen title: updates its transcript and its
+    /// index entry, marking the title as generated so the background naming
+    /// scan never replaces it. Other sessions are untouched; a missing or
+    /// corrupt transcript leaves the file alone instead of losing history.
+    @discardableResult
+    static func rename(id: String, title: String, stateDir: URL) -> RenameResult {
+        var result = RenameResult()
+        let transcript = sessionsDir(stateDir: stateDir)
+            .appendingPathComponent(id + ".json")
+        if let data = try? Data(contentsOf: transcript),
+           var stored = try? JSONDecoder().decode(StoredSession.self, from: data) {
+            stored.title = title
+            stored.titleGenerated = true
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            if let out = try? encoder.encode(stored) {
+                try? out.write(to: transcript, options: .atomic)
+                try? FileManager.default.setAttributes([.posixPermissions: 0o600],
+                                                       ofItemAtPath: transcript.path)
+                result.transcriptRenamed = true
+            }
+        }
+
+        let index = indexURL(stateDir: stateDir)
+        if let data = try? Data(contentsOf: index),
+           var entries = try? JSONDecoder().decode([SessionIndexEntry].self,
+                                                   from: data) {
+            var changed = false
+            for i in entries.indices where entries[i].id == id {
+                entries[i].title = title
+                entries[i].titleGenerated = true
+                changed = true
+                result.entriesRenamed += 1
+            }
+            if changed {
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.sortedKeys]
+                if let out = try? encoder.encode(entries) {
+                    try? out.write(to: index, options: .atomic)
+                }
+            }
+        }
+        return result
+    }
 }
