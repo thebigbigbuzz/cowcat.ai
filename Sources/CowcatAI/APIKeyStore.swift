@@ -21,10 +21,45 @@ enum APIKeyStore {
     private static let legacyAccount = "cowcat_ai"
     private static let declinedKey = "CowcatAIKeychainImportDeclined"
 
+    // MARK: - Providers
+
+    /// A provider the user can store a key for. Gemini is first, then
+    /// open-network providers, then llama-swap servers. Env-only entries such
+    /// as LM Studio have no config slot and are left out.
+    struct Provider: Identifiable, Equatable {
+        let id: String
+        let name: String
+        let category: String
+    }
+
+    static let defaultProvider = "gemini"
+
+    /// Provider choices for the Settings key picker, built from the
+    /// dispatcher's `key list`. Falls back to Gemini alone when the list is
+    /// unavailable so the field still works for the default provider.
+    static func providers(from entries: [RouterClient.APIKeyEntry]) -> [Provider] {
+        let order: [String: Int] = ["gemini": 0, "open_net": 1, "llamaswap": 2]
+        let eligible = entries.filter { order[$0.category] != nil }
+        guard !eligible.isEmpty else {
+            return [Provider(id: defaultProvider, name: "Google Gemini",
+                             category: "gemini")]
+        }
+        return eligible.sorted {
+            let left = order[$0.category] ?? 9
+            let right = order[$1.category] ?? 9
+            if left != right { return left < right }
+            if $0.category == $1.category {
+                return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+            }
+            return false
+        }.map { Provider(id: $0.id, name: $0.name, category: $0.category) }
+    }
+
     // MARK: - Dispatcher-backed store
 
-    static func status() -> Status? {
-        guard let router = RouterClient(), let payload = try? router.keyStatus() else {
+    static func status(provider: String = defaultProvider) -> Status? {
+        guard let router = RouterClient(),
+              let payload = try? router.keyStatus(provider: provider) else {
             return nil
         }
         return Status(configured: payload["configured"] as? Bool ?? false,
@@ -38,22 +73,23 @@ enum APIKeyStore {
         status()?.configured ?? false
     }
 
-    /// Stores the key through `router.py key set` (stdin, so it never appears
-    /// in a process argument list). Returns whether the router now reports one.
+    /// Stores one provider's key through `router.py key set --provider <id>`
+    /// (stdin, so it never appears in a process argument list). Each provider
+    /// has its own slot, so this never touches another provider's key.
     @discardableResult
-    static func store(_ value: String) -> Bool {
+    static func store(_ value: String, provider: String = defaultProvider) -> Bool {
         let key = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty, let router = RouterClient() else { return false }
-        guard (try? router.storeKey(key)) != nil else { return false }
+        guard (try? router.storeKey(key, provider: provider)) != nil else { return false }
         // Verify the file itself. `configured` alone would also be true when
-        // GEMINI_API_KEY is set in the environment, which would let a failed
-        // write look like a success - and the legacy item would be deleted.
-        return status()?.stored ?? false
+        // the provider's env var is set, which would let a failed write look
+        // like a success - and the legacy item would be deleted.
+        return status(provider: provider)?.stored ?? false
     }
 
-    static func clear() {
+    static func clear(provider: String = defaultProvider) {
         guard let router = RouterClient() else { return }
-        try? router.clearKey()
+        try? router.clearKey(provider: provider)
     }
 
     // MARK: - One-time import from the login Keychain

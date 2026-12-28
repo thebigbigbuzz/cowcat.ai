@@ -1031,18 +1031,27 @@ public struct RouterClient: Sendable {
 
     // MARK: - API key
 
-    /// The dispatcher owns the key. The app only asks it to store, clear or
-    /// report one; the secret travels on stdin, never in argv.
-    public func storeKey(_ value: String) throws {
-        _ = try runBlocking(["key", "set", "--json"], stdin: value)
+    /// The dispatcher owns each provider's key in its own slot (`api_key` for
+    /// Gemini, `open_net_keys.<id>`, `llamaswap_keys.<id>`). The app only asks
+    /// it to store, clear or report one; the secret travels on stdin, never in
+    /// argv. Passing `--provider` is what keeps one provider's key from
+    /// overwriting another's.
+    public static func keyArguments(_ action: String, provider: String) -> [String] {
+        ["key", action, "--provider", provider.isEmpty ? "gemini" : provider,
+         "--json"]
     }
 
-    public func clearKey() throws {
-        _ = try runBlocking(["key", "clear", "--json"])
+    public func storeKey(_ value: String, provider: String = "gemini") throws {
+        _ = try runBlocking(Self.keyArguments("set", provider: provider),
+                            stdin: value)
     }
 
-    public func keyStatus() throws -> [String: Any] {
-        let data = try runBlocking(["key", "status", "--json"])
+    public func clearKey(provider: String = "gemini") throws {
+        _ = try runBlocking(Self.keyArguments("clear", provider: provider))
+    }
+
+    public func keyStatus(provider: String = "gemini") throws -> [String: Any] {
+        let data = try runBlocking(Self.keyArguments("status", provider: provider))
         guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw Failure(code: 1, kind: "decode", detail: "key status is not an object")
         }

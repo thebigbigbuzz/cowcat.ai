@@ -1,12 +1,12 @@
-> **Pre-release alpha (2026-12-27).** Current version: app **0.72.10.57**,
-> dispatcher **0.14.37**. Latest published release: **v0.72.10.57**. The
+> **Pre-release alpha (2026-12-27).** Current version: app **0.72.10.58**,
+> dispatcher **0.14.37**. Latest published release: **v0.72.10.58**. The
 > 2026-12-20 feature freeze is no longer in force; maintainer-directed features
 > and fixes ship as patch-level bumps. See `docs/DEVELOPING.md` for the change
 > policy.
 
 # Status and roadmap
 
-The current release is **v0.72.10.57** (app 0.72.10.57, dispatcher 0.14.37),
+The current release is **v0.72.10.58** (app 0.72.10.58, dispatcher 0.14.37),
 a pre-release alpha for Apple silicon (arm64) and Intel (x86_64). Both
 architectures are officially supported and ship as matching `.pkg` installers
 signed with Developer ID certificates, notarized by Apple, and stapled. The
@@ -17,6 +17,9 @@ llmster; LM Link is being replaced by the Tailscale + SSH model fabric below.
 
 **Recent highlights:**
 
+- **Per-provider key slots** — Settings → Models now picks the provider before
+  saving a key, so a DeepInfra key can no longer overwrite the Gemini key;
+  `router.py key set/clear/status --provider <id>` targets one provider's slot.
 - **Chat rename** — any chat can be renamed from the chat menu or its row in
   the chat list; a user-chosen name is kept and never overwritten by the
   automatic title scan.
@@ -121,7 +124,7 @@ cowcat.ai. Milestones run in order; each has its own exit criteria.
 | M0 | Verification pass | CLI part done; GUI waits for U2 | Every requirement below has recorded evidence; gaps confirmed or corrected |
 | M1 | Memory & skills continuity | **Shipped in 0.50.0** (`--agent-context-test`, 12 checks) | The agent applies the standing rules without being told where memory lives |
 | M2 | Import fidelity | **In progress** | An imported session round-trips visibly identical, tool calls included; this is the gate for moving the workflow in, so it supersedes U/UI work. **Hard constraint (2026-12-18): LM Studio endpoints are allowed, but NO LM Studio or LM Link code or resources may ever be used — not on the import path, not anywhere.** Import now preserves reasoning/hidden/order/tool-execution state + skill import (newer-or-absent). |
-| M3 | Release-workflow parity | Proposed | Build → dist → publish stays inside cowcat.ai on the U2 command/settings surface, including local install/relaunch and update steps; publishing still gated on order. Prerequisites: raise the agent shell timeout above the local build time (done 2026-12-24: 600 s max per call via `timeout_seconds`; default raised from 120 s to 300 s in 0.72.10.57; the build is ~50 s), document the privilege/TCC boundary (no sudo or System Settings changes by the agent), and require no silent self-update |
+| M3 | Release-workflow parity | Proposed | Build → dist → publish stays inside cowcat.ai on the U2 command/settings surface, including local install/relaunch and update steps; publishing still gated on order. Prerequisites: raise the agent shell timeout above the local build time (done 2026-12-24: 600 s max per call via `timeout_seconds`; default raised from 120 s to 300 s in 0.72.10.58; the build is ~50 s), document the privilege/TCC boundary (no sudo or System Settings changes by the agent), and require no silent self-update |
 | M4 | Cutover & rollback | Not started | Two consecutive real tasks completed in cowcat.ai end to end, including one build → test → install → relaunch cycle of cowcat.ai itself; includes a rollback path and an explicit statement of what remains interactive versus always-on |
 
 The first three exit criteria are already true today: any folder opens as a
@@ -241,7 +244,7 @@ strict host-key checking; no LAN bind; `tailscale serve` not required.
 | Item | State | Notes |
 | --- | --- | --- |
 | Sensitive button documentation | Resolved in-repo | README and SECURITY link [`docs/SENSITIVE.md`](SENSITIVE.md) directly; it is the canonical security definition of what Sensitive mode can and cannot do. No separate GitHub wiki/Pages page is required. |
-| Notarized distribution | Shipped | Release `.pkg` installers since v0.72.10.50 (latest: v0.72.10.57, arm64 and x86_64) are signed with Developer ID Application + Developer ID Installer certificates, notarized by Apple, and stapled; no Gatekeeper bypass is needed. Reproduced locally by `COWCAT_AI_NOTARIZE=1 ./scripts/make_dist.sh` with the certificates and notary profile configured |
+| Notarized distribution | Shipped | Release `.pkg` installers since v0.72.10.50 (latest: v0.72.10.58, arm64 and x86_64) are signed with Developer ID Application + Developer ID Installer certificates, notarized by Apple, and stapled; no Gatekeeper bypass is needed. Reproduced locally by `COWCAT_AI_NOTARIZE=1 ./scripts/make_dist.sh` with the certificates and notary profile configured |
 | Peer workspace access | Not started | Read-only browse and chat between cowcat.ai instances over the LAN |
 | Agent-orchestrated workers and research | Future milestone | Primary agents can set up and determine workers with the help of the dispatcher, and initiate deep research jobs directly from the main window. Dispatched jobs are text-only today; tool-enabled workers require the ToolRegistry/ToolPolicy and the Sensitive-mode taint gate |
 | Always-on / full-time operation | Not started | Launch at login/background agent service, recurring timers and file-change triggers, and headless wake; currently the GUI must stay open, while detached mobile chat plus `Mobile/wsk.py --once` (external cron/launchd) is the only long-running option |

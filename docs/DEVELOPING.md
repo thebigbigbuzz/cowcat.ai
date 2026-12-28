@@ -181,7 +181,7 @@ Both need a built app and local models and are not part of CI.
 
 ## Change policy
 
-**Pre-release development (2026-12-27).** The app is at 0.72.10.57 and the
+**Pre-release development (2026-12-27).** The app is at 0.72.10.58 and the
 dispatcher at 0.14.37. The 2026-12-20 feature freeze is no longer in force:
 maintainer-directed features, settings, UI, and dispatcher capabilities ship as
 patch-level bumps (0.72.10.xx; dispatcher 0.14.xx) and run the normal tests.
@@ -260,9 +260,10 @@ same import on demand, and `--skills-storage-test` asserts the contract.
 
 ## Security notes for contributors
 
-- Never commit API keys or personal paths. The dispatcher owns the Gemini key
-  and writes it from stdin (`router.py key set`); the app never reads the
-  secret.
+- Never commit API keys or personal paths. The dispatcher owns every provider
+  key and writes it from stdin (`router.py key set --provider <id>`, one slot
+  per provider: `api_key`, `open_net_keys.<id>`, `llamaswap_keys.<id>`); the
+  app never reads the secret.
 - Files the app writes under the support folder must be created 0600 inside
   0700 directories.
 - Peer/LAN features are LAN-only by design; do not add internet-facing

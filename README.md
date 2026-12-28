@@ -10,11 +10,11 @@ supported.** Chat with the models you already use, give an agent a job, run
 cited research, and route background work—without an Electron shell or a
 Chromium runtime getting in the way.
 
-[Download v0.72.10.57](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.57) ·
+[Download v0.72.10.58](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.58) ·
 [User guide](GUIDE.md) · [Build from source](#build-from-source) ·
 [GPL-2.0](LICENSE)
 
-**Project status: pre-release alpha** (v0.72.10.57, dispatcher 0.14.37).
+**Project status: pre-release alpha** (v0.72.10.58, dispatcher 0.14.37).
 cowcat.ai is under active development; see the
 [changelog](CHANGELOG.md) and [roadmap](docs/ROADMAP.md).
 
@@ -119,14 +119,14 @@ shortcuts, remote workspace files, unlimited tool rounds), **Skills**,
 
 ![cowcat.ai Settings open to the Dispatcher tab using a generic demo workspace](docs/images/settings.png)
 
-*Screenshot of the Settings window (Dispatcher tab) from the v0.72.10.57 build.*
+*Screenshot of the Settings window (Dispatcher tab) from the v0.72.10.58 build.*
 
 ## Get cowcat.ai
 
 ### Download
 
 The latest published GitHub release is
-[cowcat.ai v0.72.10.57](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.57).
+[cowcat.ai v0.72.10.58](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.58).
 
 **Highlights:**
 
@@ -154,15 +154,15 @@ The latest published GitHub release is
 
 Apple silicon (arm64):
 
-- [cowcat.ai-0.72.10.57-arm64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.57/cowcat.ai-0.72.10.57-arm64.pkg)
-- [cowcat.ai-0.72.10.57-arm64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.57/cowcat.ai-0.72.10.57-arm64.sha256)
-- [cowcat.ai-0.72.10.57-arm64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.57/cowcat.ai-0.72.10.57-arm64.txt)
+- [cowcat.ai-0.72.10.58-arm64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.58/cowcat.ai-0.72.10.58-arm64.pkg)
+- [cowcat.ai-0.72.10.58-arm64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.58/cowcat.ai-0.72.10.58-arm64.sha256)
+- [cowcat.ai-0.72.10.58-arm64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.58/cowcat.ai-0.72.10.58-arm64.txt)
 
 Intel (x86_64):
 
-- [cowcat.ai-0.72.10.57-x86_64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.57/cowcat.ai-0.72.10.57-x86_64.pkg)
-- [cowcat.ai-0.72.10.57-x86_64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.57/cowcat.ai-0.72.10.57-x86_64.sha256)
-- [cowcat.ai-0.72.10.57-x86_64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.57/cowcat.ai-0.72.10.57-x86_64.txt)
+- [cowcat.ai-0.72.10.58-x86_64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.58/cowcat.ai-0.72.10.58-x86_64.pkg)
+- [cowcat.ai-0.72.10.58-x86_64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.58/cowcat.ai-0.72.10.58-x86_64.sha256)
+- [cowcat.ai-0.72.10.58-x86_64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.58/cowcat.ai-0.72.10.58-x86_64.txt)
 
 **This release is a pre-release alpha.** Both `.pkg` installers are signed
 with the project's Developer ID certificates (**Developer ID Application** for
@@ -173,7 +173,7 @@ verify the checksum, and only install it if you are comfortable running
 pre-release software.
 
 ```sh
-shasum -a 256 -c cowcat.ai-0.72.10.57-arm64.sha256
+shasum -a 256 -c cowcat.ai-0.72.10.58-arm64.sha256
 ```
 
 For the newest development code, build the app yourself instead.
@@ -233,7 +233,9 @@ require llmster; cowcat.ai detects it but does not bundle it.
   credential shapes, and validation reports any existing hits.
 - Provider keys (Gemini and optional open-network keys) are stored by the
   dispatcher in an owner-only (0600) file under `~/.cowcat.ai/dispatcher/`,
-  outside the app bundle and process arguments. GitHub Copilot uses your
+  outside the app bundle and process arguments. Each provider has its own key
+  slot: choose the provider in **Settings → Models** before pasting its key, so
+  a DeepInfra key never overwrites your Gemini key. GitHub Copilot uses your
   existing `gh` login and stores no key in cowcat.ai.
 - There is no telemetry and no cowcat.ai account system.
 - Agent writes and shell commands are approval-gated by default. Review each

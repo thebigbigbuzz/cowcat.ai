@@ -8695,49 +8695,85 @@ def _config_write_locked(mutate):
         return cfg
 
 
+def _key_provider_target(provider):
+    """Resolve a provider id to its own key slot.
+
+    Every provider gets a separate slot: Gemini uses the top-level `api_key`,
+    open-network providers use `open_net_keys.<id>`, and llama-swap servers use
+    `llamaswap_keys.<id>`. Returning the slot per provider is what keeps one
+    provider's key from overwriting another's. LM Studio is env-only (`storable`
+    is False). Returns None for an unknown provider id."""
+    pid = str(provider or "gemini").strip().lower()
+    if pid == "gemini":
+        return {"id": "gemini", "name": "Google Gemini", "category": "gemini",
+                "env_var": "GEMINI_API_KEY", "section": None,
+                "storable": True}
+    try:
+        reg = load_registry_strict()
+    except SystemExit:
+        reg = {}
+    for ep in open_net_endpoints(reg):
+        if str(ep.get("id") or "").strip().lower() == pid:
+            return {"id": str(ep.get("id")), "name": str(ep.get("name") or pid),
+                    "category": "open_net",
+                    "env_var": str(ep.get("key_env") or "").strip(),
+                    "section": "open_net_keys", "storable": True}
+    for server in _llamaswap_servers():
+        if str(server.get("id") or "").strip().lower() == pid:
+            return {"id": str(server.get("id")),
+                    "name": str(server.get("name") or server.get("id")),
+                    "category": "llamaswap",
+                    "env_var": str(server.get("key_env") or "").strip(),
+                    "section": "llamaswap_keys", "storable": True}
+    if pid == "lmstudio":
+        return {"id": "lmstudio", "name": "LM Studio", "category": "local",
+                "env_var": "LMSTUDIO_API_KEY", "section": None,
+                "storable": False}
+    return None
+
+
+def _config_key_value(cfg, target):
+    """The stored value for one provider slot (empty when absent)."""
+    if not isinstance(cfg, dict):
+        return ""
+    if target["category"] == "gemini":
+        return str(cfg.get("api_key") or "").strip()
+    block = cfg.get(target["section"])
+    if isinstance(block, dict):
+        return str(block.get(target["id"]) or "").strip()
+    return ""
+
+
+def _set_config_key_value(cfg, target, value):
+    """Write only the chosen provider's slot; every other key is untouched."""
+    if target["category"] == "gemini":
+        cfg["api_key"] = value
+        return
+    block = cfg.get(target["section"])
+    if not isinstance(block, dict):
+        block = {}
+    if value:
+        block[target["id"]] = value
+    else:
+        block.pop(target["id"], None)
+    cfg[target["section"]] = block
+
+
+def _env_key_for(target):
+    var = (target.get("env_var") or "").strip()
+    return (os.environ.get(var) or "").strip() if var else ""
+
+
 def cmd_key(args):
-    """Store, clear or inspect the Gemini API key.
+    """Store, clear or inspect one provider's API key.
 
     The key is read from stdin, never argv, so it cannot leak through `ps` or
     shell history, and it is never echoed back. The dispatcher owns a 0600
     config file outside the app bundle, so the app never has to hold the secret
-    (or ask the login Keychain for it after every rebuild)."""
-    env_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+    (or ask the login Keychain for it after every rebuild). `--provider`
+    selects the provider (default `gemini`); each provider has its own slot so
+    saving one key can never overwrite another."""
     action = getattr(args, "action", "status") or "status"
-    if action == "set":
-        key = sys.stdin.read().strip()
-        if not key:
-            fail(EXIT_FAIL, "empty_key",
-                 "no key on stdin (try: pbpaste | router.py key set)")
-        if any(ch in key for ch in " \t\r\n"):
-            fail(EXIT_FAIL, "bad_key",
-                 "the key must be a single token with no whitespace")
-
-        def _store(cfg):
-            cfg["api_key"] = key
-
-        _config_write_locked(_store)
-        payload = {"schema": 1, "stored": True, "path": CONFIG_PATH,
-                   "env_override": bool(env_key)}
-        if args.json:
-            print(json.dumps(payload, indent=2))
-        else:
-            print("stored in %s" % CONFIG_PATH)
-            if env_key:
-                print("note: GEMINI_API_KEY in the environment still wins",
-                      file=sys.stderr)
-        return 0
-    if action == "clear":
-        def _clear(cfg):
-            cfg["api_key"] = ""
-
-        _config_write_locked(_clear)
-        payload = {"schema": 1, "stored": False, "path": CONFIG_PATH}
-        if args.json:
-            print(json.dumps(payload, indent=2))
-        else:
-            print("cleared %s" % CONFIG_PATH)
-        return 0
     if action == "list":
         payload = list_keys_snapshot(
             reveal=bool(getattr(args, "reveal", False)))
@@ -8750,21 +8786,80 @@ def cmd_key(args):
                 print("%-12s %-10s %s%s" % (entry["id"], entry["category"],
                                              state, extra))
         return 0
+    provider = (getattr(args, "provider", None) or "gemini").strip().lower()
+    target = _key_provider_target(provider)
+    if target is None:
+        fail(EXIT_FAIL, "unknown_provider",
+             "unknown provider %r (list providers with: router.py key list)"
+             % provider)
+    env_key = _env_key_for(target)
+    if action == "set":
+        if not target["storable"]:
+            fail(EXIT_FAIL, "env_only_key",
+                 "the %s key comes from %s and is not stored in config"
+                 % (target["id"], target.get("env_var") or "the environment"))
+        key = sys.stdin.read().strip()
+        if not key:
+            fail(EXIT_FAIL, "empty_key",
+                 "no key on stdin (try: pbpaste | router.py key set --provider %s)"
+                 % target["id"])
+        if any(ch in key for ch in " \t\r\n"):
+            fail(EXIT_FAIL, "bad_key",
+                 "the key must be a single token with no whitespace")
+
+        def _store(cfg):
+            _set_config_key_value(cfg, target, key)
+
+        _config_write_locked(_store)
+        payload = {"schema": 1, "stored": True, "provider": target["id"],
+                   "category": target["category"], "path": CONFIG_PATH,
+                   "env_override": bool(env_key)}
+        if args.json:
+            print(json.dumps(payload, indent=2))
+        else:
+            print("stored %s key in %s" % (target["id"], CONFIG_PATH))
+            if env_key:
+                print("note: %s in the environment still wins"
+                      % target.get("env_var"), file=sys.stderr)
+        return 0
+    if action == "clear":
+        if not target["storable"]:
+            fail(EXIT_FAIL, "env_only_key",
+                 "the %s key comes from %s and is not stored in config"
+                 % (target["id"], target.get("env_var") or "the environment"))
+
+        def _clear(cfg):
+            _set_config_key_value(cfg, target, "")
+
+        _config_write_locked(_clear)
+        payload = {"schema": 1, "stored": False, "provider": target["id"],
+                   "category": target["category"], "path": CONFIG_PATH}
+        if args.json:
+            print(json.dumps(payload, indent=2))
+        else:
+            print("cleared %s key from %s" % (target["id"], CONFIG_PATH))
+        return 0
     cfg = load_json(CONFIG_PATH, {})
-    stored = bool((((cfg or {}).get("api_key")) or "").strip())
+    stored = bool(_config_key_value(cfg, target))
     payload = {"schema": 1,
+               "provider": target["id"],
+               "category": target["category"],
                "configured": bool(env_key) or stored,
                "source": "env" if env_key else ("config" if stored else "none"),
                "env_override": bool(env_key),
                "stored": stored,
                "path": CONFIG_PATH}
+    if target.get("env_var"):
+        payload["env_var"] = target["env_var"]
     if args.json:
         print(json.dumps(payload, indent=2))
     else:
+        print("provider: %s (%s)" % (target["name"], target["id"]))
         print("source  : %s" % payload["source"])
         print("config  : %s" % CONFIG_PATH)
         if env_key:
-            print("note    : GEMINI_API_KEY is set in the environment and wins")
+            print("note    : %s is set in the environment and wins"
+                  % target.get("env_var"))
     return 0
 
 
@@ -14790,6 +14885,9 @@ def main():
     sp = sub.add_parser("key", help="store/clear/inspect API keys")
     sp.add_argument("action", nargs="?", default="status",
                     choices=["status", "set", "clear", "list"])
+    sp.add_argument("--provider", default="gemini",
+                    help="provider id for set/clear/status (default: gemini; "
+                         "see `key list`)")
     sp.add_argument("--reveal", action="store_true",
                     help="include key values in `key list` output (omitted by default)")
     sp.add_argument("--json", action="store_true")

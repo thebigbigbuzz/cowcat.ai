@@ -2,8 +2,8 @@
 
 | | |
 | --- | --- |
-| App version | 0.72.10.57 (dispatcher 0.14.37) |
-| Latest release | v0.72.10.57 (alpha) |
+| App version | 0.72.10.58 (dispatcher 0.14.37) |
+| Latest release | v0.72.10.58 (alpha) |
 | Updated | 2026-12-27 |
 
 ## Welcome
@@ -21,6 +21,12 @@ and smart model routing on top. This guide explains how to use it.
 
 ### Highlights
 
+- **Each provider key has its own slot.** In **Settings → Models**, choose the
+  provider (Google Gemini, DeepInfra, Hugging Face, OpenRouter, NVIDIA, Groq,
+  Cerebras, Together, Mistral, or a llama-swap server) before pasting its key.
+  Saving a DeepInfra key no longer replaces your Gemini key, and **Clear**
+  removes only the selected provider's key. The status line names the chosen
+  provider.
 - **Rename any chat.** Give a chat a name of your own from the chat menu or
   the chat list — pick **Rename this chat…** or **Rename…** — and the name you
   choose is kept even when the automatic title scan runs later.
@@ -72,20 +78,20 @@ Full details are in the release notes and [CHANGELOG.md](CHANGELOG.md).
 ## Install
 
 The latest published release is
-[cowcat.ai v0.72.10.57](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.57).
+[cowcat.ai v0.72.10.58](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.58).
 It is an **alpha pre-release**. Both `.pkg` installers are signed with the
 project's Developer ID certificates (**Developer ID Application** for
 `cowcat.ai.app`, **Developer ID Installer** for the package), notarized by Apple,
 and stapled. It is intended for evaluation, not important production work.
 
-1. Download the installer for your Mac. Apple silicon: [cowcat.ai-0.72.10.57-arm64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.57/cowcat.ai-0.72.10.57-arm64.pkg),
-   [cowcat.ai-0.72.10.57-arm64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.57/cowcat.ai-0.72.10.57-arm64.sha256),
-   [cowcat.ai-0.72.10.57-arm64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.57/cowcat.ai-0.72.10.57-arm64.txt).
-   Intel: [cowcat.ai-0.72.10.57-x86_64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.57/cowcat.ai-0.72.10.57-x86_64.pkg),
-   [cowcat.ai-0.72.10.57-x86_64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.57/cowcat.ai-0.72.10.57-x86_64.sha256),
-   [cowcat.ai-0.72.10.57-x86_64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.57/cowcat.ai-0.72.10.57-x86_64.txt).
+1. Download the installer for your Mac. Apple silicon: [cowcat.ai-0.72.10.58-arm64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.58/cowcat.ai-0.72.10.58-arm64.pkg),
+   [cowcat.ai-0.72.10.58-arm64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.58/cowcat.ai-0.72.10.58-arm64.sha256),
+   [cowcat.ai-0.72.10.58-arm64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.58/cowcat.ai-0.72.10.58-arm64.txt).
+   Intel: [cowcat.ai-0.72.10.58-x86_64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.58/cowcat.ai-0.72.10.58-x86_64.pkg),
+   [cowcat.ai-0.72.10.58-x86_64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.58/cowcat.ai-0.72.10.58-x86_64.sha256),
+   [cowcat.ai-0.72.10.58-x86_64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.58/cowcat.ai-0.72.10.58-x86_64.txt).
 2. Verify the download with
-   `shasum -a 256 -c cowcat.ai-0.72.10.57-arm64.sha256` (or the `-x86_64` file).
+   `shasum -a 256 -c cowcat.ai-0.72.10.58-arm64.sha256` (or the `-x86_64` file).
 3. Read the release notes. Only continue if you are comfortable installing
    pre-release software.
 4. Double-click the `.pkg` to install `cowcat.ai.app` in `/Applications`, then
@@ -707,10 +713,15 @@ Good to know:
 - **Can't connect to another Mac** — make sure that Mac has Remote Login (SSH)
   enabled and your key is set up.
 - **Cloud models don't appear** — check that your Gemini key is configured
-  in Settings (the dispatcher stores it in a 0600 file outside the app), or that
+  in **Settings → Models** with **Google Gemini** selected in the provider
+  picker (the dispatcher stores it in a 0600 file outside the app), or that
   `gh auth login` (or `GH_TOKEN` / `GITHUB_TOKEN`) is valid for GitHub Copilot.
   Copilot models your plan cannot call are hidden; the server-side **Auto**
   router covers Free/Student auto-only plans.
+- **An open-network model stays missing after pasting its key** — open
+  **Settings → Models**, choose that provider (for example **DeepInfra**) in
+  the provider picker, paste its key, and press **Save**; then press
+  **Refresh** in **All API keys** to scan the provider.
 - **A local or LAN model times out on a big task** — raise **LAN/local timeout**
   in Settings → Dispatcher, or pass a per-job timeout; hosted jobs keep their
   own default.
@@ -758,8 +769,10 @@ Good to know:
   model was indexed, in which case the dispatcher answers `device_disconnected`
   instead of a bare "invalid model identifier". Reconnect the device, or pick a
   model this Mac can serve.
-- **Dispatcher says the key is missing** — set the Gemini key in Settings; it
-  is stored by the dispatcher in a 0600 file, outside the app bundle.
+- **Dispatcher says the key is missing** — set the key for that provider in
+  **Settings → Models**: choose the provider in the picker, then paste and save
+  its key. It is stored by the dispatcher in a 0600 file, outside the app
+  bundle.
 
 ## Keyboard shortcuts
 
@@ -826,8 +839,9 @@ apply to a desktop chat app. Nothing here needs a configuration flag.
   (the original phosphor body).
 - **Tabs.** Settings is split into eight section tabs: **General** (workspace
   folder, workspaces list, appearance), **Models** (model server, network
-  discovery, and provider keys — Gemini key entry plus a per-provider key list
-  with values masked until **Show key values** is on), **Connectors** (Google
+  discovery, and provider keys — a provider picker and key field that saves
+  only the chosen provider's slot, plus a per-provider key list with values
+  masked until **Show key values** is on), **Connectors** (Google
   Drive OAuth client, connect/disconnect), **Dispatcher**
   (behaviour, LAN/local timeout, finished-job reviews, daily token caps,
   open-network models, Sensitive mode, always-allowed tools), **Tools**
@@ -851,6 +865,6 @@ followed by its hint.
 
 ## Revision history
 
-This guide describes cowcat.ai **0.72.10.57** (dispatcher **0.14.37**), the
+This guide describes cowcat.ai **0.72.10.58** (dispatcher **0.14.37**), the
 current version. Earlier revisions are recorded in the Git history of
 `GUIDE.md` and in the release notes.

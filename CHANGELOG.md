@@ -4,6 +4,22 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.58 — 2026-12-27
+### Fixed
+- **Entering one provider's API key no longer overwrites another provider's
+  key.** The key field in **Settings → Models** used to write every pasted key
+  into Gemini's `api_key` slot, so pasting a DeepInfra key replaced the Gemini
+  key. The field now has a provider picker (Google Gemini, each open-network
+  provider including DeepInfra, and each llama-swap server) and saves only the
+  chosen provider's own slot (`api_key`, `open_net_keys.<id>`, or
+  `llamaswap_keys.<id>`). The status line names the chosen provider, and the
+  Clear button clears only that provider's key. `router.py key set`, `clear`,
+  and `status` accept `--provider <id>` (default `gemini`); keys still travel
+  on stdin, never argv, and unknown or env-only providers are rejected.
+  `--discovery-test` covers the provider picker order and the `--provider`
+  argument, and the dispatcher suite covers the separate slots and the
+  Gemini-key regression.
+
 ## v0.72.10.57 — 2026-12-27
 ### Added
 - **Rename a chat.** The chat menu now offers **Rename this chat…** for the

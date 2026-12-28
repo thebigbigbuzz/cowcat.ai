@@ -1881,6 +1881,10 @@ private struct APIKeyGroup: Identifiable {
 
 private struct SettingsView: View {
     @State private var apiKeyField = ""
+    /// Which provider the key field saves to. Each provider has its own slot in
+    /// the dispatcher config, so choosing DeepInfra here can never overwrite
+    /// the Gemini key.
+    @State private var keyProvider = APIKeyStore.defaultProvider
     @State private var crtStyle = CRTStyle.current
     @State private var keyStatus: APIKeyStore.Status?
     @State private var canImportKey = false
@@ -1911,16 +1915,52 @@ private struct SettingsView: View {
 
     private var chat: ChatModel { panes.primary }
 
-    private var keyStored: Bool { keyStatus?.configured ?? false }
+    private var keyProviderOptions: [APIKeyStore.Provider] {
+        APIKeyStore.providers(from: keyEntries)
+    }
+
+    private var selectedKeyEntry: RouterClient.APIKeyEntry? {
+        if keyProvider == APIKeyStore.defaultProvider {
+            return keyEntries.first { $0.id == "gemini" && $0.category == "gemini" }
+        }
+        return keyEntries.first { $0.id == keyProvider && $0.category != "gemini" }
+    }
+
+    private var keyProviderName: String {
+        selectedKeyEntry?.name
+            ?? keyProviderOptions.first { $0.id == keyProvider }?.name
+            ?? "Google Gemini"
+    }
+
+    private var keyPlaceholder: String { "paste \(keyProviderName) key" }
+
+    private var keyStored: Bool {
+        if let entry = selectedKeyEntry { return entry.configured }
+        return keyProvider == APIKeyStore.defaultProvider
+            ? (keyStatus?.configured ?? false) : false
+    }
 
     private var keyStatusText: String {
-        guard let status = keyStatus else {
-            return "Cloud provider: dispatcher unavailable"
+        if let entry = selectedKeyEntry {
+            if entry.source == "env" {
+                return "\(entry.name): key from \(entry.envVar ?? "environment")"
+            }
+            return entry.configured
+                ? "\(entry.name): key stored for the dispatcher"
+                : "\(entry.name): no key stored - add one above"
         }
-        if status.envOverride { return "Cloud provider: key from GEMINI_API_KEY" }
+        guard keyProvider == APIKeyStore.defaultProvider else {
+            return keyStatus == nil
+                ? "\(keyProviderName): dispatcher unavailable"
+                : "\(keyProviderName): no key stored - add one above"
+        }
+        guard let status = keyStatus else {
+            return "Google Gemini: dispatcher unavailable"
+        }
+        if status.envOverride { return "Google Gemini: key from GEMINI_API_KEY" }
         return status.configured
-            ? "Cloud provider: key stored for the dispatcher"
-            : "Cloud provider: no key stored - add one above"
+            ? "Google Gemini: key stored for the dispatcher"
+            : "Google Gemini: no key stored - add one above"
     }
 
     private func loadDailyTokenCaps() async {
@@ -2096,26 +2136,41 @@ private struct SettingsView: View {
                     }
                     if tab == .models {
                     VStack(alignment: .leading, spacing: 8) {
-                        SettingsSectionHeader(title: "Cloud provider")
+                        SettingsSectionHeader(title: "Provider API keys")
                         HStack(spacing: 8) {
-                            SecureField("paste key", text: $apiKeyField)
+                            Picker("Provider", selection: $keyProvider) {
+                                ForEach(keyProviderOptions) { option in
+                                    Text(option.name).tag(option.id)
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(width: 190)
+                            .accessibilityLabel("Key provider")
+                            .accessibilityIdentifier("settings.key.provider")
+                            SecureField(keyPlaceholder, text: $apiKeyField)
                                 .textFieldStyle(.roundedBorder)
                                 .frame(width: 300)
+                                .accessibilityLabel("Key for \(keyProviderName)")
+                                .accessibilityIdentifier("settings.key.field")
                             Button("Save") {
                                 let trimmed = apiKeyField
                                     .trimmingCharacters(in: .whitespacesAndNewlines)
-                                if !trimmed.isEmpty { APIKeyStore.store(trimmed) }
+                                if !trimmed.isEmpty {
+                                    APIKeyStore.store(trimmed, provider: keyProvider)
+                                }
                                 apiKeyField = ""
                                 refreshKeyState()
                                 Task { await loadKeyList() }
                             }
+                            .accessibilityIdentifier("settings.key.save")
                             Button("Clear") {
-                                APIKeyStore.clear()
+                                APIKeyStore.clear(provider: keyProvider)
                                 apiKeyField = ""
                                 refreshKeyState()
                                 Task { await loadKeyList() }
                             }
-                            if canImportKey {
+                            .accessibilityIdentifier("settings.key.clear")
+                            if canImportKey && keyProvider == APIKeyStore.defaultProvider {
                                 Button("Import from Keychain") {
                                     APIKeyStore.importLegacyKey()
                                     refreshKeyState()
@@ -2130,9 +2185,14 @@ private struct SettingsView: View {
                             Text(keyStatusText)
                         }
                         .font(AppTheme.Text.label)
-                        SettingsNote("Stored by the dispatcher in ~/.cowcat.ai/dispatcher/config.json (mode 0600).")
+                        .accessibilityIdentifier("settings.key.status")
+                        SettingsNote("Choose the provider first, then paste its key. Each provider has its own slot, so saving one key never replaces another provider's key (for example, a DeepInfra key cannot overwrite your Gemini key). Stored by the dispatcher in ~/.cowcat.ai/dispatcher/config.json (mode 0600).")
                     }
                     .onAppear { refreshKeyState() }
+                    .onChange(of: keyProvider) { _, _ in
+                        apiKeyField = ""
+                        refreshKeyState()
+                    }
                     Divider()
                     allKeysSection
                     }
@@ -2549,6 +2609,10 @@ private struct SettingsView: View {
             let list = try await router.listKeys(reveal: wantValues)
             keyEntries = list.providers
             keyListUnavailable = false
+            let options = APIKeyStore.providers(from: list.providers)
+            if !options.contains(where: { $0.id == keyProvider }) {
+                keyProvider = APIKeyStore.defaultProvider
+            }
         } catch {
             keyEntries = []
             keyListUnavailable = true

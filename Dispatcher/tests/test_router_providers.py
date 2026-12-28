@@ -352,6 +352,83 @@ class KeyStoreTest(unittest.TestCase):
         self.assertFalse(status["configured"])
         self.assertEqual(status["source"], "none")
 
+    DEEPINFRA_SECRET = "di-test-key-0123456789"
+
+    def read_config(self):
+        with open(self.config) as f:
+            return json.load(f)
+
+    def test_provider_key_uses_own_slot_and_keeps_gemini(self):
+        # Regression: entering a DeepInfra key in the app used to overwrite
+        # the Gemini key because every provider wrote to `api_key`.
+        p = self.run_router("key", "set", "--json", stdin=self.SECRET)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        p = self.run_router("key", "set", "--provider", "deepinfra",
+                            "--json", stdin=self.DEEPINFRA_SECRET)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        payload = json.loads(p.stdout)
+        self.assertTrue(payload["stored"])
+        self.assertEqual(payload["provider"], "deepinfra")
+        self.assertNotIn(self.DEEPINFRA_SECRET, p.stdout + p.stderr)
+        cfg = self.read_config()
+        self.assertEqual(cfg["api_key"], self.SECRET)
+        self.assertEqual(cfg["open_net_keys"]["deepinfra"],
+                         self.DEEPINFRA_SECRET)
+        self.assertEqual(os.stat(self.config).st_mode & 0o777, 0o600)
+        di = json.loads(self.run_router("key", "status", "--provider",
+                                        "deepinfra", "--json").stdout)
+        self.assertTrue(di["configured"])
+        self.assertEqual(di["source"], "config")
+        gem = self.status()
+        self.assertTrue(gem["configured"])
+        self.assertEqual(gem["source"], "config")
+        cleared = self.run_router("key", "clear", "--provider", "deepinfra",
+                                  "--json")
+        self.assertEqual(cleared.returncode, 0, cleared.stderr)
+        cfg = self.read_config()
+        self.assertEqual(cfg["api_key"], self.SECRET)
+        self.assertNotIn("deepinfra", cfg.get("open_net_keys") or {})
+        self.assertTrue(self.status()["configured"])
+        di = json.loads(self.run_router("key", "status", "--provider",
+                                        "deepinfra", "--json").stdout)
+        self.assertFalse(di["configured"])
+
+    def test_provider_key_rejects_unknown_and_env_only(self):
+        p = self.run_router("key", "set", "--provider", "nosuch", "--json",
+                            stdin="secret")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertEqual(json.loads(p.stderr)["error"], "unknown_provider")
+        p = self.run_router("key", "set", "--provider", "lmstudio",
+                            "--json", stdin="secret")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertEqual(json.loads(p.stderr)["error"], "env_only_key")
+        self.assertEqual(self.read_config()["api_key"], "")
+
+    def test_provider_status_reports_env_override(self):
+        p = self.run_router("key", "set", "--provider", "deepinfra",
+                            "--json", stdin=self.DEEPINFRA_SECRET)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        st = json.loads(self.run_router(
+            "key", "status", "--provider", "deepinfra", "--json",
+            env={"DEEPINFRA_API_KEY": "env-secret"}).stdout)
+        self.assertTrue(st["configured"])
+        self.assertEqual(st["source"], "env")
+        self.assertTrue(st["env_override"])
+        self.assertNotIn("env-secret", json.dumps(st))
+
+    def test_llamaswap_provider_slot(self):
+        cfg = self.read_config()
+        cfg["llamaswap"] = {"servers": [{"id": "jaspurr",
+                                         "base_url": "http://127.0.0.1:8080"}]}
+        with open(self.config, "w") as f:
+            json.dump(cfg, f)
+        p = self.run_router("key", "set", "--provider", "jaspurr",
+                            "--json", stdin="lsk-test")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        out = self.read_config()
+        self.assertEqual(out["llamaswap_keys"]["jaspurr"], "lsk-test")
+        self.assertEqual(out["api_key"], "")
+
 
 class HomePathTest(unittest.TestCase):
     """One canonical support folder. The pre-rename cowcat.ai folder is

@@ -6837,6 +6837,65 @@ else:
             checks["key_list_decodes"] = false
         }
 
+        // Each provider has its own key slot: the Settings picker must list
+        // providers in a stable order, skip env-only entries, and the app must
+        // pass --provider so a DeepInfra key cannot overwrite the Gemini key.
+        let providerEntries = [
+            RouterClient.APIKeyEntry(id: "lmstudio", name: "LM Studio",
+                                     category: "local", configured: false,
+                                     source: "none", envVar: "LMSTUDIO_API_KEY",
+                                     value: nil),
+            RouterClient.APIKeyEntry(id: "deepinfra", name: "DeepInfra",
+                                     category: "open_net", configured: false,
+                                     source: "none", envVar: "DEEPINFRA_API_KEY",
+                                     value: nil),
+            RouterClient.APIKeyEntry(id: "jaspurr", name: "jaspurr",
+                                     category: "llamaswap", configured: true,
+                                     source: "config", envVar: nil, value: nil),
+            RouterClient.APIKeyEntry(id: "gemini", name: "Google Gemini",
+                                     category: "gemini", configured: true,
+                                     source: "config", envVar: "GEMINI_API_KEY",
+                                     value: nil),
+            RouterClient.APIKeyEntry(id: "openrouter", name: "OpenRouter",
+                                     category: "open_net", configured: true,
+                                     source: "config", envVar: "OPENROUTER_API_KEY",
+                                     value: nil),
+        ]
+        let providerOptions = APIKeyStore.providers(from: providerEntries)
+        checks["key_providers_order"] = providerOptions.map(\.id)
+            == ["gemini", "deepinfra", "openrouter", "jaspurr"]
+        checks["key_providers_skip_env_only"] = !providerOptions.contains { $0.id == "lmstudio" }
+        checks["key_providers_fallback_gemini"] = APIKeyStore.providers(from: []).map(\.id) == ["gemini"]
+        checks["key_args_pass_provider"] = RouterClient.keyArguments("set", provider: "deepinfra")
+            == ["key", "set", "--provider", "deepinfra", "--json"]
+        checks["key_args_default_provider"] = RouterClient.keyArguments("status", provider: "")
+            == ["key", "status", "--provider", "gemini", "--json"]
+        checks["key_store_provider_argv_secret_stdin"] = {
+            let dir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("key-provider-probe-\(UUID().uuidString.prefix(6))")
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let log = dir.appendingPathComponent("args.txt")
+            let body = dir.appendingPathComponent("stdin.txt")
+            let probe = dir.appendingPathComponent("probe.sh")
+            let script = "#!/bin/sh\nprintf '%s\\n' \"$@\" > '\(log.path)'\ncat > '\(body.path)'\nprintf '{}\\n'\n"
+            try? script.write(to: probe, atomically: true, encoding: .utf8)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700],
+                                                  ofItemAtPath: probe.path)
+            let fakeRouter = dir.appendingPathComponent("router.py")
+            try? "# probe".write(to: fakeRouter, atomically: true, encoding: .utf8)
+            guard let client = RouterClient(scriptURL: fakeRouter, pythonURL: probe) else {
+                return false
+            }
+            try? client.storeKey("SECRET-DEEPINFRA-4711", provider: "deepinfra")
+            let args = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+            let stdin = (try? String(contentsOf: body, encoding: .utf8)) ?? ""
+            return args.contains("key") && args.contains("set")
+                && args.contains("--provider") && args.contains("deepinfra")
+                && !args.contains("SECRET-DEEPINFRA-4711")
+                && stdin.contains("SECRET-DEEPINFRA-4711")
+        }()
+
         checks["scan_default_enabled"] = ModelEndpointDiscovery.isScanEnabled(environment: [:])
         checks["scan_disabled_env"] = !ModelEndpointDiscovery.isScanEnabled(
             environment: ["COWCAT_AI_DISABLE_LAN_SCAN": "1"])
