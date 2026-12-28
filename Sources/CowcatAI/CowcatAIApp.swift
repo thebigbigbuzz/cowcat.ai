@@ -108,6 +108,9 @@ struct CowcatAIApp: App {
             exit(UIComplianceSelfTest.run(
                 repoRoot: FileManager.default.currentDirectoryPath))
         }
+        if args.contains("--transcript-bench") {
+            exit(TranscriptBench.run())
+        }
         if let renderIndex = args.firstIndex(of: "--memory-settings-render") {
             MainActor.assumeIsolated {
                 let path = renderIndex + 1 < args.count ? args[renderIndex + 1] : "/tmp/memory-settings.png"
