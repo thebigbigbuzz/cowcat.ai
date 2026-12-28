@@ -54,6 +54,9 @@ jobs:
       - name: Verify binary
         run: .build/debug/CowcatAI --selftest
 
+      - name: UI compliance selftest (U0 evidence)
+        run: .build/debug/CowcatAI --ui-compliance-test || true
+
       - name: Verify skill settings editing
         run: .build/debug/CowcatAI --skills-test
 

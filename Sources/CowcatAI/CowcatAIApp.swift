@@ -104,6 +104,10 @@ struct CowcatAIApp: App {
         if args.contains("--memory-report") {
             SelfTest.memoryReport()
         }
+        if args.contains("--ui-compliance-test") {
+            exit(UIComplianceSelfTest.run(
+                repoRoot: FileManager.default.currentDirectoryPath))
+        }
         if let renderIndex = args.firstIndex(of: "--memory-settings-render") {
             MainActor.assumeIsolated {
                 let path = renderIndex + 1 < args.count ? args[renderIndex + 1] : "/tmp/memory-settings.png"
