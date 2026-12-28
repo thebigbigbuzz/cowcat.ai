@@ -15,10 +15,13 @@ optional transcript theme once U1 lands.
 
 ## R1 Windows
 
-- **R1.1** Every top-level surface is a real `NSWindow`-backed scene; no
-  window uses `.windowStyle(.hiddenTitleBar)` as a substitute for chrome.
-- **R1.2** Windows are resizable down to the smallest size their content
-  supports; the main window is fully usable at 980×640.
+- **R1.1** Every top-level surface is a real `NSWindow`-backed scene using
+  standard window chrome (`.windowToolbarStyle(.unified)` where a toolbar
+  exists); `.windowStyle(.hiddenTitleBar)` is allowed only for windows that
+  genuinely need immersive chrome, each allowlisted by name.
+- **R1.2** Windows are resizable; the main window is fully usable and reflows
+  correctly at a minimum size of 980×640 points across supported display
+  scales. Tool windows declare their own minimum content size.
 - **R1.3** Long-lived tools (Model Server, Data Mining, Dispatcher, Skills,
   Markdown, Mobile, Remote Files) are single-instance windows that name their
   workspace in the title or a labeled header.
@@ -40,8 +43,9 @@ optional transcript theme once U1 lands.
   `NavigationSplitView`; selection state is observable and restorable.
 - **R3.2** An inspector pane exists for per-item detail and is toggleable
   from the toolbar and the menu.
-- **R3.3** Keyboard: Full Keyboard Access reaches every control; no
-  mouse-only affordances in the main shell.
+- **R3.3** Keyboard: Full Keyboard Access reaches every control, with visible
+  focus rings and directional focus movement across split-view columns
+  (`@FocusState`-driven); no mouse-only affordances in the main shell.
 
 ## R4 Menu bar
 
@@ -56,41 +60,53 @@ optional transcript theme once U1 lands.
 
 - **R5.1** Settings is a `Settings` scene (⌘,) with six panes: General,
   Models, Dispatcher, Connectors, Memory, Skills.
-- **R5.2** The last-used pane is restored on reopen; the first pane is General.
+- **R5.2** The last-used pane is restored on reopen (persisted via the
+  standard mechanism, e.g. `@AppStorage`, not hand-rolled); the first pane is
+  General.
 - **R5.3** Each pane uses standard form layout, system toggles/pickers, and
   inline validation; no custom sheets inside Settings.
 
 ## R6 Modality & tool windows
 
-- **R6.1** Tool approval is a sheet attached to the owning window; the Return
-  key does not approve (Enter/⌘↩ only, or an explicit button).
+- **R6.1** Tool approval is a sheet attached to the owning window; the plain
+  Return key must not approve — approval requires an explicit button click or
+  ⌘↩.
 - **R6.2** Each long-lived tool window (R1.3) is reachable from the menu bar.
-- **R6.3** Modal sheets never stack more than one deep.
+- **R6.3** Modal sheets never stack more than one deep; presenting a sheet
+  while another is up is rejected or coalesced programmatically, not by
+  convention alone.
 
 ## R7 Materials & chrome
 
 - **R7.1** No forced `.preferredColorScheme(.dark)` on shell chrome; the app
-  follows the system appearance (transcript may keep its own theme).
+  follows the system appearance. The transcript theme is an explicitly
+  allowlisted exception living in a named view subtree (the lint allowlist is
+  the boundary).
 - **R7.2** Standard materials (sidebar, header, sheet backgrounds) are used;
   custom opaque fills only where a material would fail contrast.
 - **R7.3** Reduce Transparency is honored: no information exists only as a
   translucency effect.
+- **R7.4** Standard vibrancy/materials adapt to window depth and focus per
+  HIG Materials and Vibrancy; no custom translucency simulations.
 
 ## R8 Color
 
 - **R8.1** Chrome uses semantic colors (`Color.accentColor`, system label/
   secondary/background colors) — not fixed hex tokens — except the amber
-  accent identity and the optional transcript theme.
+  accent identity and the optional transcript theme. The amber accent is
+  applied as the app tint so a user's system accent override still reaches
+  controls that do not carry the identity color.
 - **R8.2** Status colors never encode meaning by hue alone (icon or text
   accompanies every state dot).
-- **R8.3** Light and Dark mode both pass the contrast floors: body text
-  ≥4.5:1, non-text indicators ≥3:1 (measured, recorded in §9 evidence).
+- **R8.3** Light and Dark mode both pass WCAG 2.1 AA contrast floors: body
+  text ≥4.5:1, non-text UI components ≥3:1, measured against the actual
+  rendered surface and recorded in §9 evidence.
 
 ## R9 Typography
 
-- **R9.1** Chrome uses system fonts and Dynamic Type sizes (`.body`,
-  `.callout`, etc.); the 1.2× custom scale applies only to the transcript's
-  optional theme.
+- **R9.1** Chrome uses system font styles (`.body`, `.callout`, `.headline`,
+  etc.) so macOS text-size accessibility scaling applies automatically;
+  the 1.2× custom scale applies only to the transcript's optional theme.
 - **R9.2** Text resizes with the system text-size setting without clipping in
   the main shell.
 
@@ -116,7 +132,9 @@ optional transcript theme once U1 lands.
 
 ## R12 Identity
 
-- **R12.1** Layered app icon (standard macOS icon grid) ships in the bundle.
+- **R12.1** The app icon ships as a complete macOS icon set (ICNS/
+  asset catalog, all required sizes and appearances), not an iOS-style layered
+  icon.
 - **R12.2** About box shows name, version, copyright, and links; Help menu
   opens documentation; `Info.plist` identity matches the bundle.
 - **R12.3** Shortcuts documentation is generated from the command catalog, not
