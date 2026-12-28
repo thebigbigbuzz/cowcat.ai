@@ -19,6 +19,11 @@ jobs:
       - name: Test watchdog script
         run: python3 -m unittest scripts/test_watchdog.py
 
+      - name: UI lint ratchet (baseline may only shrink)
+        run: |
+          python3 -m unittest scripts/test_ui_lint.py
+          python3 scripts/ui_lint.py --baseline scripts/ui_lint_baseline.json
+
       - name: Verify project identity and history
         run: python3 scripts/check_project_identity.py --all-refs
 

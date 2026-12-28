@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "violations": 33,
+  "rules": {
+    "hex-color-in-chrome": 23,
+    "preferred-color-scheme-dark": 4,
+    "custom-app-bar": 6
+  }
+}
