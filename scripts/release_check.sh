@@ -82,6 +82,8 @@ PY
 APP_FLAGS=$(grep -oE '"--[a-z0-9-]*(test|selftest|ping|state|timeout)"' \
             Sources/CowcatAI/CowcatAIApp.swift | tr -d '"' | sort -u)
 CI_FLAGS=$(grep -oE '\-\-[a-z0-9-]+' .github/workflows/ci.yml | sort -u)
+# Script-only flags (python tools, not app flags) are not app registrations.
+CI_FLAGS=$(printf '%s\n' "$CI_FLAGS" | grep -vE '^--(baseline|root|json|all-refs)$')
 # Flags that need a live/networked environment; CI cannot run them.
 # --server-launcher-test stops and starts a real LM Studio server via `lms`,
 # which a clean runner does not have.
