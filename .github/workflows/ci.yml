@@ -66,6 +66,9 @@ jobs:
       - name: Modal sheet selftest (U4)
         run: .build/debug/CowcatAI --modal-test
 
+      - name: Transcript selftest (U4)
+        run: .build/debug/CowcatAI --transcript-test
+
       - name: Verify skill settings editing
         run: .build/debug/CowcatAI --skills-test
 

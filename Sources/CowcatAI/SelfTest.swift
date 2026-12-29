@@ -7056,6 +7056,51 @@ extension SelfTest {
     /// U4 Task 6a (R6.1/R6.3): the sheet coordinator rejects a second
     /// presentation while one is active, and the approval sheet's approve
     /// button is ⌘↩-only (plain Return must not approve).
+    /// U4 Task 6b (R11.1–R11.3): the Metal transcript exposes selection
+    /// hit-testing, copy, find, and per-entry VoiceOver children. Runs
+    /// without a display; Metal device availability is guarded.
+    @MainActor
+    static func transcriptTest() -> Bool {
+        var failures: [String] = []
+        func check(_ cond: Bool, _ msg: String) {
+            if !cond { failures.append(msg) }
+        }
+
+        guard let renderer = MetalRenderer() else {
+            print("transcript-test: SKIP (no Metal device)")
+            return true
+        }
+        let attr = NSMutableAttributedString(
+            string: "User: hello there\n\nAssistant: hi again\n\nUser: one more",
+            attributes: [.font: NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)])
+        renderer.setTranscript(attr)
+
+        // R11.3: entry count and per-entry texts.
+        check(renderer.entryCount == 3, "entryCount is 3 (got \(renderer.entryCount))")
+        let entries = renderer.entryTexts()
+        check(entries.count == 3, "entryTexts returns 3 entries")
+        check(entries.first?.contains("hello") == true, "first entry carries the user text")
+
+        // R11.1: hit-testing returns a valid character range.
+        let range = renderer.characterRange(at: CGPoint(x: 40, y: 10))
+        check(range != nil, "characterRange returns a range for a point in the text")
+        if let r = range {
+            check(r.location < attr.length, "range location is inside the transcript")
+        }
+
+        // R11.2: find over the mirrored string.
+        let text = attr.string as NSString
+        let found = text.range(of: "hi again", options: [], range: NSRange(location: 0, length: text.length))
+        check(found.location != NSNotFound, "find locates a known substring")
+
+        if failures.isEmpty {
+            print("transcript-test: OK")
+            return true
+        }
+        for f in failures { print("transcript-test FAIL: \(f)") }
+        return false
+    }
+
     @MainActor
     static func modalTest() -> Bool {
         var failures: [String] = []

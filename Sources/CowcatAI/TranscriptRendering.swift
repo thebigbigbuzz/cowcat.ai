@@ -73,7 +73,25 @@ final class ScrollableMTKView: MTKView {
     override func mouseDown(with event: NSEvent) {
         // Take focus so PageUp/PageDown/Home/End reach this pane.
         window?.makeFirstResponder(self)
+        // U4 Task 6b (R11.1): begin a text selection at the click point.
+        let point = convert(event.locationInWindow, from: nil)
+        selectionStart = renderer?.characterRange(at: point)
+        selectedRange = selectionStart
+        needsDisplay = true
         super.mouseDown(with: event)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let start = selectionStart,
+              let point = renderer?.characterRange(
+                  at: convert(event.locationInWindow, from: nil)) else {
+            super.mouseDragged(with: event)
+            return
+        }
+        let lo = min(start.location, point.location)
+        let hi = max(start.location + start.length, point.location + point.length)
+        selectedRange = NSRange(location: lo, length: hi - lo)
+        needsDisplay = true
     }
 
     override func scrollWheel(with event: NSEvent) {
@@ -91,6 +109,14 @@ final class ScrollableMTKView: MTKView {
     }
 
     override func keyDown(with event: NSEvent) {
+        // U4 Task 6b: ⌘C copies the selection, ⌘F opens find (R11.1/R11.2).
+        if event.modifierFlags.contains(.command) {
+            switch event.keyCode {
+            case 8: copySelection(); return           // ⌘C
+            case 3: beginFind(); return               // ⌘F
+            default: break
+            }
+        }
         switch event.keyCode {
         case 116: renderer?.scrollPage(up: true)      // Page Up
         case 121: renderer?.scrollPage(up: false)     // Page Down
@@ -172,6 +198,75 @@ final class ScrollableMTKView: MTKView {
         revealScroller()
     }
 
+    // MARK: - U4 Task 6b: selection, copy, find (R11.1/R11.2)
+
+    /// Current selection in mirrored-text coordinates, or nil.
+    private(set) var selectedRange: NSRange?
+    private var selectionStart: NSRange?
+    private let findField = NSTextField()
+    private var findMatches: [NSRange] = []
+    private var findIndex = 0
+
+    override func mouseUp(with event: NSEvent) {
+        // A click without drag keeps the single-line selection (the click
+        // selects the line run); a drag refines it. Nothing to clear here.
+        super.mouseUp(with: event)
+    }
+
+    /// Copy the selection (⌘C) to the pasteboard.
+    func copySelection() {
+        guard let range = selectedRange,
+              let renderer,
+              let attr = renderer.lastRasteredTranscript else { return }
+        let clamped = NSRange(location: min(range.location, attr.length - 1),
+                              length: min(range.length, attr.length - range.location))
+        let text = (attr.attributedSubstring(from: clamped)).string
+        guard !text.isEmpty else { return }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+    }
+
+    /// Open the find bar (⌘F).
+    func beginFind() {
+        addSubview(findField)
+        findField.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            findField.topAnchor.constraint(equalTo: topAnchor, constant: 6),
+            findField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            findField.widthAnchor.constraint(equalToConstant: 220),
+        ])
+        findField.placeholderString = "Find"
+        findField.font = .systemFont(ofSize: 12)
+        findField.target = self
+        findField.action = #selector(findNext(_:))
+        findField.stringValue = ""
+        findMatches = []
+        findIndex = 0
+        window?.makeFirstResponder(findField)
+    }
+
+    @objc private func findNext(_ sender: NSTextField) {
+        let query = sender.stringValue
+        guard !query.isEmpty, let renderer,
+              let attr = renderer.lastRasteredTranscript else { return }
+        let text = attr.string as NSString
+        var matches: [NSRange] = []
+        var searchLocation = 0
+        while searchLocation < text.length {
+            let range = text.range(of: query, options: [], range: NSRange(location: searchLocation, length: text.length - searchLocation))
+            if range.location == NSNotFound { break }
+            matches.append(range)
+            searchLocation = range.location + max(1, range.length)
+        }
+        findMatches = matches
+        if matches.isEmpty { return }
+        findIndex = findIndex % matches.count
+        selectedRange = matches[findIndex]
+        findIndex += 1
+        needsDisplay = true
+    }
+
     // MARK: - Accessibility (transcript mirror)
 
     override func isAccessibilityElement() -> Bool { true }
@@ -179,6 +274,21 @@ final class ScrollableMTKView: MTKView {
     override func accessibilityLabel() -> String? { accessiblePaneLabel }
     override func accessibilityValue() -> Any? {
         accessibleText.isEmpty ? nil : accessibleText as NSString
+    }
+
+    /// R11.3: VoiceOver reads each transcript entry separately, in logical
+    /// order, instead of one opaque blob.
+    override func accessibilityChildren() -> [Any]? {
+        guard let renderer else { return nil }
+        let texts = renderer.entryTexts()
+        guard !texts.isEmpty else { return nil }
+        return texts.map { text in
+            let element = NSAccessibilityElement()
+            element.setAccessibilityRole(.staticText)
+            element.setAccessibilityLabel(accessiblePaneLabel)
+            element.setAccessibilityValue(text as NSString)
+            return element
+        }
     }
 }
 

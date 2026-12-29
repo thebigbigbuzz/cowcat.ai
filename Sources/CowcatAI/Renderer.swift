@@ -146,6 +146,101 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
         transcriptDirty = true
     }
 
+    // MARK: - U4 Task 6b: selection/copy/find hit-testing (R11.1/R11.2)
+    //
+    // The transcript is rasterised through a CTFramesetter; the same
+    // framesetter is reused here to map a view-space point to a character
+    // range, and the mirrored string to line/entry structure for VoiceOver.
+
+    /// The character range at a point in view coordinates (y from the top,
+    /// as NSView hit-testing reports). Returns nil when no frame is cached.
+    func characterRange(at point: CGPoint) -> NSRange? {
+        guard let attr = pendingTranscript ?? lastRasteredTranscript else { return nil }
+        let fs: CTFramesetter
+        let contentPixels: Int
+        if let cached = cachedFramesetter, cachedContentPixels > 0 {
+            fs = cached
+            contentPixels = cachedContentPixels
+        } else {
+            fs = CTFramesetterCreateWithAttributedString(attr)
+            contentPixels = Self.fittedContentPixels(
+                framesetter: fs, text: attr.string as NSString,
+                widthPoints: CGFloat(layoutWidthPixels > 0 ? layoutWidthPixels : Self.transcriptWidth),
+                scale: CGFloat(layoutScale > 0 ? layoutScale : 2))
+        }
+        guard contentPixels > 0 else { return nil }
+        let scale = layoutScale > 0 ? layoutScale : 2
+        let widthPoints = CGFloat(layoutWidthPixels > 0 ? layoutWidthPixels : Self.transcriptWidth)
+            / scale
+        let inset = Self.transcriptInset
+        let path = CGPath(
+            rect: CGRect(x: inset, y: inset,
+                         width: max(1, widthPoints - inset * 2),
+                         height: max(1, CGFloat(contentPixels) / scale - inset * 2)),
+            transform: nil)
+        let frame = CTFramesetterCreateFrame(fs, CFRange(location: 0, length: 0), path, nil)
+        let lines = CTFrameGetLines(frame) as! [CTLine]
+        guard !lines.isEmpty else { return nil }
+        var origins = [CGPoint](repeating: .zero, count: lines.count)
+        CTFrameGetLineOrigins(frame, CFRange(location: 0, length: lines.count), &origins)
+        // Find the line whose rect contains the point (y grows downward in
+        // the flipped view; CTLine rects are bottom-up within the frame).
+        let flippedY = CGFloat(cachedContentPixels) / scale - point.y
+        for (i, line) in lines.enumerated() {
+            let rect = CTLineGetImageBounds(line, ctxForHitTest())
+            let lineTop = origins[i].y + rect.height
+            let lineBottom = origins[i].y
+            if flippedY <= lineTop && flippedY >= lineBottom {
+                let relative = point.x - rect.minX
+                let idx = CTLineGetStringIndexForPosition(line, CGPoint(x: relative, y: 0))
+                let lineRange = CTLineGetStringRange(line)
+                // Extend to the end of the line so a click selects the whole
+                // word run the user aimed at; drag selection refines it.
+                return NSRange(location: lineRange.location + idx,
+                               length: lineRange.length - idx)
+            }
+        }
+        // Point is outside all lines: clamp to the first or last line.
+        let firstLine = lines.first!
+        let lastLine = lines.last!
+        let firstRange = CTLineGetStringRange(firstLine)
+        let lastRange = CTLineGetStringRange(lastLine)
+        if flippedY > origins.last!.y {
+            return NSRange(location: lastRange.location, length: lastRange.length)
+        }
+        return NSRange(location: firstRange.location, length: firstRange.length)
+    }
+
+    /// A CGContext sized for hit-test frame creation (never drawn into).
+    private func ctxForHitTest() -> CGContext {
+        if let cached = rasterContext { return cached }
+        return CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
+                         bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    }
+
+    /// The most recent rastered transcript, kept for hit-testing and copy.
+    private(set) var lastRasteredTranscript: NSAttributedString?
+
+    /// Number of transcript entries (blank-line-separated blocks), for the
+    /// VoiceOver child count (R11.3).
+    var entryCount: Int {
+        let text = (pendingTranscript ?? lastRasteredTranscript)?.string ?? ""
+        guard !text.isEmpty else { return 0 }
+        let blocks = text.components(separatedBy: "\n\n")
+        return max(1, blocks.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count)
+    }
+
+    /// Split the mirrored transcript into entry texts for VoiceOver
+    /// children (R11.3): role and status are carried by the caller's label.
+    func entryTexts() -> [String] {
+        let text = (pendingTranscript ?? lastRasteredTranscript)?.string ?? ""
+        guard !text.isEmpty else { return [] }
+        return text.components(separatedBy: "\n\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
     /// Scroll in points; converted to backing pixels and clamped during draw.
     func scroll(deltaY: Float) {
         guard scrolls else { return }
@@ -362,6 +457,7 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
         // `setTranscript` already windows very long transcripts to <= ~250k chars,
         // so `pendingTranscript` is always bounded here (no duplicate trimming).
         guard let attr = pendingTranscript else { return }
+        lastRasteredTranscript = attr
 
         let digest = transcriptDigest(attr.string)
         // The texture is an overscan slice (2x viewport): scrolling inside it

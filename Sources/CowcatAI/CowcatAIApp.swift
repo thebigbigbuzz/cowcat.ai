@@ -113,6 +113,10 @@ struct CowcatAIApp: App {
             exit(UIComplianceSelfTest.run(
                 repoRoot: FileManager.default.currentDirectoryPath))
         }
+        if args.contains("--transcript-test") {
+            let ok = MainActor.assumeIsolated { SelfTest.transcriptTest() }
+            exit(ok ? 0 : 1)
+        }
         if args.contains("--modal-test") {
             let ok = MainActor.assumeIsolated { SelfTest.modalTest() }
             exit(ok ? 0 : 1)
