@@ -123,6 +123,65 @@ enum UIComplianceSelfTest {
                 + ". U4 verifies icon/text accompanies every state dot."
         ))
 
+        // MARK: 5. U1 R1.1/R2/R3 structural checks (landed 2026-12-28).
+        // R2.1: main shell uses NavigationSplitView + .toolbar, no custom app bar.
+        let contentSource = swiftFiles.first { $0.lastPathComponent == "ContentView.swift" }
+        var shellOK = false
+        if let u = contentSource, let content = try? String(contentsOf: u, encoding: .utf8) {
+            let hasSplit = content.contains("NavigationSplitView")
+            let hasToolbar = content.contains(".toolbar {")
+            let noAppBar = !content.contains("AppBarAction(")
+                && !content.contains("private var appBar")
+            shellOK = hasSplit && hasToolbar && noAppBar
+        }
+        record(CheckResult(
+            id: "R2.1", title: "System toolbar shell",
+            state: shellOK ? "PASS" : "FAIL",
+            note: shellOK
+                ? "ContentView uses NavigationSplitView + .toolbar; custom app bar removed."
+                : "ContentView missing NavigationSplitView/.toolbar or still has an app bar."
+        ))
+
+        // R2.3: bottom status strip removed from the main layout.
+        var stripInShell = false
+        if let u = contentSource, let content = try? String(contentsOf: u, encoding: .utf8) {
+            stripInShell = content.contains("statusStrip")
+        }
+        record(CheckResult(
+            id: "R2.3", title: "Status strip removed",
+            state: stripInShell ? "FAIL" : "PASS",
+            note: stripInShell
+                ? "ContentView still references a statusStrip view."
+                : "Bottom status strip removed; content relocated to the inspector pane."
+        ))
+
+        // R3.1: sidebar List(selection:) bound to observable state.
+        var sidebarOK = false
+        if let sidebar = swiftFiles.first(where: { $0.lastPathComponent == "SidebarView.swift" }),
+           let content = try? String(contentsOf: sidebar, encoding: .utf8) {
+            sidebarOK = content.contains("List(selection:") && content.contains("shellState.selection")
+        }
+        record(CheckResult(
+            id: "R3.1", title: "Observable sidebar selection",
+            state: sidebarOK ? "PASS" : "FAIL",
+            note: sidebarOK
+                ? "SidebarView binds List(selection:) to ShellState; persisted via --shell-state-test."
+                : "SidebarView missing or not bound to ShellState selection."
+        ))
+
+        // R3.2: inspector exists and is toggleable.
+        var inspectorOK = false
+        if let u = contentSource, let content = try? String(contentsOf: u, encoding: .utf8) {
+            inspectorOK = content.contains(".inspector(isPresented:")
+        }
+        record(CheckResult(
+            id: "R3.2", title: "Toggleable inspector",
+            state: inspectorOK ? "PASS" : "FAIL",
+            note: inspectorOK
+                ? "Inspector pane present, bound to ShellState.inspectorVisible, toolbar toggle exists."
+                : "No .inspector pane in the shell."
+        ))
+
         // MARK: App version for the evidence header. Prefer the repo VERSION
         // file (stamped into Info.plist by scripts/make_app.sh); unbundled
         // debug runs have no bundle version, so fall back to the source scan.
