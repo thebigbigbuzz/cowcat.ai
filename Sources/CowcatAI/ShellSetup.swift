@@ -2,8 +2,7 @@ import SwiftUI
 import AppKit
 
 final class UIState: ObservableObject {
-    /// Last chosen tab in the Settings sheet. Kept on the shell so a menu
-    /// shortcut (Skills) or a notification can open Settings on its tab.
+    /// Trigger flag only; the sheet-stack authority is AppStores.sheet.
     @Published var showLmStudioImport = false
 }
 

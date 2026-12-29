@@ -80,6 +80,9 @@ struct RouterApprovalSheet: View {
                     if let approvedTopic { onUse(approvedTopic) }
                     dismiss()
                 }
+                // R6.1: plain Return must not approve; approval requires an
+                // explicit click or ⌘↩.
+                .keyboardShortcut(.return, modifiers: .command)
                 .accessibilityIdentifier("approval.use")
                 .disabled(approvedTopic == nil)
                 Button("Cancel") { dismiss() }

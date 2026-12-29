@@ -7052,4 +7052,47 @@ extension SelfTest {
         for f in failures { print("shell-state-test FAIL: \(f)") }
         return false
     }
+
+    /// U4 Task 6a (R6.1/R6.3): the sheet coordinator rejects a second
+    /// presentation while one is active, and the approval sheet's approve
+    /// button is ⌘↩-only (plain Return must not approve).
+    @MainActor
+    static func modalTest() -> Bool {
+        var failures: [String] = []
+        func check(_ cond: Bool, _ msg: String) {
+            if !cond { failures.append(msg) }
+        }
+
+        let stores = AppStores.shared
+        stores.dismissSheet()
+        check(stores.activeSheet == nil, "no sheet active initially")
+        check(stores.presentSheet(.lmStudioImport), "first sheet presents")
+        check(stores.activeSheet == .lmStudioImport, "active sheet recorded")
+        check(!stores.presentSheet(.routerApproval),
+              "second sheet rejected while one is active (R6.3)")
+        stores.dismissSheet()
+        check(stores.activeSheet == nil, "dismiss clears the active sheet")
+        check(stores.presentSheet(.routerApproval),
+              "sheet presents again after dismissal")
+        stores.dismissSheet()
+
+        // R6.1: the approval sheet source must not use .defaultAction and
+        // must bind ⌘↩ to the approve button.
+        let url = URL(fileURLWithPath: "Sources/CowcatAI/RouterApprovalSheet.swift")
+        if let content = try? String(contentsOf: url, encoding: .utf8) {
+            check(!content.contains(".keyboardShortcut(.defaultAction)"),
+                  "approval sheet has no .defaultAction (R6.1)")
+            check(content.contains(".keyboardShortcut(.return, modifiers: .command)"),
+                  "approve button is bound to ⌘↩ (R6.1)")
+        } else {
+            failures.append("could not read RouterApprovalSheet.swift")
+        }
+
+        if failures.isEmpty {
+            print("modal-test: OK")
+            return true
+        }
+        for f in failures { print("modal-test FAIL: \(f)") }
+        return false
+    }
 }

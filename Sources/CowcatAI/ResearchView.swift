@@ -85,9 +85,20 @@ struct ResearchView: View {
         .onChange(of: routerControl.sensitiveMode) { _, _ in
             enforceSensitiveDraft()
         }
-        .sheet(isPresented: $showApproval) {
+        // R6.3: the approval sheet goes through the shared sheet
+        // coordinator (AppStores) so it never stacks another sheet.
+        .sheet(isPresented: Binding(
+            get: { AppStores.shared.activeSheet == .routerApproval },
+            set: { if !$0 { AppStores.shared.dismissSheet() } }
+        )) {
             RouterApprovalSheet(taskSummary: draft.question) { topic in
                 draft.approvalTopic = topic
+            }
+        }
+        .onChange(of: showApproval) { _, shown in
+            if shown {
+                AppStores.shared.presentSheet(.routerApproval)
+                showApproval = false
             }
         }
         .onChange(of: draft.question) { _, _ in

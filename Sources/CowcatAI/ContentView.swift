@@ -108,9 +108,18 @@ struct ContentView: View {
               ? .system(size: MarkdownRenderer.baseSize, design: .monospaced)
               : .custom(fontPrefs.familyName, size: MarkdownRenderer.baseSize))
         .tint(AppTheme.accent)
-        .sheet(isPresented: $ui.showLmStudioImport) {
+        .sheet(isPresented: Binding(
+            get: { AppStores.shared.activeSheet == .lmStudioImport },
+            set: { if !$0 { AppStores.shared.dismissSheet() } }
+        )) {
             LmStudioImportView(workspaceURL: panes.primary.workspaceURL) {
                 panes.primary.loadIndex()
+            }
+        }
+        .onChange(of: ui.showLmStudioImport) { _, shown in
+            if shown {
+                AppStores.shared.presentSheet(.lmStudioImport)
+                ui.showLmStudioImport = false
             }
         }
         .task {

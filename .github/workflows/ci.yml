@@ -63,6 +63,9 @@ jobs:
       - name: Menu catalog selftest (U2)
         run: .build/debug/CowcatAI --menu-test
 
+      - name: Modal sheet selftest (U4)
+        run: .build/debug/CowcatAI --modal-test
+
       - name: Verify skill settings editing
         run: .build/debug/CowcatAI --skills-test
 
