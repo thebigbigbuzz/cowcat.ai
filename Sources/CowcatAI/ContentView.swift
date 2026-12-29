@@ -5,6 +5,7 @@ import AppKit
 /// shows an overlay scrollbar on hover or while scrolling.
 struct ContentView: View {
     @EnvironmentObject private var shellState: ShellState
+    @Environment(\.openWindow) private var openWindow
     @StateObject private var panes = PaneStore()
     @StateObject private var ui = UIState()
     @StateObject private var modelServer = LMSServerStore()
@@ -39,11 +40,11 @@ struct ContentView: View {
         case .chats:
             break
         case .modelServer:
-            ui.showModelServer = true
+            openWindow(id: ToolWindowID.modelServer)
         case .dataMining:
-            ui.showResearch = true
+            openWindow(id: ToolWindowID.research)
         case .dispatcher:
-            ui.showRouter = true
+            openWindow(id: ToolWindowID.router)
         case .skills, .markdown, .mobile, .remoteFiles:
             break
         }
@@ -69,19 +70,19 @@ struct ContentView: View {
                             .accessibilityIdentifier("toolbar.context")
                     }
                     ToolbarItemGroup(placement: .primaryAction) {
-                        Button { ui.showResearch = true } label: {
+                        Button { openWindow(id: ToolWindowID.research) } label: {
                             Label("Data Mining", systemImage: "binoculars.fill")
                         }
                         .help("Data Mining (Shift+Cmd+R)")
                         .keyboardShortcut("r", modifiers: [.shift, .command])
                         .accessibilityIdentifier("toolbar.research")
-                        Button { ui.showRouter = true } label: {
+                        Button { openWindow(id: ToolWindowID.router) } label: {
                             Label("Dispatcher", systemImage: "chart.bar.doc.horizontal")
                         }
                         .help("Dispatcher dashboard (Shift+Cmd+D)")
                         .keyboardShortcut("d", modifiers: [.shift, .command])
                         .accessibilityIdentifier("toolbar.dispatcher")
-                        Button { ui.showModelServer = true } label: {
+                        Button { openWindow(id: ToolWindowID.modelServer) } label: {
                             Label("Models", systemImage: "square.stack.3d.up")
                         }
                         .badge(modelServerBadgeText)
@@ -107,36 +108,9 @@ struct ContentView: View {
               ? .system(size: MarkdownRenderer.baseSize, design: .monospaced)
               : .custom(fontPrefs.familyName, size: MarkdownRenderer.baseSize))
         .tint(AppTheme.accent)
-        .sheet(isPresented: $ui.showMarkdown) {
-            MarkdownViewerView(workspace: panes.primary.workspaceURL)
-        }
         .sheet(isPresented: $ui.showLmStudioImport) {
             LmStudioImportView(workspaceURL: panes.primary.workspaceURL) {
                 panes.primary.loadIndex()
-            }
-        }
-        .sheet(isPresented: $ui.showModelServer) {
-            ModelServerView(chat: panes.primary, store: modelServer, panes: panes)
-        }
-        .sheet(isPresented: $ui.showMobile) {
-            MobileView(workspace: panes.primary.workspaceURL,
-                       workspaceIsLocal: panes.primary.activeWorkspace.isLocal)
-        }
-        .sheet(isPresented: $ui.showShortcuts) {
-            ShortcutsView()
-        }
-        .sheet(isPresented: $ui.showResearch) {
-            ResearchView(chat: panes.primary)
-        }
-        .sheet(isPresented: $ui.showRouter) {
-            RouterDashboardView()
-        }
-        .sheet(isPresented: $ui.showRemoteFiles) {
-            if let config = panes.primary.activeWorkspace.sshConfig {
-                RemoteWorkspaceView(config: config)
-            } else {
-                Text("Select an SSH workspace first")
-                    .padding(40)
             }
         }
         .task {
@@ -150,7 +124,7 @@ struct ContentView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .showMarkdownViewer)) { _ in
-            ui.showMarkdown = true
+            openWindow(id: ToolWindowID.markdown)
         }
         .onReceive(NotificationCenter.default.publisher(for: .showSkillsViewer)) { _ in
             // U2: Skills opens the Settings scene on the Skills pane.
@@ -158,22 +132,22 @@ struct ContentView: View {
             openSettingsScene()
         }
         .onReceive(NotificationCenter.default.publisher(for: .settingsOpenRemoteFiles)) { _ in
-            ui.showRemoteFiles = true
+            openWindow(id: ToolWindowID.remoteFiles)
         }
         .onReceive(NotificationCenter.default.publisher(for: .showModelServer)) { _ in
-            ui.showModelServer = true
+            openWindow(id: ToolWindowID.modelServer)
         }
         .onReceive(NotificationCenter.default.publisher(for: .showMobile)) { _ in
-            ui.showMobile = true
+            openWindow(id: ToolWindowID.mobile)
         }
         .onReceive(NotificationCenter.default.publisher(for: .showShortcuts)) { _ in
-            ui.showShortcuts = true
+            openWindow(id: ToolWindowID.shortcuts)
         }
         .onReceive(NotificationCenter.default.publisher(for: .showResearch)) { _ in
-            ui.showResearch = true
+            openWindow(id: ToolWindowID.research)
         }
         .onReceive(NotificationCenter.default.publisher(for: .showRouter)) { _ in
-            ui.showRouter = true
+            openWindow(id: ToolWindowID.router)
         }
         .onReceive(NotificationCenter.default.publisher(for: .newChat)) { note in
             // Only the window named by the command starts a new chat; a global

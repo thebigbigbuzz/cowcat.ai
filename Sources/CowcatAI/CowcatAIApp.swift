@@ -257,6 +257,161 @@ struct CowcatAIApp: App {
             SettingsRootView()
                 .environmentObject(shellState)
         }
+
+        // MARK: U3 Task 5a — tool windows (R1.1/R1.2/R1.3).
+        // macOS 14 `Window(_:id:)` gives native single-instance semantics.
+        // Only tool approval (RouterApprovalSheet) and the LM Studio import
+        // remain sheets (R1.4 allowlist).
+        ToolWindows()
+    }
+}
+
+/// The eight long-lived tool windows. Each declares its own minimum content
+/// size (R1.2) and is raised to the front when opened (R1.3 single instance).
+struct ToolWindows: Scene {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some Scene {
+        Window("Model Server — cowcat.ai", id: ToolWindowID.modelServer) {
+            ModelServerHostView()
+        }
+        .defaultSize(width: 760, height: 680)
+
+        Window("Data Mining — cowcat.ai", id: ToolWindowID.research) {
+            ResearchHostView()
+        }
+        .defaultSize(width: 900, height: 620)
+
+        Window("Dispatcher — cowcat.ai", id: ToolWindowID.router) {
+            RouterHostView()
+        }
+        .defaultSize(width: 820, height: 620)
+
+        Window("Keyboard Shortcuts — cowcat.ai", id: ToolWindowID.shortcuts) {
+            ShortcutsHostView()
+        }
+        .defaultSize(width: 560, height: 500)
+
+        Window("Skills — cowcat.ai", id: ToolWindowID.skills) {
+            SkillsHostView()
+        }
+        .defaultSize(width: 980, height: 640)
+
+        Window("Markdown Viewer — cowcat.ai", id: ToolWindowID.markdown) {
+            MarkdownHostView()
+        }
+        .defaultSize(width: 820, height: 560)
+
+        Window("Mobile Chat — cowcat.ai", id: ToolWindowID.mobile) {
+            MobileHostView()
+        }
+        .defaultSize(width: 560, height: 620)
+
+        Window("Remote Files — cowcat.ai", id: ToolWindowID.remoteFiles) {
+            RemoteFilesHostView()
+        }
+        .defaultSize(width: 960, height: 620)
+    }
+}
+
+/// Stable ids for the tool windows (R1.3: single instance per tool).
+enum ToolWindowID {
+    static let modelServer = "tool.modelServer"
+    static let research = "tool.research"
+    static let router = "tool.router"
+    static let shortcuts = "tool.shortcuts"
+    static let skills = "tool.skills"
+    static let markdown = "tool.markdown"
+    static let mobile = "tool.mobile"
+    static let remoteFiles = "tool.remoteFiles"
+
+    static let all: [String] = [
+        modelServer, research, router, shortcuts, skills, markdown,
+        mobile, remoteFiles,
+    ]
+}
+
+// MARK: - U3 host views
+// Each host owns the stores its tool needs (a Window scene has no ContentView
+// to borrow from) and raises itself to the front when opened.
+
+struct ModelServerHostView: View {
+    @StateObject private var chat = ChatModel()
+    @StateObject private var store = LMSServerStore()
+    @StateObject private var panes = PaneStore()
+    var body: some View {
+        ModelServerView(chat: chat, store: store, panes: panes)
+            .frame(minWidth: 680, minHeight: 620)
+            .accessibilityIdentifier("tool.modelServer")
+    }
+}
+
+struct ResearchHostView: View {
+    @StateObject private var chat = ChatModel()
+    var body: some View {
+        ResearchView(chat: chat)
+            .frame(minWidth: 850, minHeight: 580)
+            .accessibilityIdentifier("tool.research")
+    }
+}
+
+struct RouterHostView: View {
+    var body: some View {
+        RouterDashboardView()
+            .frame(minWidth: 760, minHeight: 580)
+            .accessibilityIdentifier("tool.router")
+    }
+}
+
+struct ShortcutsHostView: View {
+    var body: some View {
+        ShortcutsView()
+            .frame(minWidth: 520, minHeight: 460)
+            .accessibilityIdentifier("tool.shortcuts")
+    }
+}
+
+struct SkillsHostView: View {
+    @StateObject private var chat = ChatModel()
+    var body: some View {
+        SkillsView(workspaceURL: chat.workspaceURL, embedded: false)
+            .frame(minWidth: 940, minHeight: 600)
+            .accessibilityIdentifier("tool.skills")
+    }
+}
+
+struct MarkdownHostView: View {
+    @StateObject private var chat = ChatModel()
+    var body: some View {
+        MarkdownViewerView(workspace: chat.workspaceURL)
+            .frame(minWidth: 780, minHeight: 520)
+            .accessibilityIdentifier("tool.markdown")
+    }
+}
+
+struct MobileHostView: View {
+    @StateObject private var chat = ChatModel()
+    var body: some View {
+        MobileView(workspace: chat.workspaceURL,
+                   workspaceIsLocal: chat.activeWorkspace.isLocal)
+            .frame(minWidth: 520, minHeight: 560)
+            .accessibilityIdentifier("tool.mobile")
+    }
+}
+
+struct RemoteFilesHostView: View {
+    @StateObject private var chat = ChatModel()
+    var body: some View {
+        Group {
+            if let config = chat.activeWorkspace.sshConfig {
+                RemoteWorkspaceView(config: config)
+            } else {
+                Text("Select an SSH workspace first")
+                    .padding(40)
+            }
+        }
+        .frame(minWidth: 920, minHeight: 580)
+        .accessibilityIdentifier("tool.remoteFiles")
     }
 }
 

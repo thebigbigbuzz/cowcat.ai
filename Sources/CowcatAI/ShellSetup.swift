@@ -4,13 +4,6 @@ import AppKit
 final class UIState: ObservableObject {
     /// Last chosen tab in the Settings sheet. Kept on the shell so a menu
     /// shortcut (Skills) or a notification can open Settings on its tab.
-    @Published var showMarkdown = false
-    @Published var showRemoteFiles = false
-    @Published var showModelServer = false
-    @Published var showMobile = false
-    @Published var showShortcuts = false
-    @Published var showResearch = false
-    @Published var showRouter = false
     @Published var showLmStudioImport = false
 }
 
