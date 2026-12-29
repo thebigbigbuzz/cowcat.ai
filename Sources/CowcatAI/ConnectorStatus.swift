@@ -335,24 +335,17 @@ struct StatusStripView: View {
     }
 
     var body: some View {
-        // The inspector is a narrow right panel: the provider list is a
-        // vertical stack (one chip per row) so every provider fits without
-        // horizontal scrolling, and the groups stack with horizontal rules.
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                SensitiveModeButton(lan: chat.sensitiveLANSelected)
-                Spacer(minLength: 4)
-                Text("PROVIDERS")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
+        // Native sidebar rows: each provider, the sensitive toggle, and the
+        // telemetry are separate List rows so the system sidebar manages
+        // insets, row height, selection, and vertical rhythm. No inner
+        // PROVIDERS header, no inner Dividers, no custom insets.
+        VStack(alignment: .leading, spacing: 0) {
+            sensitiveRow
+            ForEach(connectors.statuses) { status in
+                ProviderStatusRow(status: status)
             }
-            horizontalRule
-            providerChips
-            horizontalRule
-            rightStats
+            telemetryRow
         }
-        .padding(.vertical, 4)
-        .frame(maxWidth: .infinity, alignment: .leading)
         .task {
             await refresh()
             while !Task.isCancelled {
@@ -389,31 +382,39 @@ struct StatusStripView: View {
         Divider()
     }
 
-    /// Mac-standard provider rows: one sidebar-style row per provider — an
-    /// SF Symbol status icon (two-channel: shape carries availability, colour
-    /// carries state) plus the provider name in the system label font. No
-    /// amber capsule; this matches the rest of the sidebar.
-    private var providerChips: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            ForEach(connectors.statuses) { status in
-                ProviderStatusRow(status: status)
-            }
+    /// Sensitive mode as a standard borderless toggle row, matching the
+    /// sidebar's quiet controls instead of a coloured capsule.
+    private var sensitiveRow: some View {
+        Toggle(isOn: Binding(
+            get: { RouterControlSettings.shared.sensitiveMode },
+            set: { RouterControlSettings.shared.sensitiveMode = $0 }
+        )) {
+            Label(chat.sensitiveLANSelected ? "Sensitive · LAN" : "Sensitive",
+                  systemImage: "lock.shield")
         }
+        .toggleStyle(.switch)
+        .controlSize(.small)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 3)
+        .help(RouterControlSettings.shared.sensitiveMode
+              ? "Sensitive on: WAN blocked; prompts stay local. Click to turn off."
+              : "Sensitive off: WAN allowed. Click to turn on.")
     }
 
-    private var rightStats: some View {
+    /// Telemetry as a compact row: context meter and cloud cap, with the
+    /// memory badge when a model is loaded. No .fixedSize() horizontal bar;
+    /// it wraps within the sidebar width.
+    private var telemetryRow: some View {
         HStack(spacing: 8) {
-            // Telemetry: context use + cloud cap. Metadata (memory) follows
-            // after a rule so the strip reads as controls | providers |
-            // telemetry | metadata.
             contextMeter
             cloudContextMenu
             if ModelMemoryBadge.shouldShow(loaded: modelServer.loaded) {
-                verticalRule
                 ModelMemoryBadge(server: modelServer)
             }
         }
-        .fixedSize()
+        .padding(.horizontal, 10)
+        .padding(.vertical, 3)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// Small pulldown that caps the context sent to cloud models. It changes
@@ -529,37 +530,39 @@ struct StatusStripView: View {
 private struct ProviderStatusRow: View {
     let status: ConnectorStatus
 
-    private var statusIcon: some View {
-        Group {
-            if status.blocked {
-                Image(systemName: "nosign")
-                    .foregroundStyle(AppTheme.danger)
-            } else if status.available {
-                Image(systemName: status.active
-                      ? "checkmark.circle.fill" : "checkmark.circle")
-                    .foregroundStyle(status.active ? AppTheme.ok
-                                                   : AppTheme.textSecondary)
-            } else {
-                Image(systemName: "circle")
-                    .foregroundStyle(AppTheme.danger)
-            }
+    private var statusIconName: String {
+        if status.blocked { return "nosign" }
+        if status.available {
+            return status.active ? "checkmark.circle.fill" : "checkmark.circle"
         }
-        .font(.system(size: 11, weight: .semibold))
-        .frame(width: 14, height: 14)
+        return "circle"
+    }
+
+    private var statusIconColor: Color {
+        if status.blocked { return AppTheme.danger }
+        if status.available {
+            return status.active ? AppTheme.ok : Color.secondary
+        }
+        return AppTheme.danger
     }
 
     var body: some View {
-        HStack(spacing: 6) {
-            statusIcon
+        // Standard sidebar row: Label keeps the icon-to-text baseline and
+        // leading alignment matching the Tools rows above; default body
+        // typography and Dynamic Type instead of a hardcoded 11pt.
+        Label {
             Text(status.short)
-                .font(.system(size: 11))
                 .foregroundStyle(status.active ? Color.primary
                                                : Color.secondary)
-                .lineLimit(1)
-            Spacer(minLength: 0)
+        } icon: {
+            Image(systemName: statusIconName)
+                .foregroundStyle(statusIconColor)
         }
-        .padding(.horizontal, 2)
-        .padding(.vertical, 1)
+        .imageScale(.small)
+        .lineLimit(1)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 3)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityLabel("\(status.short): \(status.blocked ? "blocked by Sensitive mode" : (status.available ? (status.active ? "available, active" : "available") : "unavailable"))")
     }

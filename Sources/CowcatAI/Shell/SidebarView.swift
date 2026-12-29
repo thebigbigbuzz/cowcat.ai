@@ -40,8 +40,6 @@ struct SidebarView: View {
             // telemetry in one vertical column that scrolls with the List.
             Section("Status") {
                 StatusStripView(chat: chat, modelServer: modelServer, panes: panes)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 8, trailing: 12))
-                    .listRowSeparator(.hidden)
             }
         }
         .listStyle(.sidebar)
