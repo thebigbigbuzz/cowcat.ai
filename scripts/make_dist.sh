@@ -100,7 +100,11 @@ if [ "$SIGNED" = "1" ]; then
   # The first sweep ran before Developer ID signing, so it could not see the
   # release certificate's legal name. Re-scan the exact signed bundle that ships
   # (allow-list the Developer ID name via COWCAT_ALLOWED_SIGNING_IDENTITIES).
-  ./scripts/scan_release_privacy.py "$STAGE/Applications/cowcat.ai.app"
+  # The signed staged bundle carries the Developer ID Application certificate,
+  # so forward the allow-list explicitly; the env var alone is not exported
+  # into this subshell's scan.
+  ./scripts/scan_release_privacy.py "$STAGE/Applications/cowcat.ai.app" \
+    ${COWCAT_ALLOWED_SIGNING_IDENTITIES:+--allow-signing-identity "$COWCAT_ALLOWED_SIGNING_IDENTITIES"}
 fi
 
 PKG_SIGN_ARGS=()
