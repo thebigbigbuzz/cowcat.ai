@@ -343,8 +343,8 @@ struct StatusStripView: View {
                 SensitiveModeButton(lan: chat.sensitiveLANSelected)
                 Spacer(minLength: 4)
                 Text("PROVIDERS")
-                    .font(AppTheme.Text.microStrong)
-                    .foregroundStyle(AppTheme.textTertiary)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
             }
             horizontalRule
             providerChips
@@ -353,7 +353,6 @@ struct StatusStripView: View {
         }
         .padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AppTheme.surface)
         .task {
             await refresh()
             while !Task.isCancelled {
@@ -384,19 +383,20 @@ struct StatusStripView: View {
             .fixedSize()
     }
 
-    /// Horizontal separator between the stacked groups in the vertical
-    /// inspector layout.
+    /// Horizontal separator between the stacked groups, matching the macOS
+    /// sidebar's system Divider.
     private var horizontalRule: some View {
-        Rectangle()
-            .fill(AppTheme.separator)
-            .frame(height: 1)
+        Divider()
     }
 
+    /// Mac-standard provider rows: one sidebar-style row per provider — an
+    /// SF Symbol status icon (two-channel: shape carries availability, colour
+    /// carries state) plus the provider name in the system label font. No
+    /// amber capsule; this matches the rest of the sidebar.
     private var providerChips: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 2) {
             ForEach(connectors.statuses) { status in
-                ConnectorChip(status: status)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                ProviderStatusRow(status: status)
             }
         }
     }
@@ -518,5 +518,49 @@ struct StatusStripView: View {
 
     private func refresh() async {
         await connectors.refresh(chat: chat, modelServer: modelServer, panes: panes)
+    }
+}
+
+/// A single provider row in the sidebar's Status section, styled to the
+/// macOS sidebar convention: a status SF Symbol whose *shape* encodes
+/// availability (filled = available, ring = unavailable, crossed = blocked)
+/// and whose *colour* encodes state, beside the provider name in the system
+/// label font. Active providers use primary text; inactive use secondary.
+private struct ProviderStatusRow: View {
+    let status: ConnectorStatus
+
+    private var statusIcon: some View {
+        Group {
+            if status.blocked {
+                Image(systemName: "nosign")
+                    .foregroundStyle(AppTheme.danger)
+            } else if status.available {
+                Image(systemName: status.active
+                      ? "checkmark.circle.fill" : "checkmark.circle")
+                    .foregroundStyle(status.active ? AppTheme.ok
+                                                   : AppTheme.textSecondary)
+            } else {
+                Image(systemName: "circle")
+                    .foregroundStyle(AppTheme.danger)
+            }
+        }
+        .font(.system(size: 11, weight: .semibold))
+        .frame(width: 14, height: 14)
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            statusIcon
+            Text(status.short)
+                .font(.system(size: 11))
+                .foregroundStyle(status.active ? Color.primary
+                                               : Color.secondary)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 2)
+        .padding(.vertical, 1)
+        .contentShape(Rectangle())
+        .accessibilityLabel("\(status.short): \(status.blocked ? "blocked by Sensitive mode" : (status.available ? (status.active ? "available, active" : "available") : "unavailable"))")
     }
 }
