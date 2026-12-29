@@ -6,6 +6,8 @@ import SwiftUI
 struct SidebarView: View {
     @ObservedObject var shellState: ShellState
     @ObservedObject var modelServer: LMSServerStore
+    @ObservedObject var chat: ChatModel
+    @ObservedObject var panes: PaneStore
     let onSelectTool: (ShellState.ShellSelection) -> Void
 
     var body: some View {
@@ -31,6 +33,15 @@ struct SidebarView: View {
                         systemImage: "iphone")
                 toolRow(.remoteFiles, title: "Remote Files",
                         systemImage: "folder.badge.gearshape")
+            }
+
+            // The status strip moved out of the right inspector into the
+            // sidebar, under Tools: provider list, sensitive mode, and
+            // telemetry in one vertical column that scrolls with the List.
+            Section("Status") {
+                StatusStripView(chat: chat, modelServer: modelServer, panes: panes)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 8, trailing: 12))
+                    .listRowSeparator(.hidden)
             }
         }
         .listStyle(.sidebar)

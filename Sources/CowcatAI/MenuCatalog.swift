@@ -30,14 +30,11 @@ enum MenuCommandCatalog {
         // U2 additions (R4.2 View menu):
         Entry(id: "toggleSidebar", title: "Toggle Sidebar", key: "s",
               modifiers: "control+command"),
-        Entry(id: "toggleInspector", title: "Toggle Inspector", key: "i",
-              modifiers: "command+option"),
     ]
 
     /// Toolbar accessibility identifiers that must have a catalog entry.
     static let toolbarActionIDs: [String] = [
         "toolbar.research", "toolbar.dispatcher", "toolbar.models",
-        "toolbar.inspector",
     ]
 
     static func duplicates() -> [Entry] {
@@ -76,7 +73,6 @@ extension MenuCommandCatalog {
             "toolbar.research": "research",
             "toolbar.dispatcher": "dispatcher",
             "toolbar.models": "modelServer",
-            "toolbar.inspector": "toggleInspector",
         ]
         for tid in toolbarActionIDs {
             let cat = toolbarToCatalog[tid]

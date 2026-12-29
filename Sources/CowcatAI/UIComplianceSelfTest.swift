@@ -169,17 +169,22 @@ enum UIComplianceSelfTest {
                 : "SidebarView missing or not bound to ShellState selection."
         ))
 
-        // R3.2: inspector exists and is toggleable.
-        var inspectorOK = false
-        if let u = contentSource, let content = try? String(contentsOf: u, encoding: .utf8) {
-            inspectorOK = content.contains(".inspector(isPresented:")
+        // R3.2 (revised 2026-12-29): the status strip moved out of the right
+        // inspector into the sidebar under Tools, so the requirement is now
+        // "status content reachable in the sidebar" — the sidebar hosts the
+        // StatusStripView in a Status section.
+        var sidebarStatusOK = false
+        if let u = swiftFiles.first(where: { $0.lastPathComponent == "SidebarView.swift" }),
+           let content = try? String(contentsOf: u, encoding: .utf8) {
+            sidebarStatusOK = content.contains("StatusStripView")
+                && content.contains("Section(\"Status\")")
         }
         record(CheckResult(
-            id: "R3.2", title: "Toggleable inspector",
-            state: inspectorOK ? "PASS" : "FAIL",
-            note: inspectorOK
-                ? "Inspector pane present, bound to ShellState.inspectorVisible, toolbar toggle exists."
-                : "No .inspector pane in the shell."
+            id: "R3.2", title: "Status content in the sidebar",
+            state: sidebarStatusOK ? "PASS" : "FAIL",
+            note: sidebarStatusOK
+                ? "The status strip (provider list, sensitive mode, telemetry) is hosted in the sidebar's Status section under Tools, scrolling with the List."
+                : "Sidebar does not host the status strip."
         ))
 
         // MARK: 6. U2 R4/R5 structural checks (landed 2026-12-28).
