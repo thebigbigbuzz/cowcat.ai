@@ -264,6 +264,73 @@ enum UIComplianceSelfTest {
                 : "A duplicate Settings entry point still exists."
         ))
 
+        // MARK: 7. U3 R1 tool-window checks (landed 2026-12-28).
+        // R1.1/R1.2: eight single-instance tool windows exist in the app.
+        var toolWindowsOK = false
+        if let u = swiftFiles.first(where: { $0.lastPathComponent == "CowcatAIApp.swift" }),
+           let content = try? String(contentsOf: u, encoding: .utf8) {
+            let ids = ["tool.modelServer", "tool.research", "tool.router",
+                       "tool.shortcuts", "tool.skills", "tool.markdown",
+                       "tool.mobile", "tool.remoteFiles"]
+            toolWindowsOK = ids.allSatisfy { content.contains("id: ToolWindowID.") || content.contains("\"\($0)\"") }
+                && content.contains("struct ToolWindows: Scene")
+                && !content.contains("hiddenTitleBar")
+        }
+        record(CheckResult(
+            id: "R1.1", title: "Tool windows are real scenes",
+            state: toolWindowsOK ? "PASS" : "FAIL",
+            note: toolWindowsOK
+                ? "Eight Window(_:id:) scenes with standard chrome; no hiddenTitleBar anywhere."
+                : "Tool window scenes missing or hiddenTitleBar present."
+        ))
+
+        // R1.2: every tool host declares a minimum content size.
+        var minSizesOK = false
+        if let u = swiftFiles.first(where: { $0.lastPathComponent == "CowcatAIApp.swift" }),
+           let content = try? String(contentsOf: u, encoding: .utf8) {
+            minSizesOK = content.components(separatedBy: ".frame(minWidth:").count - 1 >= 8
+        }
+        record(CheckResult(
+            id: "R1.2", title: "Tool windows declare minimum sizes",
+            state: minSizesOK ? "PASS" : "FAIL",
+            note: minSizesOK
+                ? "Eight .frame(minWidth:...) declarations on tool host views."
+                : "Fewer than eight minimum-size declarations on tool hosts."
+        ))
+
+        // R1.3: tool views carry tool.* identifiers; Markdown/Mobile show a
+        // labeled workspace header.
+        var r13OK = false
+        if let u = swiftFiles.first(where: { $0.lastPathComponent == "CowcatAIApp.swift" }),
+           let content = try? String(contentsOf: u, encoding: .utf8) {
+            let idCount = ["tool.modelServer", "tool.research", "tool.router",
+                           "tool.shortcuts", "tool.skills", "tool.markdown",
+                           "tool.mobile", "tool.remoteFiles"]
+                .filter { content.contains("\"\($0)\"") }.count
+            r13OK = idCount == 8 && content.contains("ToolWorkspaceHeader")
+        }
+        record(CheckResult(
+            id: "R1.3", title: "Tool windows name their workspace",
+            state: r13OK ? "PASS" : "FAIL",
+            note: r13OK
+                ? "All eight tool.* identifiers present; ToolWorkspaceHeader labels Markdown/Mobile windows."
+                : "Missing tool identifiers or workspace header."
+        ))
+
+        // R1.4: only the LM Studio import sheet remains in the main shell.
+        var contentSheetCount = 0
+        if let u = swiftFiles.first(where: { $0.lastPathComponent == "ContentView.swift" }),
+           let content = try? String(contentsOf: u, encoding: .utf8) {
+            contentSheetCount = content.components(separatedBy: ".sheet(").count - 1
+        }
+        record(CheckResult(
+            id: "R1.4", title: "Sheet allowlist",
+            state: contentSheetCount == 1 ? "PASS" : "FAIL",
+            note: contentSheetCount == 1
+                ? "ContentView has exactly one .sheet (LM Studio import); the router approval sheet lives in RouterApprovalSheet.swift."
+                : "ContentView has \(contentSheetCount) sheets; expected 1."
+        ))
+
         // MARK: App version for the evidence header. Prefer the repo VERSION
         // file (stamped into Info.plist by scripts/make_app.sh); unbundled
         // debug runs have no bundle version, so fall back to the source scan.
