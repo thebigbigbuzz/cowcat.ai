@@ -3,6 +3,18 @@ import SwiftUI
 /// One bottom-strip indicator. Its id is a `ModelClass.id`, so the strip and
 /// the model picker share one per-provider taxonomy (local, lan, gemini,
 /// huggingface, openrouter, nvidia, groq, …).
+/// Connection state for a provider row, derived from the dispatcher's
+/// probe + key + model data. The sidebar colours the status icon by this
+/// three-way rule (user spec 2026-12-29): .ok = connected and the API is
+/// healthy with models available (green); .limited = connected but the API
+/// is degraded, rate-limited, or has no selectable models yet (yellow);
+/// .noAPI = no key, disabled, blocked, or unreachable (red).
+enum ConnectorState {
+    case ok
+    case limited
+    case noAPI
+}
+
 struct ConnectorStatus: Identifiable {
     let id: String
     let label: String
@@ -15,6 +27,24 @@ struct ConnectorStatus: Identifiable {
     let checkedAt: Date
     /// WAN provider blocked by Sensitive mode (distinct from merely unavailable).
     var blocked: Bool = false
+
+    /// Three-way connection state for the sidebar's status icon.
+    var connectionState: ConnectorState {
+        if blocked { return .noAPI }
+        if let error, !error.isEmpty {
+            // A probe failure or missing key is a hard "no API"; anything
+            // else (rate limit, no models yet) is "limited".
+            let lower = error.lowercased()
+            if lower.contains("no api key") || lower.contains("no key")
+                || lower.contains("probe:") || lower.contains("disabled")
+                || lower.contains("hidden") {
+                return .noAPI
+            }
+            return .limited
+        }
+        if available { return .ok }
+        return .noAPI
+    }
 
     var tooltip: String {
         var lines = [label]
@@ -531,25 +561,30 @@ private struct ProviderStatusRow: View {
     let status: ConnectorStatus
 
     private var statusIconName: String {
-        if status.blocked { return "nosign" }
-        if status.available {
-            return status.active ? "checkmark.circle.fill" : "checkmark.circle"
+        // Three-way shape cue so state never depends on colour alone:
+        // filled checkmark = connected + API ok, half-filled/triangle =
+        // limited, crossed circle = no API.
+        switch status.connectionState {
+        case .ok: return "checkmark.circle.fill"
+        case .limited: return "exclamationmark.triangle.fill"
+        case .noAPI: return "xmark.circle"
         }
-        return "circle"
     }
 
     private var statusIconColor: Color {
-        if status.blocked { return AppTheme.danger }
-        if status.available {
-            return status.active ? AppTheme.ok : Color.secondary
+        switch status.connectionState {
+        case .ok: return AppTheme.ok
+        case .limited: return AppTheme.warn
+        case .noAPI: return AppTheme.danger
         }
-        return AppTheme.danger
     }
 
     var body: some View {
-        // Standard sidebar row: Label keeps the icon-to-text baseline and
-        // leading alignment matching the Tools rows above; default body
-        // typography and Dynamic Type instead of a hardcoded 11pt.
+        // Aligned with the Tools rows above: same Label construction, no
+        // extra padding, no .imageScale override, so the icon and text share
+        // the system sidebar's baseline and leading edge. Only the status
+        // icon carries the three-way connection colour; the name stays
+        // primary/secondary like the Tools rows.
         Label {
             Text(status.short)
                 .foregroundStyle(status.active ? Color.primary
@@ -558,12 +593,7 @@ private struct ProviderStatusRow: View {
             Image(systemName: statusIconName)
                 .foregroundStyle(statusIconColor)
         }
-        .imageScale(.small)
         .lineLimit(1)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 3)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
-        .accessibilityLabel("\(status.short): \(status.blocked ? "blocked by Sensitive mode" : (status.available ? (status.active ? "available, active" : "available") : "unavailable"))")
+            .accessibilityLabel("\(status.short): \(status.blocked ? "blocked by Sensitive mode" : (status.available ? "available" : "unavailable"))")
     }
 }
