@@ -2,10 +2,8 @@ import SwiftUI
 import AppKit
 
 final class UIState: ObservableObject {
-    @Published var showSettings = false
     /// Last chosen tab in the Settings sheet. Kept on the shell so a menu
     /// shortcut (Skills) or a notification can open Settings on its tab.
-    @Published var settingsTab: SettingsTab = .general
     @Published var showMarkdown = false
     @Published var showRemoteFiles = false
     @Published var showModelServer = false

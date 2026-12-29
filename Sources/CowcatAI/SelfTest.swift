@@ -7026,6 +7026,15 @@ extension SelfTest {
         check(reopened.sidebarColumnVisible == state.sidebarColumnVisible,
               "sidebar should persist")
 
+        // U2: Settings pane selection persists and defaults to .general.
+        let freshState = ShellState(defaults: store)
+        check(freshState.selectedSettingsTab == state.selectedSettingsTab,
+              "selectedSettingsTab should persist")
+        state.selectedSettingsTab = .skills
+        let skillsReload = ShellState(defaults: store)
+        check(skillsReload.selectedSettingsTab == .skills,
+              "selectedSettingsTab should round-trip")
+
         // Reset restores defaults and clears storage.
         state.reset()
         check(state.selection == nil, "reset clears selection")
@@ -7033,6 +7042,8 @@ extension SelfTest {
         check(state.sidebarColumnVisible == true, "reset shows sidebar")
         let afterReset = ShellState(defaults: store)
         check(afterReset.selection == nil, "reset clears persisted selection")
+        check(afterReset.selectedSettingsTab == .general,
+              "reset restores the General settings pane")
 
         if failures.isEmpty {
             print("shell-state-test: OK")

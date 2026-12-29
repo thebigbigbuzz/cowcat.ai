@@ -4,9 +4,9 @@ import AppKit
 /// MTKView subclass that forwards scroll-wheel events to the renderer and
 /// shows an overlay scrollbar on hover or while scrolling.
 struct ContentView: View {
+    @EnvironmentObject private var shellState: ShellState
     @StateObject private var panes = PaneStore()
     @StateObject private var ui = UIState()
-    @EnvironmentObject private var shellState: ShellState
     @StateObject private var modelServer = LMSServerStore()
     @StateObject private var discovery = DiscoveryStore()
     @ObservedObject private var fontPrefs = FontPreferences.shared
@@ -55,7 +55,7 @@ struct ContentView: View {
                         onSelectTool: handleSidebarSelection)
         } detail: {
             ChatPaneView(chat: panes.primary, panes: panes,
-                         onManageWorkspaces: { ui.showSettings = true })
+                         onManageWorkspaces: { openSettingsScene() })
                 .inspector(isPresented: $shellState.inspectorVisible) {
                     InspectorPaneView(chat: panes.primary,
                                       modelServer: modelServer, panes: panes)
@@ -93,11 +93,6 @@ struct ContentView: View {
                         }
                         .help("Toggle Inspector")
                         .accessibilityIdentifier("toolbar.inspector")
-                        Button { ui.showSettings = true } label: {
-                            Label("Settings", systemImage: "gearshape")
-                        }
-                        .help("Settings")
-                        .accessibilityIdentifier("toolbar.settings")
                     }
                 }
         }
@@ -112,20 +107,6 @@ struct ContentView: View {
               ? .system(size: MarkdownRenderer.baseSize, design: .monospaced)
               : .custom(fontPrefs.familyName, size: MarkdownRenderer.baseSize))
         .tint(AppTheme.accent)
-        .sheet(isPresented: $ui.showSettings) {
-            SettingsView(panes: panes, discovery: discovery,
-                         tab: $ui.settingsTab) { tool in
-                // Sheets cannot stack: close Settings, then open the tool.
-                ui.showSettings = false
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                    switch tool {
-                    case .markdown: ui.showMarkdown = true
-                    case .shortcuts: ui.showShortcuts = true
-                    case .remoteFiles: ui.showRemoteFiles = true
-                    }
-                }
-            }
-        }
         .sheet(isPresented: $ui.showMarkdown) {
             MarkdownViewerView(workspace: panes.primary.workspaceURL)
         }
@@ -168,15 +149,16 @@ struct ContentView: View {
                 await discovery.scan()
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .showSettingsSheet)) { _ in
-            ui.showSettings = true
-        }
         .onReceive(NotificationCenter.default.publisher(for: .showMarkdownViewer)) { _ in
             ui.showMarkdown = true
         }
         .onReceive(NotificationCenter.default.publisher(for: .showSkillsViewer)) { _ in
-            ui.settingsTab = .skills
-            ui.showSettings = true
+            // U2: Skills opens the Settings scene on the Skills pane.
+            shellState.selectedSettingsTab = .skills
+            openSettingsScene()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .settingsOpenRemoteFiles)) { _ in
+            ui.showRemoteFiles = true
         }
         .onReceive(NotificationCenter.default.publisher(for: .showModelServer)) { _ in
             ui.showModelServer = true
@@ -205,6 +187,15 @@ struct ContentView: View {
             NSApplication.shared.setActivationPolicy(.regular)
             NSApplication.shared.activate(ignoringOtherApps: true)
         }
+    }
+
+    /// U2: open the Settings scene (R4.3 single entry point). macOS 14 uses
+    /// showSettingsWindow:; older selectors are tried as a fallback.
+    private func openSettingsScene() {
+        if NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil) {
+            return
+        }
+        NSApp.sendAction(Selector(("showSettings:")), to: nil, from: nil)
     }
 
     /// First-launch environment check. LM Studio is optional (models can come

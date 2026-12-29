@@ -20,20 +20,16 @@ enum SettingsTool {
 }
 
 /// Tabs in the Settings sheet, one per section group.
+/// U2 Task 4a (R5.2): six panes. API keys stay inside Models and the
+/// workspace list inside General (unchanged). Memory folded into
+/// Connectors; Version folded into General (both remain reachable).
 enum SettingsTab: String, CaseIterable, Identifiable {
-    // Eight tabs. API keys live inside Models (they are provider credentials for
-    // the same models), and the workspace list lives inside General (it is the
-    // same "where does this app work" question as the folder row). Memory has
-    // its own tab because it is a first-class surface for agents. Connectors
-    // holds service integrations such as Google Drive.
     case general = "General"
     case models = "Models"
     case connectors = "Connectors"
     case dispatcher = "Dispatcher"
     case tools = "Tools"
     case skills = "Skills"
-    case memory = "Memory"
-    case version = "Version"
 
     var id: String { rawValue }
 }
@@ -603,10 +599,10 @@ struct SettingsView: View {
                     SkillsView(workspaceURL: chat.workspaceURL, embedded: true)
                         .frame(height: 512)
                     }
-                    if tab == .memory {
+                    if tab == .connectors {
                     MemorySettingsView()
                     }
-                    if tab == .version {
+                    if tab == .general {
                     versionPane
                     }
                 }
@@ -895,4 +891,63 @@ private struct PaneSizePicker: View {
         .accessibilityLabel(label)
         .accessibilityIdentifier(identifier)
     }
+}
+
+// MARK: - U2 Task 4a: real Settings scene host (R5.1, R5.3)
+
+/// Host for the `Settings` scene. Owns its stores (the scene has no
+/// ContentView) and binds the pane selection to persisted ShellState.
+/// Tool buttons post the same notifications the menu bar uses, so opening
+/// a tool from Settings works without a UIState (R5.4: no nested sheets).
+struct SettingsRootView: View {
+    @EnvironmentObject private var shellState: ShellState
+    @StateObject private var panes = PaneStore()
+    @StateObject private var discovery = DiscoveryStore()
+
+    var body: some View {
+        TabView(selection: $shellState.selectedSettingsTab) {
+            ForEach(SettingsTab.allCases) { tab in
+                SettingsView(
+                    panes: panes,
+                    discovery: discovery,
+                    tab: .constant(tab)
+                ) { tool in
+                    switch tool {
+                    case .markdown:
+                        NotificationCenter.default.post(name: .showMarkdownViewer,
+                                                        object: nil)
+                    case .shortcuts:
+                        NotificationCenter.default.post(name: .showShortcuts,
+                                                        object: nil)
+                    case .remoteFiles:
+                        // Remote Files has no notification of its own; the
+                        // main window's UIState flag is reached through the
+                        // settings-remote-files notification added in U2.
+                        NotificationCenter.default.post(
+                            name: .settingsOpenRemoteFiles, object: nil)
+                    }
+                }
+                .tabItem { Label(tab.rawValue, systemImage: iconName(for: tab)) }
+                .tag(tab)
+            }
+        }
+        .frame(width: 720, height: 560)
+    }
+
+    private func iconName(for tab: SettingsTab) -> String {
+        switch tab {
+        case .general: return "gearshape"
+        case .models: return "cpu"
+        case .connectors: return "cable.connector"
+        case .dispatcher: return "point.3.connected.trianglepath.dotted"
+        case .tools: return "wrench.and.screwdriver"
+        case .skills: return "sparkles"
+        }
+    }
+}
+
+extension Notification.Name {
+    /// U2: Settings scene asks the main window to open Remote Files.
+    static let settingsOpenRemoteFiles = Notification.Name(
+        "cowcat.ai.SettingsOpenRemoteFiles")
 }

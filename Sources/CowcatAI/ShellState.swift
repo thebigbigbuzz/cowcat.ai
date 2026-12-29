@@ -76,12 +76,18 @@ final class ShellState: ObservableObject {
         didSet { defaults.set(sidebarColumnVisible, forKey: Keys.sidebar) }
     }
 
+    /// U2 Task 4a (R5.3): last Settings pane, restored across launches.
+    @Published var selectedSettingsTab: SettingsTab {
+        didSet { defaults.set(selectedSettingsTab.rawValue, forKey: Keys.settingsTab) }
+    }
+
     private let defaults: ShellStateDefaultsStore
 
     private enum Keys {
         static let selection = "shell.selection"
         static let inspector = "shell.inspector"
         static let sidebar = "shell.sidebar"
+        static let settingsTab = "shell.settingsTab"
     }
 
     init(defaults: ShellStateDefaultsStore = UserDefaults.standard) {
@@ -101,6 +107,12 @@ final class ShellState: ObservableObject {
             defaults.object(forKey: Keys.sidebar) != nil
             ? defaults.bool(forKey: Keys.sidebar)
             : true
+        if let raw = defaults.string(forKey: Keys.settingsTab),
+           let tab = SettingsTab(rawValue: raw) {
+            self.selectedSettingsTab = tab
+        } else {
+            self.selectedSettingsTab = .general
+        }
     }
 
     func select(_ s: ShellSelection?) {
@@ -119,6 +131,8 @@ final class ShellState: ObservableObject {
         selection = nil
         inspectorVisible = false
         sidebarColumnVisible = true
+        selectedSettingsTab = .general
+        defaults.removeObject(forKey: Keys.settingsTab)
         defaults.removeObject(forKey: Keys.selection)
         defaults.removeObject(forKey: Keys.inspector)
         defaults.removeObject(forKey: Keys.sidebar)

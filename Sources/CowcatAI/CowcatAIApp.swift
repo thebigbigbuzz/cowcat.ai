@@ -242,6 +242,13 @@ struct CowcatAIApp: App {
         .commands {
             CowcatCommands()
         }
+
+        // U2 Task 4a (R5.1): real Settings scene; the standard App-menu
+        // Settings… item at ⌘, is the single entry point (R4.3).
+        Settings {
+            SettingsRootView()
+                .environmentObject(shellState)
+        }
     }
 }
 
@@ -272,10 +279,8 @@ struct CowcatCommands: Commands {
             .keyboardShortcut("t", modifiers: .command)
         }
         CommandGroup(after: .newItem) {
-            Button("Settings...") {
-                NotificationCenter.default.post(name: .showSettingsSheet, object: nil)
-            }
-            .keyboardShortcut(",", modifiers: .command)
+            // U2: the custom Settings... button is gone; the Settings scene
+            // provides the standard App-menu item at ⌘, (R4.3).
             Button("Markdown Viewer...") {
                 NotificationCenter.default.post(name: .showMarkdownViewer, object: nil)
             }
