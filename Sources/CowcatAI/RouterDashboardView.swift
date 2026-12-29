@@ -146,7 +146,6 @@ struct RouterDashboardView: View {
         .frame(minWidth: 760, minHeight: 580)
         .background(AppTheme.surface)
         .foregroundStyle(AppTheme.textPrimary)
-        .preferredColorScheme(.dark)
         .tint(AppTheme.accent)
         // Poll while the sheet is open: the dashboard used to load once and
         // then sit stale while jobs ran. Cadence follows the work: a few

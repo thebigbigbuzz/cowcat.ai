@@ -120,7 +120,6 @@ struct ModelServerView: View {
         .frame(minWidth: 680, minHeight: 620)
         .background(AppTheme.surface)
         .foregroundStyle(AppTheme.textPrimary)
-        .preferredColorScheme(.dark)
         .task {
             await store.refreshAll()
             while !Task.isCancelled {

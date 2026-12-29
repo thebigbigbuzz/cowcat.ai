@@ -71,7 +71,6 @@ struct ShortcutsView: View {
         .frame(minWidth: 520, minHeight: 460)
         .background(AppTheme.surface)
         .foregroundStyle(AppTheme.textPrimary)
-        .preferredColorScheme(.dark)
         .tint(AppTheme.accent)
     }
 }

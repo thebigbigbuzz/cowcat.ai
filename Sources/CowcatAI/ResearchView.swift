@@ -74,7 +74,6 @@ struct ResearchView: View {
         .frame(minWidth: 940, minHeight: 620)
         .background(AppTheme.surface)
         .foregroundStyle(AppTheme.textPrimary)
-        .preferredColorScheme(.dark)
         .tint(AppTheme.accent)
         .task {
             enforceSensitiveDraft()
