@@ -16,7 +16,7 @@ excluded from ownership planning but listed for completeness.
 
 | # | Object | File | Pattern | Current owner | U1/U4 owner (PENDING) |
 | --- | --- | --- | --- | --- | --- |
-| 1 | `ContentView.Coordinator` | ContentView.swift:2743 | `@unchecked Sendable` | NSViewRepresentable coordinator, main-actor only | PENDING — fold into shell view-model |
+| 1 | `ContentView.Coordinator` | ContentView.swift (WindowTabbingAccessor coordinator) | `@unchecked Sendable` | NSViewRepresentable coordinator, main-actor only | **ASSIGNED (U1):** main-actor-only; shell column/inspector state moved to `ShellState` (`Sources/CowcatAI/ShellState.swift`), `--shell-state-test` guards it. Coordinator stays main-actor; no lock needed. |
 | 2 | `DispatcherClient.ProcessCancellation` | DispatcherClient.swift:1096 | `@unchecked Sendable` + NSLock | dispatcher stream lifecycle | PENDING — keep with dispatcher client |
 | 3 | `DispatcherClient.StreamState` | DispatcherClient.swift:1344 | `@unchecked Sendable` + NSLock | SSE stream parsing | PENDING — actor or MainActor-isolated |
 | 4 | `DispatcherClient.StderrBox` | DispatcherClient.swift:1361 | `@unchecked Sendable` | child-process stderr capture | PENDING — keep with #2 |
@@ -25,8 +25,8 @@ excluded from ownership planning but listed for completeness.
 | 7 | `CopilotAuto` cache | CopilotAuto.swift:34-35 | NSLock + `nonisolated(unsafe)` static | auto-selection cache | PENDING — actor-isolated cache |
 | 8 | `InMemoryGoogleDriveTokenStore` | GoogleDriveAuth.swift:210 | `@unchecked Sendable` | token store | PENDING — keep; document rationale |
 | 9 | `GoogleOAuthLoopbackServer` (+ConnectionHandler, StartState) | GoogleDriveAuth.swift:306-339 | `@unchecked Sendable` ×3 | OAuth loopback server | PENDING — keep; document rationale |
-| 10 | `MetalRenderer` internals | Renderer.swift | scroll/layout state, coalesced rebuilds | main thread via MTKViewDelegate | PENDING — confirm single-thread ownership during U1 |
-| 11 | `ChatModel` transcript/scroll state | ChatModel.swift | `@MainActor` class w/ mutable transcript | main actor | PENDING — split state out in U1/U4 decomposition |
+| 10 | `MetalRenderer` internals | Renderer.swift | scroll/layout state, coalesced rebuilds | main thread via MTKViewDelegate | **ASSIGNED (U1):** single-thread owner is the main actor via MTKViewDelegate; the offscreen benchmark path (`--transcript-bench`) constructs its own instance per run. No cross-thread sharing; documented in Renderer header. |
+| 11 | `ChatModel` transcript/scroll state | ChatModel.swift | `@MainActor` class w/ mutable transcript | main actor | **ASSIGNED (U1):** stays main-actor; view split (Task 3d) moved presentation out of ContentView.swift into ChatPane.swift/SettingsPane.swift so ChatModel is reached only through its @Published surface. Further state extraction deferred to U4 with the transcript work. |
 | 12 | Test-only latches/boxes | SelfTest.swift, GoogleDriveSelfTest.swift | `@unchecked Sendable` ×~10 | test harness | No action; excluded from ownership plan |
 
 ## Rules for U1/U4 resolution
@@ -43,4 +43,5 @@ excluded from ownership planning but listed for completeness.
 ## Status
 
 - Census: **complete** (grep-verified, 2026-12-28).
-- Ownership assignments: **PENDING — U1/U4**.
+- Rows #1/#10/#11: **assigned at U1** (2026-12-28).
+- Rows #2–#9: PENDING — U2/U4 (dispatcher client and auth caches).
