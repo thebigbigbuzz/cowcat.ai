@@ -335,33 +335,25 @@ struct StatusStripView: View {
     }
 
     var body: some View {
-        // All provider chips stay visible; when the window is too narrow, the
-        // row scrolls horizontally and the right-hand stats (RAM, etc.) move
-        // offside rather than the providers being hidden or truncated.
-        GeometryReader { geo in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    SensitiveModeButton(lan: chat.sensitiveLANSelected)
-                    verticalRule
-                    Text("PROVIDERS")
-                        .font(AppTheme.Text.microStrong)
-                        .foregroundStyle(AppTheme.textTertiary)
-                        .fixedSize()
-                    providerChips
-                    Spacer(minLength: 8)
-                    verticalRule
-                    rightStats
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .frame(minWidth: geo.size.width, alignment: .leading)
+        // The inspector is a narrow right panel: the provider list is a
+        // vertical stack (one chip per row) so every provider fits without
+        // horizontal scrolling, and the groups stack with horizontal rules.
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                SensitiveModeButton(lan: chat.sensitiveLANSelected)
+                Spacer(minLength: 4)
+                Text("PROVIDERS")
+                    .font(AppTheme.Text.microStrong)
+                    .foregroundStyle(AppTheme.textTertiary)
             }
+            horizontalRule
+            providerChips
+            horizontalRule
+            rightStats
         }
-        .frame(height: 32)
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(AppTheme.surface)
-        .overlay(alignment: .top) {
-            Rectangle().fill(AppTheme.separator).frame(height: 1)
-        }
         .task {
             await refresh()
             while !Task.isCancelled {
@@ -392,13 +384,21 @@ struct StatusStripView: View {
             .fixedSize()
     }
 
+    /// Horizontal separator between the stacked groups in the vertical
+    /// inspector layout.
+    private var horizontalRule: some View {
+        Rectangle()
+            .fill(AppTheme.separator)
+            .frame(height: 1)
+    }
+
     private var providerChips: some View {
-        HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             ForEach(connectors.statuses) { status in
                 ConnectorChip(status: status)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .fixedSize()
     }
 
     private var rightStats: some View {
