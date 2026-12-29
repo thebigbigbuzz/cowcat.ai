@@ -4,6 +4,38 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## Unreleased — UI redesign U0–U5 complete (2026-12-28)
+
+### Changed
+- **The app follows the system appearance.** Forced dark was removed from the
+  chrome; light, dark, Increase Contrast, and Reduce Transparency all render
+  correctly (R7.1).
+- **System chrome throughout.** NavigationSplitView shell, system toolbar,
+  inspector, composer, and a 1 pt split divider (R1); Settings is a real
+  Settings scene at ⌘, with six panes and last-pane restore (R4).
+- **Single-instance tool windows.** Model Server, Data Mining, Dispatcher,
+  Skills, Markdown, Mobile, and Remote Files are durable windows with standard
+  chrome and declared minimum sizes; each names its workspace (R1.1–R1.3).
+- **Transcript selection, copy, and find.** ⌘C copies a drag-selected range,
+  ⌘F opens an in-transcript find bar, and VoiceOver reads each transcript
+  entry separately with role and status (R11.1–R11.3).
+- **Approval needs an explicit action.** The router approval sheet has no
+  Return-key approve; it is a click or ⌘↩ (R6.1), and sheets never stack more
+  than one deep (R6.3).
+- **About and Help.** The About panel shows name, version, copyright, and
+  links; the Help menu item opens the documentation (R12.2).
+- **Semantic colour tokens.** Chrome surfaces read the AppTheme token sheet;
+  the only remaining hex are the allowlisted transcript theme (R8.1).
+
+### Added
+- **UI compliance selftest.** `--ui-compliance-test` records 24 pass /
+  6 pending / 0 fail against the R1–R12 matrix; evidence is written to
+  `docs/ui-compliance-evidence.md`.
+- **New test flags.** `--modal-test` (sheet guard), `--transcript-test`
+  (selection/copy/find/VoiceOver), and `--menu-test` (U2 catalog) run in CI.
+- **Accessibility audit.** `scripts/ui_automation_tests.py` audits the main
+  shell for unlabeled interactive controls and focusable-control coverage.
+
 ## v0.72.10.58 — 2026-12-27
 ### Fixed
 - **Entering one provider's API key no longer overwrites another provider's

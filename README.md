@@ -93,6 +93,12 @@ has.
 
 No account, telemetry, or cloud provider is required for local-model use.
 
+The interface was rebuilt on a system-native chrome (NavigationSplitView shell,
+system toolbar and Settings, single-instance tool windows, semantic colour
+tokens, and full transcript selection/copy/find/VoiceOver) and verified against
+a 30-requirement compliance matrix (`docs/UI-REQUIREMENTS.md`); the live record
+is `docs/ui-compliance-evidence.md`.
+
 ## A closer look
 
 | Control your models | Route work in the background |

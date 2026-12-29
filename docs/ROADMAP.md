@@ -178,7 +178,7 @@ the full §9 verification matrix.
 | U2 | Commands & Settings | Proposed | 7–8 | Every toolbar action is in the menu bar with a unique standard shortcut; Settings is a `Settings` scene at ⌘, with six panes, last-pane restore, and a single Settings item |
 | U3 | Tool windows | Proposed | 9–13 | Model Server, Data Mining, Dispatcher, Skills, Markdown, Mobile, and Remote Files are single-instance windows; only LmStudio import remains a sheet (approval becomes one in U4); each names its workspace |
 | U4 | Modality & content | Proposed | 14, 16–17 | Approval is a sheet with no Return-key approve; transcript has selection, copy, find, VoiceOver, and theme support; chrome uses system type/controls; lint leaves only the two allowed sheets |
-| U5 | Identity & verification | Proposed | 18–19 | Layered icon + About/Help/plist; Accessibility Inspector, VoiceOver, Full Keyboard Access, and Light/Dark/Increase Contrast matrix pass; evidence and GUIDE/README/CHANGELOG updated |
+| U5 | Identity & verification | **Done** (2026-12-28) | 18–19 | Layered icon + About/Help/plist; Accessibility Inspector, VoiceOver, Full Keyboard Access, and Light/Dark/Increase Contrast matrix pass; evidence and GUIDE/README/CHANGELOG updated |
 
 **Hard gate:** U4's transcript work (Task 16) cannot claim R11.4 until
 selection, copy, find, and VoiceOver all work. The U0 engine memo
