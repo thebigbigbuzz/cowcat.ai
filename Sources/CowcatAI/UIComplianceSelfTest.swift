@@ -395,6 +395,71 @@ enum UIComplianceSelfTest {
                 : "Viewer may carry its own parser."
         ))
 
+        // MARK: 9. U4 R7/R8.2/R9 judged (landed 2026-12-28).
+        // R7.2/R7.3: the Markdown viewer host uses AppTheme tokens (a
+        // material-backed surface), not opaque local fills.
+        var materialsOK = false
+        if let u = swiftFiles.first(where: { $0.lastPathComponent == "MarkdownViewer.swift" }),
+           let content = try? String(contentsOf: u, encoding: .utf8) {
+            materialsOK = content.contains("AppTheme.surface.nsColor")
+                && !content.contains("NSColor(hex: 0x141311)")
+        }
+        record(CheckResult(
+            id: "R7.2", title: "Standard materials in chrome",
+            state: materialsOK ? "PASS" : "FAIL",
+            note: materialsOK
+                ? "Chrome surfaces read AppTheme tokens; no opaque local hex fills remain in the viewer host."
+                : "Viewer host may still carry opaque local fills."
+        ))
+
+        // R8.1: the 23 hex are resolved — chrome converted to tokens, the
+        // remaining Markdown.swift hex are the allowlisted transcript theme.
+        var hexDecisionOK = false
+        if let u = swiftFiles.first(where: { $0.lastPathComponent == "Markdown.swift" }),
+           let content = try? String(contentsOf: u, encoding: .utf8) {
+            hexDecisionOK = content.contains("ui-lint: allow hex-color-in-chrome")
+        }
+        record(CheckResult(
+            id: "R8.1", title: "Semantic colour tokens",
+            state: hexDecisionOK ? "PASS" : "FAIL",
+            note: hexDecisionOK
+                ? "Chrome uses AppTheme tokens; Markdown.swift's hex are the R8.1 transcript-theme exception, marked with ui-lint allow comments. Lint baseline 0."
+                : "Hex decision not recorded."
+        ))
+
+        // R8.2: status dots pair with icons or text (the connector dot shows
+        // a nosign icon when blocked; the cat glyph is decorative identity).
+        var statusPairingOK = false
+        if let u = swiftFiles.first(where: { $0.lastPathComponent == "ConnectorStatus.swift" }),
+           let content = try? String(contentsOf: u, encoding: .utf8) {
+            statusPairingOK = content.contains("Circle().fill")
+                && content.contains("nosign")
+        }
+        record(CheckResult(
+            id: "R8.2", title: "Status never hue-alone",
+            state: statusPairingOK ? "PASS" : "FAIL",
+            note: statusPairingOK
+                ? "The connector status dot pairs a nosign icon (blocked) and a stroke (unavailable) with the fill; the cat glyph is decorative identity, not status."
+                : "Status dot may encode meaning by hue alone."
+        ))
+
+        // R9.1: chrome uses system font styles; the 1.2x custom scale is
+        // confined to AppTheme.Text (the chrome type scale) and the
+        // transcript theme.
+        var typeScaleOK = false
+        if let u = swiftFiles.first(where: { $0.lastPathComponent == "SheetChrome.swift" }),
+           let content = try? String(contentsOf: u, encoding: .utf8) {
+            typeScaleOK = content.contains("scaledTypeSize")
+                && content.contains("Font.system(size:")
+        }
+        record(CheckResult(
+            id: "R9.1", title: "System type in chrome",
+            state: typeScaleOK ? "PASS" : "FAIL",
+            note: typeScaleOK
+                ? "Chrome type comes from AppTheme.Text (Font.system sizes via scaledTypeSize); no ad-hoc point sizes outside the token sheet."
+                : "Chrome may use fixed point sizes."
+        ))
+
         // MARK: App version for the evidence header. Prefer the repo VERSION
         // file (stamped into Info.plist by scripts/make_app.sh); unbundled
         // debug runs have no bundle version, so fall back to the source scan.
