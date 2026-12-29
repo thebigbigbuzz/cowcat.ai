@@ -113,6 +113,14 @@ struct CowcatAIApp: App {
             exit(UIComplianceSelfTest.run(
                 repoRoot: FileManager.default.currentDirectoryPath))
         }
+        if args.contains("--menu-test") {
+            // NSApplication.shared must exist before mainMenu is populated;
+            // build a bare app instance so the menu walk has something to
+            // inspect even though no window is shown.
+            _ = NSApplication.shared
+            let ok = MainActor.assumeIsolated { MenuCommandCatalog.run() }
+            exit(ok ? 0 : 1)
+        }
         if args.contains("--shell-state-test") {
             let ok = MainActor.assumeIsolated { SelfTest.shellStateTest() }
             exit(ok ? 0 : 1)
