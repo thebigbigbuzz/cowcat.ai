@@ -26,43 +26,43 @@ struct MarkdownTheme {
         dim: NSColor(calibratedWhite: 0.85, alpha: 1.0),
         code: NSColor(calibratedRed: 0.55, green: 0.95, blue: 1.0, alpha: 1.0),
         accent: NSColor(calibratedRed: 0.30, green: 0.95, blue: 1.0, alpha: 1.0),
-        agentName: NSColor(hex: 0xFF8A5B))
+        agentName: NSColor(hex: 0xFF8A5B))  // ui-lint: allow hex-color-in-chrome
 
     /// Soft amber CRT (default): warm off-white body (#F5F1E8, 16.5:1 on
     /// surface), amber headings/links (#FFB000), dim amber code (#C98A00),
     /// warm grey metadata (#BDB5A6). COWCAT uses the complementary cool blue.
     static let softAmberCRT = MarkdownTheme(
-        body: NSColor(hex: 0xF5F1E8),
-        dim: NSColor(hex: 0xBDB5A6),
-        code: NSColor(hex: 0xC98A00),
-        accent: NSColor(hex: 0xFFB000),
-        agentName: NSColor(hex: 0x5FB8FF))
+        body: NSColor(hex: 0xF5F1E8),  // ui-lint: allow hex-color-in-chrome
+        dim: NSColor(hex: 0xBDB5A6),  // ui-lint: allow hex-color-in-chrome
+        code: NSColor(hex: 0xC98A00),  // ui-lint: allow hex-color-in-chrome
+        accent: NSColor(hex: 0xFFB000),  // ui-lint: allow hex-color-in-chrome
+        agentName: NSColor(hex: 0x5FB8FF))  // ui-lint: allow hex-color-in-chrome
 
     /// Full amber phosphor - the original conversation body; code becomes warm
     /// white so it pops against amber.
     static let amberCRT = MarkdownTheme(
-        body: NSColor(hex: 0xFFB000),
-        dim: NSColor(hex: 0xC98A00),
-        code: NSColor(hex: 0xF5F1E8),
-        accent: NSColor(hex: 0xFFB000),
-        agentName: NSColor(hex: 0x5FB8FF))
+        body: NSColor(hex: 0xFFB000),  // ui-lint: allow hex-color-in-chrome
+        dim: NSColor(hex: 0xC98A00),  // ui-lint: allow hex-color-in-chrome
+        code: NSColor(hex: 0xF5F1E8),  // ui-lint: allow hex-color-in-chrome
+        accent: NSColor(hex: 0xFFB000),  // ui-lint: allow hex-color-in-chrome
+        agentName: NSColor(hex: 0x5FB8FF))  // ui-lint: allow hex-color-in-chrome
 
     /// Full green phosphor - thinking / tool panel in Full amber style.
     static let greenCRT = MarkdownTheme(
         body: NSColor(calibratedRed: 0.22, green: 1.00, blue: 0.40, alpha: 1.0),
         dim: NSColor(calibratedRed: 0.25, green: 0.72, blue: 0.38, alpha: 1.0),
         code: NSColor(calibratedRed: 0.62, green: 1.00, blue: 0.70, alpha: 1.0),
-        accent: NSColor(hex: 0x4FD18B),
-        agentName: NSColor(hex: 0xFF7AD1))
+        accent: NSColor(hex: 0x4FD18B),  // ui-lint: allow hex-color-in-chrome
+        agentName: NSColor(hex: 0xFF7AD1))  // ui-lint: allow hex-color-in-chrome
 
     /// Soft green CRT (default thinking / tool panel): calmer green body
     /// (#7FD9A6, 10.9:1), tuxedo green-eye accent (#4FD18B), no glare.
     static let softGreenCRT = MarkdownTheme(
-        body: NSColor(hex: 0x7FD9A6),
-        dim: NSColor(hex: 0x5FA37A),
-        code: NSColor(hex: 0xA6E6BE),
-        accent: NSColor(hex: 0x4FD18B),
-        agentName: NSColor(hex: 0xFF8FDC))
+        body: NSColor(hex: 0x7FD9A6),  // ui-lint: allow hex-color-in-chrome
+        dim: NSColor(hex: 0x5FA37A),  // ui-lint: allow hex-color-in-chrome
+        code: NSColor(hex: 0xA6E6BE),  // ui-lint: allow hex-color-in-chrome
+        accent: NSColor(hex: 0x4FD18B),  // ui-lint: allow hex-color-in-chrome
+        agentName: NSColor(hex: 0xFF8FDC))  // ui-lint: allow hex-color-in-chrome
 }
 
 /// Transcript colour style. Soft CRT is the default; Full amber keeps the

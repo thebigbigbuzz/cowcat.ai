@@ -1,8 +1,8 @@
 {
   "schema": 1,
-  "violations": 23,
+  "violations": 0,
   "rules": {
-    "hex-color-in-chrome": 23,
+    "hex-color-in-chrome": 0,
     "preferred-color-scheme-dark": 0,
     "custom-app-bar": 0
   }

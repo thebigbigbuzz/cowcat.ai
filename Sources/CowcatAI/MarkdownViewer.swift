@@ -85,7 +85,7 @@ final class MarkdownLibrary: ObservableObject {
             current = NSAttributedString(
                 string: "Could not read file: \(error.localizedDescription)",
                 attributes: [.font: NSFont.systemFont(ofSize: 16.8),
-                             .foregroundColor: NSColor(hex: 0xF26D6D)])
+                             .foregroundColor: AppTheme.danger])
             errorText = error.localizedDescription
         }
     }
@@ -173,16 +173,18 @@ struct MarkdownTextView: NSViewRepresentable {
         scrollView.scrollerStyle = .overlay
         scrollView.autohidesScrollers = true
         scrollView.verticalScroller?.controlSize = .small
+        // R8.1: chrome surfaces come from the AppTheme token sheet, not
+        // local hex literals.
         scrollView.drawsBackground = true
-        scrollView.backgroundColor = NSColor(hex: 0x141311)
+        scrollView.backgroundColor = AppTheme.surface.nsColor
         let textView = NSTextView()
         textView.isEditable = false
         textView.isSelectable = true
         textView.drawsBackground = true
-        textView.backgroundColor = NSColor(hex: 0x141311)
+        textView.backgroundColor = AppTheme.surface.nsColor
         textView.selectedTextAttributes = [
-            .backgroundColor: NSColor(hex: 0xFFB000, alpha: 0.28),
-            .foregroundColor: NSColor(hex: 0xF5F1E8),
+            .backgroundColor: AppTheme.selection.nsColor,
+            .foregroundColor: AppTheme.textPrimary.nsColor,
         ]
         textView.textContainerInset = NSSize(width: 14, height: 10)
         textView.textContainer?.widthTracksTextView = true

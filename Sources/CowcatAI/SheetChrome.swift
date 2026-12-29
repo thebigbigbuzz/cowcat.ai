@@ -14,6 +14,15 @@ extension Color {
                   blue: Double(hex & 0xFF) / 255,
                   opacity: 1)
     }
+
+    /// NSColor bridge so AppKit hosts (NSTextView, NSScrollView) can use the
+    /// same token sheet instead of local hex literals (R8.1).
+    var nsColor: NSColor {
+        NSColor(srgbRed: NSColor(self).usingColorSpace(.sRGB)?.redComponent ?? 0,
+                green: NSColor(self).usingColorSpace(.sRGB)?.greenComponent ?? 0,
+                blue: NSColor(self).usingColorSpace(.sRGB)?.blueComponent ?? 0,
+                alpha: 1)
+    }
 }
 
 /// Default scheme: warm near-black surfaces with amber CRT identity.
