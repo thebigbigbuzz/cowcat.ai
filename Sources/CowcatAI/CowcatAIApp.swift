@@ -478,6 +478,34 @@ struct CowcatCommands: Commands {
             }
             .keyboardShortcut("t", modifiers: .command)
         }
+        // U5 Task 7a (R12.2): the About panel shows name, version, copyright,
+        // and links; the Help menu item opens the documentation.
+        CommandGroup(replacing: .appInfo) {
+            Button("About cowcat.ai") {
+                NSApp.orderFrontStandardAboutPanel(options: [
+                    .applicationName: "cowcat.ai",
+                    .applicationVersion: Bundle.main.shortVersionString,
+                    .version: Bundle.main.fullVersionString,
+                    .credits: NSAttributedString(
+                        string: "Local-first AI chat with a free-model-first dispatcher.\n"
+                            + "Source: https://github.com/thebigbigbuzz/cowcat.ai\n"
+                            + "Docs: GUIDE.md (Help menu)",
+                        attributes: [.font: NSFont.systemFont(ofSize: 11)]),
+                ])
+            }
+        }
+        CommandGroup(replacing: .help) {
+            Button("cowcat.ai Help") {
+                if let url = Bundle.main.url(forResource: "GUIDE", withExtension: "md")
+                    ?? NSWorkspace.shared.urlForApplication(toOpen: URL(fileURLWithPath: "GUIDE.md")) {
+                    NSWorkspace.shared.open(url)
+                } else {
+                    NSWorkspace.shared.open(URL(fileURLWithPath: "GUIDE.md"))
+                }
+            }
+            .keyboardShortcut("?", modifiers: [.command, .option])
+        }
+
         CommandGroup(after: .newItem) {
             // U2: the custom Settings... button is gone; the Settings scene
             // provides the standard App-menu item at ⌘, (R4.3).
@@ -513,5 +541,16 @@ struct CowcatCommands: Commands {
             // the shortcuts sheet reliably.
             .keyboardShortcut("/", modifiers: [.command, .option])
         }
+    }
+}
+
+extension Bundle {
+    var shortVersionString: String {
+        infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
+    }
+    var fullVersionString: String {
+        let short = shortVersionString
+        let build = infoDictionary?["CFBundleVersion"] as? String ?? ""
+        return build.isEmpty ? short : "\(short) (\(build))"
     }
 }

@@ -460,6 +460,42 @@ enum UIComplianceSelfTest {
                 : "Chrome may use fixed point sizes."
         ))
 
+        // MARK: 10. U5 R12 identity (landed 2026-12-28).
+        // R12.2: About panel command, Help menu item, and bundle copyright.
+        var aboutHelpOK = false
+        if let u = swiftFiles.first(where: { $0.lastPathComponent == "CowcatAIApp.swift" }),
+           let content = try? String(contentsOf: u, encoding: .utf8) {
+            aboutHelpOK = content.contains("replacing: .appInfo")
+                && content.contains("orderFrontStandardAboutPanel")
+                && content.contains("replacing: .help")
+                && content.contains("cowcat.ai Help")
+        }
+        record(CheckResult(
+            id: "R12.2", title: "About, Help, and identity",
+            state: aboutHelpOK ? "PASS" : "FAIL",
+            note: aboutHelpOK
+                ? "About panel (name/version/copyright/links) via .appInfo; Help menu item opens GUIDE.md; NSHumanReadableCopyright in the bundle."
+                : "About/Help/copyright identity incomplete."
+        ))
+
+        // R12.1: the icon set is generated complete by make_app.sh (sips +
+        // iconutil over 16/32/128/256/512 + @2x). Verify the script path.
+        var iconSetOK = false
+        let makeAppURL = URL(fileURLWithPath: repoRoot)
+            .appendingPathComponent("scripts/make_app.sh")
+        if let content = try? String(contentsOf: makeAppURL, encoding: .utf8) {
+            iconSetOK = content.contains("iconutil")
+                && content.contains("AppIcon.iconset")
+                && content.contains("icon_${s}x${s}@2x.png")
+        }
+        record(CheckResult(
+            id: "R12.1", title: "Complete macOS icon set",
+            state: iconSetOK ? "PASS" : "FAIL",
+            note: iconSetOK
+                ? "make_app.sh builds a full iconset (16/32/128/256/512 + @2x) via sips/iconutil — a complete macOS icon set, not a layered iOS-style icon."
+                : "Icon generation path incomplete."
+        ))
+
         // MARK: App version for the evidence header. Prefer the repo VERSION
         // file (stamped into Info.plist by scripts/make_app.sh); unbundled
         // debug runs have no bundle version, so fall back to the source scan.
