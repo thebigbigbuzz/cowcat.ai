@@ -383,19 +383,27 @@ struct SkillsHostView: View {
 struct MarkdownHostView: View {
     @StateObject private var chat = ChatModel()
     var body: some View {
-        MarkdownViewerView(workspace: chat.workspaceURL)
-            .frame(minWidth: 780, minHeight: 520)
-            .accessibilityIdentifier("tool.markdown")
+        VStack(spacing: 0) {
+            ToolWorkspaceHeader(workspaceURL: chat.workspaceURL)
+            Divider()
+            MarkdownViewerView(workspace: chat.workspaceURL)
+        }
+        .frame(minWidth: 780, minHeight: 520)
+        .accessibilityIdentifier("tool.markdown")
     }
 }
 
 struct MobileHostView: View {
     @StateObject private var chat = ChatModel()
     var body: some View {
-        MobileView(workspace: chat.workspaceURL,
-                   workspaceIsLocal: chat.activeWorkspace.isLocal)
-            .frame(minWidth: 520, minHeight: 560)
-            .accessibilityIdentifier("tool.mobile")
+        VStack(spacing: 0) {
+            ToolWorkspaceHeader(workspaceURL: chat.workspaceURL)
+            Divider()
+            MobileView(workspace: chat.workspaceURL,
+                       workspaceIsLocal: chat.activeWorkspace.isLocal)
+        }
+        .frame(minWidth: 520, minHeight: 560)
+        .accessibilityIdentifier("tool.mobile")
     }
 }
 
@@ -412,6 +420,27 @@ struct RemoteFilesHostView: View {
         }
         .frame(minWidth: 920, minHeight: 580)
         .accessibilityIdentifier("tool.remoteFiles")
+    }
+}
+
+/// R1.3: a tool window names its workspace in a labeled header. Tools whose
+/// views already show the workspace (Model Server, Research, Remote Files)
+/// skip it and rely on the window title.
+struct ToolWorkspaceHeader: View {
+    let workspaceURL: URL
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "folder")
+                .foregroundStyle(.secondary)
+            Text(workspaceURL.lastPathComponent)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Spacer()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
     }
 }
 
