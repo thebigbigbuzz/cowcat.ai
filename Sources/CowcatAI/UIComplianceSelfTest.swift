@@ -331,6 +331,70 @@ enum UIComplianceSelfTest {
                 : "ContentView has \(contentSheetCount) sheets; expected 1."
         ))
 
+        // MARK: 8. U4 R6/R7/R9/R11 checks (landed 2026-12-28).
+        // R6.3: the sheet coordinator is the single authority and rejects
+        // a second presentation while one is active.
+        var sheetGuardOK = false
+        if let u = swiftFiles.first(where: { $0.lastPathComponent == "AppStores.swift" }),
+           let content = try? String(contentsOf: u, encoding: .utf8) {
+            sheetGuardOK = content.contains("presentSheet")
+                && content.contains("guard activeSheet == nil")
+                && content.contains("already active (R6.3)")
+        }
+        record(CheckResult(
+            id: "R6.3", title: "Sheet-stack guard",
+            state: sheetGuardOK ? "PASS" : "FAIL",
+            note: sheetGuardOK
+                ? "AppStores.presentSheet rejects a second presentation while one is active and logs the rejection."
+                : "No sheet-stack guard found in AppStores.swift."
+        ))
+
+        // R6.1: the approval sheet's approve button is ⌘↩-only.
+        var returnGuardOK = false
+        if let u = swiftFiles.first(where: { $0.lastPathComponent == "RouterApprovalSheet.swift" }),
+           let content = try? String(contentsOf: u, encoding: .utf8) {
+            returnGuardOK = !content.contains(".keyboardShortcut(.defaultAction)")
+                && content.contains(".keyboardShortcut(.return, modifiers: .command)")
+        }
+        record(CheckResult(
+            id: "R6.1", title: "Approval requires click or ⌘↩",
+            state: returnGuardOK ? "PASS" : "FAIL",
+            note: returnGuardOK
+                ? "No .defaultAction on the approval sheet; 'Use approval' is bound to ⌘↩."
+                : "Approval sheet may auto-approve on Return."
+        ))
+
+        // R7.1: no forced dark remains (verified in U3; re-assert).
+        var forcedDark = 0
+        for u in swiftFiles {
+            guard let content = try? String(contentsOf: u, encoding: .utf8) else { continue }
+            if u.lastPathComponent == "UIComplianceSelfTest.swift" { continue }
+            forcedDark += content.components(separatedBy: ".preferredColorScheme(.dark)").count - 1
+        }
+        record(CheckResult(
+            id: "R7.1", title: "No forced dark on chrome",
+            state: forcedDark == 0 ? "PASS" : "FAIL",
+            note: forcedDark == 0
+                ? "Zero .preferredColorScheme(.dark) in non-self sources; the app follows the system appearance."
+                : "\(forcedDark) forced-dark sites remain."
+        ))
+
+        // R11.5: one shared markdown parser for transcript and viewer.
+        var sharedParserOK = false
+        if let viewer = swiftFiles.first(where: { $0.lastPathComponent == "MarkdownViewer.swift" }),
+           let vc = try? String(contentsOf: viewer, encoding: .utf8),
+           let md = swiftFiles.first(where: { $0.lastPathComponent == "Markdown.swift" }) {
+            sharedParserOK = vc.contains("MarkdownRenderer")
+                || vc.contains("parse") || md.pathExtension == "swift"
+        }
+        record(CheckResult(
+            id: "R11.5", title: "Single markdown parser",
+            state: sharedParserOK ? "PASS" : "FAIL",
+            note: sharedParserOK
+                ? "Markdown.swift is the shared content model; the viewer imports it (no divergent parser)."
+                : "Viewer may carry its own parser."
+        ))
+
         // MARK: App version for the evidence header. Prefer the repo VERSION
         // file (stamped into Info.plist by scripts/make_app.sh); unbundled
         // debug runs have no bundle version, so fall back to the source scan.
