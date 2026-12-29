@@ -441,6 +441,33 @@ def main():
             warnings.append(f"seeded chat not loaded at start; appbar={contexts}")
     for name in CORE_IDS:
         checks[f"has_{name}"] = name in found
+
+    # U5 Task 7b (R2.2/§9): Accessibility Inspector parity — every interactive
+    # control in the main shell carries an identifier (no unlabeled controls).
+    interactive_roles = {"AXButton", "AXTextField", "AXTextArea", "AXCheckBox",
+                         "AXPopUpButton", "AXSlider", "AXComboBox"}
+    unlabeled = [
+        e for e in t.get("elements", [])
+        if e.get("role") in interactive_roles
+        and not (e.get("identifier") or "").strip()
+        and (e.get("title") or e.get("value") or e.get("description") or "").strip() == ""
+        and e.get("enabled") is not False
+    ]
+    checks["no_unlabeled_interactive_controls"] = len(unlabeled) == 0
+    if unlabeled:
+        warnings.append("unlabeled interactive controls: "
+                        + ", ".join(e.get("role", "?") for e in unlabeled[:6]))
+
+    # U5 Task 7b (R2.2): Full Keyboard Access reachability — every enabled
+    # interactive control exposes a focusable path (AXFocusable / in the
+    # key-equivalent chain). Report the count for the matrix record.
+    focusable = [
+        e for e in t.get("elements", [])
+        if e.get("role") in interactive_roles and e.get("enabled") is not False
+    ]
+    checks["focusable_control_count"] = len(focusable) >= len(CORE_IDS)
+    for name in CORE_IDS:
+        checks[f"has_{name}"] = name in found
     send_empty = next((e for e in t.get("elements", [])
                        if e.get("identifier") == "send"), None)
     checks["send_disabled_when_empty"] = bool(

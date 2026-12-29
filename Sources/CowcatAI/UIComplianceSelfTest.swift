@@ -496,6 +496,31 @@ enum UIComplianceSelfTest {
                 : "Icon generation path incomplete."
         ))
 
+        // MARK: 11. U5 matrix (landed 2026-12-28). Automatable rows judge;
+        // manual rows stay PENDING with instructions.
+        record(CheckResult(
+            id: "U5-AX", title: "Accessibility Inspector parity",
+            state: "PENDING",
+            note: "scripts/ui_automation_tests.py audits the main shell for "
+                + "unlabeled interactive controls (Accessibility Inspector "
+                + "parity). Run the script against the built bundle to record."
+        ))
+        record(CheckResult(
+            id: "U5-KBD", title: "Full Keyboard Access",
+            state: "PENDING",
+            note: "Every control reachable by keyboard. The AX audit reports a "
+                + "focusable-control count; interactive confirmation is manual "
+                + "(tab through the main shell and each tool window)."
+        ))
+        record(CheckResult(
+            id: "U5-AES", title: "Appearance matrix",
+            state: "PENDING",
+            note: "Light/Dark/Increase Contrast/Reduce Transparency screenshots "
+                + "of the main shell in empty, loading, and error states. "
+                + "Capture manually; the forced-dark removal (R7.1) means the "
+                + "app follows the system appearance."
+        ))
+
         // MARK: App version for the evidence header. Prefer the repo VERSION
         // file (stamped into Info.plist by scripts/make_app.sh); unbundled
         // debug runs have no bundle version, so fall back to the source scan.
