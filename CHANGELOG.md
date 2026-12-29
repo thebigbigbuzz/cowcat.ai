@@ -4,7 +4,7 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
-## Unreleased — UI redesign U0–U5 complete (2026-12-28)
+## v0.72.10.59 — 2026-12-28
 
 ### Changed
 - **The app follows the system appearance.** Forced dark was removed from the

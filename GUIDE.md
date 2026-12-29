@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| App version | 0.72.10.58 (dispatcher 0.14.37) |
+| App version | 0.72.10.59 (dispatcher 0.14.37) |
 | Latest release | v0.72.10.58 (alpha) |
 | Updated | 2026-12-27 |
 

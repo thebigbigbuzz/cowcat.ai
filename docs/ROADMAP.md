@@ -1,12 +1,12 @@
-> **Pre-release alpha (2026-12-27).** Current version: app **0.72.10.58**,
-> dispatcher **0.14.37**. Latest published release: **v0.72.10.58**. The
+> **Pre-release alpha (2026-12-28).** Current version: app **0.72.10.59**,
+> dispatcher **0.14.37**. Latest published release: **v0.72.10.59**. The
 > 2026-12-20 feature freeze is no longer in force; maintainer-directed features
 > and fixes ship as patch-level bumps. See `docs/DEVELOPING.md` for the change
 > policy.
 
 # Status and roadmap
 
-The current release is **v0.72.10.58** (app 0.72.10.58, dispatcher 0.14.37),
+The current release is **v0.72.10.59** (app 0.72.10.59, dispatcher 0.14.37),
 a pre-release alpha for Apple silicon (arm64) and Intel (x86_64). Both
 architectures are officially supported and ship as matching `.pkg` installers
 signed with Developer ID certificates, notarized by Apple, and stapled. The

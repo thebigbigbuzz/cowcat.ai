@@ -14,7 +14,7 @@ Chromium runtime getting in the way.
 [User guide](GUIDE.md) · [Build from source](#build-from-source) ·
 [GPL-2.0](LICENSE)
 
-**Project status: pre-release alpha** (v0.72.10.58, dispatcher 0.14.37).
+**Project status: pre-release alpha** (v0.72.10.59, dispatcher 0.14.37).
 cowcat.ai is under active development; see the
 [changelog](CHANGELOG.md) and [roadmap](docs/ROADMAP.md).
 
