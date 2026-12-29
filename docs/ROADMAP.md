@@ -171,7 +171,8 @@ the full §9 verification matrix.
 | # | Milestone | State | Tasks | Exit criterion |
 | --- | --- | --- | --- | --- |
 | U0 | Foundation | **Done** (2026-12-28) | 1–2, 15–16 | UI lint ratchet in CI (baseline may only shrink); `--ui-compliance-test` green; transcript-engine memo with a migration/optimization decision |
-| U1 | Native shell | **Done** (2026-12-28) | 3–6 | No custom app bar or bottom status strip; system toolbar, sidebar, inspector, composer, and 1 pt split divider; usable at 980×640 |
+| U1 | Native shell | **Done** (2026-12-28) | 3–6 |
+| U2 | Commands & Settings | **Done** (2026-12-28) | 2–3 | No custom app bar or bottom status strip; system toolbar, sidebar, inspector, composer, and 1 pt split divider; usable at 980×640 |
 | U2 | Commands & Settings | Proposed | 7–8 | Every toolbar action is in the menu bar with a unique standard shortcut; Settings is a `Settings` scene at ⌘, with six panes, last-pane restore, and a single Settings item |
 | U3 | Tool windows | Proposed | 9–13 | Model Server, Data Mining, Dispatcher, Skills, Markdown, Mobile, and Remote Files are single-instance windows; only LmStudio import remains a sheet (approval becomes one in U4); each names its workspace |
 | U4 | Modality & content | Proposed | 14, 16–17 | Approval is a sheet with no Return-key approve; transcript has selection, copy, find, VoiceOver, and theme support; chrome uses system type/controls; lint leaves only the two allowed sheets |

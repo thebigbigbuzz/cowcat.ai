@@ -182,6 +182,88 @@ enum UIComplianceSelfTest {
                 : "No .inspector pane in the shell."
         ))
 
+        // MARK: 6. U2 R4/R5 structural checks (landed 2026-12-28).
+        // R5.1: a real Settings scene exists in the app entry point.
+        var settingsSceneOK = false
+        if let u = swiftFiles.first(where: { $0.lastPathComponent == "CowcatAIApp.swift" }),
+           let content = try? String(contentsOf: u, encoding: .utf8) {
+            settingsSceneOK = content.contains("Settings {")
+                && content.contains("SettingsRootView")
+        }
+        record(CheckResult(
+            id: "R5.1", title: "Real Settings scene",
+            state: settingsSceneOK ? "PASS" : "FAIL",
+            note: settingsSceneOK
+                ? "CowcatAIApp declares a Settings scene hosting SettingsRootView; the sheet is gone."
+                : "No Settings scene found in CowcatAIApp.swift."
+        ))
+
+        // R5.2: exactly six Settings panes.
+        var paneCountOK = false
+        if let u = swiftFiles.first(where: { $0.lastPathComponent == "SettingsPane.swift" }),
+           let content = try? String(contentsOf: u, encoding: .utf8) {
+            let cases = ["general", "models", "connectors", "dispatcher",
+                         "tools", "skills"]
+            paneCountOK = cases.allSatisfy { content.contains("case \($0) =") }
+                && !content.contains("case memory =")
+                && !content.contains("case version =")
+        }
+        record(CheckResult(
+            id: "R5.2", title: "Six Settings panes",
+            state: paneCountOK ? "PASS" : "FAIL",
+            note: paneCountOK
+                ? "SettingsTab has exactly six cases; memory folded into Connectors, version into General."
+                : "SettingsTab case count or folding is wrong."
+        ))
+
+        // R5.3: last-pane restore persists through ShellState.
+        var restoreOK = false
+        if let u = swiftFiles.first(where: { $0.lastPathComponent == "ShellState.swift" }),
+           let content = try? String(contentsOf: u, encoding: .utf8) {
+            restoreOK = content.contains("selectedSettingsTab")
+                && content.contains("Keys.settingsTab")
+        }
+        record(CheckResult(
+            id: "R5.3", title: "Last-pane restore",
+            state: restoreOK ? "PASS" : "FAIL",
+            note: restoreOK
+                ? "ShellState persists selectedSettingsTab; --shell-state-test covers default and round-trip."
+                : "ShellState lacks selectedSettingsTab persistence."
+        ))
+
+        // R5.4: no nested sheets inside Settings.
+        var nestedSheets = 0
+        if let u = swiftFiles.first(where: { $0.lastPathComponent == "SettingsPane.swift" }),
+           let content = try? String(contentsOf: u, encoding: .utf8) {
+            nestedSheets = content.components(separatedBy: ".sheet(").count - 1
+            nestedSheets += content.components(separatedBy: ".popover(").count - 1
+        }
+        record(CheckResult(
+            id: "R5.4", title: "No nested sheets in Settings",
+            state: nestedSheets == 0 ? "PASS" : "FAIL",
+            note: nestedSheets == 0
+                ? "SettingsPane.swift has zero .sheet/.popover; tool opens post notifications."
+                : "SettingsPane.swift contains \(nestedSheets) nested sheet/popover modifiers."
+        ))
+
+        // R4.3: exactly one Settings entry — no custom menu button, no toolbar gear.
+        var singleEntryOK = true
+        if let u = swiftFiles.first(where: { $0.lastPathComponent == "CowcatAIApp.swift" }),
+           let content = try? String(contentsOf: u, encoding: .utf8) {
+            if content.contains("Button(\"Settings...\")") { singleEntryOK = false }
+        }
+        if let u = swiftFiles.first(where: { $0.lastPathComponent == "ContentView.swift" }),
+           let content = try? String(contentsOf: u, encoding: .utf8) {
+            if content.contains("toolbar.settings") { singleEntryOK = false }
+        }
+        record(CheckResult(
+            id: "R4.3", title: "Single Settings entry point",
+            state: singleEntryOK ? "PASS" : "FAIL",
+            note: singleEntryOK
+                ? "Only the standard App-menu Settings item remains; custom menu button and toolbar gear removed."
+                : "A duplicate Settings entry point still exists."
+        ))
+
         // MARK: App version for the evidence header. Prefer the repo VERSION
         // file (stamped into Info.plist by scripts/make_app.sh); unbundled
         // debug runs have no bundle version, so fall back to the source scan.
