@@ -78,8 +78,9 @@ system. The security-relevant surfaces are:
   and isolated in `state/lan_peers.json`; they never modify local registry,
   inventory, usage, evals or routing. Disable with
   `config.json` → `lan_peers.enabled: false` or `COWCAT_AI_LAN_PEERS=0`.
-- **Sensitive mode** — the bottom-strip **Sensitive** shield restricts the
-  primary agent and every dispatcher subprocess to on-device models or a fully
+- **Sensitive mode** — the **sidebar → Status → Sensitive** switch (also in
+  **Settings → Dispatcher**) restricts the primary agent and every dispatcher
+  subprocess to on-device models or a fully
   LAN-only server (every configured URL is loopback, private-range, or a
   `.local`/`.lan`/`.home.arpa` name). WAN is never admitted: Gemini, GitHub
   Copilot, LM Studio Cloud, open-network providers, public endpoints, llama-swap

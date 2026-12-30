@@ -72,7 +72,7 @@ Key runtime pieces:
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 swift build -c release
-./scripts/make_app.sh     # assembles cowcat.ai.app (release + icon + ad-hoc signature)
+./scripts/make_app.sh     # release + icon + stable signing (ad-hoc fallback)
 open cowcat.ai.app
 ```
 
@@ -126,26 +126,30 @@ python3 Dispatcher/tests/run_tests.py --jobs 1   # or: python3 -m unittest disco
 Each worker runs independent tests over private temp homes; `-v` passes
 unittest verbosity through and `--pattern 'test_router_*.py'` narrows the run.
 
-App self-tests run headlessly, print JSON, and exit non-zero on failure. CI
-runs the full registered set:
+App self-tests run headlessly, print JSON, and exit non-zero on failure. Run
+the complete CI-registered set with:
 
 ```sh
-.build/debug/CowcatAI --selftest             --skills-test
-.build/debug/CowcatAI --model-server-test    --lmstudio-import-test
-.build/debug/CowcatAI --ui-test              --ui-ux-test
-.build/debug/CowcatAI --data-mining-test     --research-test
-.build/debug/CowcatAI --api-tool-test        --web-search-test
-.build/debug/CowcatAI --google-drive-test    --mobile-test
-.build/debug/CowcatAI --agent-context-test   --shelltimeout
-.build/debug/CowcatAI --ws-switch-test       --model-selection-test
-.build/debug/CowcatAI --dispatch-catalog-test
-.build/debug/CowcatAI --device-policy-test   --import-lmstudio-test
-.build/debug/CowcatAI --import-skills-test   --import-skills-cli-test
-.build/debug/CowcatAI --skills-storage-test  --memory-tool-test
-.build/debug/CowcatAI --memory-approval-test --defaults-migration-test
-.build/debug/CowcatAI --session-delete-test  --always-allow-test
-.build/debug/CowcatAI --dispatcher-log-test  --discovery-test
-.build/debug/CowcatAI --stream-tail-test     --cancel-test
+swift build
+python3 scripts/headless_selftests.py
+```
+
+The runner discovers the flags from `.github/workflows/ci.yml`, so the local
+gate cannot drift behind CI. Each test gets its own temporary
+`COWCAT_AI_WORKSPACE`, `COWCAT_AI_MEMORY_ROOT`, `COWCAT_AI_STORAGE_ROOT`,
+`COWCAT_AI_DEVICE_POLICY`, and dispatcher home/workspace. Inherited provider
+credentials are removed; Copilot, LAN scanning/peers, and automatic local-model
+wake are disabled. Every flag runs
+even after a failure; a timeout or nonzero exit fails the gate, including the
+informational-only compliance step in CI. Results go to
+`dist/headless-selftests.json` and `dist/headless-selftests/`.
+
+To debug one flag directly, use the same temporary environment variables plus
+`COWCAT_AI_DISABLE_COPILOT=1`, then run for example:
+
+```sh
+.build/debug/CowcatAI --selftest
+.build/debug/CowcatAI --session-draft-test
 ```
 
 Live/networked checks are allowlisted in `scripts/release_check.sh` and run
@@ -196,8 +200,9 @@ tests, release packaging, and GitHub pushes are unaffected.
 ## Versioning
 
 `VERSION` (app), `Dispatcher/VERSION` and `Mobile/VERSION` move independently;
-the dispatcher version is shown in the app's status strip, and the self-test
-plus release gate enforce that each Swift constant matches its version file.
+the dispatcher version is shown under **Settings → General → Version**, and
+the self-test plus release gate enforce that each Swift constant matches its
+version file.
 
 ## Environment overrides
 
@@ -206,6 +211,8 @@ plus release gate enforce that each Swift constant matches its version file.
 | `COWCAT_AI_WORKSPACE` | Default workspace folder |
 | `COWCAT_AI_BASE_URL` | LM Studio server URL |
 | `COWCAT_AI_MEMORY_ROOT` | Override the `~/Documents/Master-Memory` root (tests) |
+| `COWCAT_AI_STORAGE_ROOT` | Override Application Support storage, including the skill library (tests/documentation captures) |
+| `COWCAT_AI_DISABLE_COPILOT` | `1` prevents Copilot token/login discovery (tests/documentation captures) |
 | `COWCAT_AI_SHELL_TIMEOUT` | `run_shell` default wall clock (default 300 s, max 600 s per call) |
 | `COWCAT_AI_SENSITIVE` | Force Sensitive mode for a dispatcher subprocess (`1` = on-device/LAN only) |
 | `COWCAT_AI_LAN_TIMEOUT` | Default per-job timeout for local/LAN dispatcher jobs (seconds) |
@@ -238,7 +245,7 @@ still carry historical names are migrated once via `DefaultsMigration`.
   contract and migration.
 - **Secure items** (credentials and state) live under the user's home in
   `~/.cowcat.ai` (`CowcatAIPaths.secureRoot`): the dispatcher home is
-  `~/.cowcat.ai/dispatcher/` with `config.json` (0600, holds the Gemini key) and
+  `~/.cowcat.ai/dispatcher/` with `config.json` (0600, holds provider keys) and
   `state/` (queue, ledger); the device policy is `~/.cowcat.ai/device-policy.json`.
   `MODEL_ROUTER_HOME` overrides the dispatcher home. Google Drive OAuth tokens
   live in the login Keychain; the OAuth client ID/secret and connection flag

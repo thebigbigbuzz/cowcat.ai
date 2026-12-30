@@ -11,8 +11,9 @@ shortcuts.
 Safety:
   * runs against the checkout bundle with a throwaway workspace
     (COWCAT_AI_WORKSPACE); the installed app and real workspace are untouched
-  * snapshots the entire ai.cowcat.app defaults domain, router paid flag and
-    clipboard before the run, and restores all three in a finally block
+  * snapshots the entire ai.cowcat.app defaults domain, router paid flag,
+    daily-token-cap policy and clipboard before the run, and restores all four
+    in a finally block
   * never reveals or clears real API keys
   * never starts/stops the user's LM Studio server, loads/unloads models,
     installs skills, runs memory backup/sync, or starts the mobile session
@@ -165,6 +166,26 @@ def iso_now():
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
+def router_daily_caps():
+    """Read the app's daily-cap policy, never provider keys or usage secrets.
+
+    The checkout script defaults to a repository-local home, while the bundled
+    app uses ~/.cowcat.ai/dispatcher. Use the same explicit home as the rest of
+    this harness so snapshots and UI assertions inspect the actual app policy.
+    """
+    data = journey.router_json("bounds", "--json", timeout=20)
+    caps = data.get("daily_token_caps")
+    return caps if isinstance(caps, dict) else None
+
+
+def router_daily_cap_set(target, enabled):
+    value = "on" if enabled else "off"
+    rc, _, _ = journey.router(
+        "bounds", "--daily-token-cap", f"{target}={value}", "--json",
+        timeout=20)
+    return rc == 0
+
+
 # ---------------------------------------------------------------- suite
 
 class Suite:
@@ -181,6 +202,7 @@ class Suite:
         self.seen = {}          # identifier -> set(roles)
         self.baseline_defaults = None
         self.baseline_paid = None
+        self.baseline_daily_caps = None
         self.baseline_clipboard = ""
         self.model_initial = None
         self.approval_model_used = None
@@ -349,7 +371,7 @@ class Suite:
     def close_modals(self, attempts=6):
         return u.close_modals(self.pid, attempts=attempts)
 
-    def fill_exact(self, ident, text, role=None):
+    def fill_exact(self, ident, text, role=None, secure=False):
         for attempt in range(4):
             e = self.find(ident, role=role)
             if e is None:
@@ -367,10 +389,20 @@ class Suite:
             else:
                 u.run(["--pid", str(self.pid), "--type", text], timeout=90)
             time.sleep(0.45)
-            if self.value(ident, role=role) == text:
+            actual = self.value(ident, role=role)
+            matched = actual == text
+            if secure and actual is not None:
+                # SecureField exposes one private-use bullet per character,
+                # never the typed text. Check the observable mask length and
+                # never include even a test draft's field value in the log.
+                masked = str(actual)
+                matched = (len(masked) == len(text)
+                           and all(c in {"•", "*", "\uf79a"} for c in masked))
+            if matched:
                 return True
-            self.warn(f"fill {ident} attempt {attempt + 1}: "
-                      f"{self.value(ident, role=role)!r}")
+            detail = (f"masked length {len(str(actual))}" if secure
+                      else repr(actual))
+            self.warn(f"fill {ident} attempt {attempt + 1}: {detail}")
         return False
 
     def fill_by_description(self, desc, text):
@@ -450,6 +482,31 @@ class Suite:
         self.press(ident)
         return self.wait_for(
             lambda: self.bool_value(ident) == bool(want), timeout=timeout)
+
+    def wait_daily_cap(self, target, want, timeout=8):
+        """Wait for the router, not just the optimistic SwiftUI toggle."""
+        def matches():
+            caps = router_daily_caps()
+            if not caps:
+                return False
+            actual = (caps.get("all") if target == "all"
+                      else (caps.get("values") or {}).get(target, True))
+            return actual == bool(want)
+        return self.wait_for(matches, timeout=timeout)
+
+    def daily_cap_diagnostic(self, ident, target, toggle_ok, router_ok):
+        """Capture both sides of a failed asynchronous cap transition."""
+        caps = router_daily_caps() or {}
+        stored = (caps.get("all") if target == "all"
+                  else (caps.get("values") or {}).get(target, True))
+        element = self.find(ident) or {}
+        notes = [text for text in self.texts()
+                 if "daily token cap" in text.lower()
+                 and ("could not" in text.lower()
+                      or "unavailable" in text.lower())]
+        return (f"toggle={toggle_ok} router_wait={router_ok} "
+                f"ui={self.bool_value(ident)} enabled={element.get('enabled')} "
+                f"stored={stored} notes={notes}")
 
     def select_menu_value(self, menu_ident, item, expect):
         for attempt in range(4):
@@ -1090,8 +1147,8 @@ class Suite:
             else (wan_ids[0] if wan_ids else None)
         if target:
             self.check("sensitive_blocks_connector",
-                       self.wait_for(lambda: "Blocked by Sensitive mode" in str(
-                           self.value(target) or ""), timeout=12))
+                       self.wait_for(lambda: ": blocked by sensitive mode" in str(
+                           self.value(target) or "").lower(), timeout=12))
         else:
             self.check("sensitive_blocks_connector", True,
                        "no WAN connector configured")
@@ -1106,8 +1163,8 @@ class Suite:
                    not bool(read_default("CowcatAISensitiveMode")))
         if target:
             self.check("sensitive_connector_restored",
-                       self.wait_for(lambda: "Available" in str(
-                           self.value(target) or ""), timeout=12))
+                       self.wait_for(lambda: ": available" in str(
+                           self.value(target) or "").lower(), timeout=12))
         else:
             self.check("sensitive_connector_restored", True,
                        "no WAN connector configured")
@@ -1411,6 +1468,33 @@ class Suite:
                    and self.find("settings.cancel") is not None)
         self.mark("settings.keys.refresh")
 
+        # Provider selection and draft typing are safe without Save or Clear:
+        # changing providers must clear the unsent draft, and restoring the
+        # original provider leaves every stored credential untouched.
+        provider_id = "settings.key.provider"
+        field_id = "settings.key.field"
+        original_provider = str(self.popup_value(provider_id) or "")
+        target_provider = ("DeepInfra" if original_provider != "DeepInfra"
+                           else "Cerebras")
+        provider_changed = self.select_picker(provider_id, target_provider)
+        target_field = self.find(field_id)
+        self.check("settings_key_provider_changes",
+                   provider_changed and target_field is not None
+                   and target_field.get("description") == f"Key for {target_provider}"
+                   and not target_field.get("value"))
+        probe_draft = "cowcat-ui-probe-not-a-real-key"
+        draft_entered = self.fill_exact(field_id, probe_draft, secure=True)
+        self.check("settings_key_draft_entry", draft_entered)
+        provider_restored = (bool(original_provider)
+                             and self.select_picker(provider_id, original_provider))
+        draft_cleared = self.wait_for(
+            lambda: not self.value(field_id), timeout=5)
+        self.check("settings_key_provider_restored_clears_draft",
+                   provider_restored and draft_cleared)
+        if self.value(field_id):
+            self.fill_exact(field_id, "", secure=True)
+        self.mark(provider_id, field_id)
+
         # Full-scan toggle persists immediately.
         orig_scan = self.bool_value("settings.discovery.fullScanOnLaunch")
         self.check("settings_full_scan_toggle",
@@ -1505,7 +1589,105 @@ class Suite:
         ui_restored = all(self.bool_value(ident) == orig[ident]
                           for ident in toggles)
         self.check("settings_dispatcher_ui_restored", ui_restored)
+
+        # Timeout and automatic review persist independently of Save.
+        timeout_id = "settings.dispatcher.lanTimeout"
+        review_id = "settings.dispatcher.autoReview"
+        self.mark(timeout_id, review_id)
+        timeout_seconds = {
+            "1 hour (default)": 3600,
+            "2 hours": 7200,
+            "4 hours": 14400,
+            "8 hours": 28800,
+            "24 hours (max)": 86400,
+        }
+        original_timeout = str(self.popup_value(timeout_id) or "")
+        original_timeout_seconds = read_default("CowcatAILanTimeoutSeconds") or 3600
+        target_timeout = "4 hours" if original_timeout != "4 hours" else "2 hours"
+        timeout_changed = self.select_picker(timeout_id, target_timeout)
+        timeout_persisted = self.wait_for(
+            lambda: read_default("CowcatAILanTimeoutSeconds")
+            == timeout_seconds[target_timeout], timeout=5)
+        self.check("settings_lan_timeout_changes",
+                   timeout_changed and timeout_persisted)
+        timeout_restored = self.select_picker(timeout_id, original_timeout)
+        timeout_default_restored = self.wait_for(
+            lambda: read_default("CowcatAILanTimeoutSeconds")
+            == original_timeout_seconds, timeout=5)
+        self.check("settings_lan_timeout_restored",
+                   timeout_restored and timeout_default_restored)
+
+        original_review = self.bool_value(review_id)
+        review_changed = self.toggle(review_id, not original_review)
+        review_persisted = self.wait_for(
+            lambda: bool(read_default("CowcatAIAutoReviewEnabled"))
+            == (not original_review), timeout=5)
+        self.check("settings_auto_review_changes",
+                   review_changed and review_persisted)
+        review_restored = self.toggle(review_id, original_review)
+        review_default_restored = self.wait_for(
+            lambda: bool(read_default("CowcatAIAutoReviewEnabled"))
+            == original_review, timeout=5)
+        self.check("settings_auto_review_restored",
+                   review_restored and review_default_restored)
+
+        self.exercise_daily_token_caps()
         self.close_settings()
+
+    def exercise_daily_token_caps(self):
+        """Exercise every hosted-class switch and restore the exact snapshot."""
+        caps = router_daily_caps()
+        self.check("settings_daily_caps_available", bool(caps))
+        if not caps:
+            return
+        master_id = "settings.dispatcher.dailyCapAll"
+        original_all = bool(caps.get("all", True))
+        original_values = dict(caps.get("values") or {})
+        classes = list(caps.get("classes") or sorted(original_values))
+        self.mark(master_id)
+
+        # Per-class controls are disabled while the master is off. Enable it
+        # temporarily when necessary; the original master state is restored
+        # below and again by the suite's finally block.
+        master_enabled = True
+        if not original_all:
+            master_enabled = (self.toggle(master_id, True)
+                              and self.wait_daily_cap("all", True))
+            self.check("settings_daily_cap_master_enables", master_enabled)
+
+        if master_enabled:
+            for cls in classes:
+                ident = f"settings.dispatcher.dailyCap.{cls}"
+                self.mark(ident)
+                original = bool(original_values.get(cls, True))
+                changed_toggle = self.toggle(ident, not original)
+                changed_router = (changed_toggle
+                                  and self.wait_daily_cap(cls, not original))
+                changed = changed_toggle and changed_router
+                self.check(f"settings_daily_cap_{cls}_changes", changed,
+                           "" if changed else self.daily_cap_diagnostic(
+                               ident, cls, changed_toggle, changed_router))
+                restored_toggle = self.toggle(ident, original)
+                restored_router = (restored_toggle
+                                   and self.wait_daily_cap(cls, original))
+                restored = restored_toggle and restored_router
+                self.check(f"settings_daily_cap_{cls}_restored", restored,
+                           "" if restored else self.daily_cap_diagnostic(
+                               ident, cls, restored_toggle, restored_router))
+
+        master_disabled = (self.toggle(master_id, False)
+                           and self.wait_daily_cap("all", False))
+        class_controls_disabled = all(
+            (self.find(f"settings.dispatcher.dailyCap.{cls}") or {}).get("enabled")
+            is False for cls in classes)
+        self.check("settings_daily_cap_master_disables",
+                   master_disabled and class_controls_disabled)
+        master_restored = master_disabled
+        if original_all:
+            master_restored = (self.toggle(master_id, True)
+                               and self.wait_daily_cap("all", True))
+        self.check("settings_daily_caps_restored",
+                   master_restored and router_daily_caps() == caps)
 
     def phase_approval(self):
         print("== Tool approval card ==", flush=True)
@@ -1680,6 +1862,8 @@ class Suite:
                                    timeout=8)
         self.check("tools_opens_shortcuts",
                    opened and "Keyboard Shortcuts" in self.all_text())
+        if opened:
+            self.mark("tool.shortcuts")
         self.close_tool("tool.shortcuts")
 
         # Markdown via Tools button opens the Markdown Viewer window.
@@ -2392,6 +2576,7 @@ class Suite:
             lambda: "Keyboard Shortcuts" in self.all_text(), timeout=4)
         self.check("shortcuts_sheet_opens", opened)
         if opened:
+            self.mark("tool.shortcuts")
             blob = self.all_text()
             for combo, action in SHORTCUT_ROWS:
                 self.check(f"shortcuts_row_{action.lower().replace(' ', '_')[:35]}",
@@ -2482,6 +2667,7 @@ class Suite:
         self.baseline_defaults = defaults_export()
         self.baseline_defaults_dict = defaults_dict(self.baseline_defaults)
         self.baseline_paid = journey.router_paid_status()
+        self.baseline_daily_caps = router_daily_caps()
         self.baseline_clipboard = read_clipboard()
 
     def restore(self):
@@ -2501,6 +2687,19 @@ class Suite:
                 self.warn(f"defaults restore mismatch {key}: "
                           f"{before.get(key)!r} != {after.get(key)!r}")
         paid_after = journey.router_paid_set(bool(self.baseline_paid))
+        if self.baseline_daily_caps is not None:
+            targets = {"all": self.baseline_daily_caps.get("all", True)}
+            values = self.baseline_daily_caps.get("values", {})
+            # Unknown legacy keys are left untouched; the CLI accepts only the
+            # registered classes, and the UI never mutates those legacy keys.
+            targets.update({name: values.get(name, True)
+                            for name in self.baseline_daily_caps.get("classes", [])})
+            restore_results = [router_daily_cap_set(target, enabled)
+                               for target, enabled in targets.items()]
+            after_caps = router_daily_caps()
+            self.check("restored_daily_token_caps",
+                       all(restore_results)
+                       and after_caps == self.baseline_daily_caps)
         write_clipboard(self.baseline_clipboard)
         self.check("restored_defaults", ok_defaults and restored_equal,
                    f"import={ok_defaults} equal={restored_equal}")
@@ -2518,6 +2717,13 @@ class Suite:
             # Deliberately never touched: would reveal real API keys or mutate
             # the real memory store / start environment services.
             "settings.keys.reveal": "revealing real API keys is a privacy risk",
+            "settings.key.save": "would overwrite a real provider credential; dispatcher key tests cover storage",
+            "settings.key.clear": "would clear a real provider credential; dispatcher key tests cover storage",
+            "tool.markdown": "sidebar open/reopen covered by scripts/test_sidebar_tools.py",
+            "tool.mobile": "sidebar open/reopen covered by scripts/test_sidebar_tools.py",
+            "tool.modelServer": "sidebar open/reopen covered by scripts/test_sidebar_tools.py",
+            "tool.research": "sidebar open/reopen covered by scripts/test_sidebar_tools.py",
+            "tool.router": "sidebar open/reopen covered by scripts/test_sidebar_tools.py",
             "settings.connectors.googleDrive.clientID":
                 "shows the user's real OAuth client; not overwritten by automation",
             "settings.connectors.googleDrive.clientSecret":

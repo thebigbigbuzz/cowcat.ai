@@ -19,7 +19,7 @@ enum SettingsTool {
     case remoteFiles
 }
 
-/// Tabs in the Settings sheet, one per section group.
+/// Tabs in the native Settings scene, one per section group.
 /// U2 Task 4a (R5.2): six panes. API keys stay inside Models and the
 /// workspace list inside General (unchanged). Memory folded into
 /// Connectors; Version folded into General (both remain reachable).
@@ -74,6 +74,11 @@ struct SettingsView: View {
     @State private var dailyTokenCaps = DailyTokenCaps.allOn
     @State private var dailyTokenCapsAvailable = true
     @State private var dailyTokenCapsNote = ""
+    /// Serialize writes and let only the newest operation update the controls.
+    /// Otherwise an earlier bounds read can snap a newer toggle back and drop
+    /// the user's next click while the router has already accepted the write.
+    @State private var dailyTokenCapRevision = 0
+    @State private var dailyTokenCapWrite: Task<Void, Never>?
 
     private var chat: ChatModel { panes.primary }
 
@@ -126,6 +131,7 @@ struct SettingsView: View {
     }
 
     private func loadDailyTokenCaps() async {
+        let revision = dailyTokenCapRevision
         guard let client = RouterClient() else {
             dailyTokenCapsAvailable = false
             dailyTokenCapsNote = "Dispatcher unavailable."
@@ -133,6 +139,7 @@ struct SettingsView: View {
         }
         do {
             let report = try await client.boundsStatus()
+            guard revision == dailyTokenCapRevision else { return }
             if let parsed = DailyTokenCaps.parse(report: report) {
                 dailyTokenCaps = parsed
                 dailyTokenCapsAvailable = true
@@ -142,33 +149,41 @@ struct SettingsView: View {
                 dailyTokenCapsNote = "The bundled dispatcher does not report daily token cap settings."
             }
         } catch {
+            guard revision == dailyTokenCapRevision else { return }
             dailyTokenCapsAvailable = false
             dailyTokenCapsNote = "Could not read daily token caps: \(error.localizedDescription)"
         }
     }
 
     private func applyDailyTokenCap(_ target: String, enabled: Bool) {
+        dailyTokenCapRevision += 1
+        let revision = dailyTokenCapRevision
         dailyTokenCaps.set(target, enabled: enabled)
         guard let client = RouterClient() else {
             dailyTokenCapsAvailable = false
             dailyTokenCapsNote = "Dispatcher unavailable."
             return
         }
-        Task {
+        let previousWrite = dailyTokenCapWrite
+        dailyTokenCapWrite = Task {
+            await previousWrite?.value
             do {
                 _ = try await client.setDailyTokenCap(target: target, enabled: enabled)
                 let report = try await client.boundsStatus()
+                guard revision == dailyTokenCapRevision else { return }
                 if let parsed = DailyTokenCaps.parse(report: report) {
                     dailyTokenCaps = parsed
                     dailyTokenCapsAvailable = true
                     dailyTokenCapsNote = ""
                 }
             } catch {
+                guard revision == dailyTokenCapRevision else { return }
                 let message = "Could not update daily token caps: \(error.localizedDescription)"
                 // Reload the stored values after a failed optimistic update,
                 // but preserve the error: loadDailyTokenCaps clears notes on
                 // success, which otherwise hid why the toggle snapped back.
                 await loadDailyTokenCaps()
+                guard revision == dailyTokenCapRevision else { return }
                 dailyTokenCapsNote = message
             }
         }
@@ -791,7 +806,7 @@ struct SettingsView: View {
 
     /// Refresh's second half: ask the dispatcher to probe the keyed providers and
     /// record their catalogues, which is what turns "key stored" into "connected"
-    /// in the provider strip.
+    /// in the sidebar's Status section.
     private func scanKeyedProviders() async {
         guard let router = RouterClient() else { keyScanNote = ""; return }
         do {
@@ -814,8 +829,7 @@ struct SettingsView: View {
         await chat.refreshModels()
     }
 
-    /// Settings → Version tab: the version numbers that used to sit in the
-    /// bottom-strip chip, with copy buttons.
+    /// Settings → General → Version, with copy buttons for support and diagnostics.
     private var versionPane: some View {
         VStack(alignment: .leading, spacing: 14) {
             SettingsSectionHeader(title: "Version")
@@ -939,7 +953,9 @@ struct SettingsRootView: View {
                 .tag(tab)
             }
         }
-        .frame(width: 720, height: 560)
+        // Leave room for the pane's 540 pt scroll view plus its title and
+        // pinned footer; the native tab/title chrome sits outside this frame.
+        .frame(width: 720, height: 640)
     }
 
     private func iconName(for tab: SettingsTab) -> String {

@@ -36,6 +36,7 @@ struct ResearchView: View {
     @StateObject private var discovery: ResearchModelDiscovery
     @ObservedObject private var paid = ResearchPaidSettings.shared
     @ObservedObject private var routerControl = RouterControlSettings.shared
+    @ObservedObject private var stores = AppStores.shared
     @State private var showApproval = false
     @Environment(\.dismiss) private var dismiss
 
@@ -88,8 +89,8 @@ struct ResearchView: View {
         // R6.3: the approval sheet goes through the shared sheet
         // coordinator (AppStores) so it never stacks another sheet.
         .sheet(isPresented: Binding(
-            get: { AppStores.shared.activeSheet == .routerApproval },
-            set: { if !$0 { AppStores.shared.dismissSheet() } }
+            get: { stores.activeSheet == .routerApproval },
+            set: { if !$0 { stores.dismissSheet() } }
         )) {
             RouterApprovalSheet(taskSummary: draft.question) { topic in
                 draft.approvalTopic = topic
@@ -97,7 +98,7 @@ struct ResearchView: View {
         }
         .onChange(of: showApproval) { _, shown in
             if shown {
-                AppStores.shared.presentSheet(.routerApproval)
+                stores.presentSheet(.routerApproval)
                 showApproval = false
             }
         }

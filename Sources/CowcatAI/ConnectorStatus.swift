@@ -1,8 +1,5 @@
 import SwiftUI
 
-/// One bottom-strip indicator. Its id is a `ModelClass.id`, so the strip and
-/// the model picker share one per-provider taxonomy (local, lan, gemini,
-/// huggingface, openrouter, nvidia, groq, …).
 /// Connection state for a provider row, derived from the dispatcher's
 /// probe + key + model data. The sidebar colours the status icon by this
 /// three-way rule (user spec 2026-12-29): .ok = connected and the API is
@@ -289,57 +286,6 @@ private func tokenLabel(_ value: Int) -> String {
     return "\(value)"
 }
 
-private struct ConnectorChip: View {
-    let status: ConnectorStatus
-
-    private var dot: some View {
-        // Shape + colour: a filled disc means available, a hollow ring means
-        // unavailable, and a crossed-out mark means blocked by Sensitive mode,
-        // so the state never depends on red/green alone.
-        Group {
-            if status.blocked {
-                Image(systemName: "nosign")
-                    .font(.system(size: 7, weight: .bold))
-                    .foregroundStyle(AppTheme.danger)
-            } else if status.available {
-                Circle().fill(status.active ? AppTheme.ok : AppTheme.ok.opacity(0.7))
-            } else {
-                Circle().stroke(AppTheme.danger, lineWidth: 1.2)
-            }
-        }
-        .frame(width: 9, height: 9)
-    }
-
-    var body: some View {
-        HStack(spacing: 3) {
-            dot
-            Text(status.short)
-                .font(status.active ? AppTheme.Text.microStrong
-                                    : AppTheme.Text.micro)
-                .lineLimit(1)
-                // Unavailable labels use textSecondary (9.1:1 on surface),
-                // not a low-opacity white that fails the 4.5:1 floor.
-                .foregroundStyle(status.active ? AppTheme.accent
-                                               : (status.blocked ? AppTheme.danger
-                                                                 : AppTheme.textSecondary))
-        }
-        .padding(.horizontal, 5).padding(.vertical, 2)
-        .background(status.active ? AppTheme.selection
-                     : (status.blocked ? AppTheme.danger.opacity(0.12)
-                                       : .white.opacity(0.04)),
-                    in: Capsule())
-        .overlay(Capsule().stroke(status.active ? AppTheme.selectionEdge
-                                                : (status.blocked
-                                                    ? AppTheme.danger.opacity(0.45)
-                                                    : .clear),
-                                  lineWidth: status.blocked ? 0.75
-                                     : AppTheme.selectionEdgeWidth))
-        .help(status.tooltip)
-        .accessibilityLabel(status.tooltip)
-        .accessibilityIdentifier("connector.\(status.id)")
-    }
-}
-
 struct StatusStripView: View {
     @ObservedObject var chat: ChatModel
     @ObservedObject var modelServer: LMSServerStore
@@ -397,19 +343,6 @@ struct StatusStripView: View {
             for: RouterControlSettings.sensitiveModeDidChange)) { _ in
             Task { await refresh() }
         }
-    }
-
-    private var verticalRule: some View {
-        Rectangle()
-            .fill(AppTheme.separator)
-            .frame(width: 1, height: 16)
-            .fixedSize()
-    }
-
-    /// Horizontal separator between the stacked groups, matching the macOS
-    /// sidebar's system Divider.
-    private var horizontalRule: some View {
-        Divider()
     }
 
     /// Sensitive mode as a standard borderless toggle row, matching the
@@ -596,6 +529,7 @@ private struct ProviderStatusRow: View {
                 .foregroundStyle(statusIconColor)
         }
         .lineLimit(1)
-            .accessibilityLabel("\(status.short): \(status.blocked ? "blocked by Sensitive mode" : (status.available ? "available" : "unavailable"))")
+        .accessibilityLabel("\(status.short): \(status.blocked ? "blocked by Sensitive mode" : (status.available ? "available" : "unavailable"))")
+        .accessibilityIdentifier("connector.\(status.id)")
     }
 }

@@ -283,7 +283,7 @@ enum MemoryAccess {
     /// app turns it into the approval prompt.
     static let masterRefusal = """
         this workspace is not allowed to use master memory. Access is granted per \
-        workspace and starts off: Settings → Memory → "Allow this workspace". \
+        workspace and starts off: Settings → Connectors → "Allow this workspace". \
         Workspace memory (scope=workspace) needs no approval.
         """
 

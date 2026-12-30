@@ -10,10 +10,10 @@ its behalf — must go to a model running on **This Mac** or to a server
 cowcat.ai classifies as **fully LAN-only**. It is **not** a firewall, VPN, or
 operating-system sandbox.
 
-The **Sensitive** button is at the left of the bottom strip, before the
-**PROVIDERS** list. It is dark muted red at rest and lights up with a red glow
-while engaged. The setting persists across launches. When the active model is
-on a LAN server the button reads **Sensitive · LAN**.
+Turn **Sensitive** on in the sidebar's **Status** section, or under
+**Settings → Dispatcher → Sensitive mode: on-device and LAN-only**. The setting
+persists across launches. When the active model is on a LAN server, the sidebar
+switch reads **Sensitive · LAN**.
 
 ## What Sensitive mode blocks
 
@@ -69,8 +69,8 @@ to a WAN provider and no CLI flag or explicit model argument can widen it:
 
 **LAN warning:** a LAN model is still another machine on your network.
 Prompts leave this Mac, traffic to a LAN server is **not encrypted by
-cowcat.ai** (usually plain HTTP), and the server may log prompts. The button
-shows **Sensitive · LAN** and the model menu notes it so you always know where
+cowcat.ai** (usually plain HTTP), and the server may log prompts. The sidebar
+switch reads **Sensitive · LAN** and the model menu notes it so you always know where
 the prompt runs.
 
 ## What Sensitive mode does NOT do (security limits)

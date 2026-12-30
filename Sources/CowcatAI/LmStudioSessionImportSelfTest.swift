@@ -1332,8 +1332,15 @@ extension SelfTest {
             SkillStore.rootURLs(workspaceURL: workspace).first == CowcatAIPaths.skillsRoot
         checks["sandbox roots are storage-only"] =
             SkillStore.globalRoots() == [CowcatAIPaths.skillsRoot]
-        checks["storage dir is under Application Support"] =
-            CowcatAIPaths.skillsRoot.path.contains("Application Support/cowcat.ai/skills")
+        if let override = ProcessInfo.processInfo.environment["COWCAT_AI_STORAGE_ROOT"],
+           !override.isEmpty {
+            checks["storage dir honors isolated override"] =
+                CowcatAIPaths.skillsRoot == URL(fileURLWithPath: override, isDirectory: true)
+                    .appendingPathComponent("skills", isDirectory: true)
+        } else {
+            checks["storage dir is under Application Support"] =
+                CowcatAIPaths.skillsRoot.path.contains("Application Support/cowcat.ai/skills")
+        }
 
         detail["skills_root"] = CowcatAIPaths.skillsRoot.path
         detail["imported_dirs"] = names().sorted()

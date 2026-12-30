@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds cowcat.ai.app (release) with icon, Info.plist and ad-hoc signature.
+# Builds cowcat.ai.app (release) with icon, Info.plist and stable signing.
 #   COWCAT_ARCH=arm64|x86_64   target architecture (default: host arch)
 #   COWCAT_APP=<path>          output bundle (default: cowcat.ai.app)
 set -euo pipefail
@@ -92,7 +92,17 @@ fi
 find "$PY_DST" -name "*.pyc" -delete 2>/dev/null || true
 find "$PY_DST" -name "__pycache__" -type d -prune -exec rm -rf {} + 2>/dev/null || true
 
-if "$BIN" --export-icon "$TMP/icon-1024.png" 2>"$TMP/icon-export.err"; then
+# Icon export runs the app initializer. Isolate it from real defaults-backed
+# migrations and stores so a build cannot hang on (or modify) the user's state.
+printf '%s\n' '{"version":1,"excluded_devices":[],"peers":[]}' \
+  >"$TMP/icon-device-policy.json"
+if env COWCAT_AI_WORKSPACE="$TMP/icon-workspace" \
+    COWCAT_AI_MEMORY_ROOT="$TMP/icon-memory" \
+    COWCAT_AI_STORAGE_ROOT="$TMP/icon-storage" \
+    COWCAT_AI_DEVICE_POLICY="$TMP/icon-device-policy.json" \
+    COWCAT_AI_DISABLE_COPILOT=1 \
+    "$BIN" -CowcatAIKeychainImportDeclined YES \
+    --export-icon "$TMP/icon-1024.png" 2>"$TMP/icon-export.err"; then
   mkdir -p "$TMP/AppIcon.iconset"
   for s in 16 32 128 256 512; do
     sips -z $s $s "$TMP/icon-1024.png" --out "$TMP/AppIcon.iconset/icon_${s}x${s}.png" >/dev/null

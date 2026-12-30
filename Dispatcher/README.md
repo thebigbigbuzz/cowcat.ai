@@ -24,6 +24,8 @@ Shared model-dispatch layer used by the cowcat.ai app.
 - Capability/policy routing: task profiling, vision/tools/context filters,
   `balanced/fastest/cheapest/best_quality/private/high_stakes` policies,
   Bayesian quality/success priors, circuit breakers, and diverse fallbacks.
+  Hourly usage is informational and uncapped; daily request, rolling-minute,
+  token, spend, and duplicate-loop bounds remain.
 - Async interaction broker: `interact` dispatches and enqueues external-model
   work, returning immediately; `queue updates/watch/inbox` provide progress and
   completion notifications.
@@ -96,9 +98,9 @@ requeues interrupted jobs (or fails them after `max_attempts`).
   a long default timeout (`COWCAT_AI_LAN_TIMEOUT`, one hour by default) that an
   explicit `--timeout` overrides.
 - **Optional auto-review.** After a successful job a second model can grade the
-  answer as routing feedback; disable with `COWCAT_AI_AUTO_REVIEW=0`, Settings,
-  or `config.json` → `auto_review: false`. Each job snapshots the setting at
-  submission.
+  answer as routing feedback; disable with `COWCAT_AI_AUTO_REVIEW=0`, **Settings
+  → Dispatcher → Review finished queue jobs**, or `config.json` →
+  `auto_review: false`. Each job snapshots the setting at submission.
 - **Queue hygiene.** Heartbeats write every 10 s, queue directories/bodies are
   owner-only (`0700`/`0600`), inline prompts travel through owner-only prompt
   files, and queue directory permissions are repaired once per process.

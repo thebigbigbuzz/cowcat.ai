@@ -125,7 +125,8 @@ def run_as_app(args, timeout=60):
     data = {}
     while time.time() < deadline:
         try:
-            data = json.load(open(tmp))
+            with open(tmp) as fh:
+                data = json.load(fh)
             break
         except Exception:
             time.sleep(0.1)
@@ -240,8 +241,17 @@ def launch_isolated_app():
     ws = tempfile.mkdtemp(prefix="cowcat.ai-ui-workspace-")
     seed_workspace(ws)
     before = set(checkout_pids())
+    memory = os.path.join(ws, ".cowcat.ai-test-memory")
+    storage = os.path.join(ws, ".cowcat.ai-test-storage")
+    # Install a minimal fictional memory store so Settings → Connectors can
+    # exercise Validate and Compaction report instead of finding them disabled.
+    os.makedirs(memory, exist_ok=True)
+    with open(os.path.join(memory, "MEMORY.md"), "w") as fh:
+        fh.write("# Master Memory Index\n\n## reference\n")
     subprocess.run(["open", "-n", os.path.join(ROOT, "cowcat.ai.app"),
                     "--env", "COWCAT_AI_WORKSPACE=" + ws,
+                    "--env", "COWCAT_AI_MEMORY_ROOT=" + memory,
+                    "--env", "COWCAT_AI_STORAGE_ROOT=" + storage,
                     "--args", "-ApplePersistenceIgnoreState", "YES"], check=False)
     deadline = time.time() + 25
     pid = None
@@ -282,7 +292,11 @@ def launch_isolated_app():
                   file=sys.stderr)
     except OSError as exc:
         print("  workspace inspection failed: %s" % exc, file=sys.stderr)
-    return pid, ws
+    # Returning a live PID without an AX window causes every later phase to
+    # time out against the menu bar. Stop this instance and fail at launch so
+    # the report names the actual environment/accessibility problem instead.
+    stop_isolated_app(pid, ws)
+    return None, None
 
 def _child_pids(pid):
     p = subprocess.run(["pgrep", "-P", str(pid)], capture_output=True, text=True)
@@ -732,6 +746,21 @@ def run_suite(pid, temp_ws):
            settings_window(st) is not None and not has_modal(pid),
            "Settings should be a scene window, not a sheet")
     record("settings_cancel_present", "settings.cancel" in ids(st))
+    settings_frame = settings_window(st) or {}
+    settings_footer = [
+        e for e in st.get("elements", [])
+        if e.get("identifier") in ("settings.cancel", "settings.save")
+    ]
+    footer_inside = bool(settings_frame) and len(settings_footer) == 2 and all(
+        e.get("x", -1) >= settings_frame.get("x", 0)
+        and e.get("y", -1) >= settings_frame.get("y", 0)
+        and e.get("x", 0) + e.get("w", 0)
+            <= settings_frame.get("x", 0) + settings_frame.get("w", 0)
+        and e.get("y", 0) + e.get("h", 0)
+            <= settings_frame.get("y", 0) + settings_frame.get("h", 0)
+        for e in settings_footer)
+    record("settings_footer_on_screen", footer_inside,
+           "Settings Cancel and Save must be inside the visible window")
 
     settings_tabs = [
         ("General", ("settings.size.conversation", "settings.size.dispatcher",

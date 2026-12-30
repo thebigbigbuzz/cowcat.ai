@@ -251,9 +251,10 @@ app does not have). Poll `changes` with a stored `page_token` instead.
 
 ## Safety model
 
-1. **Sensitive mode blocks the connector.** While the bottom-strip
-   **Sensitive** button is on, all three Drive tools are refused before any
-   request is made (no outside connections), exactly like `web_search`.
+1. **Sensitive mode blocks the connector.** While **sidebar → Status →
+   Sensitive** (or the same switch in **Settings → Dispatcher**) is on, all
+   three Drive tools are refused before any request is made (no outside
+   connections), exactly like `web_search`.
 2. **Drive content taints the chat (local-only).** Every successful Drive tool
    result is tagged sensitive (`ToolResult.sensitive`). Once any tool message
    in a conversation is sensitive, that conversation may only be sent to an

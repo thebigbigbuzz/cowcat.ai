@@ -166,6 +166,57 @@ func windowID(pid: pid_t) -> CGWindowID? {
     }
     return bestID == 0 ? nil : bestID
 }
+func focusedWindow(_ app: AXUIElement) -> AXUIElement? {
+    guard let value = attr(app, kAXFocusedWindowAttribute) else { return nil }
+    return value as! AXUIElement
+}
+func namedWindow(_ app: AXUIElement, identifier: String) -> AXUIElement? {
+    for key in [kAXWindowsAttribute, kAXChildrenAttribute] {
+        guard let list = attr(app, key) as? [AXUIElement] else { continue }
+        for window in list where str(attr(window, kAXRoleAttribute)) == "AXWindow" {
+            if str(attr(window, kAXIdentifierAttribute)) == identifier { return window }
+        }
+    }
+    return nil
+}
+func targetWindow(_ app: AXUIElement, identifier: String?) -> AXUIElement? {
+    if let identifier { return namedWindow(app, identifier: identifier) }
+    return mainWindow(app)
+}
+struct CGWindowMatch {
+    let id: CGWindowID
+    let bounds: CGRect
+    let score: CGFloat
+}
+/// Match the requested AX window to the CG window that screencapture needs.
+/// Window number is not shared by the two APIs, but owner, layer and frame are.
+/// Never fall back to another window when an explicit target was requested.
+func matchWindow(pid: pid_t, target: AXUIElement) -> CGWindowMatch? {
+    guard let position = pointAttr(attr(target, kAXPositionAttribute)),
+          let size = sizeAttr(attr(target, kAXSizeAttribute)) else { return nil }
+    let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                          kCGNullWindowID) as? [[String: Any]] ?? []
+    var best: CGWindowMatch?
+    for window in info {
+        guard (window[kCGWindowOwnerPID as String] as? pid_t) == pid,
+              (window[kCGWindowLayer as String] as? Int) == 0,
+              let number = window[kCGWindowNumber as String] as? CGWindowID,
+              let bounds = window[kCGWindowBounds as String] as? [String: Any],
+              let x = bounds["X"] as? CGFloat, let y = bounds["Y"] as? CGFloat,
+              let width = bounds["Width"] as? CGFloat,
+              let height = bounds["Height"] as? CGFloat else { continue }
+        let rect = CGRect(x: x, y: y, width: width, height: height)
+        let score = abs(x - position.x) + abs(y - position.y)
+            + abs(width - size.width) + abs(height - size.height)
+        if best == nil || score < best!.score {
+            best = CGWindowMatch(id: number, bounds: rect, score: score)
+        }
+    }
+    // AX and CG normally agree exactly. Allow only small rounding differences;
+    // a distant largest-window match is a capture error, not a usable fallback.
+    guard let best, best.score <= 8 else { return nil }
+    return best
+}
 func activate(_ pid: pid_t) -> Bool {
     guard let running = NSRunningApplication(processIdentifier: pid) else { return false }
     // activateIgnoringOtherApps matters for tests: after another app (Finder)
@@ -350,6 +401,10 @@ var pidArg: pid_t?
 if let i = args.firstIndex(of: "--pid"), i + 1 < args.count {
     pidArg = pid_t(args[i + 1])
 }
+var windowArg: String?
+if let i = args.firstIndex(of: "--window"), i + 1 < args.count {
+    windowArg = args[i + 1]
+}
 guard let pid = appPID(pidArg) else { emit(["error": "app_not_running"], code: 2) }
 let app = AXUIElementCreateApplication(pid)
 if args.contains("--json") {
@@ -501,7 +556,9 @@ if let i = args.firstIndex(of: "--key"), i + 1 < args.count {
 }
 if let i = args.firstIndex(of: "--resize"), i + 2 < args.count,
    let width = Double(args[i + 1]), let height = Double(args[i + 2]) {
-    guard let win = mainWindow(app) else { emit(["ok": false, "error": "no_window"], code: 2) }
+    guard let win = targetWindow(app, identifier: windowArg) else {
+        emit(["ok": false, "error": "no_window", "window": windowArg ?? ""], code: 2)
+    }
     let originalOrigin = pointAttr(attr(win, kAXPositionAttribute))
     var target = CGSize(width: width, height: height)
     guard let value = AXValueCreate(.cgSize, &target) else {
@@ -525,7 +582,9 @@ if let i = args.firstIndex(of: "--resize"), i + 2 < args.count,
 }
 if let i = args.firstIndex(of: "--move"), i + 2 < args.count,
    let x = Double(args[i + 1]), let y = Double(args[i + 2]) {
-    guard let win = mainWindow(app) else { emit(["ok": false, "error": "no_window"], code: 2) }
+    guard let win = targetWindow(app, identifier: windowArg) else {
+        emit(["ok": false, "error": "no_window", "window": windowArg ?? ""], code: 2)
+    }
     var origin = CGPoint(x: x, y: y)
     guard let value = AXValueCreate(.cgPoint, &origin) else {
         emit(["ok": false, "error": "bad_point"], code: 2)
@@ -634,12 +693,13 @@ if let i = args.firstIndex(of: "--scroll"), i + 2 < args.count {
               "error": "not_activated"], code: 1)
     }
     let center: CGPoint
-    if let win = windowID(pid: pid),
-       let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, win) as? [[String: Any]],
-       let bounds = info.first?[kCGWindowBounds as String] as? [String: Any],
-       let width = bounds["Width"] as? CGFloat, let height = bounds["Height"] as? CGFloat,
-       let x = bounds["X"] as? CGFloat, let y = bounds["Y"] as? CGFloat {
-        center = CGPoint(x: x + width / 2, y: y + height / 2)
+    // Wheel events belong under the focused window's pointer. Choosing the
+    // largest CG window scrolls the main chat behind Settings or a tool.
+    if let win = focusedWindow(app) ?? mainWindow(app),
+       let position = pointAttr(attr(win, kAXPositionAttribute)),
+       let size = sizeAttr(attr(win, kAXSizeAttribute)) {
+        center = CGPoint(x: position.x + size.width / 2,
+                         y: position.y + size.height / 2)
     } else { center = CGPoint(x: 400, y: 300) }
     CGWarpMouseCursorPosition(center)
     let source = CGEventSource(stateID: .hidSystemState)
@@ -650,10 +710,29 @@ if let i = args.firstIndex(of: "--scroll"), i + 2 < args.count {
     emit(["ok": true, "dx": dx, "dy": dy, "activated": activated])
 }
 if let i = args.firstIndex(of: "--screenshot"), i + 1 < args.count {
-    guard let win = windowID(pid: pid) else { emit(["ok": false, "error": "no_window"], code: 2) }
+    let selected: CGWindowMatch
+    if let windowArg {
+        guard let target = namedWindow(app, identifier: windowArg) else {
+            emit(["ok": false, "error": "window_not_found", "window": windowArg], code: 2)
+        }
+        guard let match = matchWindow(pid: pid, target: target) else {
+            emit(["ok": false, "error": "cg_window_not_matched", "window": windowArg], code: 2)
+        }
+        selected = match
+    } else {
+        guard let win = windowID(pid: pid) else { emit(["ok": false, "error": "no_window"], code: 2) }
+        let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, win) as? [[String: Any]] ?? []
+        let bounds = info.first?[kCGWindowBounds as String] as? [String: Any] ?? [:]
+        selected = CGWindowMatch(id: win, bounds: CGRect(
+            x: bounds["X"] as? CGFloat ?? 0, y: bounds["Y"] as? CGFloat ?? 0,
+            width: bounds["Width"] as? CGFloat ?? 0,
+            height: bounds["Height"] as? CGFloat ?? 0), score: 0)
+    }
     let proc = Process()
     proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-    proc.arguments = ["-l", String(win), "-x", args[i + 1]]
+    // Window shadows add a fixed padding that is not part of the AX/CG bounds.
+    // Exclude it so captures have exact, reproducible documentation dimensions.
+    proc.arguments = ["-l", String(selected.id), "-o", "-x", args[i + 1]]
     do { try proc.run(); proc.waitUntilExit() } catch {
         emit(["ok": false, "error": "screencapture_launch", "detail": String(describing: error)], code: 2)
     }
@@ -661,6 +740,8 @@ if let i = args.firstIndex(of: "--screenshot"), i + 1 < args.count {
         emit(["ok": false, "error": "screen_capture_denied",
               "status": proc.terminationStatus], code: 2)
     }
-    emit(["ok": true, "path": args[i + 1]])
+    emit(["ok": true, "path": args[i + 1], "window": windowArg ?? "",
+          "x": Double(selected.bounds.origin.x), "y": Double(selected.bounds.origin.y),
+          "w": Double(selected.bounds.width), "h": Double(selected.bounds.height)])
 }
 emit(["error": "no_action"], code: 1)

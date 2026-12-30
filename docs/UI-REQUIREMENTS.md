@@ -25,8 +25,10 @@ optional transcript theme once U1 lands.
 - **R1.3** Long-lived tools (Model Server, Data Mining, Dispatcher, Skills,
   Markdown, Mobile, Remote Files) are single-instance windows that name their
   workspace in the title or a labeled header.
-- **R1.4** Only two sheet styles remain app-wide: tool approval and the LmStudio
-  import flow. Every other former sheet is a window or a Settings pane.
+- **R1.4** Long-lived tools are windows or Settings panes. Four scoped sheet
+  call sites remain: LM Studio import, router approval, Skills finder, and the
+  blocking Skills secondary-file safety review. No additional sheet styles may
+  appear without updating this requirement and its census.
 
 ## R2 Toolbar
 
@@ -59,7 +61,8 @@ optional transcript theme once U1 lands.
 ## R5 Settings
 
 - **R5.1** Settings is a `Settings` scene (⌘,) with six panes: General,
-  Models, Dispatcher, Connectors, Memory, Skills.
+  Models, Connectors, Dispatcher, Tools, Skills. Memory lives under Connectors;
+  version information lives under General.
 - **R5.2** The last-used pane is restored on reopen (persisted via the
   standard mechanism, e.g. `@AppStorage`, not hand-rolled); the first pane is
   General.

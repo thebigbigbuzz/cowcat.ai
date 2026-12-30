@@ -688,16 +688,43 @@ enum RoutedCatalog {
 }
 
 enum ModelCatalog {
+    /// Settings and the sidebar can refresh the catalog concurrently. The
+    /// router await resumes off the caller's actor, so unsynchronized static
+    /// arrays/dictionaries can be destroyed while another task reads them.
+    /// Replace and copy each Gemini snapshot under one lock; readers never
+    /// observe a partially updated model/tier/family triple.
+    private static let geminiLock = NSLock()
+    private static var storedGeminiTiers: [String: String] = [:]
+    private static var storedGeminiFamilies: [String: String] = [:]
+    private static var storedLastGoodGemini: [RouterClient.ModelInfo] = []
+
     /// Last router-reported Gemini tiers, keyed by canonical model name.
-    nonisolated(unsafe) static var geminiTiers: [String: String] = [:]
+    static var geminiTiers: [String: String] {
+        geminiLock.withLock { storedGeminiTiers }
+    }
 
     /// Last router-reported Gemini quota families, keyed by canonical model
     /// name: the model picker reads remaining-token quota per family.
-    nonisolated(unsafe) static var geminiFamilies: [String: String] = [:]
+    static var geminiFamilies: [String: String] {
+        geminiLock.withLock { storedGeminiFamilies }
+    }
 
     /// Last successful Gemini listing. A transient router failure (slow CLI,
     /// locked state) must not blank the cloud section of the model picker.
-    nonisolated(unsafe) static var lastGoodGemini: [RouterClient.ModelInfo] = []
+    static var lastGoodGemini: [RouterClient.ModelInfo] {
+        geminiLock.withLock { storedLastGoodGemini }
+    }
+
+    private static func replaceGeminiCache(with models: [RouterClient.ModelInfo]) {
+        geminiLock.withLock {
+            storedLastGoodGemini = models
+            storedGeminiTiers = Dictionary(
+                uniqueKeysWithValues: models.map { ($0.name, $0.tier) })
+            storedGeminiFamilies = models.reduce(into: [String: String]()) { out, model in
+                out[model.name] = model.family
+            }
+        }
+    }
 
     static func geminiCatalog(using router: RouterClient?,
                               includeBlacklisted: Bool = false)
@@ -705,11 +732,7 @@ enum ModelCatalog {
         guard let router else { return lastGoodGemini }
         if let models = try? await router.listGeminiModels(
             includeBlacklisted: includeBlacklisted), !models.isEmpty {
-            lastGoodGemini = models
-            geminiTiers = Dictionary(uniqueKeysWithValues: models.map { ($0.name, $0.tier) })
-            geminiFamilies = models.reduce(into: [String: String]()) { out, model in
-                out[model.name] = model.family
-            }
+            replaceGeminiCache(with: models)
             return models
         }
         return lastGoodGemini
@@ -731,9 +754,15 @@ enum ModelCatalog {
         return bare.lowercased().contains("pro")
     }
 
+    /// Copilot has the same concurrent refresh/read boundary as Gemini.
+    private static let copilotLock = NSLock()
+    private static var storedLastGoodCopilot: [AppModel] = []
+
     /// Last successful GitHub Copilot listing: a transient failure (gh slow,
     /// network blip) must not blank the cloud section of the model picker.
-    nonisolated(unsafe) static var lastGoodCopilot: [AppModel] = []
+    static var lastGoodCopilot: [AppModel] {
+        copilotLock.withLock { storedLastGoodCopilot }
+    }
 
     /// Parse the Copilot `/models` catalog into picker rows.
     ///
@@ -833,7 +862,9 @@ enum ModelCatalog {
         // should pay one timeout, and the plan lookup is an optimization.
         let autoOnly = await CopilotAuth.isAutoOnlyPlan(token: token)
         let models = parseCopilotModels(data, autoOnlyPlan: autoOnly)
-        if !models.isEmpty { lastGoodCopilot = models }
+        if !models.isEmpty {
+            copilotLock.withLock { storedLastGoodCopilot = models }
+        }
         return models.isEmpty ? lastGoodCopilot : models
     }
 }

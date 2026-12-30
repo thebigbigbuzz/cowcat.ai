@@ -66,23 +66,7 @@ cleanup_checkout_app() {
 }
 
 selftests() {
-  local flags=(
-    --selftest --skills-test --model-server-test --lmstudio-import-test --ui-test --ui-ux-test --data-mining-test --api-tool-test --research-test
-    --shelltimeout --mobile-test --web-search-test --agent-context-test
-    --ws-switch-test --model-selection-test --dispatch-catalog-test
-    --device-policy-test --import-lmstudio-test --import-skills-test --import-skills-cli-test --skills-storage-test --memory-tool-test --memory-approval-test --defaults-migration-test --session-delete-test --always-allow-test
-    --dispatcher-log-test --discovery-test --stream-tail-test --cancel-test
-  )
-  local f failed=0
-  for f in "${flags[@]}"; do
-    if perl -e 'alarm 180; exec @ARGV' .build/debug/CowcatAI "$f" >/dev/null 2>&1; then
-      echo "PASS  selftest $f"
-    else
-      echo "FAIL  selftest $f"
-      failed=1
-    fi
-  done
-  return $failed
+  python3 scripts/headless_selftests.py
 }
 
 app_bundle_check() {
@@ -398,13 +382,13 @@ while [ "$ATTEMPT" -lt "$MAX_ATTEMPTS" ] && [ "$CLEAN_STREAK" -lt "$LOOPS" ]; do
   echo "=== attempt $ATTEMPT: clean loop $LOOP_INDEX/$LOOPS (streak $CLEAN_STREAK) ==="
 
   run_step "Release consistency (versions, changelog, CI coverage)" ./scripts/release_check.sh
-  run_step "Script unit tests (project identity + privacy scanner + watchdog)" python3 -m unittest scripts/test_check_project_identity.py scripts/test_scan_release_privacy.py scripts/test_watchdog.py
+  run_step "Script unit tests (identity + privacy + watchdog + headless runner)" python3 -m unittest scripts/test_check_project_identity.py scripts/test_scan_release_privacy.py scripts/test_watchdog.py scripts/test_headless_selftests.py
   if [ "${QA_SKIP_BUILD:-0}" = "1" ]; then
     echo "SKIP  Swift debug build (QA_SKIP_BUILD=1; using existing binary)"
   else
     run_step "Swift build (debug)" swift build
   fi
-  run_step "Swift headless selftests (all flags incl. --cancel-test)" selftests
+  run_step "Swift headless selftests (all CI-registered flags, isolated)" selftests
   run_step "Dispatcher unit + adversarial bug-search tests" python3 Dispatcher/tests/run_tests.py
   run_step "Mobile chat unit tests" python3 -m unittest discover -s Mobile/tests
   run_step "UI interactable inventory + accessibility/shortcut audit" python3 scripts/ui_interactable_audit.py

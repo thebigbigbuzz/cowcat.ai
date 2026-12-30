@@ -28,6 +28,56 @@ enum SelfTest {
         return box.value!
     }
 
+    /// Regression for concurrent Settings/sidebar catalog refreshes. The fake
+    /// router returns different array lengths so overlapping cache replacement
+    /// is exercised without a provider, network, credential, or live model.
+    private static func geminiCacheConcurrencySelfTest() -> Bool {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cowcat.ai-catalog-\(UUID().uuidString.prefix(8))")
+        try? FileManager.default.createDirectory(at: dir,
+                                                 withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let script = dir.appendingPathComponent("router.py")
+        let source = """
+import json, os, time
+time.sleep(0.003)
+n = (os.getpid() % 7) + 1
+rows = [{"model": {"name": "models/gemini-selftest-%d-%d" % (os.getpid(), i),
+                   "tier": "free", "family": "gemini-flash"}}
+        for i in range(n)]
+print(json.dumps(rows))
+"""
+        try? source.write(to: script, atomically: true, encoding: .utf8)
+        guard let client = RouterClient(scriptURL: script,
+                                        pythonURL: RouterClient.locatePython()) else {
+            return false
+        }
+        return blocking {
+            let callsOK = await withTaskGroup(of: Bool.self) { group in
+                for _ in 0..<32 {
+                    group.addTask {
+                        let models = await ModelCatalog.geminiCatalog(using: client)
+                        return !models.isEmpty && models.allSatisfy {
+                            $0.name.hasPrefix("gemini-selftest-")
+                                && $0.family == "gemini-flash"
+                        }
+                    }
+                }
+                var ok = true
+                for await result in group { ok = result && ok }
+                return ok
+            }
+            let cached = ModelCatalog.lastGoodGemini
+            let names = Set(cached.map(\.name))
+            return callsOK && !cached.isEmpty
+                && names == Set(ModelCatalog.geminiFamilies.keys)
+                && names == Set(ModelCatalog.geminiTiers.keys)
+                && ModelCatalog.geminiFamilies.values.allSatisfy {
+                    $0 == "gemini-flash"
+                }
+        }
+    }
+
     static func run() -> Never {
         let t0 = CFAbsoluteTimeGetCurrent()
 
@@ -118,6 +168,10 @@ enum SelfTest {
             && copilotFreeRows.first { $0.name == "gpt-4.1" }?.copilotResponsesOnly == false
             && planFree && !planPaid
         let copilotRows = ModelCatalog.parseCopilotModels(Data(copilotFixture.utf8))
+        let copilotDisabledOK = CopilotAuth.token(environment: [
+            "COWCAT_AI_DISABLE_COPILOT": "1",
+            "GH_TOKEN": "must-not-be-read",
+        ]) == nil
         let copilotOK = AppModel.parse("copilot:gpt-4.1").0 == .copilot
             && AppModel.parse("copilot:gpt-4.1").1 == "gpt-4.1"
             && AppModel.qualify(provider: .copilot, name: "gpt-4.1") == "copilot:gpt-4.1"
@@ -132,10 +186,12 @@ enum SelfTest {
             && copilotRows.allSatisfy { $0.provider == .copilot && $0.isCloud }
             && copilotRows.first { $0.name == "gpt-4o-mini" }?.contextLength == 128000
             && copilotRows.first { $0.name == "gpt-4o-mini" }?.maxOutputTokens == 4096
-            && copilotFreeOK
+            && copilotFreeOK && copilotDisabledOK
             && CopilotAuth.token(environment: ["GH_TOKEN": "gho_selftest"]) == "gho_selftest"
             && ModelTaxonomy.classify(provider: .copilot, name: "gpt-4.1",
                                       origin: nil).id == "copilot"
+
+        let geminiCacheConcurrencyOK = geminiCacheConcurrencySelfTest()
 
         // Copilot Auto + Responses API: request translation, SSE event decoding
         // and Auto selection parsing.
@@ -1082,6 +1138,7 @@ enum SelfTest {
                                   "gemini_parse": geminiOK,
                                   "gemini_status_frame": waitStatusOK,
                                   "copilot_parse": copilotOK,
+                                  "gemini_cache_concurrency": geminiCacheConcurrencyOK,
                                   "copilot_responses": copilotResponsesOK,
                                   "gemini_tool_parse": geminiToolParseOK,
                                   "gemini_tool_body": geminiToolBodyOK,
@@ -2764,17 +2821,42 @@ enum SelfTest {
         let storageSkills = CowcatAIPaths.skillsRoot
         let courtesyGuardOK = SkillStore.globalRoots() == [storageSkills]
             && SkillStore.rootURLs(workspaceURL: nil) == [storageSkills]
-        let cowcatAIRootOK = storageSkills.path.hasSuffix("Application Support/cowcat.ai/skills")
+        let cowcatAIRootOK: Bool
+        if let override = ProcessInfo.processInfo.environment["COWCAT_AI_STORAGE_ROOT"],
+           !override.isEmpty {
+            cowcatAIRootOK = storageSkills == URL(fileURLWithPath: override, isDirectory: true)
+                .appendingPathComponent("skills", isDirectory: true)
+        } else {
+            cowcatAIRootOK = storageSkills.path.hasSuffix("Application Support/cowcat.ai/skills")
+        }
         let marketOK = market && installOK && provenanceOK && secondaryOK
             && courtesyGuardOK && cowcatAIRootOK
 
-        let allOK = ok && discoveryOK && marketOK
+        // UI/documentation capture must be able to use a fictional skill
+        // library without reading or changing the user's installed skills.
+        let isolatedStorage = dir.appendingPathComponent("isolated-storage")
+        setenv("COWCAT_AI_STORAGE_ROOT", isolatedStorage.path, 1)
+        let storageOverrideOK = CowcatAIPaths.skillsRoot
+            == isolatedStorage.appendingPathComponent("skills", isDirectory: true)
+        unsetenv("COWCAT_AI_STORAGE_ROOT")
+
+        // Documentation captures must not read the user's hidden-device or
+        // paired-peer policy when fictional LM Link inventory is shown.
+        let isolatedPolicy = dir.appendingPathComponent("isolated-device-policy.json")
+        setenv("COWCAT_AI_DEVICE_POLICY", isolatedPolicy.path, 1)
+        let devicePolicyOverrideOK = CowcatAIPaths.devicePolicyURL == isolatedPolicy
+        unsetenv("COWCAT_AI_DEVICE_POLICY")
+
+        let allOK = ok && discoveryOK && marketOK && storageOverrideOK
+            && devicePolicyOverrideOK
         emit(["status": allOK ? "ok" : "error",
               "front_matter_edits": ok, "workspace_scan_disabled": discoveryOK,
               "skill_marketplace": marketOK, "marketplace_urls": market,
               "marketplace_secondary": secondaryOK,
               "marketplace_courtesy_guard": courtesyGuardOK,
               "cowcat_ai_skill_root": cowcatAIRootOK,
+              "isolated_storage_override": storageOverrideOK,
+              "isolated_device_policy_override": devicePolicyOverrideOK,
               "marketplace_install": installOK, "marketplace_provenance": provenanceOK])
         exit(allOK ? 0 : 1)
     }
@@ -5883,6 +5965,12 @@ extension SelfTest {
                 if case .error = refused { return refused.text.contains(MemoryAccess.approvalMarker) }
                 return false
             }()
+            checks["refusal_points_to_connectors"] =
+                refused.text.contains("Settings → Connectors")
+                && !refused.text.contains("Settings → Memory")
+            checks["channel_refusal_points_to_connectors"] =
+                DispatcherTools.ChannelError.masterNotAllowed.errorDescription?
+                    .contains("Settings → Connectors") == true
 
             let model = ChatModel()
             model.workspaceURL = ws
@@ -5925,6 +6013,9 @@ extension SelfTest {
                                                            runTool: run)
             checks["no_second_prompt_in_a_turn"] =
                 denyModel.pendingApproval == nil && second.text.contains("already answered")
+            checks["repeat_refusal_points_to_connectors"] =
+                second.text.contains("Settings → Connectors")
+                && !second.text.contains("Settings → Memory")
 
             // The prompt follows the workspace, not the app: a second workspace
             // gets its own prompt and its own grant.

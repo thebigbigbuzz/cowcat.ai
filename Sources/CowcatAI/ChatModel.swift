@@ -2766,7 +2766,7 @@ final class ChatModel: ObservableObject {
         guard memoryApprovalAsked.insert(MemoryAccess.key(for: workspace)).inserted else {
             return .error("master memory is still not allowed for "
                 + "\(workspace.lastPathComponent). This turn already answered that prompt, "
-                + "so \(call.name) did not run again. The toggle is in Settings → Memory.")
+                + "so \(call.name) did not run again. The toggle is in Settings → Connectors.")
         }
         guard await requestMemoryApproval(call, workspace: workspace) else {
             return .error("master memory was not allowed for "
@@ -2789,7 +2789,7 @@ final class ChatModel: ObservableObject {
     }
 
     /// Ask the user to give this workspace access to master memory. The grant is
-    /// the same one Settings → Memory writes, so answering here and answering
+    /// the same one Settings → Connectors writes, so answering here and answering
     /// there are the same decision.
     private func requestMemoryApproval(_ call: ToolCall, workspace: URL) async -> Bool {
         if MemoryAccess.masterAllowed(workspace) { return true }

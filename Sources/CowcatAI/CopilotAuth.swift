@@ -86,6 +86,9 @@ enum CopilotAuth {
     /// Resolve a Copilot token: environment first, then the `gh` CLI.
     /// Returns nil when neither source has a login.
     static func token(environment: [String: String] = ProcessInfo.processInfo.environment) -> String? {
+        // Documentation/UI captures must not resolve a real login through the
+        // well-known gh CLI locations after inherited tokens are cleared.
+        if environment["COWCAT_AI_DISABLE_COPILOT"] == "1" { return nil }
         for key in ["GH_TOKEN", "GITHUB_TOKEN"] {
             if let value = environment[key]?
                 .trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {

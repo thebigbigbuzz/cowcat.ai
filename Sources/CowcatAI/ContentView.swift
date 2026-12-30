@@ -51,18 +51,29 @@ struct ContentView: View {
     }
 
     private func handleSidebarSelection(_ selection: ShellState.ShellSelection) {
+        let windowID: String
         switch selection {
         case .chats:
-            break
+            return
         case .modelServer:
-            openWindow(id: ToolWindowID.modelServer)
+            windowID = ToolWindowID.modelServer
         case .dataMining:
-            openWindow(id: ToolWindowID.research)
+            windowID = ToolWindowID.research
         case .dispatcher:
-            openWindow(id: ToolWindowID.router)
-        case .skills, .markdown, .mobile, .remoteFiles:
-            break
+            windowID = ToolWindowID.router
+        case .skills:
+            windowID = ToolWindowID.skills
+        case .markdown:
+            windowID = ToolWindowID.markdown
+        case .mobile:
+            windowID = ToolWindowID.mobile
+        case .remoteFiles:
+            windowID = ToolWindowID.remoteFiles
         }
+        openWindow(id: windowID)
+        // Sidebar tools are actions, not a selected navigation destination.
+        // Clear the row so clicking it after closing its window opens it again.
+        shellState.selection = nil
     }
 
     @ToolbarContentBuilder

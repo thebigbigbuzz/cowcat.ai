@@ -67,7 +67,7 @@ router.py list status connector-status link blacklist note-running call stream h
 | `list [--provider P] [--tier T] [--name S] [--all] [--json]` | Unified model catalog and quota headroom; `P` is a family (`open-net`, `llamaswap`, …) or a provider class (`huggingface`, `gemini`, `openrouter`, …); each row carries its provider `class` |
 | `connector-status [--json]` | Uniform per-provider availability snapshot (schema 2 `providers` array: local, lan, gemini, copilot, lmstudio-cloud, and every open-network endpoint with key/probe/model counts) |
 | `probe-copilot [--if-stale S] [--timeout S] [--json]` | Refresh the GitHub Copilot `/models` catalog cached for the first-class `copilot` provider (`copilot:<model>`; chat and Responses-only models) |
-| `bounds [--daily-token-cap CLASS=ON\|OFF] [--json]` | Strict-bounds caps and headroom per family; Local and LAN print as **EXEMPT**. `--daily-token-cap` toggles one class or `all=on\|off` |
+| `bounds [--daily-token-cap CLASS=ON\|OFF] [--json]` | Strict-bounds caps and headroom per family; Local and LAN print as **EXEMPT**. Hourly counts are informational and uncapped. `--daily-token-cap` toggles one class or `all=on\|off` |
 | `link [--json]` | LM Link clients and remote cloud LM hosts |
 | `scan-keys [--json]` | Which provider keys exist (never their values) |
 | `probe-endpoint --url URL [--timeout S] [--json]` | Free `/models` GET against one OpenAI-compatible endpoint with its configured key |
@@ -79,7 +79,7 @@ router.py list status connector-status link blacklist note-running call stream h
 | `cost [--days N] [--json]` | Actual vs notional spend |
 | `optimize [--json]` | Quota/latency/cache/reservation/circuit recommendations |
 | `quality [--json]` | Aggregate model quality/success feedback |
-| `key status\|set\|clear\|list [--json] [--reveal]` | Gemini key: `set` reads stdin into `config.json` (0600); `status` names the source (`env`/`config`/`none`); `list` returns every provider key and its source, omitting values unless `--reveal` is passed |
+| `key status\|set\|clear\|list [--provider P] [--json] [--reveal]` | Per-provider keys: `set` reads stdin into the selected slot in `config.json` (0600, default provider `gemini`); `status` names its source (`env`/`config`/`none`); `list` returns every provider key and source, omitting values unless `--reveal` is passed |
 
 ### Model execution
 

@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Settings → Memory: the master-memory store, its health, and the operations
+/// Settings → Connectors: the master-memory store, its health, and the operations
 /// that keep it honest (validate, compact, back up, sync). Reads the same
 /// `MasterMemory` API the tools use, so what the user sees is what the agents get.
 extension MemorySettingsView {

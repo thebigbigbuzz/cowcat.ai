@@ -1434,7 +1434,7 @@ enum DispatcherTools {
                 return "give exactly one of prompt, path or ref"
             case .masterNotAllowed:
                 return "this workspace has not been allowed to use master memory; "
-                    + "ask the user to grant it in Settings -> Memory"
+                    + "ask the user to grant it in Settings → Connectors"
             }
         }
     }

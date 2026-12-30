@@ -88,7 +88,13 @@ struct SkillsView: View {
         .frame(minWidth: embedded ? 0 : 940, minHeight: embedded ? 0 : 600)
         .background(AppTheme.surface)
         .tint(AppTheme.accent)
-        .onAppear { store.reload() }
+        .onAppear {
+            store.reload()
+            // SkillStore selects the first skill during initialization, before
+            // this view can observe a selection change. Load that initial
+            // selection explicitly so its JSON editor never starts blank.
+            if let skill = selectedSkill { editor.load(skill) }
+        }
         .onChange(of: store.selection) { _, _ in
             if let skill = selectedSkill { editor.load(skill) }
         }
@@ -139,11 +145,17 @@ struct SkillsView: View {
         }
     }
 
-    /// Home-relative display: a user's home path must never appear on screen
-    /// (or in a screenshot).
+    /// Library- or home-relative display: absolute storage paths never appear
+    /// on screen (or in a screenshot). Resolve /tmp -> /private/tmp and similar
+    /// links so the app-owned root comparison works on macOS.
     private func shortPath(_ path: String) -> String {
+        let root = CowcatAIPaths.skillsRoot.resolvingSymlinksInPath().path
+        let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        if resolved.hasPrefix(root + "/") {
+            return "skills/" + resolved.dropFirst(root.count + 1)
+        }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        return path.hasPrefix(home) ? "~" + path.dropFirst(home.count) : path
+        return resolved.hasPrefix(home) ? "~" + resolved.dropFirst(home.count) : resolved
     }
 
     /// A skill that came from LM Studio is shown, never changed. When it is

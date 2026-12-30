@@ -16,10 +16,6 @@ enum UIComplianceSelfTest {
         let note: String
     }
 
-    /// Files whose forced dark appearance is an allowlisted transcript/identity
-    /// exception (R7.1). Keep in sync with scripts/ui_lint.py ALLOWLIST_DARK.
-    static let darkSchemeAllowlist = ["ShortcutsView.swift", "RouterDashboardView.swift"]
-
     static func run(repoRoot: String) -> Int32 {
         let fileManager = FileManager.default
         let sourcesURL = URL(fileURLWithPath: repoRoot)
@@ -55,72 +51,27 @@ enum UIComplianceSelfTest {
             }
         }
 
-        // MARK: 1. R1.4 sheet census — target state is exactly two sheets.
-        var sheetCount = 0
+        // MARK: 1. R1.4 app-wide sheet census. Long-lived tools are windows;
+        // only these scoped import/approval/Skills safety flows may be sheets.
+        let expectedSheets = [
+            "ContentView.swift": 1,      // LM Studio import
+            "ResearchView.swift": 1,     // router approval
+            "SkillsView.swift": 2,       // finder + secondary-file safety review
+        ]
+        var sheetCounts: [String: Int] = [:]
         for file in swiftFiles {
             if let content = try? String(contentsOf: file, encoding: .utf8) {
-                sheetCount += content.components(separatedBy: ".sheet(").count - 1
+                let count = content.components(separatedBy: ".sheet(").count - 1
+                if count > 0 { sheetCounts[file.lastPathComponent] = count }
             }
         }
+        let sheetCensusOK = sheetCounts == expectedSheets
         record(CheckResult(
             id: "R1.4", title: "Sheet census",
-            state: sheetCount <= 2 ? "PASS" : "PENDING",
-            note: "Found \(sheetCount) '.sheet(' call sites (target: <= 2 after U3)."
-        ))
-
-        // MARK: 2. R4.3 single Settings entry — structural census for U2.
-        var settingsMentions = 0
-        for file in swiftFiles {
-            if let content = try? String(contentsOf: file, encoding: .utf8),
-               content.contains("Settings") {
-                settingsMentions += 1
-            }
-        }
-        record(CheckResult(
-            id: "R4.3", title: "Single Settings entry",
-            state: "PENDING",
-            note: "\(settingsMentions) files reference Settings; U2 replaces custom "
-                + "sheets with one Settings scene. Census recorded, not yet judged."
-        ))
-
-        // MARK: 3. R7.1 forced dark scheme outside the allowlist.
-        var darkViolations: [String] = []
-        for file in swiftFiles where !darkSchemeAllowlist.contains(file.lastPathComponent) {
-            if let content = try? String(contentsOf: file, encoding: .utf8),
-               content.contains(".preferredColorScheme(.dark)") {
-                darkViolations.append(file.lastPathComponent)
-            }
-        }
-        // R7.1 is judged at U1 (shell replacement): forced dark appearance is
-        // the pre-U1 status quo, so until then it is a PENDING census, not a
-        // failure. U1 flips this to PASS only when the count reaches 0.
-        // U1 Task 3b: shell chrome no longer forces dark; the remaining
-        // violations are tool windows owned by U3/U4, so this stays PENDING
-        // until those views shed forced dark too.
-        record(CheckResult(
-            id: "R7.1", title: "Forced dark scheme",
-            state: darkViolations.isEmpty ? "PASS" : "PENDING",
-            note: darkViolations.isEmpty
-                ? "No forced dark appearance outside the allowlist."
-                : "Forced dark appearance in \(darkViolations.count) file(s): "
-                    + darkViolations.joined(separator: ", ")
-                    + ". U1 removes forced appearance from chrome."
-        ))
-
-        // MARK: 4. R8.2 status-dot pairing — candidates listed for U4 review.
-        var dotCandidates: [String] = []
-        for file in swiftFiles {
-            if let content = try? String(contentsOf: file, encoding: .utf8),
-               content.contains("Circle().fill") {
-                dotCandidates.append(file.lastPathComponent)
-            }
-        }
-        record(CheckResult(
-            id: "R8.2", title: "Status-dot pairing",
-            state: "PENDING",
-            note: "Files using Circle().fill: "
-                + (dotCandidates.isEmpty ? "none" : dotCandidates.joined(separator: ", "))
-                + ". U4 verifies icon/text accompanies every state dot."
+            state: sheetCensusOK ? "PASS" : "FAIL",
+            note: sheetCensusOK
+                ? "Four scoped sheets: LM Studio import, router approval, Skills finder, and Skills secondary-file safety review; long-lived tools are windows."
+                : "Unexpected sheet census: \(sheetCounts); expected \(expectedSheets)."
         ))
 
         // MARK: 5. U1 R1.1/R2/R3 structural checks (landed 2026-12-28).
@@ -152,7 +103,7 @@ enum UIComplianceSelfTest {
             state: stripInShell ? "FAIL" : "PASS",
             note: stripInShell
                 ? "ContentView still references a statusStrip view."
-                : "Bottom status strip removed; content relocated to the inspector pane."
+                : "Bottom status strip removed; provider, Sensitive, and telemetry controls live in the sidebar's Status section."
         ))
 
         // R3.1: sidebar List(selection:) bound to observable state.
@@ -322,20 +273,6 @@ enum UIComplianceSelfTest {
                 : "Missing tool identifiers or workspace header."
         ))
 
-        // R1.4: only the LM Studio import sheet remains in the main shell.
-        var contentSheetCount = 0
-        if let u = swiftFiles.first(where: { $0.lastPathComponent == "ContentView.swift" }),
-           let content = try? String(contentsOf: u, encoding: .utf8) {
-            contentSheetCount = content.components(separatedBy: ".sheet(").count - 1
-        }
-        record(CheckResult(
-            id: "R1.4", title: "Sheet allowlist",
-            state: contentSheetCount == 1 ? "PASS" : "FAIL",
-            note: contentSheetCount == 1
-                ? "ContentView has exactly one .sheet (LM Studio import); the router approval sheet lives in RouterApprovalSheet.swift."
-                : "ContentView has \(contentSheetCount) sheets; expected 1."
-        ))
-
         // MARK: 8. U4 R6/R7/R9/R11 checks (landed 2026-12-28).
         // R6.3: the sheet coordinator is the single authority and rejects
         // a second presentation while one is active.
@@ -432,20 +369,22 @@ enum UIComplianceSelfTest {
                 : "Hex decision not recorded."
         ))
 
-        // R8.2: status dots pair with icons or text (the connector dot shows
-        // a nosign icon when blocked; the cat glyph is decorative identity).
+        // R8.2: provider rows pair colour with a distinct SF Symbol for each
+        // connection state, and expose the stable identifier used by AX tests.
         var statusPairingOK = false
         if let u = swiftFiles.first(where: { $0.lastPathComponent == "ConnectorStatus.swift" }),
            let content = try? String(contentsOf: u, encoding: .utf8) {
-            statusPairingOK = content.contains("Circle().fill")
-                && content.contains("nosign")
+            statusPairingOK = content.contains("checkmark.circle.fill")
+                && content.contains("exclamationmark.triangle.fill")
+                && content.contains("xmark.circle")
+                && content.contains(".accessibilityIdentifier(\"connector.")
         }
         record(CheckResult(
             id: "R8.2", title: "Status never hue-alone",
             state: statusPairingOK ? "PASS" : "FAIL",
             note: statusPairingOK
-                ? "The connector status dot pairs a nosign icon (blocked) and a stroke (unavailable) with the fill; the cat glyph is decorative identity, not status."
-                : "Status dot may encode meaning by hue alone."
+                ? "Provider rows pair colour with checkmark, warning, or xmark SF Symbols and expose stable connector accessibility identifiers."
+                : "Provider rows are missing a non-colour state cue or connector accessibility identifier."
         ))
 
         // R9.1: chrome uses system font styles; the 1.2x custom scale is

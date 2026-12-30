@@ -51,8 +51,14 @@ enum CowcatAIPaths {
 
     /// The app's own storage directory (macOS convention). Skill storage lives
     /// here and nothing outside it is read once the one-time import is done.
+    /// `COWCAT_AI_STORAGE_ROOT` isolates skills for UI tests and documentation
+    /// captures; normal launches always use Application Support.
     static var storageRoot: URL {
-        FileManager.default
+        if let override = ProcessInfo.processInfo.environment["COWCAT_AI_STORAGE_ROOT"],
+           !override.isEmpty {
+            return URL(fileURLWithPath: override, isDirectory: true)
+        }
+        return FileManager.default
             .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("cowcat.ai", isDirectory: true)
     }
@@ -82,7 +88,13 @@ enum CowcatAIPaths {
     }
 
     static var devicePolicyURL: URL {
-        secureRoot.appendingPathComponent("device-policy.json")
+        // Isolated UI/documentation runs may show fictional LM Link devices
+        // without reading the user's hidden-device or paired-peer policy.
+        if let override = ProcessInfo.processInfo.environment["COWCAT_AI_DEVICE_POLICY"],
+           !override.isEmpty {
+            return URL(fileURLWithPath: override)
+        }
+        return secureRoot.appendingPathComponent("device-policy.json")
     }
 
     static var deliveryLogDirectory: URL {
