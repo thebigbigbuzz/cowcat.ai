@@ -125,8 +125,8 @@ def main() -> int:
         sh = os.path.join(scratch, "home")
         cfg_path = os.path.join(sh, "config.json")
         cfg = json.load(open(cfg_path))
-        cfg["bounds"] = {"daily_requests": 0, "hourly_requests": 0,
-                         "daily_tokens": 0, "monthly_spend_usd": 0, "families": {}}
+        cfg["bounds"] = {"daily_requests": 0, "daily_tokens": 0,
+                         "monthly_spend_usd": 0, "families": {}}
         json.dump(cfg, open(cfg_path, "w"), indent=1)
         os.chmod(cfg_path, 0o600)
         hosted = run(["authorize", "--family", "open-net", "--model", "x", "--json"], home=sh)

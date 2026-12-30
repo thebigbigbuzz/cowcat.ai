@@ -429,6 +429,8 @@ struct StatusStripView: View {
         .help(RouterControlSettings.shared.sensitiveMode
               ? "Sensitive on: WAN blocked; prompts stay local. Click to turn off."
               : "Sensitive off: WAN allowed. Click to turn on.")
+        .accessibilityLabel("Sensitive mode")
+        .accessibilityIdentifier("status.sensitive")
     }
 
     /// Telemetry as a compact row: context meter and cloud cap, with the

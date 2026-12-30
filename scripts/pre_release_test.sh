@@ -65,7 +65,7 @@ selftests() {
     --selftest --skills-test --model-server-test --lmstudio-import-test --ui-test --ui-ux-test --data-mining-test --api-tool-test --research-test
     --shelltimeout --mobile-test --web-search-test --agent-context-test
     --ws-switch-test --model-selection-test --dispatch-catalog-test
-    --device-policy-test --import-lmstudio-test --import-skills-test --import-skills-cli-test --skills-storage-test --memory-tool-test --memory-approval-test --defaults-migration-test --session-delete-test --always-allow-test
+    --device-policy-test --import-lmstudio-test --import-skills-test --import-skills-cli-test --skills-storage-test --memory-tool-test --memory-approval-test --defaults-migration-test --session-delete-test --session-draft-test --always-allow-test
     --dispatcher-log-test --discovery-test --stream-tail-test --cancel-test
   )
   local f failed=0

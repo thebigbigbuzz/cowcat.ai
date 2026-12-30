@@ -2,9 +2,9 @@
 
 | | |
 | --- | --- |
-| App version | 0.72.10.59 (dispatcher 0.14.37) |
-| Latest release | v0.72.10.58 (alpha) |
-| Updated | 2026-12-27 |
+| App version | 0.72.10.60 (dispatcher 0.14.38) |
+| Latest release | v0.72.10.60 (alpha) |
+| Updated | 2026-12-30 |
 
 ## Welcome
 
@@ -21,6 +21,15 @@ and smart model routing on top. This guide explains how to use it.
 
 ### Highlights
 
+- **No hourly request cap.** Hosted provider families are no longer capped at
+  80 requests per hour; hourly counts are informational only. Daily request,
+  per-minute rate, token, spend and loop-guard caps still apply.
+- **No more empty “New Chat” rows.** A new chat stays a window-local draft
+  until its first message is sent, so repeated **New chat** or extra windows
+  no longer pile up blank entries. Legacy empty placeholders are pruned.
+- **Settings opens from every entry point again.** **Manage workspaces…**,
+  **Skills…** (⇧⌘K), and the Settings tool buttons work again, and drafts
+  discard on Cancel/Done.
 - **Each provider key has its own slot.** In **Settings → Models**, choose the
   provider (Google Gemini, DeepInfra, Hugging Face, OpenRouter, NVIDIA, Groq,
   Cerebras, Together, Mistral, or a llama-swap server) before pasting its key.
@@ -78,20 +87,20 @@ Full details are in the release notes and [CHANGELOG.md](CHANGELOG.md).
 ## Install
 
 The latest published release is
-[cowcat.ai v0.72.10.58](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.58).
+[cowcat.ai v0.72.10.60](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.60).
 It is an **alpha pre-release**. Both `.pkg` installers are signed with the
 project's Developer ID certificates (**Developer ID Application** for
 `cowcat.ai.app`, **Developer ID Installer** for the package), notarized by Apple,
 and stapled. It is intended for evaluation, not important production work.
 
-1. Download the installer for your Mac. Apple silicon: [cowcat.ai-0.72.10.58-arm64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.58/cowcat.ai-0.72.10.58-arm64.pkg),
-   [cowcat.ai-0.72.10.58-arm64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.58/cowcat.ai-0.72.10.58-arm64.sha256),
-   [cowcat.ai-0.72.10.58-arm64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.58/cowcat.ai-0.72.10.58-arm64.txt).
-   Intel: [cowcat.ai-0.72.10.58-x86_64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.58/cowcat.ai-0.72.10.58-x86_64.pkg),
-   [cowcat.ai-0.72.10.58-x86_64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.58/cowcat.ai-0.72.10.58-x86_64.sha256),
-   [cowcat.ai-0.72.10.58-x86_64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.58/cowcat.ai-0.72.10.58-x86_64.txt).
+1. Download the installer for your Mac. Apple silicon: [cowcat.ai-0.72.10.60-arm64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.60/cowcat.ai-0.72.10.60-arm64.pkg),
+   [cowcat.ai-0.72.10.60-arm64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.60/cowcat.ai-0.72.10.60-arm64.sha256),
+   [cowcat.ai-0.72.10.60-arm64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.60/cowcat.ai-0.72.10.60-arm64.txt).
+   Intel: [cowcat.ai-0.72.10.60-x86_64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.60/cowcat.ai-0.72.10.60-x86_64.pkg),
+   [cowcat.ai-0.72.10.60-x86_64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.60/cowcat.ai-0.72.10.60-x86_64.sha256),
+   [cowcat.ai-0.72.10.60-x86_64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.60/cowcat.ai-0.72.10.60-x86_64.txt).
 2. Verify the download with
-   `shasum -a 256 -c cowcat.ai-0.72.10.58-arm64.sha256` (or the `-x86_64` file).
+   `shasum -a 256 -c cowcat.ai-0.72.10.60-arm64.sha256` (or the `-x86_64` file).
 3. Read the release notes. Only continue if you are comfortable installing
    pre-release software.
 4. Double-click the `.pkg` to install `cowcat.ai.app` in `/Applications`, then
@@ -124,7 +133,10 @@ The model list refreshes automatically when you start the server or load a model
   **Delete this chat…**, **Add workspace on …**, and **Show/Hide activity**
   (⇧⌘A). Each chat row in the list has its own **Open**, **Rename…**, and
   **Delete…** items. A renamed chat keeps its name — the automatic title scan
-  will not overwrite it. File → New Window
+  will not overwrite it. Starting a new chat creates a blank draft in the
+  window; it joins the chat list only after you send the first message, so
+  repeated **New chat** or extra windows never pile up empty **New Chat**
+  rows. File → New Window
   (⇧⌘N) opens another window and File → New Tab (⌘T) opens a tab. A machine
   with a single workspace skips the
   middle level instead of making you click through a menu of one.
@@ -318,11 +330,12 @@ first and its cost is booked.
   **EXEMPT** so the split stays visible.
 - **Layered hard caps** live in `~/.cowcat.ai/dispatcher/config.json` under
   `bounds`:
-  - **Per-family envelopes:** `daily_requests` (400), `hourly_requests` (80),
+  - **Per-family envelopes:** `daily_requests` (400),
     `requests_per_minute` (30), `daily_tokens` (400000) and
     `tokens_per_minute` (250000) apply to each provider family's own usage,
     so one family running hot cannot lock out the others. Optional overrides
-    per family live under `families`.
+    per family live under `families`. Hourly request counts are shown for
+    visibility only and are never capped.
   - **Rolling minute windows:** `requests_per_minute` and
     `tokens_per_minute` brake bursts before they become a daily overrun; the
     refusal carries `retry_after_s`.
@@ -349,8 +362,9 @@ first and its cost is booked.
   dispatcher's own words, e.g. *"Dispatcher refused this call: daily request cap
   reached (12 of 400)"*. Nothing is sent to the model, and no tokens are spent.
 - **Check headroom** with `router.py bounds` (or Settings → Dispatcher
-  dashboard); it prints each family's day/hour/minute usage against its caps,
-  plus global bounded totals and monthly spend.
+  dashboard); it prints each family's day/minute usage against its caps,
+  its hourly count (informational, uncapped), plus global bounded totals and
+  monthly spend.
 - **Every call is accounted:** hosted models are executed by the dispatcher;
   LM Studio models are session-managed, so the app asks the dispatcher for a
   short lease first and reports the completion afterwards
@@ -876,6 +890,6 @@ followed by its hint.
 
 ## Revision history
 
-This guide describes cowcat.ai **0.72.10.58** (dispatcher **0.14.37**), the
+This guide describes cowcat.ai **0.72.10.60** (dispatcher **0.14.38**), the
 current version. Earlier revisions are recorded in the Git history of
 `GUIDE.md` and in the release notes.

@@ -3879,18 +3879,6 @@ enum SelfTest {
         return pane.transcript.length > 0
     }
 
-    /// Waits until the on-disk session index contains all given ids.
-    private static func waitForIndex(_ url: URL, containing ids: [String],
-                                     timeout: TimeInterval = 5) async {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            if let data = try? Data(contentsOf: url),
-               let text = String(data: data, encoding: .utf8),
-               ids.allSatisfy({ !$0.isEmpty && text.contains($0) }) { return }
-            try? await Task.sleep(nanoseconds: 10_000_000)
-        }
-    }
-
     /// `--ws-switch-test`: switches a live chat model between a linked device
     /// and This Mac, including two panes sharing one workspace.
     static func workspaceSwitchTest() -> Never {
@@ -3918,11 +3906,12 @@ enum SelfTest {
             var c: [String: Bool] = [:]
             let paneA = ChatModel()
             let paneB = ChatModel()
-            // Session saves are queued off the main thread; let the two initial
-            // sessions land so the first switch does not race the index read.
-            await Self.waitForIndex(
-                temp.appendingPathComponent(".cowcat.ai/workspaces/local/index.json"),
-                containing: [paneA.currentSessionId, paneB.currentSessionId])
+            // Blank drafts are window-local until their first message: opening
+            // two panes must not write "New Chat" placeholders to the index.
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            let localState = temp.appendingPathComponent(".cowcat.ai/workspaces/local")
+            c["blank_drafts_not_persisted"] = !FileManager.default.fileExists(
+                atPath: SessionFiles.indexURL(stateDir: localState).path)
 
             paneA.switchWorkspace("link-testdevice")
             c["switch_to_link"] = paneA.activeWorkspaceID == "link-testdevice"
@@ -4063,6 +4052,10 @@ enum SelfTest {
             // was Gemini. Returning to the device must clear that restored
             // selection so refreshModels() can choose the device-first default.
             paneA.switchWorkspace("link-testdevice")
+            // A blank draft is not written to disk, so seed a message before
+            // checking that a saved cloud-model choice is cleared on return.
+            paneA.messages.append(ChatModel.Message(role: .user,
+                                                    text: "cloud model probe"))
             paneA.selectedModel = "gemini:gemini-flash-lite-latest"
             let cloudSessionID = paneA.currentSessionId
             paneA.saveCurrent()
@@ -5556,6 +5549,135 @@ extension SelfTest {
 
 
 extension SelfTest {
+    /// `--session-draft-test`: a blank chat is a window-local draft. New chat,
+    /// extra windows and deleted-chat replacements must not write "New Chat"
+    /// rows to the index; the first message persists the session, and legacy
+    /// empty placeholders are hidden and pruned on load.
+    static func sessionDraftTest() -> Never {
+        let fm = FileManager.default
+        let temp = fm.temporaryDirectory
+            .appendingPathComponent("cowcat-session-draft-\(UUID().uuidString.prefix(6))")
+        try? fm.createDirectory(at: temp, withIntermediateDirectories: true)
+        setenv("COWCAT_AI_WORKSPACE", temp.path, 1)
+        let previousActive = WorkspaceStore.activeID()
+        WorkspaceStore.setActiveID("local")
+
+        final class Box: @unchecked Sendable {
+            var done = false
+            var checks: [String: Bool] = [:]
+            var detail: [String: Any] = [:]
+        }
+        let box = Box()
+
+        Task { @MainActor in
+            var c: [String: Bool] = [:]
+            let state = temp.appendingPathComponent(".cowcat.ai/workspaces/local")
+            let index = SessionFiles.indexURL(stateDir: state)
+            let sessionsDir = SessionFiles.sessionsDir(stateDir: state)
+            func indexEntries() -> [SessionIndexEntry] {
+                guard let data = try? Data(contentsOf: index),
+                      let rows = try? JSONDecoder().decode([SessionIndexEntry].self,
+                                                           from: data)
+                else { return [] }
+                return rows
+            }
+            func entryExists(_ id: String) -> Bool {
+                indexEntries().contains { $0.id == id }
+            }
+            func fileExists(_ id: String) -> Bool {
+                fm.fileExists(atPath: sessionsDir.appendingPathComponent(id + ".json").path)
+            }
+
+            let chat = ChatModel()
+            let draft = chat.currentSessionId
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            c["fresh_chat_is_blank_draft"] = !draft.isEmpty
+                && chat.messages.isEmpty && chat.sessions.isEmpty
+            c["blank_draft_not_persisted"] = !fm.fileExists(atPath: index.path)
+                && !fileExists(draft)
+            c["blank_draft_hidden_from_list"] = chat.sessions.isEmpty
+
+            // Repeated New chat on a blank pane reuses the same draft.
+            chat.newSession()
+            chat.newSession()
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            c["repeated_new_chat_reuses_draft"] = chat.currentSessionId == draft
+                && !fm.fileExists(atPath: index.path)
+
+            // The first message persists it under a real title.
+            chat.messages.append(ChatModel.Message(role: .user,
+                                                   text: "first real message"))
+            chat.refreshTranscript()
+            chat.saveCurrent()
+            var savedFirst = false
+            for _ in 0..<200 {
+                if entryExists(draft), fileExists(draft) {
+                    savedFirst = true
+                    break
+                }
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
+            c["first_message_persists"] = savedFirst
+                && chat.sessions.contains { $0.id == draft }
+                && chat.sessions.count == 1
+
+            // A new chat after a real one is another unpersisted blank draft.
+            chat.newSession()
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            c["new_chat_after_real_not_persisted"] =
+                chat.currentSessionId != draft
+                && !entryExists(chat.currentSessionId)
+                && indexEntries().count == 1
+
+            // A legacy empty placeholder is hidden on load and pruned on disk.
+            let legacyID = "legacy01"
+            try? fm.createDirectory(at: sessionsDir, withIntermediateDirectories: true)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            let legacyStored = StoredSession(id: legacyID, title: "New Chat", model: "",
+                                             messages: [], updated: Date(),
+                                             reasoning: "auto", titleGenerated: false)
+            let legacyEntry = SessionIndexEntry(
+                id: legacyID, title: "New Chat", updated: Date(),
+                workspace: "local|" + temp.standardizedFileURL.path,
+                model: "", titleGenerated: false)
+            if let storedData = try? encoder.encode(legacyStored),
+               let entriesData = try? encoder.encode(indexEntries() + [legacyEntry]) {
+                try? storedData.write(
+                    to: sessionsDir.appendingPathComponent(legacyID + ".json"),
+                    options: .atomic)
+                try? entriesData.write(to: index, options: .atomic)
+            }
+            chat.loadIndex()
+            c["legacy_placeholder_hidden"] = !chat.sessions.contains { $0.id == legacyID }
+                && chat.sessions.contains { $0.id == draft }
+            var pruned = false
+            for _ in 0..<200 {
+                if !entryExists(legacyID), !fileExists(legacyID) {
+                    pruned = true
+                    break
+                }
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
+            c["legacy_placeholder_pruned"] = pruned
+
+            box.checks = c
+            box.detail = ["draft": draft, "sessions": chat.sessions.count]
+            box.done = true
+        }
+
+        let deadline = Date().addingTimeInterval(30)
+        while !box.done, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        WorkspaceStore.setActiveID(previousActive)
+        try? fm.removeItem(at: temp)
+        let ok = box.done && box.checks.values.allSatisfy { $0 }
+        emit(["status": ok ? "ok" : "error", "checks": box.checks,
+              "detail": box.detail, "finished": box.done])
+        exit(ok ? 0 : 1)
+    }
+
     /// `--session-delete-test`: deleting a chat must remove its transcript and its
     /// index entry, leave the other chats alone, survive being asked twice, and
     /// still clean the index when only the file is gone. The UI dialog used to
@@ -7004,16 +7126,10 @@ extension SelfTest {
         let store = InMemoryDefaultsStore()
         let state = ShellState(defaults: store)
         check(state.selection == nil, "initial selection should be nil")
-        check(state.inspectorVisible == false, "initial inspector should be hidden")
         check(state.sidebarColumnVisible == true, "initial sidebar should be visible")
 
-        state.select(.dispatcher)
-        check(state.selection == .dispatcher, "select should set selection")
-
-        state.toggleInspector()
-        check(state.inspectorVisible == true, "toggleInspector should show")
-        state.toggleInspector()
-        check(state.inspectorVisible == false, "toggleInspector should hide")
+        state.selection = .dispatcher
+        check(state.selection == .dispatcher, "selection should set selection")
 
         state.toggleSidebarColumn()
         check(state.sidebarColumnVisible == false, "toggleSidebarColumn should hide")
@@ -7021,8 +7137,6 @@ extension SelfTest {
         // Persistence round-trip through the same store.
         let reopened = ShellState(defaults: store)
         check(reopened.selection == .dispatcher, "selection should persist")
-        check(reopened.inspectorVisible == state.inspectorVisible,
-              "inspector should persist")
         check(reopened.sidebarColumnVisible == state.sidebarColumnVisible,
               "sidebar should persist")
 
@@ -7038,7 +7152,6 @@ extension SelfTest {
         // Reset restores defaults and clears storage.
         state.reset()
         check(state.selection == nil, "reset clears selection")
-        check(state.inspectorVisible == false, "reset hides inspector")
         check(state.sidebarColumnVisible == true, "reset shows sidebar")
         let afterReset = ShellState(defaults: store)
         check(afterReset.selection == nil, "reset clears persisted selection")

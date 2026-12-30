@@ -1,11 +1,34 @@
 import SwiftUI
 import AppKit
 
-/// MTKView subclass that forwards scroll-wheel events to the renderer and
-/// shows an overlay scrollbar on hover or while scrolling.
+/// Principal toolbar title. Observes the pane's ChatModel directly: ContentView
+/// owns the PaneStore, so a plain computed title went stale after New Chat,
+/// session switches, or workspace changes until something else redrew it.
+private struct ToolbarContextTitle: View {
+    @ObservedObject var chat: ChatModel
+
+    var body: some View {
+        Text(title)
+            .font(.headline)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .accessibilityIdentifier("toolbar.context")
+    }
+
+    private var title: String {
+        let workspace = chat.activeWorkspace.name
+        let session = ChatTitle.short(
+            chat.sessions.first { $0.id == chat.currentSessionId }?.title
+                ?? "New Chat")
+        return "\(workspace) \u{00B7} \(session)"
+    }
+}
+
+/// Main shell: sidebar, chat pane, principal toolbar, and setup overlay.
 struct ContentView: View {
     @EnvironmentObject private var shellState: ShellState
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     @StateObject private var panes = PaneStore()
     @StateObject private var ui = UIState()
     @StateObject private var modelServer = LMSServerStore()
@@ -27,14 +50,6 @@ struct ContentView: View {
         return modelServer.isRunning ? "\u{25CF}" : "!"
     }
 
-    private var contextTitle: String {
-        let workspace = panes.primary.activeWorkspace.name
-        let session = ChatTitle.short(
-            panes.primary.sessions.first { $0.id == panes.primary.currentSessionId }?.title
-                ?? "New Chat")
-        return "\(workspace) \u{00B7} \(session)"
-    }
-
     private func handleSidebarSelection(_ selection: ShellState.ShellSelection) {
         switch selection {
         case .chats:
@@ -53,11 +68,7 @@ struct ContentView: View {
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         ToolbarItem(placement: .principal) {
-            Text(contextTitle)
-                .font(.headline)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .accessibilityIdentifier("toolbar.context")
+            ToolbarContextTitle(chat: panes.primary)
         }
         ToolbarItemGroup(placement: .primaryAction) {
             Button { openWindow(id: ToolWindowID.research) } label: {
@@ -89,7 +100,7 @@ struct ContentView: View {
                         onSelectTool: handleSidebarSelection)
         } detail: {
             ChatPaneView(chat: panes.primary, panes: panes,
-                         onManageWorkspaces: { openSettingsScene() })
+                         onManageWorkspaces: { openSettings() })
                 .toolbar { toolbarContent }
         }
         .background(WindowTabbingAccessor { hostWindow = $0 })
@@ -124,7 +135,7 @@ struct ContentView: View {
             openWindow: { id in openWindow(id: id) },
             shellState: shellState,
             panes: panes,
-            onSkills: { shellState.selectedSettingsTab = .skills; openSettingsScene() },
+            onSkills: { shellState.selectedSettingsTab = .skills; openSettings() },
             onNewChat: { note in
                 // Only the window named by the command starts a new chat; a
                 // global broadcast would reset every open window at once.
@@ -137,15 +148,6 @@ struct ContentView: View {
             NSApplication.shared.setActivationPolicy(.regular)
             NSApplication.shared.activate(ignoringOtherApps: true)
         }
-    }
-
-    /// U2: open the Settings scene (R4.3 single entry point). macOS 14 uses
-    /// showSettingsWindow:; older selectors are tried as a fallback.
-    private func openSettingsScene() {
-        if NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil) {
-            return
-        }
-        NSApp.sendAction(Selector(("showSettings:")), to: nil, from: nil)
     }
 
     /// First-launch environment check. LM Studio is optional (models can come

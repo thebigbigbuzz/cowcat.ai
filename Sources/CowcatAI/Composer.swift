@@ -1,51 +1,6 @@
 import SwiftUI
 import AppKit
 
-struct SensitiveModeButton: View {
-    @ObservedObject private var routerControl = RouterControlSettings.shared
-    /// True when the selected model runs on a LAN-only workspace in Sensitive mode.
-    var lan: Bool = false
-
-    /// Resting: recessed rose #8A5252 on #1B1010 with a faint border, so it
-    /// stays quiet in the strip until engaged. Engaged: white on lit red
-    /// #CC3B3B (4.9:1) with a red glow.
-    var body: some View {
-        let on = routerControl.sensitiveMode
-        Button {
-            routerControl.sensitiveMode.toggle()
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: on ? "lock.shield.fill" : "lock.shield")
-                    .font(.system(size: 13, weight: .semibold))
-                Text(on && lan ? "Sensitive · LAN" : "Sensitive")
-                    .font(AppTheme.Text.microStrong)
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 3)
-            .background(on ? AppTheme.sensitiveEngagedFill
-                          : AppTheme.sensitiveRestingFill, in: Capsule())
-            .overlay(Capsule().stroke(on ? AppTheme.sensitiveEngagedFill
-                                        : AppTheme.sensitiveRestingText.opacity(0.45),
-                                      lineWidth: on ? 1.6 : 0.75))
-            .foregroundStyle(on ? AppTheme.sensitiveEngagedText
-                                : AppTheme.sensitiveRestingText)
-            .shadow(color: on ? AppTheme.sensitiveEngagedFill.opacity(0.85) : .clear,
-                    radius: on ? 9 : 0)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .animation(.easeOut(duration: 0.15), value: on)
-        .help(on
-              ? (lan
-                 ? "Sensitive on (LAN): WAN blocked; prompts stay on your local network. Click to turn off."
-                 : "Sensitive on: WAN blocked; This Mac and LAN-only models. Click to turn off.")
-              : "Sensitive off: click to block all WAN models and APIs.")
-        .accessibilityLabel(on && lan ? "Sensitive mode, LAN model" : "Sensitive mode")
-        .accessibilityValue(on ? "On" : "Off")
-        .accessibilityIdentifier("status.sensitive")
-    }
-}
-
 /// Send + resend controls. Observes the composer directly so typing updates
 /// the Send button's active state immediately (the panes stay untouched).
 struct ComposerActions: View {

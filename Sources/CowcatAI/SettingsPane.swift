@@ -55,7 +55,7 @@ struct SettingsView: View {
     @ObservedObject private var fontPrefs = FontPreferences.shared
     @ObservedObject var panes: PaneStore
     @ObservedObject var discovery: DiscoveryStore
-    @Binding var tab: SettingsTab
+    let tab: SettingsTab
     let openTool: (SettingsTool) -> Void
     @Environment(\.dismiss) private var dismiss
     @StateObject private var draft = SettingsDraft()
@@ -183,20 +183,7 @@ struct SettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             SheetTitle(systemImage: "gearshape", title: "Settings")
-                .padding(.bottom, 10)
-            Picker("", selection: $tab) {
-                ForEach(SettingsTab.allCases) { item in
-                    Text(item.rawValue).tag(item)
-                        .accessibilityIdentifier("settings.tab.\(item.rawValue.lowercased())")
-                }
-            }
-            .labelsHidden()
-            .pickerStyle(.segmented)
-            .font(AppTheme.Text.label)
-            .frame(maxWidth: .infinity)
-            .accessibilityLabel("Settings tab")
-            .accessibilityIdentifier("settings.tab")
-            .padding(.bottom, 12)
+                .padding(.bottom, 12)
             // Settings outgrew a laptop screen; the sections scroll so the
             // footer (Cancel / Save & Reconnect) is always reachable.
             ScrollView {
@@ -614,25 +601,28 @@ struct SettingsView: View {
                 .padding(.top, 8)
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }
+                Button("Cancel") {
+                    resetDraft()
+                    dismiss()
+                }
                     .accessibilityIdentifier("settings.cancel")
                 if tab == .connectors {
                     // Connector credentials have their own Save/Connect actions;
                     // the sheet's server-URL save has nothing to apply here.
-                    Button("Done") { dismiss() }
+                    Button("Done") {
+                        resetDraft()
+                        dismiss()
+                    }
                         .keyboardShortcut(.defaultAction)
                         .accessibilityIdentifier("settings.save")
                 } else {
                     Button("Save & Reconnect") {
                         if chat.saveServerURL(draft.url) {
-                            serverURLError = nil
+                            resetDraft()
                             dismiss()
                         } else {
                             serverURLError =
                                 "Enter an http(s) URL with a host, for example http://127.0.0.1:1234/v1."
-                            // Save is global to the sheet; make sure the inline
-                            // error is visible even when another tab triggered it.
-                            tab = .models
                         }
                     }
                     .keyboardShortcut(.defaultAction)
@@ -644,16 +634,34 @@ struct SettingsView: View {
         .padding(.horizontal, 16)
         .padding(.top, 10)
         .padding(.bottom, 14)
-        // The Skills tab is a two-column manager; widen the sheet for it.
+        // The Skills tab is a two-column manager; widen the window for it.
         // Connectors needs room for the OAuth setup notes; the other tabs keep
-        // enough width for all eight segmented labels.
+        // the compact width.
         .frame(minWidth: tab == .skills ? 920 : (tab == .connectors ? 720 : 660))
         .background(AppTheme.surface)
         .onAppear {
-            draft.url = chat.serverURLString
+            resetDraft()
             refreshKeyState()
         }
+        .onDisappear { resetDraft() }
         .task { await loadKeyList() }
+    }
+
+    /// Discard unsaved drafts so Cancel (and reopening the Settings scene)
+    /// never shows a rejected URL or half-typed workspace/SSH form.
+    private func resetDraft() {
+        draft.url = chat.serverURLString
+        draft.wsName = ""
+        draft.wsURL = ""
+        draft.sshName = ""
+        draft.sshUser = ""
+        draft.sshHost = ""
+        draft.sshPort = "22"
+        draft.sshRoot = "~"
+        serverURLError = nil
+        workspaceFormError = nil
+        apiKeyField = ""
+        showKeyValues = false
     }
 
     /// Settings -> API Keys: every provider the dispatcher can call, with its
@@ -910,7 +918,7 @@ struct SettingsRootView: View {
                 SettingsView(
                     panes: panes,
                     discovery: discovery,
-                    tab: .constant(tab)
+                    tab: tab
                 ) { tool in
                     switch tool {
                     case .markdown:

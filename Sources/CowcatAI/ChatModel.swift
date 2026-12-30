@@ -2998,11 +2998,13 @@ final class ChatModel: ObservableObject {
     }
 
     func loadIndex() {
+        let currentKey = workspaceKey(for: activeWorkspaceID)
+        let currentID = activeWorkspaceID
+        let state = stateDir(workspaceID: currentID)
         guard let data = try? Data(contentsOf: indexURL),
               let decoded = try? JSONDecoder().decode([SessionIndexEntry].self, from: data)
         else { sessions = []; return }
-        let currentKey = workspaceKey(for: activeWorkspaceID)
-        let currentID = activeWorkspaceID
+        var droppedPlaceholders = false
         sessions = decoded.filter { entry in
             // Workspace-scoped: only entries tagged for this workspace (or
             // legacy/imported entries with no tag) are accessible.
@@ -3010,11 +3012,24 @@ final class ChatModel: ObservableObject {
                 return false
             }
             // Hide entries whose transcript file is gone.
-            let file = stateDir(workspaceID: currentID)
+            let file = state
                 .appendingPathComponent("sessions/\(entry.id).json")
             guard FileManager.default.fileExists(atPath: file.path) else { return false }
+            // Older builds saved a blank "New Chat" the moment New chat was
+            // pressed or a window opened. Never show those empty rows.
+            if SessionFiles.isBlankPlaceholder(entry, stateDir: state) {
+                droppedPlaceholders = true
+                return false
+            }
             return true
         }.sorted { $0.updated > $1.updated }
+        if droppedPlaceholders {
+            // Clean the index and files on the session I/O queue so the delete
+            // stays serialized with concurrent session saves.
+            Self.sessionIOQueue.async {
+                SessionFiles.pruneBlankPlaceholders(stateDir: state)
+            }
+        }
     }
 
     /// Stable workspace identity for session records. Folder workspaces share
@@ -3024,7 +3039,25 @@ final class ChatModel: ObservableObject {
         return workspaceID + "|" + workspaceURL.standardizedFileURL.path
     }
 
+    /// A fresh chat that exists only in this window: no messages and no index
+    /// entry yet. Blank drafts are not persisted until the first message, so
+    /// New chat and extra windows never add empty "New Chat" rows to the list.
+    private var isBlankDraft: Bool {
+        !currentSessionId.isEmpty && messages.isEmpty
+            && !sessions.contains { $0.id == currentSessionId }
+    }
+
     func newSession() {
+        // Starting a chat while the pane is already on a blank draft keeps
+        // that draft instead of minting another id; repeated New chat (or
+        // opening windows) must not accumulate empty "New Chat" entries.
+        if isBlankDraft {
+            resetChatTitle()
+            syncDispatcherIdentity()
+            refreshTranscript()
+            status = status.isEmpty ? "new session" : status
+            return
+        }
         // Switching away from a live stream must stop it first: otherwise the
         // in-flight reply keeps writing deltas/tool results into the fresh
         // session's message array.
@@ -3040,7 +3073,8 @@ final class ChatModel: ObservableObject {
         resetPaneScroll()
         refreshTranscript()
         status = status.isEmpty ? "new session" : status
-        saveCurrent()
+        // The blank draft is saved only when its first message lands (see
+        // saveSession), so this does not add a "New Chat" row to the list.
     }
 
     func selectSession(_ id: String) {
@@ -3068,7 +3102,8 @@ final class ChatModel: ObservableObject {
             messages = []
             resetPaneScroll()
             refreshTranscript()
-            saveCurrent()   // enqueued after the delete: creates the fresh session
+            // The replacement is a blank draft; it is saved only on its first
+            // message, so deleting a chat never leaves a "New Chat" row behind.
         }
         Self.sessionIOQueue.async {
             SessionFiles.delete(id: safe, stateDir: state)
@@ -3276,6 +3311,11 @@ final class ChatModel: ObservableObject {
                              reasoning reason: String,
                              title: String, titleGenerated: Bool) {
         guard !id.isEmpty else { return }
+        // A blank draft is not a chat yet. Persisting empty placeholders here
+        // is what made every New chat press or extra window add another
+        // "New Chat" row to the chat list and index; send() saves the session
+        // once its first message exists.
+        guard !msgs.isEmpty else { return }
         let derived = msgs.first(where: { $0.role == .user && !$0.isNotice })?.text
             ?? ""
         let resolvedTitle = ChatTitle.short(title.isEmpty

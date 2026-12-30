@@ -98,13 +98,11 @@ if [ "$SIGNED" = "1" ]; then
   xcrun stapler validate "$STAGE/Applications/cowcat.ai.app"
   rm -f "$TMPZIP"
   # The first sweep ran before Developer ID signing, so it could not see the
-  # release certificate's legal name. Re-scan the exact signed bundle that ships
-  # (allow-list the Developer ID name via COWCAT_ALLOWED_SIGNING_IDENTITIES).
-  # The signed staged bundle carries the Developer ID Application certificate,
-  # so forward the allow-list explicitly; the env var alone is not exported
-  # into this subshell's scan.
-  ./scripts/scan_release_privacy.py "$STAGE/Applications/cowcat.ai.app" \
-    ${COWCAT_ALLOWED_SIGNING_IDENTITIES:+--allow-signing-identity "$COWCAT_ALLOWED_SIGNING_IDENTITIES"}
+  # release certificate's legal name. Re-scan the exact signed bundle that ships.
+  # The scanner reads COWCAT_ALLOWED_SIGNING_IDENTITIES from the environment
+  # itself; do not forward it as a scalar flag here (zsh does not word-split
+  # the expansion, so the name arrives as one malformed argv).
+  ./scripts/scan_release_privacy.py "$STAGE/Applications/cowcat.ai.app"
 fi
 
 PKG_SIGN_ARGS=()

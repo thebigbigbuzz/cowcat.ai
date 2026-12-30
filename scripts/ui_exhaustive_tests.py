@@ -4,7 +4,7 @@
 This suite walks every user-facing surface in the checkout bundle, using the
 same AX-driven controls a user touches, and asserts the observable effect of
 each element: main panes, menus, composer, chat lifecycle, tool approvals,
-all seven Settings tabs, the Dispatcher dashboard, Models window, Data Mining
+all six Settings tabs, the Dispatcher dashboard, Models window, Data Mining
 composer/plan editor, shortcuts, Mobile chat, Markdown viewer and keyboard
 shortcuts.
 
@@ -83,7 +83,7 @@ SHORTCUT_ROWS = [
 ]
 
 APP_MENU_ITEMS = [
-    "New Chat", "New Window", "New Tab", "Settings...", "Markdown Viewer...",
+    "New Chat", "New Window", "New Tab", "Settings…", "Markdown Viewer...",
     "Skills...", "Models: This Mac & LM Link...", "Mobile Chat...",
     "Data Mining...", "Dispatcher Dashboard...", "Keyboard Shortcuts...",
 ]
@@ -326,22 +326,6 @@ class Suite:
             time.sleep(0.25)
         return False
 
-    def wait_modal(self, timeout=8):
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            if any(e.get("role") in ("AXSheet", "AXDialog") for e in self.elems()):
-                return True
-            time.sleep(0.2)
-        return False
-
-    def wait_no_modal(self, timeout=8):
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            if not any(e.get("role") in ("AXSheet", "AXDialog") for e in self.elems()):
-                return True
-            time.sleep(0.2)
-        return False
-
     # -- interactions
     def press(self, name):
         r = u.press(self.pid, name)
@@ -466,17 +450,6 @@ class Suite:
         self.press(ident)
         return self.wait_for(
             lambda: self.bool_value(ident) == bool(want), timeout=timeout)
-
-    def toggle_button(self, ident, want_on, timeout=8):
-        e = self.find(ident)
-        if e is None:
-            return False
-        want = "On" if want_on else "Off"
-        if str(e.get("value")) == want:
-            return True
-        self.press(ident)
-        return self.wait_for(
-            lambda: str(self.value(ident)) == want, timeout=timeout)
 
     def select_menu_value(self, menu_ident, item, expect):
         for attempt in range(4):
@@ -607,8 +580,11 @@ class Suite:
         if sheet and sheet.get("w", 0) > 0:
             return (sheet.get("x", 0), sheet.get("y", 0),
                     sheet.get("w", 0), sheet.get("h", 0))
-        win = next((e for e in els if e.get("role") == "AXWindow"), None)
-        if win and win.get("w", 0) > 0:
+        wins = [e for e in els
+                if e.get("role") == "AXWindow" and e.get("w", 0) > 0]
+        win = next((e for e in wins if e.get("focused")),
+                   wins[0] if wins else None)
+        if win:
             return (win.get("x", 0), win.get("y", 0),
                     win.get("w", 0), win.get("h", 0))
         return None
@@ -645,8 +621,9 @@ class Suite:
             inside = [e for e in els
                       if e.get("role") in ("AXStaticText", "AXHeading")
                       and self.in_bounds(e, b, pad=0)]
-            # Prefer an exact row label inside the sheet; appbar context and
-            # other labels that merely mention the text must not match.
+            # Prefer an exact row label inside the focused window; toolbar
+            # context and other labels that merely mention the text must not
+            # match.
             row = next((e for e in inside
                         if str(e.get("value") or "") == row_text), None)
             if row is None:
@@ -675,12 +652,6 @@ class Suite:
                    "-700" if down else "700"])
             time.sleep(0.45)
         return False
-
-    def unnamed_fields(self, els=None):
-        return [e for e in (self.elems() if els is None else els)
-                if e.get("role") == "AXTextField"
-                and e.get("identifier") in ("", None)
-                and (e.get("description") or "") == ""]
 
     def general_fields(self):
         # The General tab has seven placeholder-only fields in layout order:
@@ -762,21 +733,33 @@ class Suite:
         time.sleep(0.25)
         return titles
 
-    # -- sheets / navigation
+    # -- windows / navigation
     def open_settings(self, tab=None):
-        if not self.find("settings.cancel"):
-            self.press("appbar.settings")
-            self.wait_modal(8)
-            self.wait_id("settings.cancel", 6)
-        if tab:
-            u.press_segment(self.pid, tab)
-            time.sleep(0.55)
+        self.activate()
+        if not u.open_settings_window(self.pid, timeout=8):
+            self.warn("Settings window did not open")
+            return False
+        if tab and not u.select_settings_tab(self.pid, tab, timeout=6):
+            self.warn(f"Settings tab {tab!r} did not select")
+        self.wait_id("settings.cancel", 6)
+        return True
 
     def close_settings(self):
-        if self.find("settings.cancel"):
-            self.press("settings.cancel")
-        self.wait_no_modal(5)
+        ok = u.close_settings_window(self.pid, timeout=8)
         self.close_modals(2)
+        return ok
+
+    def wait_settings_closed(self, timeout=6):
+        return u.wait_for_window(self.pid, u.SETTINGS_WINDOW_ID,
+                                 present=False, timeout=timeout)
+
+    def open_tool(self, control, win_id, timeout=10):
+        self.press(control)
+        return u.wait_for_window(self.pid, win_id, present=True,
+                                 timeout=timeout)
+
+    def close_tool(self, win_id, timeout=6):
+        return u.close_tool_window(self.pid, win_id, timeout=timeout)
 
     def new_chat(self):
         for attempt in range(4):
@@ -784,13 +767,13 @@ class Suite:
             time.sleep(0.25 if attempt == 0 else 0.55)
             self.key("n", cmd=True)
             time.sleep(0.8)
-            ctx = str(self.value("appbar.context") or "")
+            ctx = str(self.value("toolbar.context") or "")
             if "new chat" in ctx.lower():
                 return True
             self.close_modals(2)
         self.choose_menu_item("pane.session", "New chat")
         time.sleep(0.9)
-        return "new chat" in str(self.value("appbar.context") or "").lower()
+        return "new chat" in str(self.value("toolbar.context") or "").lower()
 
     def local_session_entries(self):
         path = os.path.join(self.ws, ".cowcat.ai", "workspaces", "local",
@@ -886,17 +869,20 @@ class Suite:
     def phase_main(self):
         print("== Main window ==", flush=True)
         self.wait_for(lambda: self.find("composer") is not None
-                      and self.find("appbar.settings") is not None, timeout=15)
+                      and self.find("toolbar.research") is not None, timeout=15)
+        # The status strip loads provider status asynchronously.
+        self.wait_for(lambda: any(i and i.startswith("connector.")
+                                  for i in self.ids()), timeout=12)
         t = self.elems()
         found = self.ids(t)
         self.check("app_window", any(e.get("role") == "AXWindow" for e in t))
-        ctx = str(self.value("appbar.context", els=t) or "")
+        ctx = str(self.value("toolbar.context", els=t) or "")
         self.check("seeded_session_loaded",
                    "This Mac" in ctx and "UI Probe Session" in ctx, ctx)
 
         core = [
-            "appbar.research", "appbar.dispatcher", "appbar.models",
-            "appbar.settings", "pane.machine", "pane.session", "pane.model",
+            "toolbar.context", "toolbar.research", "toolbar.dispatcher",
+            "toolbar.models", "pane.machine", "pane.session", "pane.model",
             "pane.reasoning", "pane.tools", "composer", "send",
             "pane.regenerate", "status.sensitive", "status.cloudContext",
             "status.context", "banner.conversation", "banner.dispatcher",
@@ -904,10 +890,11 @@ class Suite:
         ]
         for ident in core:
             self.check(f"main_has_{ident}", ident in found)
-        for ident in ("appbar.research", "appbar.dispatcher", "appbar.models",
-                      "appbar.settings", "pane.machine", "pane.session",
+        for ident in ("toolbar.context", "toolbar.research", "toolbar.dispatcher",
+                      "toolbar.models", "pane.machine", "pane.session",
                       "pane.model", "pane.reasoning", "pane.tools", "composer",
-                      "send", "status.sensitive", "status.cloudContext"):
+                      "send", "pane.regenerate", "status.sensitive",
+                      "status.cloudContext"):
             self.mark(ident)
         self.check("resize_handle_present",
                    any((e.get("description") or "") == "Resize activity panel"
@@ -915,7 +902,7 @@ class Suite:
         self.check("send_disabled_empty",
                    (self.find("send", els=t) or {}).get("enabled") is False)
         self.check("sensitive_initially_off",
-                   str(self.value("status.sensitive", els=t)) == "Off")
+                   not self.bool_value("status.sensitive", els=t))
         ctx_meter = self.find("status.context", els=t)
         self.check("status_context_present",
                    ctx_meter is not None
@@ -980,47 +967,22 @@ class Suite:
                    and self.wait_for(lambda: "banner.activity" in self.ids(),
                                      timeout=4))
 
-        # New chat + delete confirmation/removal (on the disposable chat).
+        # New chat starts a window-local blank draft: it is not written to the
+        # session index until its first message, so no "New Chat" row piles up.
+        before_blank = [e.get("id") for e in self.local_session_entries()]
         self.choose_menu_item("pane.session", "New chat")
         time.sleep(0.8)
-        new_ctx = str(self.value("appbar.context") or "")
+        new_ctx = str(self.value("toolbar.context") or "")
         self.check("session_new_chat", "New Chat" in new_ctx, new_ctx)
-        self.choose_menu_item("pane.session", "Delete this chat…")
-        time.sleep(0.8)
-        dialog = any(e.get("role") in ("AXSheet", "AXDialog")
-                     for e in self.elems())
-        self.check("session_delete_confirmation", dialog)
-        self.press("Cancel")
         time.sleep(0.5)
-        self.check("session_delete_cancel_keeps_chat",
-                   not any(e.get("role") in ("AXSheet", "AXDialog")
-                           for e in self.elems())
-                   and "New Chat" in str(self.value("appbar.context") or ""))
-        before_entries = self.local_session_entries()
-        deleted_id = next((e.get("id") for e in before_entries
-                           if e.get("id") != "seed0001"), None)
-        self.choose_menu_item("pane.session", "Delete this chat…")
-        time.sleep(0.7)
-        clicked = self.press_role("AXButton", "Delete")
-        time.sleep(0.6)
-        deleted_ok = False
-        if deleted_id:
-            session_file = os.path.join(
-                self.ws, ".cowcat.ai", "workspaces", "local", "sessions",
-                deleted_id + ".json")
-            deleted_ok = self.wait_for(
-                lambda: all(e.get("id") != deleted_id
-                            for e in self.local_session_entries())
-                and not os.path.exists(session_file), timeout=6)
-        after_entries = self.local_session_entries()
-        seed_survives = any(e.get("id") == "seed0001" for e in after_entries)
-        fresh_exists = any(e.get("id") != "seed0001" for e in after_entries)
-        self.check("session_delete_removes_chat",
-                   clicked and deleted_id is not None and deleted_ok
-                   and seed_survives and fresh_exists,
-                   f"deleted={deleted_id} ok={deleted_ok} "
-                   f"seed={seed_survives} fresh={fresh_exists} "
-                   f"ctx={self.value('appbar.context')!r}")
+        after_blank = [e.get("id") for e in self.local_session_entries()]
+        self.check("session_blank_draft_not_persisted",
+                   after_blank == before_blank,
+                   f"{before_blank} -> {after_blank}")
+        titles = self.open_menu_items("pane.session",
+                                      expected=("Open", "New chat"))
+        self.check("session_blank_draft_has_no_delete",
+                   "Delete this chat…" not in titles, str(titles))
         self.mark("pane.session")
 
         # Model picker: groups and sample rows across every provider class.
@@ -1118,23 +1080,37 @@ class Suite:
         self.mark("status.cloudContext")
 
         # Sensitive mode boundary
-        self.check("sensitive_on", self.toggle_button("status.sensitive", True))
+        self.check("sensitive_on", self.toggle("status.sensitive", True))
         self.check("sensitive_defaults_on",
                    bool(read_default("CowcatAISensitiveMode")))
-        self.check("sensitive_blocks_connector",
-                   self.wait_for(lambda: "Blocked by Sensitive mode" in str(
-                       self.value("connector.gemini") or ""), timeout=12))
+        wan_ids = sorted(i for i in self.ids()
+                         if i and i.startswith("connector.")
+                         and i not in ("connector.local", "connector.lan"))
+        target = "connector.gemini" if "connector.gemini" in wan_ids \
+            else (wan_ids[0] if wan_ids else None)
+        if target:
+            self.check("sensitive_blocks_connector",
+                       self.wait_for(lambda: "Blocked by Sensitive mode" in str(
+                           self.value(target) or ""), timeout=12))
+        else:
+            self.check("sensitive_blocks_connector", True,
+                       "no WAN connector configured")
+            self.warn("no WAN connector status available; skipped block check")
         titles = self.open_menu_items("pane.model", expected=("LAN",))
         self.check("sensitive_hides_wan_models",
                    not any(g in titles for g in
                            ("Gemini", "HF", "OpenRouter", "NVIDIA", "Groq"))
                    and "LAN" in titles)
-        self.check("sensitive_off", self.toggle_button("status.sensitive", False))
+        self.check("sensitive_off", self.toggle("status.sensitive", False))
         self.check("sensitive_defaults_off",
                    not bool(read_default("CowcatAISensitiveMode")))
-        self.check("sensitive_connector_restored",
-                   self.wait_for(lambda: "Available" in str(
-                       self.value("connector.gemini") or ""), timeout=12))
+        if target:
+            self.check("sensitive_connector_restored",
+                       self.wait_for(lambda: "Available" in str(
+                           self.value(target) or ""), timeout=12))
+        else:
+            self.check("sensitive_connector_restored", True,
+                       "no WAN connector configured")
         self.mark("status.sensitive")
 
     def phase_chat(self):
@@ -1212,22 +1188,57 @@ class Suite:
             self.check("chat_stop_restores_regenerate", False)
         self.wait_idle(timeout=10)
 
+        # Delete confirmation/removal on the disposable persisted chat created
+        # above (a blank New chat draft has nothing to delete until a message).
+        before_entries = self.local_session_entries()
+        deleted_id = next((e.get("id") for e in before_entries
+                           if e.get("id") != "seed0001"), None)
+        self.check("chat_disposable_session_exists", deleted_id is not None,
+                   str([e.get("id") for e in before_entries]))
+        self.check("chat_delete_menu_available",
+                   self.choose_menu_item("pane.session", "Delete this chat…"))
+        time.sleep(0.6)
+        dialog = any(e.get("role") in ("AXSheet", "AXDialog")
+                     for e in self.elems())
+        self.check("session_delete_confirmation", dialog)
+        self.press("Cancel")
+        time.sleep(0.5)
+        self.check("session_delete_cancel_keeps_chat",
+                   not any(e.get("role") in ("AXSheet", "AXDialog")
+                           for e in self.elems())
+                   and any(e.get("id") == deleted_id
+                           for e in self.local_session_entries()))
+        self.choose_menu_item("pane.session", "Delete this chat…")
+        time.sleep(0.6)
+        clicked = self.press_role("AXButton", "Delete")
+        time.sleep(0.6)
+        deleted_ok = False
+        if deleted_id:
+            session_file = os.path.join(
+                self.ws, ".cowcat.ai", "workspaces", "local", "sessions",
+                deleted_id + ".json")
+            deleted_ok = self.wait_for(
+                lambda: all(e.get("id") != deleted_id
+                            for e in self.local_session_entries())
+                and not os.path.exists(session_file), timeout=6)
+        after_entries = self.local_session_entries()
+        seed_survives = any(e.get("id") == "seed0001" for e in after_entries)
+        fresh_exists = any(e.get("id") != "seed0001" for e in after_entries)
+        self.check("session_delete_removes_chat",
+                   clicked and deleted_id is not None and deleted_ok
+                   and seed_survives and not fresh_exists,
+                   f"deleted={deleted_id} ok={deleted_ok} "
+                   f"seed={seed_survives} fresh={fresh_exists} "
+                   f"ctx={self.value('toolbar.context')!r}")
+
     def phase_settings_general(self):
         print("== Settings: General ==", flush=True)
         self.open_settings("General")
-        ids = self.ids()
-        tab_map = {
-            "general": "settings.tab.general",
-            "models": "settings.tab.models",
-            "dispatcher": "settings.tab.dispatcher",
-            "tools": "settings.tab.tools",
-            "skills": "settings.tab.skills",
-            "memory": "settings.tab.memory",
-            "version": "settings.tab.version",
-        }
-        for name, ident in tab_map.items():
-            self.check(f"settings_tab_{name}", ident in ids)
-            self.mark(ident)
+        settings_tree = u.tree(self.pid)
+        for name in ("General", "Models", "Connectors", "Dispatcher",
+                     "Tools", "Skills"):
+            self.check(f"settings_tab_{name.lower()}",
+                       u.settings_tab_button(settings_tree, name) is not None)
 
         # Font picker.
         orig_font = str(self.popup_value("Conversation font") or "")
@@ -1410,11 +1421,9 @@ class Suite:
                    and bool(read_default("CowcatAIFullScanOnLaunch")) == orig_scan)
         self.mark("settings.discovery.fullScanOnLaunch")
 
-        # Invalid base URL keeps the sheet open, switches to Models, and does
-        # not save the rejected draft.
+        # Invalid base URL keeps the Settings window open and does not save
+        # the rejected draft.
         ok = self.fill_exact("settings.serverURL", "not a url")
-        u.press_segment(self.pid, "General")
-        time.sleep(0.4)
         r = u.press(self.pid, "settings.save")
         time.sleep(0.65)
         invalid_ids = self.ids()
@@ -1423,8 +1432,7 @@ class Suite:
                    and "settings.serverError" in invalid_ids
                    and self.find("settings.cancel") is not None)
         self.press("settings.cancel")
-        time.sleep(0.5)
-        self.check("settings_cancel_closes", self.wait_no_modal(4))
+        self.check("settings_cancel_closes", self.wait_settings_closed(6))
         self.open_settings("Models")
         reopened = str(self.value("settings.serverURL") or "")
         self.check("settings_invalid_url_not_saved", reopened == orig_url,
@@ -1466,7 +1474,7 @@ class Suite:
             flipped[ident] = target
             self.check(f"settings_flip_{key}", ok)
         r = u.press(self.pid, "settings.save")
-        closed = self.wait_no_modal(8)
+        closed = self.wait_settings_closed(8)
         self.check("settings_dispatcher_save",
                    r[0] == 0 and bool(r[1].get("ok")) and closed)
         time.sleep(0.5)
@@ -1487,7 +1495,7 @@ class Suite:
             restore_ok[ident] = self.toggle(ident, orig[ident])
         u.press(self.pid, "settings.save")
         self.check("settings_dispatcher_restore_save",
-                   self.wait_no_modal(8) and all(restore_ok.values()),
+                   self.wait_settings_closed(8) and all(restore_ok.values()),
                    str(restore_ok))
         time.sleep(0.4)
         self.check("settings_dispatcher_defaults_restored",
@@ -1523,7 +1531,7 @@ class Suite:
 
         # Sensitive off, openNet on, no modal, ask policy.
         if bool(read_default("CowcatAISensitiveMode")):
-            self.toggle_button("status.sensitive", False)
+            self.toggle("status.sensitive", False)
             time.sleep(0.5)
         self.check("approval_tool_policy_ask",
                    self.select_menu_value("pane.tools",
@@ -1654,28 +1662,32 @@ class Suite:
         self.open_settings("Tools")
         ids = self.ids()
         for ident in ("settings.tools.markdown", "settings.tools.shortcuts",
-                      "settings.tools.remoteFiles"):
+                      "settings.tools.remoteFiles",
+                      "settings.tools.unlimitedRounds"):
             self.check(f"settings_has_{ident.split('.')[-1]}", ident in ids)
             self.mark(ident)
         remote = self.find("settings.tools.remoteFiles")
         self.check("settings_remote_files_disabled_without_ssh",
                    remote is not None and remote.get("enabled") is False)
+        orig_rounds = self.bool_value("settings.tools.unlimitedRounds")
+        rounds_ok = (self.toggle("settings.tools.unlimitedRounds", not orig_rounds)
+                     and self.toggle("settings.tools.unlimitedRounds", orig_rounds))
+        self.check("settings_unlimited_rounds_toggle", rounds_ok)
 
-        # Shortcuts via Tools button
+        # Shortcuts via Tools button opens the real Keyboard Shortcuts window.
         self.press("settings.tools.shortcuts")
-        time.sleep(1.0)
+        opened = u.wait_for_window(self.pid, "tool.shortcuts", present=True,
+                                   timeout=8)
         self.check("tools_opens_shortcuts",
-                   self.wait_id("Close", 5) is not None
-                   and "Keyboard Shortcuts" in self.all_text())
-        self.press("Close")
-        time.sleep(0.5)
+                   opened and "Keyboard Shortcuts" in self.all_text())
+        self.close_tool("tool.shortcuts")
 
-        # Markdown via Tools button. Settings closes first, then the Markdown
-        # sheet opens after a short delay; wait for it to settle before
-        # clicking a row so a transition cannot swallow the selection.
+        # Markdown via Tools button opens the Markdown Viewer window.
         self.open_settings("Tools")
         self.press("settings.tools.markdown")
-        opened_md = self.wait_for(
+        opened = u.wait_for_window(self.pid, "tool.markdown", present=True,
+                                   timeout=8)
+        opened_md = opened and self.wait_for(
             lambda: "Markdown Viewer" in self.all_text()
             and "overview.md" in self.all_text(), timeout=6)
         self.check("tools_opens_markdown", opened_md)
@@ -1686,7 +1698,7 @@ class Suite:
         rendered = False
         for attempt in range(3):
             clicked_file = self.click_static_text("overview.md",
-                                                 within_sheet=True)
+                                                 within_sheet=False)
             rendered = self.wait_for(
                 lambda: "Project Atlas" in self.all_text()
                 and "14 March 2027" in self.all_text(), timeout=4)
@@ -1701,8 +1713,7 @@ class Suite:
         time.sleep(0.5)
         self.check("markdown_reload",
                    r[0] == 0 and bool(r[1].get("ok")))
-        self.press("Close")
-        time.sleep(0.5)
+        self.close_tool("tool.markdown")
 
         # Skills
         self.open_settings("Skills")
@@ -1735,8 +1746,8 @@ class Suite:
         time.sleep(0.5)
         self.close_settings()
 
-        # Memory
-        self.open_settings("Memory")
+        # Memory lives under Connectors in the six-pane Settings window.
+        self.open_settings("Connectors")
         self.check("settings_memory_tab",
                    "Workspace memory" in str(self.value("settings.memory") or ""))
         self.mark("settings.memory", "settings.memory.validate",
@@ -1765,9 +1776,8 @@ class Suite:
                    r[0] == 0 and bool(r[1].get("ok")) and bool(new_text.strip()),
                    new_text[:120])
 
-        # Version
-        u.press_segment(self.pid, "Version")
-        time.sleep(0.55)
+        # Version lives under General in the six-pane Settings window.
+        self.open_settings("General")
         self.check("settings_version_controls",
                    self.find("settings.version.app") is not None
                    and self.find("settings.version.dispatcher") is not None)
@@ -1789,10 +1799,10 @@ class Suite:
 
     def phase_dashboard(self):
         print("== Dispatcher dashboard ==", flush=True)
-        self.press("appbar.dispatcher")
-        if self.wait_id("dashboard.paid", 12) is None:
+        opened = self.open_tool("toolbar.dispatcher", "tool.router")
+        if not opened or self.wait_id("dashboard.paid", 12) is None:
             self.check("dashboard_opens", False)
-            self.close_modals()
+            self.close_tool("tool.router")
             return
         self.check("dashboard_opens", True)
         self.wait_for(lambda: "REQUEST QUEUE" in self.all_text(), timeout=10)
@@ -1850,11 +1860,12 @@ class Suite:
         self.wait_id("Refresh", 12, enabled=True, role="AXButton")
         r = u.press(self.pid, "Refresh")
         time.sleep(1.2)
-        jobs = (journey.router_json("queue", "list", "--json").get("jobs")
-                or [])
+        jobs = (journey.router_json("queue", "list", "--limit", "25",
+                                    "--json").get("jobs") or [])
         found_job = None
         if jobs:
-            # The dashboard shows jobs.suffix(12); queue list is oldest-first.
+            # The dashboard requests limit 25 and shows jobs.suffix(12); mirror
+            # that exact window so a long-lived queue does not shift the rows.
             wanted = [(str(j.get("id")), str(j.get("status")))
                       for j in jobs[-12:]]
             for _ in range(7):
@@ -1874,13 +1885,11 @@ class Suite:
             self.check("dashboard_queue_shows_jobs",
                        r[0] == 0 and bool(r[1].get("ok"))
                        and "No queued or completed jobs." in self.all_text())
-        self.press("Close")
-        time.sleep(0.5)
-        self.check("dashboard_closes", self.wait_no_modal(4))
+        self.check("dashboard_closes", self.close_tool("tool.router"))
 
     def phase_models_sheet(self):
         print("== Models window ==", flush=True)
-        self.press("appbar.models")
+        self.open_tool("toolbar.models", "tool.modelServer")
         time.sleep(1.2)
         blob = self.all_text()
         self.check("models_window_opens",
@@ -1935,16 +1944,14 @@ class Suite:
         self.check("models_refresh_button",
                    r[0] == 0 and bool(r[1].get("ok")))
 
-        self.press("Done")
-        time.sleep(0.5)
-        self.check("models_window_closes", self.wait_no_modal(4))
+        self.check("models_window_closes", self.close_tool("tool.modelServer"))
 
     def phase_research(self):
         print("== Data Mining ==", flush=True)
-        self.press("appbar.research")
-        if self.wait_id("research.question", 10) is None:
+        opened = self.open_tool("toolbar.research", "tool.research")
+        if not opened or self.wait_id("research.question", 10) is None:
             self.check("research_opens", False)
-            self.close_modals()
+            self.close_tool("tool.research")
             return
         self.check("research_opens", True)
         # Wait for discovery so the dispatcher/role controls are live.
@@ -2158,7 +2165,7 @@ class Suite:
                          "research_report_and_sources", "research_followup_controls",
                          "research_cancel_second_task"):
                 self.check(name, False, "plan never ready")
-            self.close_modals()
+            self.close_tool("tool.research")
             return
 
         # Plan editor.
@@ -2352,9 +2359,7 @@ class Suite:
         self.check("research_task_count",
                    len(self.research_tasks()) >= 2
                    and "2 tasks" in self.all_text())
-        self.press("Close")
-        time.sleep(0.5)
-        self.check("research_closes", self.wait_no_modal(4))
+        self.check("research_closes", self.close_tool("tool.research"))
 
     def phase_shortcuts_mobile_markdown(self):
         print("== Shortcuts, Mobile chat, Markdown, app menus ==", flush=True)
@@ -2373,11 +2378,18 @@ class Suite:
         self.check("app_menu_new_window_shortcut", has_shortcut("New Window", "N", 1))
         self.check("app_menu_new_tab_shortcut", has_shortcut("New Tab", "T", 0))
 
-        # Keyboard shortcuts sheet via Option+Cmd+/.
-        self.key("/", cmd=True, option=True)
-        opened = self.wait_for(
-            lambda: self.find("Close") is not None
-            and "Keyboard Shortcuts" in self.all_text(), timeout=6)
+        # Keyboard Shortcuts window via Option+Cmd+/.
+        opened = False
+        for pause in (0.5, 0.9, 1.3):
+            self.activate()
+            time.sleep(pause)
+            self.key("/", cmd=True, option=True)
+            if u.wait_for_window(self.pid, "tool.shortcuts", present=True,
+                                 timeout=3):
+                opened = True
+                break
+        opened = opened and self.wait_for(
+            lambda: "Keyboard Shortcuts" in self.all_text(), timeout=4)
         self.check("shortcuts_sheet_opens", opened)
         if opened:
             blob = self.all_text()
@@ -2385,37 +2397,38 @@ class Suite:
                 self.check(f"shortcuts_row_{action.lower().replace(' ', '_')[:35]}",
                            combo in blob and action in blob,
                            f"{combo} / {action}")
-            self.press("Close")
-            time.sleep(0.4)
-            self.check("shortcuts_sheet_closes", self.wait_no_modal(4))
+        self.check("shortcuts_sheet_closes", self.close_tool("tool.shortcuts"))
 
         # Menu: Markdown Viewer...
         self.press("Markdown Viewer...")
-        time.sleep(1.0)
+        opened = u.wait_for_window(self.pid, "tool.markdown", present=True,
+                                   timeout=8)
         self.check("menu_markdown_opens",
-                   "Markdown Viewer" in self.all_text()
+                   opened and "Markdown Viewer" in self.all_text()
                    and "overview.md" in self.all_text())
         self.press("Reload")
         time.sleep(0.4)
-        self.press("Close")
-        time.sleep(0.4)
+        self.close_tool("tool.markdown")
 
-        # Menu: Skills...
+        # Menu: Skills... focuses Settings on the Skills pane.
         self.press("Skills...")
-        time.sleep(1.0)
+        opened = u.wait_for_window(self.pid, u.SETTINGS_WINDOW_ID,
+                                   present=True, timeout=8)
+        sw = u.settings_window(u.tree(self.pid)) if opened else None
         self.check("menu_skills_opens_settings_tab",
-                   self.wait_id("settings.skills", 5) is not None
-                   and str(self.value("settings.tab.skills")) == "1")
+                   opened and (sw or {}).get("title") == "Skills"
+                   and self.wait_id("settings.skills", 5) is not None,
+                   str((sw or {}).get("title")))
         self.close_settings()
 
         # Menu: Mobile Chat... (inspect + Refresh; never Start/Stop).
         self.press("Mobile Chat...")
-        time.sleep(1.0)
+        opened = u.wait_for_window(self.pid, "tool.mobile", present=True,
+                                   timeout=8)
         blob = self.all_text()
         self.check("menu_mobile_opens",
-                   "Mobile chat" in blob
-                   and any(x in blob for x in ("Stopped", "Running"))
-                   and "client v" in blob)
+                   opened and "Mobile chat" in blob
+                   and any(x in blob for x in ("Stopped", "Running")))
         self.check("mobile_controls_present",
                    self.find("Refresh") is not None
                    and self.find("Start") is not None
@@ -2423,31 +2436,45 @@ class Suite:
         r = u.press(self.pid, "Refresh")
         time.sleep(0.4)
         self.check("mobile_refresh", r[0] == 0 and bool(r[1].get("ok")))
-        self.press("Close")
-        time.sleep(0.4)
-        self.check("mobile_closes", self.wait_no_modal(4))
+        self.check("mobile_closes", self.close_tool("tool.mobile"))
 
         # Shortcuts: M (Markdown), K (Skills), B (Mobile), R (Data Mining).
         shortcut_targets = [
-            ("m", True, True, False, "Markdown Viewer", "shortcut_markdown"),
-            ("k", True, True, False, "Settings", "shortcut_skills"),
-            ("b", True, True, False, "Mobile chat", "shortcut_mobile"),
-            ("r", True, True, False, "Data Mining", "shortcut_research"),
+            ("m", True, True, False, "tool.markdown", "Markdown Viewer",
+             "shortcut_markdown"),
+            ("k", True, True, False, u.SETTINGS_WINDOW_ID, "Skills",
+             "shortcut_skills"),
+            ("b", True, True, False, "tool.mobile", "Mobile chat",
+             "shortcut_mobile"),
+            ("r", True, True, False, "tool.research", "Data Mining",
+             "shortcut_research"),
         ]
-        for key_name, cmd, shift, opt, needle, label in shortcut_targets:
+        for key_name, cmd, shift, opt, win_id, needle, label in shortcut_targets:
             self.close_modals(3)
-            time.sleep(0.5)
-            self.key(key_name, cmd=cmd, shift=shift, option=opt)
-            opened = self.wait_for(lambda: needle in self.all_text(),
-                                   timeout=6)
+            # The first key after another window closes can be swallowed while
+            # macOS moves key-window status; retry like ui_automation_tests.
+            opened = False
+            for pause in (0.5, 0.9, 1.3):
+                self.activate()
+                time.sleep(pause)
+                self.key(key_name, cmd=cmd, shift=shift, option=opt)
+                if u.wait_for_window(self.pid, win_id, present=True,
+                                     timeout=3):
+                    opened = True
+                    break
+            if opened and win_id == u.SETTINGS_WINDOW_ID:
+                opened = self.wait_for(lambda: (
+                    (u.settings_window(u.tree(self.pid)) or {}).get("title")
+                    == "Skills" and self.find("settings.skills") is not None),
+                    timeout=4)
+            elif opened:
+                opened = self.wait_for(
+                    lambda: needle in self.all_text(), timeout=4)
             self.check(f"{label}_shortcut", opened)
-            if opened:
-                if needle == "Settings":
-                    self.close_settings()
-                else:
-                    self.press("Close")
-                    time.sleep(0.4)
-                    self.wait_no_modal(3)
+            if win_id == u.SETTINGS_WINDOW_ID:
+                self.close_settings()
+            else:
+                self.close_tool(win_id)
 
     # ================================================================ main run
 
@@ -2491,6 +2518,16 @@ class Suite:
             # Deliberately never touched: would reveal real API keys or mutate
             # the real memory store / start environment services.
             "settings.keys.reveal": "revealing real API keys is a privacy risk",
+            "settings.connectors.googleDrive.clientID":
+                "shows the user's real OAuth client; not overwritten by automation",
+            "settings.connectors.googleDrive.clientSecret":
+                "secret field; never populated by automation",
+            "settings.connectors.googleDrive.save":
+                "saving a different OAuth client invalidates real stored tokens",
+            "settings.connectors.googleDrive.connect":
+                "would open a real Google OAuth flow in the browser",
+            "settings.connectors.googleDrive.disconnect":
+                "would revoke the user's real Google Drive grant",
             "settings.memory.backup": "mutates the user's real master memory backup",
             "settings.memory.sync": "runs the user's external memory sync script",
             "banner.conversation.latest": "scroll-follow affordance covered by ui_automation_tests",

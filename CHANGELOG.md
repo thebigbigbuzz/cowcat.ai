@@ -4,6 +4,30 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.60 — 2026-12-30
+### Fixed
+- **No hourly request cap on hosted provider families.** The strict bounds
+  no longer enforce `hourly_requests` (previously a default of 80 per family),
+  so sustained work no longer fails with `hourly request cap reached`. Hourly
+  counts stay visible in `bounds` output for information only; daily request,
+  per-minute rate, daily token, spend and loop-guard caps still apply.
+- **Blank chats no longer pile up as "New Chat" rows.** A new chat is a
+  window-local draft until its first message is sent, so pressing **New chat**
+  repeatedly, opening another window, or deleting the open chat no longer adds
+  empty `New Chat` entries to the chat menu or session index. Legacy empty
+  placeholders already on disk are hidden and pruned on load.
+- **Settings opens from every entry point again.** **Manage workspaces…**,
+  **Skills…** (⇧⌘K), and the Settings tools buttons now use SwiftUI's
+  `openSettings` action instead of legacy selectors that silently did nothing
+  on current macOS. Cancel/Done discard unsaved drafts, the toolbar title
+  tracks New Chat/session/workspace changes immediately, and File > New Chat
+  reliably targets the window the command came from.
+- **UI harness matches the real shell.** The automation, usage-journey, and
+  exhaustive suites now drive the Settings scene and single-instance tool
+  windows instead of the removed app-bar sheet flow, and the UI automation
+  suite always launches an isolated workspace instance without touching the
+  live app.
+
 ## v0.72.10.59 — 2026-12-28
 
 ### Changed

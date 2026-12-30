@@ -15,8 +15,8 @@ struct CowcatAIApp: App {
     /// New Chat, which is the action a chat app's Cmd+N should perform).
     static let mainWindowID = "cowcat.main"
 
-    /// U1 Task 3c: shell state (sidebar selection, column + inspector
-    /// visibility) owned by the app and injected into every window.
+    /// U1 Task 3c: shell state (sidebar selection and column visibility)
+    /// owned by the app and injected into every window.
     @StateObject private var shellState = ShellState()
 
     init() {
@@ -105,6 +105,9 @@ struct CowcatAIApp: App {
         }
         if args.contains("--session-delete-test") {
             SelfTest.sessionDeleteTest()
+        }
+        if args.contains("--session-draft-test") {
+            SelfTest.sessionDraftTest()
         }
         if args.contains("--memory-report") {
             SelfTest.memoryReport()
@@ -256,7 +259,7 @@ struct CowcatAIApp: App {
         }
         .defaultSize(width: 980, height: 640)
         .commands {
-            CowcatCommands()
+            CowcatCommands(shellState: shellState)
         }
 
         // U2 Task 4a (R5.1): real Settings scene; the standard App-menu
@@ -458,8 +461,15 @@ struct ToolWorkspaceHeader: View {
 /// inside the session dropdown had no effect.
 struct CowcatCommands: Commands {
     @Environment(\.openWindow) private var openWindow
+    let shellState: ShellState
 
     var body: some Commands {
+        // R4.2: View-menu sidebar toggle; mirrors the navigation split view
+        // binding so the shortcut and the toolbar button stay in sync.
+        CommandGroup(after: .sidebar) {
+            Button("Toggle Sidebar") { shellState.toggleSidebarColumn() }
+                .keyboardShortcut("s", modifiers: [.control, .command])
+        }
         CommandGroup(replacing: .newItem) {
             Button("New Chat") {
                 // Name the window the command came from; a sheet (Settings,

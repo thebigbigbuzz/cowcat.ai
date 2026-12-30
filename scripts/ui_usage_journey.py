@@ -417,14 +417,23 @@ class Journey:
             time.sleep(0.2)
         return False
 
-    def wait_modal(self, timeout=8):
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            els = self.elems()
-            if any(e.get("role") in ("AXSheet", "AXDialog") for e in els):
-                return True
-            time.sleep(0.2)
-        return False
+    def wait_window(self, ident, present=True, timeout=8):
+        return u.wait_for_window(self.pid, ident, present=present,
+                                 timeout=timeout)
+
+    def open_settings_window(self, tab=None):
+        u.run(["--pid", str(self.pid), "--activate"])
+        if not u.open_settings_window(self.pid, timeout=8):
+            return False
+        if tab:
+            u.select_settings_tab(self.pid, tab, timeout=6)
+        return True
+
+    def close_settings_window(self):
+        return u.close_settings_window(self.pid, timeout=8)
+
+    def close_tool_window(self, ident):
+        return u.close_tool_window(self.pid, ident, timeout=6)
 
     def wait_text(self, needle, timeout=8, case=False):
         deadline = time.time() + timeout
@@ -465,15 +474,15 @@ class Journey:
             time.sleep(0.25 if attempt == 0 else 0.6)
             u.key(self.pid, "n", cmd=True)
             time.sleep(1.0)
-            ctx = self.value("appbar.context") or ""
-            if "chat new chat" in ctx.lower():
+            ctx = self.value("toolbar.context") or ""
+            if "new chat" in ctx.lower():
                 return True
             self.warn(f"cmd+n attempt {attempt + 1}: context {ctx!r}")
             u.close_modals(self.pid, attempts=2)
         self.choose_menu_item("pane.session", "New chat")
         time.sleep(1.0)
-        ctx = self.value("appbar.context") or ""
-        return "chat new chat" in ctx.lower()
+        ctx = self.value("toolbar.context") or ""
+        return "new chat" in ctx.lower()
 
     def menu_items(self, visible=False):
         items = [e for e in self.elems() if e.get("role") == "AXMenuItem"]
@@ -642,8 +651,11 @@ class Journey:
         if sheet and sheet.get("w", 0) > 0:
             return (sheet.get("x", 0), sheet.get("y", 0),
                     sheet.get("w", 0), sheet.get("h", 0))
-        win = next((e for e in els if e.get("role") == "AXWindow"), None)
-        if win and win.get("w", 0) > 0:
+        wins = [e for e in els
+                if e.get("role") == "AXWindow" and e.get("w", 0) > 0]
+        win = next((e for e in wins if e.get("focused")),
+                   wins[0] if wins else None)
+        if win:
             return (win.get("x", 0), win.get("y", 0),
                     win.get("w", 0), win.get("h", 0))
         return None
@@ -830,10 +842,11 @@ class Journey:
     # -- dashboard
     def run_dashboard(self):
         print("== Dashboard ==", flush=True)
-        u.press(self.pid, "appbar.dispatcher")
-        if not self.wait_id("dashboard.paid", timeout=12):
+        u.press(self.pid, "toolbar.dispatcher")
+        if not self.wait_window("tool.router", timeout=10) \
+                or not self.wait_id("dashboard.paid", timeout=12):
             self.check("dashboard_opened", False)
-            u.close_modals(self.pid)
+            self.close_tool_window("tool.router")
             return
         self.check("dashboard_opened", True)
         deadline = time.time() + 15
@@ -911,14 +924,12 @@ class Journey:
         time.sleep(0.6)
         self.check("dashboard_single_model_for_chat",
                    any(v == "Single-model mode" for v in self.texts()))
-        self.check("dashboard_closed", u.close_modals(self.pid))
+        self.check("dashboard_closed", self.close_tool_window("tool.router"))
 
     # -- settings
     def run_settings(self):
         print("== Settings ==", flush=True)
-        u.press(self.pid, "appbar.settings")
-        self.wait_modal(8)
-        u.press_segment(self.pid, "Dispatcher")
+        self.open_settings_window("Dispatcher")
         time.sleep(0.6)
         toggles = {
             "settings.dispatcher.wakeLocal": "CowcatAIWakeLocalModels",
@@ -941,7 +952,7 @@ class Journey:
             self.check(f"settings_flip_{key}", ok)
 
         r = u.press(self.pid, "settings.save")
-        closed = self.wait_no_modal(8)
+        closed = self.wait_window(u.SETTINGS_WINDOW_ID, present=False, timeout=8)
         self.check("settings_save_closed",
                    r[0] == 0 and bool(r[1].get("ok")) and closed)
         time.sleep(0.8)
@@ -956,11 +967,8 @@ class Journey:
         self.check("settings_persist_defaults",
                    bool(written) and all(written.values()), str(written))
 
-        u.press(self.pid, "appbar.settings")
-        self.wait_modal(8)
+        self.open_settings_window("Dispatcher")
         time.sleep(0.4)
-        u.press_segment(self.pid, "Dispatcher")
-        time.sleep(0.55)
         persisted = bool(flipped)
         for ident, val in flipped.items():
             e = self.wait_id(ident, 4)
@@ -975,21 +983,19 @@ class Journey:
         for ident, val in reversed(list(orig.items())):
             restore_ok[ident] = self.toggle(ident, val, timeout=4)
         u.press(self.pid, "settings.save")
-        closed2 = self.wait_no_modal(8)
+        closed2 = self.wait_window(u.SETTINGS_WINDOW_ID, present=False,
+                                   timeout=8)
         time.sleep(0.6)
 
-        u.press(self.pid, "appbar.settings")
-        self.wait_modal(8)
+        self.open_settings_window("Dispatcher")
         time.sleep(0.4)
-        u.press_segment(self.pid, "Dispatcher")
-        time.sleep(0.55)
         restored = bool(orig) and all(restore_ok.values())
         for ident, val in orig.items():
             e = self.wait_id(ident, 4)
             if e is None or bool_value(self.elems(), ident) != val:
                 restored = False
         self.check("settings_restored", closed2 and restored, str(restore_ok))
-        u.close_modals(self.pid)
+        self.close_settings_window()
 
     # -- chat combinations
     def run_chat_combinations(self):
@@ -1000,8 +1006,8 @@ class Journey:
         new_ok = False
         deadline = time.time() + 6
         while time.time() < deadline:
-            ctx = self.value("appbar.context") or ""
-            if "chat new chat" in ctx.lower():
+            ctx = self.value("toolbar.context") or ""
+            if "new chat" in ctx.lower():
                 new_ok = True
                 break
             time.sleep(0.25)
@@ -1206,8 +1212,9 @@ class Journey:
             "model": (job or {}).get("model"),
         }
 
-        u.press(self.pid, "appbar.dispatcher")
-        opened = self.wait_id("dashboard.paid", timeout=10)
+        u.press(self.pid, "toolbar.dispatcher")
+        opened = (self.wait_window("tool.router", timeout=10)
+                  and self.wait_id("dashboard.paid", timeout=10) is not None)
         found = False
         if opened:
             for _ in range(6):
@@ -1221,7 +1228,7 @@ class Journey:
                 u.run(["--pid", str(self.pid), "--activate"])
                 u.run(["--pid", str(self.pid), "--scroll", "0", "-500"])
                 time.sleep(0.5)
-            u.close_modals(self.pid)
+        self.close_tool_window("tool.router")
         self.check("dispatcher_dashboard_queue_shows_job", found)
 
     # -- research helpers
@@ -1280,9 +1287,10 @@ class Journey:
     # -- deep research
     def run_research(self):
         print("== Deep Research ==", flush=True)
-        u.press(self.pid, "appbar.research")
-        if not self.wait_modal(10):
+        u.press(self.pid, "toolbar.research")
+        if not self.wait_window("tool.research", timeout=10):
             self.check("research_opened", False)
+            self.close_tool_window("tool.research")
             return
         self.check("research_opened", True)
 
@@ -1460,11 +1468,11 @@ class Journey:
                          "research_pause", "research_resume",
                          "research_cancel", "research_task_count"):
                 self.check(name, False, "plan never became ready")
-            self.check("research_closed", u.close_modals(self.pid))
+            self.check("research_closed", self.close_tool_window("tool.research"))
             return
 
         self.run_research_second_task()
-        self.check("research_closed", u.close_modals(self.pid))
+        self.check("research_closed", self.close_tool_window("tool.research"))
 
     def run_research_plan_and_report(self):
         els = self.elems()

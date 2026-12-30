@@ -3,6 +3,15 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.14.38 — 2026-12-30
+### Fixed
+- **No hourly request cap on hosted provider families.** `DEFAULT_BOUNDS` and
+  `BOUND_KEYS` drop `hourly_requests` (previously 80 per family), so admission
+  no longer refuses calls with `hourly request cap reached`. The `bounds`
+  snapshot still reports `requests_hour` / `family_requests_hour` for
+  visibility; daily request, per-minute rate, daily token, spend and
+  loop-guard bounds remain enforced.
+
 ## v0.14.37 — 2026-12-27
 ### Added
 - **Quota-wait status frames on `stream --wait`.** While admission sleeps for a

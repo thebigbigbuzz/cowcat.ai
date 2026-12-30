@@ -182,51 +182,66 @@ struct WindowTabbingAccessor: NSViewRepresentable {
     static let preferredSize = NSSize(width: 1220, height: 810)
     var onWindow: ((NSWindow) -> Void)? = nil
 
-    /// Remembers which window was last reported so updateNSView only fires
-    /// when the host actually changes (e.g. a tab moved to another window).
-    final class Coordinator: @unchecked Sendable {
-        weak var window: NSWindow?
-    }
+    /// Reports the host window when AppKit actually attaches the view.
+    /// A one-shot async block in makeNSView could run before the view had a
+    /// window and leave hostWindow nil, making window-targeted commands
+    /// (File > New Chat) discard themselves.
+    final class HostView: NSView {
+        var onWindow: ((NSWindow) -> Void)?
+        weak var lastWindow: NSWindow?
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window else { return }
+            if window !== lastWindow {
+                lastWindow = window
+                onWindow?(window)
+            }
+            configure(window)
+        }
 
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        let coordinator = context.coordinator
-        DispatchQueue.main.async {
-            guard let window = view.window else { return }
-            coordinator.window = window
-            onWindow?(window)
+        private func configure(_ window: NSWindow) {
             window.tabbingMode = .preferred
             window.tabbingIdentifier = NSWindow.TabbingIdentifier("cowcat.ai")
             // Pin a usable floor; macOS tiling/state restore can otherwise
             // leave the app as a ~150 pt stamp where nothing lays out.
-            window.contentMinSize = Self.minimumSize
-            let repair: () -> Void = {
-                let frame = window.frame
-                let onScreen = NSScreen.screens.contains {
-                    $0.visibleFrame.intersects(frame)
-                }
-                if !onScreen
-                    || frame.width < Self.minimumSize.width
-                    || frame.height < Self.minimumSize.height {
-                    window.setContentSize(Self.preferredSize)
-                    window.center()
-                }
+            window.contentMinSize = WindowTabbingAccessor.minimumSize
+            repair(window)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self, weak window] in
+                guard let self, let window else { return }
+                self.repair(window)
             }
-            repair()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { repair() }
         }
+
+        private func repair(_ window: NSWindow) {
+            let frame = window.frame
+            let onScreen = NSScreen.screens.contains {
+                $0.visibleFrame.intersects(frame)
+            }
+            if !onScreen
+                || frame.width < WindowTabbingAccessor.minimumSize.width
+                || frame.height < WindowTabbingAccessor.minimumSize.height {
+                window.setContentSize(WindowTabbingAccessor.preferredSize)
+                window.center()
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = HostView()
+        view.onWindow = onWindow
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
         // Moving a tab into another window reparents this view; keep the
         // window-targeted commands pointed at its current host.
-        guard let window = nsView.window,
-              window !== context.coordinator.window else { return }
-        context.coordinator.window = window
-        onWindow?(window)
+        guard let view = nsView as? HostView else { return }
+        view.onWindow = onWindow
+        if let window = view.window, window !== view.lastWindow {
+            view.lastWindow = window
+            view.onWindow?(window)
+        }
     }
 }
 

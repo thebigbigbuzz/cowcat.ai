@@ -10,11 +10,11 @@ supported.** Chat with the models you already use, give an agent a job, run
 cited research, and route background work—without an Electron shell or a
 Chromium runtime getting in the way.
 
-[Download v0.72.10.58](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.58) ·
+[Download v0.72.10.60](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.60) ·
 [User guide](GUIDE.md) · [Build from source](#build-from-source) ·
 [GPL-2.0](LICENSE)
 
-**Project status: pre-release alpha** (v0.72.10.59, dispatcher 0.14.37).
+**Project status: pre-release alpha** (v0.72.10.60, dispatcher 0.14.38).
 cowcat.ai is under active development; see the
 [changelog](CHANGELOG.md) and [roadmap](docs/ROADMAP.md).
 
@@ -132,10 +132,21 @@ shortcuts, remote workspace files, unlimited tool rounds), **Skills**,
 ### Download
 
 The latest published GitHub release is
-[cowcat.ai v0.72.10.58](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.58).
+[cowcat.ai v0.72.10.60](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.60).
 
 **Highlights:**
 
+- **No hourly request cap.** Hosted provider families are no longer capped at
+  80 requests per hour; the hourly count stays visible in `router.py bounds`
+  for information only. Daily request, per-minute rate, token, spend and
+  loop-guard caps still apply.
+- **No more empty “New Chat” rows.** A new chat stays a window-local draft
+  until its first message is sent, so repeated **New chat**, extra windows, or
+  deleting the open chat no longer pile up blank entries. Legacy empty
+  placeholders are hidden and pruned on load.
+- **Settings opens from every entry point again.** **Manage workspaces…**,
+  **Skills…** (⇧⌘K), and the Settings tool buttons work on current macOS;
+  drafts discard on Cancel/Done, and the toolbar title tracks chat changes.
 - **Rename any chat.** The chat menu has **Rename this chat…** for the open
   chat, and every chat row offers **Open / Rename… / Delete…** — so any chat
   can be renamed without opening it first.
@@ -160,15 +171,15 @@ The latest published GitHub release is
 
 Apple silicon (arm64):
 
-- [cowcat.ai-0.72.10.58-arm64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.58/cowcat.ai-0.72.10.58-arm64.pkg)
-- [cowcat.ai-0.72.10.58-arm64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.58/cowcat.ai-0.72.10.58-arm64.sha256)
-- [cowcat.ai-0.72.10.58-arm64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.58/cowcat.ai-0.72.10.58-arm64.txt)
+- [cowcat.ai-0.72.10.60-arm64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.60/cowcat.ai-0.72.10.60-arm64.pkg)
+- [cowcat.ai-0.72.10.60-arm64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.60/cowcat.ai-0.72.10.60-arm64.sha256)
+- [cowcat.ai-0.72.10.60-arm64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.60/cowcat.ai-0.72.10.60-arm64.txt)
 
 Intel (x86_64):
 
-- [cowcat.ai-0.72.10.58-x86_64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.58/cowcat.ai-0.72.10.58-x86_64.pkg)
-- [cowcat.ai-0.72.10.58-x86_64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.58/cowcat.ai-0.72.10.58-x86_64.sha256)
-- [cowcat.ai-0.72.10.58-x86_64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.58/cowcat.ai-0.72.10.58-x86_64.txt)
+- [cowcat.ai-0.72.10.60-x86_64.pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.60/cowcat.ai-0.72.10.60-x86_64.pkg)
+- [cowcat.ai-0.72.10.60-x86_64.sha256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.60/cowcat.ai-0.72.10.60-x86_64.sha256)
+- [cowcat.ai-0.72.10.60-x86_64.txt](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.60/cowcat.ai-0.72.10.60-x86_64.txt)
 
 **This release is a pre-release alpha.** Both `.pkg` installers are signed
 with the project's Developer ID certificates (**Developer ID Application** for
@@ -179,7 +190,7 @@ verify the checksum, and only install it if you are comfortable running
 pre-release software.
 
 ```sh
-shasum -a 256 -c cowcat.ai-0.72.10.58-arm64.sha256
+shasum -a 256 -c cowcat.ai-0.72.10.60-arm64.sha256
 ```
 
 For the newest development code, build the app yourself instead.

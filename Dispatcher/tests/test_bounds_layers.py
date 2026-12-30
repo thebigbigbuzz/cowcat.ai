@@ -60,7 +60,6 @@ class _TempHome(unittest.TestCase):
 
 GENEROUS = {
     "daily_requests": 400,
-    "hourly_requests": 80,
     "requests_per_minute": 100,
     "daily_tokens": 1000000,
     "tokens_per_minute": 10000000,
@@ -145,6 +144,26 @@ class PerFamilyEnvelopeTest(_TempHome):
         self.assertIn("daily request cap reached", open_snap["reason"])
         gem_snap = router.bounds_snapshot(st, "gemini-flash", klass="gemini")
         self.assertTrue(gem_snap["ok"], gem_snap["reason"])
+
+    def test_hourly_requests_are_not_capped(self):
+        # Hourly usage is reported for visibility only: neither the default
+        # nor an explicit config value may refuse a call on an hourly window.
+        self.assertNotIn("hourly_requests", router.DEFAULT_BOUNDS)
+        cfg = dict(GENEROUS)
+        cfg["hourly_requests"] = 1
+        self.write_config(cfg)
+        now = datetime.now(router.PACIFIC)
+        stamps = [(now - timedelta(minutes=i)).isoformat() for i in range(1, 6)]
+        st = {"days": {router.pacific_today(): {"families": {
+            "open-net": {"requests": 5, "input_tokens": 10, "output_tokens": 5,
+                         "call_times": stamps, "by_class": {
+                             "huggingface": {"requests": 5, "in": 10, "out": 5,
+                                             "call_times": stamps}}},
+        }}}}
+        snap = router.bounds_snapshot(st, "open-net", klass="huggingface")
+        self.assertTrue(snap["ok"], snap["reason"])
+        self.assertEqual(snap["used"]["family_requests_hour"], 5)
+        self.assertNotIn("hourly_requests", snap["caps"])
 
     def test_monthly_spend_stays_shared(self):
         cfg = dict(GENEROUS)

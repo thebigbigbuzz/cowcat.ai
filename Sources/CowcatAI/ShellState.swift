@@ -40,11 +40,11 @@ final class InMemoryDefaultsStore: ShellStateDefaultsStore {
     }
 }
 
-/// U1 Task 3a: headless shell state. Owns sidebar selection, column
-/// visibility, and inspector visibility; persists through an injectable
-/// defaults store. UI-free by design so --shell-state-test can verify it
-/// without rendering (concurrency inventory row #1 folds the old
-/// ContentView.Coordinator state in here; main-actor owned).
+/// U1 Task 3a: headless shell state. Owns sidebar selection and column
+/// visibility; persists through an injectable defaults store. UI-free by
+/// design so --shell-state-test can verify it without rendering
+/// (concurrency inventory row #1 folds the old ContentView.Coordinator state
+/// in here; main-actor owned).
 @MainActor
 final class ShellState: ObservableObject {
     enum ShellSelection: String, Hashable, CaseIterable {
@@ -68,10 +68,6 @@ final class ShellState: ObservableObject {
         }
     }
 
-    @Published var inspectorVisible: Bool {
-        didSet { defaults.set(inspectorVisible, forKey: Keys.inspector) }
-    }
-
     @Published var sidebarColumnVisible: Bool {
         didSet { defaults.set(sidebarColumnVisible, forKey: Keys.sidebar) }
     }
@@ -85,7 +81,6 @@ final class ShellState: ObservableObject {
 
     private enum Keys {
         static let selection = "shell.selection"
-        static let inspector = "shell.inspector"
         static let sidebar = "shell.sidebar"
         static let settingsTab = "shell.settingsTab"
     }
@@ -98,11 +93,7 @@ final class ShellState: ObservableObject {
             self.selection = nil
         }
         // Presence check distinguishes "explicitly false" from "never set";
-        // sidebar defaults to visible, inspector defaults to hidden.
-        self.inspectorVisible =
-            defaults.object(forKey: Keys.inspector) != nil
-            ? defaults.bool(forKey: Keys.inspector)
-            : false
+        // sidebar defaults to visible.
         self.sidebarColumnVisible =
             defaults.object(forKey: Keys.sidebar) != nil
             ? defaults.bool(forKey: Keys.sidebar)
@@ -115,26 +106,16 @@ final class ShellState: ObservableObject {
         }
     }
 
-    func select(_ s: ShellSelection?) {
-        selection = s
-    }
-
-    func toggleInspector() {
-        inspectorVisible.toggle()
-    }
-
     func toggleSidebarColumn() {
         sidebarColumnVisible.toggle()
     }
 
     func reset() {
         selection = nil
-        inspectorVisible = false
         sidebarColumnVisible = true
         selectedSettingsTab = .general
         defaults.removeObject(forKey: Keys.settingsTab)
         defaults.removeObject(forKey: Keys.selection)
-        defaults.removeObject(forKey: Keys.inspector)
         defaults.removeObject(forKey: Keys.sidebar)
     }
 }

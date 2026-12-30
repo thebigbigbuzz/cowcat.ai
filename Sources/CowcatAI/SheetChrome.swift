@@ -76,15 +76,6 @@ enum AppTheme {
     /// #6BB6FF — 8.6:1, the one cool hue in the palette.
     static let info = Color(hex: 0x6BB6FF)
 
-    // MARK: Sensitive pair
-    /// Resting: recessed rose — barely there until engaged, so the lit red
-    /// state is the only thing that draws the eye. #8A5252 on #1B1010.
-    static let sensitiveRestingFill = Color(hex: 0x1B1010)
-    static let sensitiveRestingText = Color(hex: 0x8A5252)
-    /// Engaged: white on lit red #CC3B3B (4.9:1) plus a red glow.
-    static let sensitiveEngagedFill = Color(hex: 0xCC3B3B)
-    static let sensitiveEngagedText = Color.white
-
     // MARK: Text (warm off-white reading tones)
     /// #F5F1E8 — 16.5:1 on surface.
     static let textPrimary = Color(hex: 0xF5F1E8)

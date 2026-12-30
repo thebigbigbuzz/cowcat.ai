@@ -44,7 +44,7 @@ struct SidebarView: View {
         }
         .listStyle(.sidebar)
         .navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 300)
-        .onChange(of: shellState.selection) { newValue in
+        .onChange(of: shellState.selection) { _, newValue in
             guard let selection = newValue else { return }
             onSelectTool(selection)
         }

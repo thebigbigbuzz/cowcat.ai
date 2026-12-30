@@ -12581,7 +12581,6 @@ def cmd_interact(args):
 # per-family overrides under "families".
 DEFAULT_BOUNDS = {
     "daily_requests": 400,
-    "hourly_requests": 80,
     "requests_per_minute": 30,
     "daily_tokens": 400000,
     # No generic token-throughput ceiling: this process routes calls to
@@ -12594,7 +12593,7 @@ DEFAULT_BOUNDS = {
     "families": {},
     "daily_token_caps": {},
 }
-BOUND_KEYS = ("daily_requests", "hourly_requests", "requests_per_minute",
+BOUND_KEYS = ("daily_requests", "requests_per_minute",
               "daily_tokens", "tokens_per_minute", "monthly_spend_usd",
               "duplicate_limit", "duplicate_window_s")
 LEASE_PATH = os.path.join(STATE_DIR, "leases.json")
@@ -12877,10 +12876,10 @@ def bounds_snapshot(state, family, est_tokens=0, day=None, klass=None):
     """Headroom for one admission decision. Caller holds state_lock.
 
     Bounds are layered:
-      * per-family envelopes — `daily_requests`, `hourly_requests`,
-        `requests_per_minute`, `daily_tokens` and `tokens_per_minute` apply to
-        the family's own bounded usage, so one provider's burn cannot lock out
-        another provider;
+      * per-family envelopes — `daily_requests`, `requests_per_minute`,
+        `daily_tokens` and `tokens_per_minute` apply to the family's own
+        bounded usage, so one provider's burn cannot lock out another
+        provider; hourly request counts are reported, never capped;
       * rolling minute windows — `requests_per_minute` / `tokens_per_minute`
         brake a burst before it becomes a daily overrun;
       * shared monthly spend — `monthly_spend_usd` stays global (it is a
@@ -12939,17 +12938,14 @@ def bounds_snapshot(state, family, est_tokens=0, day=None, klass=None):
         "estimated_input_tokens": int(est_tokens or 0),
     }
     snap["enforced"] = True
-    for key, used, label in (
-            ("daily_requests", fam_req, "daily request cap"),
-            ("hourly_requests", fam_hour, "hourly request cap")):
-        cap = caps.get(key)
-        if cap is None:
-            continue
+    cap = caps.get("daily_requests")
+    if cap is not None:
         # Zero is a hard stop, not "unlimited": a cap you can only honour by
         # never calling is exactly what a strict bound should do.
-        if int(cap) <= 0 or int(used) >= int(cap):
+        if int(cap) <= 0 or fam_req >= int(cap):
             snap["ok"] = False
-            snap["reason"] = "%s reached (%d of %d)" % (label, used, cap)
+            snap["reason"] = "daily request cap reached (%d of %d)" \
+                % (fam_req, cap)
             return snap
     if cap_on:
         cap = caps.get("daily_tokens")
@@ -13216,10 +13212,10 @@ def cmd_bounds(args):
         caps, used = snap["caps"], snap["used"]
         cap_note = "" if snap.get("daily_token_cap_enabled", True) \
             else "  [daily token cap OFF]"
-        print("  %-16s family day %d/%s req  %d/%s tok  hour %d/%s  min %d/%s req  %d/%s tok   | global day %d req  %d tok  spend $%.4f/$%s%s"
+        print("  %-16s family day %d/%s req  %d/%s tok  hour %d  min %d/%s req  %d/%s tok   | global day %d req  %d tok  spend $%.4f/$%s%s"
               % (fam, used["family_requests"], caps.get("daily_requests"),
                  used["family_tokens_today"], caps.get("daily_tokens"),
-                 used.get("family_requests_hour", 0), caps.get("hourly_requests"),
+                 used.get("family_requests_hour", 0),
                  used.get("family_requests_min", 0), caps.get("requests_per_minute"),
                  used.get("family_tokens_min", 0), caps.get("tokens_per_minute"),
                  used["requests_today"], used["tokens_today"],
