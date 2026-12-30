@@ -10,7 +10,7 @@ public server, opens no listening port, and needs no separate service
 management. Its configuration, keys, queue, and usage records live under
 `~/.cowcat.ai/dispatcher/`.
 
-**Current versions:** cowcat.ai 0.72.10.60 · dispatcher 0.14.38.
+**Current versions:** cowcat.ai 0.72.10.61 · dispatcher 0.14.38.
 
 ## Should you use Single or Dispatch?
 
@@ -230,6 +230,6 @@ controls, see the [User Guide](../GUIDE.md).
 
 ---
 
-Checked against cowcat.ai **0.72.10.60** and dispatcher **0.14.38** on
+Checked against cowcat.ai **0.72.10.61** and dispatcher **0.14.38** on
 2026-12-30. If this page and the current app disagree, treat the app and source
 as authoritative and report the documentation issue.

@@ -1,18 +1,22 @@
 # Status and roadmap
 
-> **Pre-release alpha — 2026-12-30.** Current app: **0.72.10.60**. Dispatcher:
-> **0.14.38**. Latest published release: **v0.72.10.60**. Maintainer-directed
+> **Pre-release alpha — 2026-12-30.** Current app: **0.72.10.61**. Dispatcher:
+> **0.14.38**. Latest published release: **v0.72.10.61**. Maintainer-directed
 > features and fixes ship as patch-level releases; see
 > [DEVELOPING.md](DEVELOPING.md) for the change policy.
 
 ## Current release
 
-cowcat.ai 0.72.10.60 is available for Apple silicon (`arm64`) and Intel
+cowcat.ai 0.72.10.61 is available for Apple silicon (`arm64`) and Intel
 (`x86_64`) as signed, notarized, stapled `.pkg` installers. The app bundles its
 Python dispatcher runtime and requires macOS 14 or later.
 
 Release highlights:
 
+- **More reliable Settings and tools.** Daily-token-cap changes stay in order,
+  concurrent provider refreshes are protected, and every sidebar tool reopens.
+- **Current guide and screenshots.** Documentation follows the native shell and
+  uses fictional Project Atlas content throughout the six refreshed captures.
 - **No hourly dispatcher request cap.** Hourly usage remains informational;
   daily request, rolling-minute, token, spend, and loop-guard limits remain.
 - **No blank-chat pile-up.** New chats are window-local drafts until their

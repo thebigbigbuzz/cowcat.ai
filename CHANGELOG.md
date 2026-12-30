@@ -4,6 +4,29 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.61 — 2026-12-30
+### Fixed
+- **Rapid Settings changes stay in order.** Daily-token-cap writes are
+  serialized and stale responses can no longer undo a newer choice or briefly
+  re-enable controls after the master switch is turned off.
+- **Provider refreshes are protected against concurrent access.** Gemini and
+  Copilot model-cache replacement and readers now share locks, preventing the
+  crash seen when model activity and a catalog refresh overlapped.
+- **Sidebar tools open and reopen reliably.** Every tool row can reopen its
+  single-instance window after it closes, and provider rows again expose their
+  accessibility identifiers. Settings footer sizing, Skills initial loading,
+  and Research window updates were also corrected.
+
+### Changed
+- **The guide matches the current app.** The README, user guide, dispatcher
+  guide, and roadmap were rewritten around the native sidebar, Settings scene,
+  and tool windows. Six screenshots now use friendly fictional Project Atlas
+  content instead of real user data.
+- **Release testing is more isolated and exhaustive.** The shared headless
+  runner discovers every CI self-test, sanitizes inherited credentials, and
+  gives each test temporary state. New window-targeting, sidebar-reopen,
+  screenshot, and runner regressions cover this release's fixes.
+
 ## v0.72.10.60 — 2026-12-30
 ### Fixed
 - **No hourly request cap on hosted provider families.** The strict bounds
