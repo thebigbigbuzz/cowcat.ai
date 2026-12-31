@@ -744,9 +744,14 @@ enum ModelCatalog {
         await geminiCatalog(using: router)
             .filter(\.isFree)
             .map {
+                // Carry the registry's window and reply ceiling so the prompt
+                // budget is sized from this model's real context, not a
+                // provider constant.
                 AppModel(id: AppModel.qualify(provider: .gemini, name: $0.name),
                          provider: .gemini, name: $0.name,
-                         label: AppModel.geminiDisplayName($0.name))
+                         label: AppModel.geminiDisplayName($0.name),
+                         contextLength: $0.knownContext,
+                         maxOutputTokens: $0.knownMaxOutput)
             }
     }
 

@@ -43,7 +43,8 @@ import json, os, time
 time.sleep(0.003)
 n = (os.getpid() % 7) + 1
 rows = [{"model": {"name": "models/gemini-selftest-%d-%d" % (os.getpid(), i),
-                   "tier": "free", "family": "gemini-flash"}}
+                   "tier": "free", "family": "gemini-flash",
+                   "in": 12345, "out": 678}}
         for i in range(n)]
 print(json.dumps(rows))
 """
@@ -69,11 +70,16 @@ print(json.dumps(rows))
             }
             let cached = ModelCatalog.lastGoodGemini
             let names = Set(cached.map(\.name))
+            // The registry's window and reply ceiling survive into the cached
+            // rows: Auto sizes the prompt budget from them.
             return callsOK && !cached.isEmpty
                 && names == Set(ModelCatalog.geminiFamilies.keys)
                 && names == Set(ModelCatalog.geminiTiers.keys)
                 && ModelCatalog.geminiFamilies.values.allSatisfy {
                     $0 == "gemini-flash"
+                }
+                && cached.allSatisfy {
+                    $0.knownContext == 12_345 && $0.knownMaxOutput == 678
                 }
         }
     }
@@ -3273,16 +3279,28 @@ print(json.dumps(rows))
             // and the dispatcher environment. On-device and fully LAN-only
             // models are allowed (LAN carries a warning); WAN is blocked,
             // including LM Link peers because LM Link can relay over the WAN.
-            let localModel = AppModel.lmStudio(name: "local-model", origin: .local)
+            // Windows mirror what the catalogs really publish: `lms ls` for
+            // local models, the router's open-net row, the Gemini registry's
+            // input limit plus its output ceiling. `linkModel` and `cloudModel`
+            // deliberately publish none, to cover the unknown-window default.
+            let localModel = AppModel.lmStudio(name: "local-model", origin: .local,
+                                               contextLength: 40_960)
             let linkModel = AppModel.lmStudio(name: "link-model",
                                               origin: .lmLink(deviceName: "peer"))
             let lanModel = AppModel.lmStudio(name: "lan-model",
-                                             origin: .remoteEndpoint(name: "lan-box"))
+                                             origin: .remoteEndpoint(name: "lan-box"),
+                                             contextLength: 131_072)
             let geminiModel = AppModel(id: "gemini:gemini-flash-latest",
                                        provider: .gemini, name: "gemini-flash-latest",
-                                       label: "flash")
+                                       label: "flash", contextLength: 1_048_576,
+                                       maxOutputTokens: 65_536)
             let openModel = AppModel.openNetwork(id: "open:huggingface:foo/bar",
                                                  endpoint: "huggingface", name: "foo/bar")
+            let openBigModel = AppModel.openNetwork(id: "open:huggingface:big/model",
+                                                    endpoint: "huggingface",
+                                                    name: "big/model",
+                                                    contextLength: 1_040_000,
+                                                    maxOutputTokens: 32_768)
             let cloudModel = AppModel.lmStudio(name: "cloud:vendor/model", origin: .local)
             let copilotSmall = AppModel(id: "copilot:gpt-3.5-turbo-0613",
                                         provider: .copilot, name: "gpt-3.5-turbo-0613",
@@ -3293,7 +3311,8 @@ print(json.dumps(rows))
                                         label: "GPT-5.4 Nano", contextLength: 1_050_000,
                                         maxOutputTokens: 128_000)
             let catalog = [localModel, linkModel, lanModel, geminiModel,
-                           openModel, cloudModel, copilotSmall, copilotLarge]
+                           openModel, openBigModel, cloudModel,
+                           copilotSmall, copilotLarge]
             let loopback = URL(string: "http://127.0.0.1:1234/v1")
             let lanBase = URL(string: "http://192.168.1.20:8080/v1")
             let remote = URL(string: "https://example.invalid/v1")
@@ -3346,16 +3365,41 @@ print(json.dumps(rows))
             checks["sensitive_env_exported"] = envSensitive["COWCAT_AI_SENSITIVE"] == "1"
             checks["sensitive_env_off_by_default"] = envNormal["COWCAT_AI_SENSITIVE"] == "0"
 
-            // Cloud context limit: Auto keeps provider budgets; an explicit
-            // pulldown value caps cloud prompts (bounded by the model window)
-            // and leaves local/LAN models untouched.
+            // Cloud context limit: Auto sizes every request from the model's
+            // TRUE window (all providers and model types), falling back to the
+            // shared 32k default only when no window is published. An explicit
+            // pulldown value still caps cloud prompts and leaves local/LAN
+            // models untouched.
             let oldCloudLimit = UserDefaults.standard.object(
                 forKey: CloudContextLimit.defaultsKey)
             CloudContextLimit.set(0)
             model.models = catalog
             let autoGemini = model.promptBudget(for: geminiModel.id)
+            let autoOpen = model.promptBudget(for: openBigModel.id)
             let autoCloud = model.promptBudget(for: cloudModel.id)
             let autoLocal = model.promptBudget(for: localModel.id)
+            let autoLink = model.promptBudget(for: linkModel.id)
+            let reserve = { (window: Int, out: Int?) in
+                CloudContextLimit.outputReserve(for: window, maxOutputTokens: out)
+            }
+            checks["auto_budget_uses_true_window_gemini"] =
+                autoGemini == 1_048_576 - reserve(1_048_576, 65_536)
+            checks["auto_budget_uses_true_window_open_net"] =
+                autoOpen == 1_040_000 - reserve(1_040_000, 32_768)
+            checks["auto_budget_uses_true_window_local"] =
+                autoLocal == 40_960 - reserve(40_960, nil)
+            // No published window anywhere (an LM Link peer that reports none,
+            // an LM Studio Cloud row) -> the shared 32k default, still keeping
+            // room for the reply. Never a per-provider guess.
+            checks["auto_budget_unknown_window_uses_32k_default"] =
+                autoCloud == CloudContextLimit.unknownModelWindow
+                    - reserve(CloudContextLimit.unknownModelWindow, nil)
+                && autoLink == autoCloud
+                && autoCloud < CloudContextLimit.unknownModelWindow
+            // The pulldown is the caller's own ceiling when no window is
+            // known, and a cap below the window when one is.
+            checks["unknown_window_honours_explicit_limit"] =
+                CloudContextLimit.promptBudget(window: nil, limit: 8_000) == 8_000
             CloudContextLimit.set(32_000)
             checks["cloud_limit_caps_gemini"] =
                 model.promptBudget(for: geminiModel.id) == 32_000
@@ -3371,8 +3415,8 @@ print(json.dumps(rows))
             // Auto reports the prompt budget the request actually gets, not the
             // raw window: the meter and the trimmer must agree.
             checks["cloud_limit_auto_defaults"] =
-                autoGemini == 200_000 && autoCloud == 20_000
-                && model.selectedModelContextLength == autoGemini
+                model.selectedModelContextLength == autoGemini
+                && autoGemini == 1_048_576 - reserve(1_048_576, 65_536)
             // A routed model is not served by this Mac's LM Studio endpoint, so
             // that endpoint's health must not label the pane Offline; and the
             // meter must use the send budget, not the window.
@@ -3386,14 +3430,12 @@ print(json.dumps(rows))
             checks["local_model_uses_local_server_status"] =
                 model.selectedModelUsesLocalServer
             model.selectedModel = geminiModel.id
-            let windowBound = CloudContextLimit.cloudBudget(
-                auto: 20_000, limit: 128_000, modelWindow: 32_768)
             checks["cloud_limit_window_bound"] =
-                windowBound == 32_768 - CloudContextLimit.outputReserve(for: 32_768)
-            checks["cloud_limit_auto_bound_by_small_window"] =
-                CloudContextLimit.cloudBudget(auto: 20_000, limit: 0,
-                                              modelWindow: 16_384,
-                                              maxOutputTokens: 4_096) == 12_288
+                CloudContextLimit.promptBudget(window: 32_768, limit: 128_000)
+                == 32_768 - CloudContextLimit.outputReserve(for: 32_768)
+            checks["prompt_budget_uses_small_window"] =
+                CloudContextLimit.promptBudget(window: 16_384, limit: 0,
+                                               maxOutputTokens: 4_096) == 12_288
             checks["copilot_budget_uses_model_window"] =
                 model.promptBudget(for: copilotSmall.id) == 12_288
                 && model.promptBudget(for: copilotLarge.id)
@@ -3411,21 +3453,25 @@ print(json.dumps(rows))
                 model.promptBudget(for: copilotLarge.id) == 8_000
             CloudContextLimit.set(0)
             // A small local window must reserve room for its reply instead of
-            // accepting the blanket 20k request budget.
+            // accepting the shared default budget wholesale.
             let smallLocal = AppModel.lmStudio(name: "small-local",
                                                origin: .local, contextLength: 8_192)
             model.models = catalog + [smallLocal]
             checks["local_budget_respects_small_window"] =
                 model.promptBudget(for: smallLocal.id)
                 == max(1_024, 8_192 - CloudContextLimit.outputReserve(for: 8_192))
-            // The 40k fallback window is only a guess; an unknown local
-            // window must keep the conservative default budget, not spend
-            // capacity the model may not have.
+            // An unknown window is the only case that falls back to the 32k
+            // default: the model's real capacity is unpublished, so the
+            // request is sized from the shared assumption, not from a
+            // per-provider constant.
             let unknownLocal = AppModel.lmStudio(name: "unknown-local",
                                                  origin: .local, contextLength: nil)
             model.models = catalog + [unknownLocal]
-            checks["local_budget_unknown_window_uses_default"] =
-                model.promptBudget(for: unknownLocal.id) == ChatModel.localPromptBudget
+            checks["local_budget_unknown_window_uses_32k_default"] =
+                model.promptBudget(for: unknownLocal.id)
+                == CloudContextLimit.unknownModelWindow
+                    - CloudContextLimit.outputReserve(
+                        for: CloudContextLimit.unknownModelWindow)
             model.models = catalog
             if let oldCloudLimit {
                 UserDefaults.standard.set(oldCloudLimit,

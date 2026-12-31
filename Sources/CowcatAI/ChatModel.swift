@@ -538,10 +538,6 @@ final class ChatModel: ObservableObject {
     /// Older messages are dropped whole (never split mid-message) past this.
     static let tokenBudget = 100_000
 
-    /// Request budget for local/remote OpenAI-compatible models. Local models
-    /// are commonly 32k–40k, so leave room for output and system context.
-    static let localPromptBudget = 20_000
-
     /// Tuning knobs for the agent loop and the streaming/approval path. Named
     /// so the magic numbers have one home and one justification each; before
     /// this they were scattered literals in five methods.
@@ -567,8 +563,6 @@ final class ChatModel: ObservableObject {
         static let toolRoundLimitMessage =
             "Stopped after \(maxToolRounds) tool rounds without a final answer. "
             + "Reply \"continue\" to keep working on the same request, or narrow the task."
-        /// Gemini windows are much larger than local models.
-        static let geminiPromptBudget = 200_000
         /// Flush text deltas to the transcript at most ~12 Hz.
         static let textFlushInterval = 0.08
         /// Flush provider thinking at most ~8 Hz.
@@ -1286,9 +1280,16 @@ final class ChatModel: ObservableObject {
         messages.last(where: { $0.role == .user })?.text ?? ""
     }
 
-    /// Context window reported for one model id, when known. Falls back to a
-    /// conservative local window or the Gemini window.
-    func modelContextLength(for modelID: String) -> Int {
+    /// The model's true context window, when the provider publishes one.
+    ///
+    /// Every catalog carries its own window: local/LAN inventories report
+    /// `maxContextLength`, open-network rows their provider's context, Gemini
+    /// rows the registry's input limit, and Copilot its per-model window
+    /// (including the model its Auto router picked). `nil` means genuinely
+    /// unknown - the caller then sizes the request from the shared 32k
+    /// default instead of a per-provider guess, so the meter, the trimmer and
+    /// the provider all agree on one number.
+    func modelWindow(for modelID: String) -> Int? {
         if let model = models.first(where: { $0.id == modelID }),
            let context = model.contextLength, context > 0 {
             return context
@@ -1299,10 +1300,7 @@ final class ChatModel: ObservableObject {
            let context = selection.contextLength, context > 0 {
             return context
         }
-        if provider == .gemini { return 1_000_000 }
-        if provider == .copilot { return 128_000 }
-        if name.hasPrefix("cloud:") { return 131_072 }
-        return 40_960
+        return nil
     }
 
     /// Provider-published reply ceiling for one model id, when the catalog or
@@ -1336,43 +1334,19 @@ final class ChatModel: ObservableObject {
         return false
     }
 
-    /// Prompt-token budget for one request. Cloud models obey the context-limit
-    /// pulldown (bounded by the model window); Auto and local/LAN models keep
-    /// the built-in defaults. Copilot's catalog publishes real per-model
-    /// windows and output ceilings, so its Auto budget follows the model
-    /// window instead of inheriting the 20k local fallback.
+    /// Prompt-token budget for one request, whatever the provider.
+    ///
+    /// A published window is filled minus room for the model's own reply, so a
+    /// normal turn's tool output fits instead of being trimmed against an
+    /// arbitrary default; a window no provider publishes falls back to the
+    /// shared 32k default (`CloudContextLimit.unknownModelWindow`). The cloud
+    /// context pulldown still caps cloud requests below their window, and local
+    /// and LAN models stay exempt from it - they answer to their own hardware.
     func promptBudget(for modelID: String) -> Int {
-        let (provider, _) = AppModel.parse(modelID)
-        let window = modelContextLength(for: modelID)
-        let maxOutput = modelMaxOutputTokens(for: modelID)
-        let auto: Int
-        switch provider {
-        case .gemini:
-            auto = AgentTuning.geminiPromptBudget
-        case .copilot:
-            // Copilot publishes per-model context windows up to 1M tokens.
-            // Auto means use that advertised window, minus the output reserve;
-            // an explicit cloud context choice can still cap it below.
-            auto = max(1_024, window)
-        case .lmstudio:
-            auto = Self.localPromptBudget
-        }
-        if isCloudModel(modelID) {
-            return CloudContextLimit.cloudBudget(
-                auto: auto, limit: CloudContextLimit.stored(),
-                modelWindow: window, maxOutputTokens: maxOutput)
-        }
-        // Own hardware: the only cap that should apply is a window we actually
-        // know. Fill it, minus room for the model's reply, so a normal turn's
-        // tool output fits instead of being trimmed against an arbitrary 20k.
-        // A 49k LAN model was being sent 20k and dropping most of the
-        // conversation; the 20k default survives for an unknown window (the
-        // 40k fallback in modelContextLength is a guess, not capacity).
-        // External models keep their provider budget and pulldown.
-        guard let known = models.first(where: { $0.id == modelID })?.contextLength,
-              known > 0 else { return auto }
-        return max(1_024, known - CloudContextLimit.outputReserve(
-            for: known, maxOutputTokens: maxOutput))
+        CloudContextLimit.promptBudget(
+            window: modelWindow(for: modelID),
+            limit: isCloudModel(modelID) ? CloudContextLimit.stored() : 0,
+            maxOutputTokens: modelMaxOutputTokens(for: modelID))
     }
 
     /// Denominator of the context meter: the tokens a request may actually

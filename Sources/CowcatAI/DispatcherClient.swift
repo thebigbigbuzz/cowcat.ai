@@ -44,8 +44,35 @@ public struct RouterClient: Sendable {
         public let name: String
         public let tier: String
         public let family: String
+        /// Context window the registry publishes for this model, when it does.
+        /// The prompt budget is sized from it instead of a per-provider guess.
+        public let context: Int?
+        /// Provider-published reply ceiling (`outputTokenLimit`), used to keep
+        /// room for the answer inside the window.
+        public let maxOutput: Int?
         public var id: String { name }
         public var isFree: Bool { tier == "free" }
+
+        public init(name: String, tier: String, family: String,
+                    context: Int? = nil, maxOutput: Int? = nil) {
+            self.name = name
+            self.tier = tier
+            self.family = family
+            self.context = context
+            self.maxOutput = maxOutput
+        }
+
+        /// Context window, treating a non-positive registry value as unknown.
+        public var knownContext: Int? {
+            guard let context, context > 0 else { return nil }
+            return context
+        }
+
+        /// Reply ceiling, treating a non-positive registry value as unknown.
+        public var knownMaxOutput: Int? {
+            guard let maxOutput, maxOutput > 0 else { return nil }
+            return maxOutput
+        }
     }
 
     public struct Reply {
@@ -199,9 +226,16 @@ public struct RouterClient: Sendable {
                   let name = (model["name"] as? String)?.replacingOccurrences(of: "models/", with: "") else {
                 return nil
             }
+            // `in` is the provider's input-token limit (the real window where
+            // it differs from the module's nominal context); `out` its reply
+            // ceiling. Both are absent for catalogs that publish neither.
+            let window = (model["in"] as? NSNumber)?.intValue
+                ?? (model["context"] as? NSNumber)?.intValue
             return ModelInfo(name: name,
                              tier: model["tier"] as? String ?? "gated",
-                             family: model["family"] as? String ?? "gemini-other")
+                             family: model["family"] as? String ?? "gemini-other",
+                             context: window,
+                             maxOutput: (model["out"] as? NSNumber)?.intValue)
         }
     }
 

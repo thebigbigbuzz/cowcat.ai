@@ -2,11 +2,11 @@ import Foundation
 
 /// User-selectable ceiling on the context sent to cloud models.
 ///
-/// `0` means Auto: each provider's built-in prompt budget is used (200k for
-/// Gemini, the advertised model window for Copilot, 20k for other hosted routes).
-/// Any other value caps the prompt
-/// budget for cloud requests at that many tokens (never above the model's own
-/// window). Local and LAN models are unaffected.
+/// `0` means Auto: the request is sized from the model's own context window,
+/// whatever the provider publishes, for every provider and model type. A window
+/// no provider publishes falls back to `unknownModelWindow` (32k). Any other
+/// value caps the prompt budget for cloud requests below the model's window.
+/// Local and LAN models are unaffected.
 enum CloudContextLimit {
     static let defaultsKey = "CowcatAICloudContextLimit"
 
@@ -59,22 +59,33 @@ enum CloudContextLimit {
         return min(ceiling, max(base, maxOutput))
     }
 
-    /// The prompt budget a cloud request may use. `auto` is the provider's
-    /// built-in budget; even Auto must fit the model's own window (with an
-    /// output reserve), because a 16k Copilot model cannot take a 20k default.
-    /// An explicit limit caps it further.
-    static func cloudBudget(auto: Int, limit: Int, modelWindow: Int,
-                            maxOutputTokens: Int? = nil) -> Int {
-        let window = modelWindow > 0 ? modelWindow : limit
-        let usable: Int
-        if window > 0 {
-            usable = max(1_024, window - outputReserve(
+    /// Window assumed when no provider publishes one: 32k, the smallest
+    /// context a current chat model is expected to hold. Auto sizes the
+    /// request from this until the catalog reports a real window.
+    static let unknownModelWindow = 32_768
+
+    /// Prompt budget for one request.
+    ///
+    /// `window` is the model's true context window (`nil` when the provider
+    /// publishes none) and `limit` is the cloud-context pulldown, `0` for Auto.
+    /// A known window is filled minus `outputReserve`, so the reply always has
+    /// room inside the window; the pulldown then caps the prompt below it.
+    /// With no published window the pulldown, when set, is the caller's own
+    /// ceiling; otherwise the shared 32k default is used, again keeping room
+    /// for the reply.
+    static func promptBudget(window: Int?, limit: Int,
+                             maxOutputTokens: Int? = nil) -> Int {
+        if let window, window > 0 {
+            let usable = max(1_024, window - outputReserve(
                 for: window, maxOutputTokens: maxOutputTokens))
-        } else {
-            usable = auto
+            return limit > 0 ? min(limit, usable) : usable
         }
-        guard limit > 0 else { return min(auto, usable) }
-        return min(limit, usable)
+        // No published window: an explicit pulldown value IS the caller's
+        // ceiling, so it is honoured as given. Auto uses the shared 32k
+        // default, still keeping room for the reply.
+        if limit > 0 { return limit }
+        return max(1_024, unknownModelWindow - outputReserve(
+            for: unknownModelWindow))
     }
 }
 

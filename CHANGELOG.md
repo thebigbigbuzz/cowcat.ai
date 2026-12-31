@@ -21,6 +21,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
   memory badge), the context gauge, and the cloud-context pulldown each get
   their own List row instead of sharing one.
 
+### Changed
+- **Auto prompt sizing now uses each model's true context window, for every
+  provider and model type.** Gemini rows carry the registry's input limit,
+  open-network rows their provider's context, and local/LAN rows their
+  inventory's `maxContextLength`; the request fills that window minus room for
+  the model's published reply ceiling. The old per-provider constants (200k
+  Gemini, 20k for everything else) are gone, so the context meter, the trimmer
+  and the provider agree on one number. Only a model whose window no catalog
+  publishes falls back to a 32k default, still keeping room for the reply. The
+  cloud context pulldown keeps working as a cap below the window, and local and
+  LAN models remain exempt from it.
+
 ## v0.72.10.61 — 2026-12-30
 ### Fixed
 - **Rapid Settings changes stay in order.** Daily-token-cap writes are
