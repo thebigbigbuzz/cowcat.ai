@@ -78,6 +78,7 @@ struct AppModel: Identifiable, Hashable {
     /// marker the picker group and send path use.
     static func openNetwork(id: String, endpoint: String, name: String,
                             contextLength: Int? = nil,
+                            maxOutputTokens: Int? = nil,
                             supportsTools: Bool? = nil) -> AppModel {
         // Friendly agent-bar label ("Hugging Face · model"); the router id on
         // `id` remains the raw `open:<endpoint>:<model>` value.
@@ -87,6 +88,7 @@ struct AppModel: Identifiable, Hashable {
                         label: "\(provider) · \(ModelName.descriptive(name, includeOwner: true))",
                         origin: .remoteEndpoint(name: endpoint),
                         contextLength: contextLength,
+                        maxOutputTokens: maxOutputTokens,
                         supportsTools: supportsTools)
     }
 

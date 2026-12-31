@@ -320,7 +320,12 @@ struct StatusStripView: View {
             ForEach(connectors.statuses) { status in
                 ProviderStatusRow(status: status)
             }
-            telemetryRow
+            // Bottom-of-sidebar telemetry stack: gauge on top, the ctx
+            // pulldown under it, and the token counter at the very base.
+            // Each control gets its own row so nothing crowds the edge.
+            monitorBarRow
+            ctxRow
+            tokenCounterRow
         }
         .task {
             await refresh()
@@ -366,19 +371,65 @@ struct StatusStripView: View {
         .accessibilityIdentifier("status.sensitive")
     }
 
-    /// Telemetry as a compact row: context meter and cloud cap, with the
-    /// memory badge when a model is loaded. No .fixedSize() horizontal bar;
-    /// it wraps within the sidebar width.
-    private var telemetryRow: some View {
+    /// Token counter row: history/budget numbers with the model-memory badge.
+    /// Sits at the very base of the sidebar, leading-aligned, so the counter
+    /// cannot overshoot the sidebar edge.
+    private var tokenCounterRow: some View {
         HStack(spacing: 8) {
-            contextMeter
-            cloudContextMenu
+            tokenNumbers
+            Spacer(minLength: 4)
             if ModelMemoryBadge.shouldShow(loaded: modelServer.loaded) {
                 ModelMemoryBadge(server: modelServer)
             }
         }
         // The List row supplies the insets; the frame only pins alignment.
         .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Conversation history")
+        .accessibilityValue(contextValueText)
+        .accessibilityIdentifier("status.context")
+    }
+
+    /// The monitor bar: the context meter's progress bar on its own row,
+    /// directly beneath the token counter. Colour and shape still encode the
+    /// threshold; the accessibility summary lives on the counter row above.
+    private var monitorBarRow: some View {
+        HStack(spacing: 4) {
+            Image(systemName: contextIcon).font(AppTheme.Text.micro)
+            ProgressView(value: min(1, Double(chat.contextEstimate)
+                                    / Double(max(1, chat.selectedModelContextLength))))
+                .controlSize(.mini)
+        }
+        .foregroundStyle(contextColor)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityHidden(true)
+        .help(contextHelp)
+    }
+
+    /// The cloud-context pulldown on its own row, under the gauge. A
+    /// leading-aligned control row keeps it inside the sidebar edge instead
+    /// of crowding the counter.
+    private var ctxRow: some View {
+        HStack(spacing: 8) {
+            cloudContextMenu
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The token numbers: "84.0k / 20.0k" with fixed columns so a growing
+    /// history cannot shove the row sideways.
+    private var tokenNumbers: some View {
+        HStack(spacing: 1) {
+            Text(tokenLabel(chat.contextEstimate))
+                .frame(width: 40, alignment: .trailing)
+            Text("/").foregroundStyle(AppTheme.textTertiary)
+            Text(tokenLabel(chat.selectedModelContextLength))
+                .frame(width: 40, alignment: .trailing)
+        }
+        .font(AppTheme.Text.micro)
+        .monospacedDigit()
+        .fixedSize()
     }
 
     /// Small pulldown that caps the context sent to cloud models. It changes
@@ -423,36 +474,6 @@ struct StatusStripView: View {
         .accessibilityLabel("Cloud context limit")
         .accessibilityValue(CloudContextLimit.label(for: cloudLimit))
         .accessibilityIdentifier("status.cloudContext")
-    }
-
-    private var contextMeter: some View {
-        HStack(spacing: 4) {
-            Image(systemName: contextIcon).font(AppTheme.Text.micro)
-            // Fixed columns: "9" -> "9.4k" must not shove the meter sideways.
-            HStack(spacing: 1) {
-                Text(tokenLabel(chat.contextEstimate))
-                    .frame(width: 40, alignment: .trailing)
-                Text("/").foregroundStyle(AppTheme.textTertiary)
-                Text(tokenLabel(chat.selectedModelContextLength))
-                    .frame(width: 40, alignment: .trailing)
-            }
-            .font(AppTheme.Text.micro)
-            .monospacedDigit()
-            .fixedSize()
-            ProgressView(value: min(1, Double(chat.contextEstimate)
-                                    / Double(max(1, chat.selectedModelContextLength))))
-                .controlSize(.mini)
-                .frame(width: 50)
-        }
-        .foregroundStyle(contextColor)
-        .help(contextHelp)
-        // The meter is a summary, not three unrelated static labels. Combine
-        // it so VoiceOver and automation hear one value instead of "84.0k",
-        // "/", "20.0k" as separate fragments with no unit.
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Conversation history")
-        .accessibilityValue(contextValueText)
-        .accessibilityIdentifier("status.context")
     }
 
     /// Spoken/automation value for the meter. The numerator is the full

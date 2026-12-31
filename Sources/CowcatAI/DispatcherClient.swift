@@ -211,6 +211,8 @@ public struct RouterClient: Sendable {
         public let name: String      // api_model
         /// Advertised context window when the catalog carries one.
         public let context: Int?
+        /// Provider-published reply ceiling when the catalog carries one.
+        public let maxOutput: Int?
         /// Tool-calling support when the dispatcher knows it from provider
         /// metadata or a learned call outcome. `nil` means unknown (the
         /// endpoint does not publish parameter metadata), so tools stay
@@ -218,11 +220,13 @@ public struct RouterClient: Sendable {
         public let supportsTools: Bool?
 
         public init(id: String, endpoint: String, name: String,
-                    context: Int? = nil, supportsTools: Bool? = nil) {
+                    context: Int? = nil, maxOutput: Int? = nil,
+                    supportsTools: Bool? = nil) {
             self.id = id
             self.endpoint = endpoint
             self.name = name
             self.context = context
+            self.maxOutput = maxOutput
             self.supportsTools = supportsTools
         }
 
@@ -236,13 +240,15 @@ public struct RouterClient: Sendable {
                       let name = m["api_model"] as? String else { return nil }
                 let endpoint = m["endpoint"] as? String ?? ""
                 let context = (m["context"] as? NSNumber)?.intValue
+                let maxOutput = (m["max_output_tokens"] as? NSNumber)?.intValue
                 var supportsTools: Bool?
                 if let caps = m["capabilities"] as? [String: Any],
                    let tools = caps["tools"] as? Bool {
                     supportsTools = tools
                 }
                 return OpenNetModel(id: id, endpoint: endpoint, name: name,
-                                    context: context, supportsTools: supportsTools)
+                                    context: context, maxOutput: maxOutput,
+                                    supportsTools: supportsTools)
             }
         }
     }

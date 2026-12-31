@@ -1495,6 +1495,7 @@ final class ChatModel: ObservableObject {
                     AppModel.openNetwork(id: $0.id, endpoint: $0.endpoint,
                                          name: $0.name,
                                          contextLength: $0.context,
+                                         maxOutputTokens: $0.maxOutput,
                                          supportsTools: $0.supportsTools)
                 }
             }
@@ -2340,8 +2341,12 @@ final class ChatModel: ObservableObject {
             // Open-network, llama-swap and LM Link models route through
             // the dispatcher's `openai-call` with the same tools as any
             // other primary.
+            // A reasoning model given the 4096-token transport default can
+            // spend it all thinking and return nothing (router exit 1,
+            // truncated). Give it the provider-published ceiling instead.
             return client.streamOpenNetwork(routerModel: modelName,
-                                            messages: history, tools: tools)
+                                            messages: history, tools: tools,
+                                            maxOutputTokens: modelMaxOutputTokens(for: modelId))
         case .lmstudio:
             // A local model on This Mac streams from the local OpenAI
             // endpoint: same server, no subprocess per turn.
