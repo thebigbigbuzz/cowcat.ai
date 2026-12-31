@@ -1,18 +1,28 @@
 # Status and roadmap
 
-> **Pre-release alpha — 2026-12-30.** Current app: **0.72.10.61**. Dispatcher:
-> **0.14.38**. Latest published release: **v0.72.10.61**. Maintainer-directed
+> **Pre-release alpha — 2026-12-31.** Current app: **0.72.10.62**. Dispatcher:
+> **0.14.39**. Latest published release: **v0.72.10.62**. Maintainer-directed
 > features and fixes ship as patch-level releases; see
 > [DEVELOPING.md](DEVELOPING.md) for the change policy.
 
 ## Current release
 
-cowcat.ai 0.72.10.61 is available for Apple silicon (`arm64`) and Intel
+cowcat.ai 0.72.10.62 is available for Apple silicon (`arm64`) and Intel
 (`x86_64`) as signed, notarized, stapled `.pkg` installers. The app bundles its
 Python dispatcher runtime and requires macOS 14 or later.
 
 Release highlights:
 
+- **Daily token cap of 0 means unlimited.** `bounds.daily_tokens = 0` lifts the
+  dispatcher's daily token cap instead of refusing every call; daily request
+  and daily token caps now share the 0 = unlimited rule, with per-minute rates
+  and monthly spend keeping 0 = zero.
+- **Routed reasoning models get their published output ceiling.** Open-network
+  models send the provider-published `max_output_tokens` instead of the
+  4096-token transport default, so reasoning models no longer return an empty
+  truncated reply.
+- **Sidebar telemetry rows.** Token counter (+ model memory badge), context
+  gauge, and cloud-context pulldown each get their own row.
 - **More reliable Settings and tools.** Daily-token-cap changes stay in order,
   concurrent provider refreshes are protected, and every sidebar tool reopens.
 - **Current guide and screenshots.** Documentation follows the native shell and

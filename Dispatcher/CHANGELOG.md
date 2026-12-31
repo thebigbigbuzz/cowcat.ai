@@ -3,6 +3,16 @@
 All notable changes to the cowcat.ai dispatcher core are documented here.
 Versioning: SemVer, maintained independently from the cowcat.ai app.
 
+## v0.14.39 — 2026-12-31
+### Fixed
+- **`bounds.daily_tokens = 0` means unlimited.** `bounds_snapshot`'s daily
+  token branch still treated 0 as a hard stop ("daily token cap reached
+  (N of 0)") even though `daily_requests = 0` was already unlimited. Both
+  now use a `> 0` guard; `bounds.daily_token_caps` stays the per-class off
+  switch, and per-minute rates / monthly spend keep 0 = zero.
+- **Documented the 0 = unlimited rule** in SKILL.md (daily requests, daily
+  tokens, `duplicate_limit`). Regression tests cover both zero-cap cases.
+
 ## v0.14.38 — 2026-12-30
 ### Fixed
 - **No hourly request cap on hosted provider families.** `DEFAULT_BOUNDS` and

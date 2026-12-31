@@ -4,6 +4,23 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.62 — 2026-12-31
+### Fixed
+- **Daily token cap of 0 now means unlimited.** `bounds.daily_tokens = 0` in
+  the dispatcher config no longer refuses every call with "daily token cap
+  reached"; daily request and daily token caps both treat 0 as unlimited,
+  matching `duplicate_limit: 0`. Per-class switches
+  (`bounds.daily_token_caps`) and the per-minute rate / monthly spend caps
+  are unchanged (those still treat 0 as zero).
+- **Routed reasoning models get their published output ceiling.** Open-network
+  models now pass the provider-published `max_output_tokens` from the router
+  catalog as the reply ceiling, instead of the 4096-token transport default
+  that a reasoning model could spend entirely on thinking and return an
+  empty, truncated reply.
+- **Sidebar telemetry no longer crowds the edge.** The token counter (+ model
+  memory badge), the context gauge, and the cloud-context pulldown each get
+  their own List row instead of sharing one.
+
 ## v0.72.10.61 — 2026-12-30
 ### Fixed
 - **Rapid Settings changes stay in order.** Daily-token-cap writes are

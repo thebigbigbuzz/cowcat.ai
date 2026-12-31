@@ -9,11 +9,11 @@
 agent work in a project folder, run cited research, and delegate background
 jobs—all without an Electron or Chromium runtime.
 
-[Download v0.72.10.61](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.61) ·
+[Download v0.72.10.62](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.62) ·
 [User guide](GUIDE.md) · [Build from source](#build-from-source) ·
 [GPL-2.0-only](LICENSE)
 
-> **Pre-release alpha:** cowcat.ai 0.72.10.61 includes dispatcher 0.14.38.
+> **Pre-release alpha:** cowcat.ai 0.72.10.62 includes dispatcher 0.14.39.
 > Use it for evaluation, keep backups, and review agent approvals carefully.
 
 ![cowcat.ai main window with a Project Atlas conversation, provider status in the sidebar, and dispatcher and tool activity panes](docs/images/main.png)
@@ -50,15 +50,15 @@ need to install Python separately.
 
 | Your Mac | Installer | Checksum | Build manifest |
 | --- | --- | --- | --- |
-| Apple silicon | [arm64 .pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.61/cowcat.ai-0.72.10.61-arm64.pkg) | [SHA-256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.61/cowcat.ai-0.72.10.61-arm64.sha256) | [Details](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.61/cowcat.ai-0.72.10.61-arm64.txt) |
-| Intel | [x86_64 .pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.61/cowcat.ai-0.72.10.61-x86_64.pkg) | [SHA-256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.61/cowcat.ai-0.72.10.61-x86_64.sha256) | [Details](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.61/cowcat.ai-0.72.10.61-x86_64.txt) |
+| Apple silicon | [arm64 .pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.62/cowcat.ai-0.72.10.62-arm64.pkg) | [SHA-256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.62/cowcat.ai-0.72.10.62-arm64.sha256) | [Details](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.62/cowcat.ai-0.72.10.62-arm64.txt) |
+| Intel | [x86_64 .pkg](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.62/cowcat.ai-0.72.10.62-x86_64.pkg) | [SHA-256](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.62/cowcat.ai-0.72.10.62-x86_64.sha256) | [Details](https://github.com/thebigbigbuzz/cowcat.ai/releases/download/v0.72.10.62/cowcat.ai-0.72.10.62-x86_64.txt) |
 
-1. Read the [release notes](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.61)
+1. Read the [release notes](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.62)
    and download the installer and checksum for your Mac.
 2. Verify the download. For Apple silicon:
 
    ```sh
-   shasum -a 256 -c cowcat.ai-0.72.10.61-arm64.sha256
+   shasum -a 256 -c cowcat.ai-0.72.10.62-arm64.sha256
    ```
 
    On Intel, use the `x86_64` checksum file instead.
