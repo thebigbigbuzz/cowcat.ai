@@ -12947,9 +12947,12 @@ def bounds_snapshot(state, family, est_tokens=0, day=None, klass=None):
             return snap
     if cap_on:
         cap = caps.get("daily_tokens")
-        if cap is not None:
+        # Zero means unlimited, matching daily_requests: a config that sets
+        # bounds.daily_tokens=0 lifts the cap instead of blocking every call.
+        # Per-class switches (bounds.daily_token_caps) stay the other way off.
+        if cap is not None and int(cap) > 0:
             used = cap_tok + int(est_tokens or 0)
-            if int(cap) <= 0 or int(used) >= int(cap):
+            if int(used) >= int(cap):
                 snap["ok"] = False
                 snap["reason"] = "daily token cap reached (%d of %d)" \
                     % (used, cap)
@@ -13081,9 +13084,10 @@ def enforce_loop_guard(family, fingerprint, klass=None):
 
     `duplicate_limit` identical payloads are allowed within
     `duplicate_window_s`; the next is refused (exit 2, kind `loop_guard`) with
-    `retry_after_s`. `duplicate_limit: 0` disables the guard — the one
-    documented exception to the strict-bounds rule that 0 means zero. Own-
-    hardware classes (local/LAN) stay exempt like every other bound."""
+    `retry_after_s`. `duplicate_limit: 0` disables the guard, like
+    `daily_requests`/`daily_tokens` of 0 mean unlimited; per-minute rates and
+    monthly spend keep 0 = zero. Own-hardware classes (local/LAN) stay exempt
+    like every other bound."""
     if klass in EXEMPT_CLASSES:
         return
     bounds = bounds_config()

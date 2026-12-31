@@ -165,6 +165,41 @@ class PerFamilyEnvelopeTest(_TempHome):
         self.assertEqual(snap["used"]["family_requests_hour"], 5)
         self.assertNotIn("hourly_requests", snap["caps"])
 
+    def test_zero_daily_token_cap_means_unlimited(self):
+        # bounds.daily_tokens = 0 lifts the daily token cap (like
+        # daily_requests = 0); it must not become a hard stop that refuses
+        # every call. Per-minute limits stay in force.
+        cfg = dict(GENEROUS)
+        cfg["daily_tokens"] = 0
+        self.write_config(cfg)
+        day = router.pacific_today()
+        st = {"days": {day: {"families": {
+            "open-net": {"requests": 5, "input_tokens": 2_000_000,
+                         "output_tokens": 50_000, "call_times": [],
+                         "by_class": {"huggingface": {
+                             "requests": 5, "in": 2_000_000, "out": 50_000}}},
+        }}}}
+        snap = router.bounds_snapshot(st, "open-net", est_tokens=500,
+                                      klass="huggingface")
+        self.assertTrue(snap["ok"], snap["reason"])
+        self.assertEqual(snap["caps"]["daily_tokens"], 0)
+
+    def test_zero_daily_request_cap_means_unlimited(self):
+        # Same rule for the request envelope: 0 is unlimited, not "never call".
+        cfg = dict(GENEROUS)
+        cfg["daily_requests"] = 0
+        self.write_config(cfg)
+        day = router.pacific_today()
+        st = {"days": {day: {"families": {
+            "open-net": {"requests": 5, "input_tokens": 10, "output_tokens": 5,
+                         "call_times": [], "by_class": {
+                             "huggingface": {"requests": 5, "in": 10, "out": 5}}},
+        }}}}
+        snap = router.bounds_snapshot(st, "open-net", est_tokens=100,
+                                      klass="huggingface")
+        self.assertTrue(snap["ok"], snap["reason"])
+        self.assertEqual(snap["caps"]["daily_requests"], 0)
+
     def test_monthly_spend_stays_shared(self):
         cfg = dict(GENEROUS)
         cfg["monthly_spend_usd"] = 1.0
