@@ -357,8 +357,8 @@ struct StatusStripView: View {
         }
         .toggleStyle(.switch)
         .controlSize(.small)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 3)
+        // No manual padding: the List row supplies the sidebar insets, and a
+        // second inset here misaligns the row from the Tools rows above.
         .help(RouterControlSettings.shared.sensitiveMode
               ? "Sensitive on: WAN blocked; prompts stay local. Click to turn off."
               : "Sensitive off: WAN allowed. Click to turn on.")
@@ -377,8 +377,7 @@ struct StatusStripView: View {
                 ModelMemoryBadge(server: modelServer)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 3)
+        // The List row supplies the insets; the frame only pins alignment.
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -413,7 +412,9 @@ struct StatusStripView: View {
                              ? AppTheme.accent : AppTheme.textSecondary)
         }
         .menuStyle(.borderlessButton)
-        .capsuleChrome()
+        // Plain sidebar control: no capsule chrome here. The system sidebar
+        // draws its own row backgrounds, and a white-alpha capsule reads as
+        // foreign chrome inside it (and disappears in light mode).
         .fixedSize()
         .help("Cloud context limit: caps how many prompt tokens are sent to "
               + "cloud models (Gemini, Copilot, LM Studio Cloud, HF, OpenRouter…). "

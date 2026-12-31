@@ -12939,10 +12939,8 @@ def bounds_snapshot(state, family, est_tokens=0, day=None, klass=None):
     }
     snap["enforced"] = True
     cap = caps.get("daily_requests")
-    if cap is not None:
-        # Zero is a hard stop, not "unlimited": a cap you can only honour by
-        # never calling is exactly what a strict bound should do.
-        if int(cap) <= 0 or fam_req >= int(cap):
+    if cap is not None and int(cap) > 0:
+        if fam_req >= int(cap):
             snap["ok"] = False
             snap["reason"] = "daily request cap reached (%d of %d)" \
                 % (fam_req, cap)
