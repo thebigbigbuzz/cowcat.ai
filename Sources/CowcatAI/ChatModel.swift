@@ -183,42 +183,182 @@ final class ChatModel: ObservableObject {
             }
     }
 
-    /// One completed user turn (the query, its tool rounds and its final
-    /// reply). A turn that ended in an error notice, was stopped before
-    /// replying, or was cut off mid tool loop is dropped from the model's
-    /// history but stays in the transcript for the user.
-    nonisolated static func completedHistory(_ stored: [Message]) -> [Message] {
-        var out: [Message] = []
+    /// One user turn: its query, the tool rounds it ran and its final reply.
+    /// `answered`/`failed` describe how it ended; `toolRounds` counts only the
+    /// rounds between the query and the final reply, so an answer that merely
+    /// follows a tool call is not mistaken for a stopped loop.
+    struct Turn {
+        var messages: [Message]
+        var answered = false
+        var failed = false
+        var toolRounds = 0
+        /// First line of the error row that closed this turn, when one did.
+        var failure: String? = nil
+
+        var query: Message? {
+            messages.first { $0.role == .user && !$0.isNotice }
+        }
+    }
+
+    /// Splits a transcript into turns. Dispatcher notices and any leading
+    /// non-user entries become a turn of their own with no query.
+    nonisolated static func turns(of stored: [Message]) -> [Turn] {
+        var out: [Turn] = []
         var index = 0
         while index < stored.count {
             let message = stored[index]
             guard message.role == .user, !message.isNotice else {
                 // Dispatcher notices and any leading non-user entries stay.
-                out.append(message)
+                out.append(Turn(messages: [message]))
                 index += 1
                 continue
             }
             var end = index + 1
             var answered = false
             var failed = false
+            var failure: String?
+            var rounds = 0
             while end < stored.count {
                 let next = stored[end]
                 if next.role == .user { break }  // next query or notice
                 if next.role == .assistant {
                     if next.isError {
                         failed = true
-                    } else if !next.isNotice, next.toolCalls.isEmpty,
-                              !next.text.trimmingCharacters(
-                                  in: .whitespacesAndNewlines).isEmpty {
-                        answered = true
+                        if failure == nil {
+                            failure = next.text
+                                .split(separator: "\n", maxSplits: 1,
+                                       omittingEmptySubsequences: true)
+                                .first.map(String.init)
+                        }
+                    } else if !next.isNotice {
+                        if next.toolCalls.isEmpty {
+                            if !next.text.trimmingCharacters(
+                                in: .whitespacesAndNewlines).isEmpty {
+                                answered = true
+                            }
+                        } else if !answered {
+                            rounds += 1
+                        }
                     }
                 }
                 end += 1
             }
-            if answered && !failed {
-                out.append(contentsOf: stored[index..<end])
-            }
+            out.append(Turn(messages: Array(stored[index..<end]),
+                            answered: answered, failed: failed,
+                            toolRounds: rounds, failure: failure))
             index = end
+        }
+        return out
+    }
+
+    /// A turn that ran tool rounds and produced no final answer: the run was
+    /// stopped, or the turn ended in an error (a rate limit, a truncated
+    /// reply). Either way real work happened and the next message usually
+    /// refers to it, but there is no answer to continue from. Its raw tool
+    /// output is what filled the window, so an older such turn travels as the
+    /// query plus one line saying what became of it.
+    ///
+    /// A turn that ran nothing at all is not unfinished, it is empty - a failed
+    /// one-line question - and stays out of history entirely, which is what
+    /// stops an old query being answered out of sequence.
+    nonisolated static func hasUnfinishedWork(_ turn: Turn) -> Bool {
+        !turn.answered && turn.query != nil && turn.toolRounds > 0
+    }
+
+    /// Tokens one historical turn may occupy before its oldest tool rounds are
+    /// dropped: room for the query, a few real rounds and the answer, but not
+    /// enough for one long loop to crowd out every other turn. The newest turn
+    /// of a request is exempt - it is the one the user is still talking about.
+    nonisolated static let turnTokenBudget = 24_000
+
+    /// Stands in for the turns a trimmed request could not carry, so the model
+    /// never mistakes a gap in the transcript for continuity.
+    nonisolated static let turnOmittedNotice =
+        "[Earlier turns omitted from history: their tool output was dropped "
+        + "so the request fits the model's context window.]"
+
+    nonisolated static func unfinishedNotice(rounds: Int,
+                                             failure: String? = nil) -> String {
+        let plural = rounds == 1 ? "" : "s"
+        let ending: String
+        if let failure, !failure.isEmpty {
+            ending = "failed"
+                + " (" + String(failure.prefix(200)) + ")"
+        } else {
+            ending = "ended with no final answer"
+        }
+        return "[This earlier request ran \(rounds) tool round\(plural) and "
+            + ending + "; its tool output was dropped from history. Ask again "
+            + "if you need that detail.]"
+    }
+
+    /// Prompt cost of one model-facing message, matching PromptWindow's
+    /// accounting so the turn cap and the request trimmer agree.
+    nonisolated static func cost(_ messages: [ChatMessage]) -> Int {
+        messages.reduce(0) {
+            $0 + PromptWindow.messageCost($1, estimator: TokenEstimator.estimate)
+        }
+    }
+
+    nonisolated static func turnCost(_ messages: [Message]) -> Int {
+        cost(messages.map {
+            ChatMessage(role: $0.role.rawValue, content: $0.text,
+                        toolCallId: $0.toolCallId,
+                        toolCalls: $0.toolCalls.isEmpty ? nil : $0.toolCalls,
+                        name: $0.toolName)
+        })
+    }
+
+    /// Trims one turn to `budget`, dropping its oldest tool rounds whole and
+    /// keeping the query, an omission note and the newest rounds that fit.
+    /// Call/result pairs are dropped together, so the kept window stays a
+    /// valid transcript for strict providers.
+    nonisolated static func capped(_ turn: Turn,
+                                   budget: Int = turnTokenBudget) -> [Message] {
+        guard turnCost(turn.messages) > budget, let query = turn.query else {
+            return turn.messages
+        }
+        let body = turn.messages
+        guard let queryIndex = body.firstIndex(where: { $0.id == query.id }) else {
+            return turn.messages
+        }
+        let kept = [query, Message(role: .assistant, text: turnOmittedNotice)]
+        for start in (queryIndex + 1)..<body.count
+        where body[start].role == .assistant {
+            let tail = Array(body[start...])
+            if turnCost(kept + tail) <= budget {
+                return kept + tail
+            }
+        }
+        return kept
+    }
+
+    /// A run interrupted between asking for tools and reading their results
+    /// leaves a trailing tool call with no answer. OpenAI-style APIs reject a
+    /// request that ends on such a call, so the call is stripped. With no text
+    /// left on the row there is nothing to send and the row goes with it.
+    nonisolated static func droppingTrailingOrphanCall(
+        _ turn: [Message]) -> [Message] {
+        guard let last = turn.last, last.role == .assistant,
+              !last.toolCalls.isEmpty else { return turn }
+        var trimmed = turn
+        if last.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            trimmed.removeLast()
+        } else {
+            trimmed[trimmed.count - 1].toolCalls = []
+        }
+        return trimmed
+    }
+
+    /// One completed user turn (the query, its tool rounds and its final
+    /// reply). A turn that ended in an error notice, was stopped before
+    /// replying, or was cut off mid tool loop is dropped from the model's
+    /// history but stays in the transcript for the user.
+    nonisolated static func completedHistory(_ stored: [Message]) -> [Message] {
+        var out: [Message] = []
+        for turn in turns(of: stored) where turn.query == nil
+            || (turn.answered && !turn.failed) {
+            out.append(contentsOf: turn.messages)
         }
         return out
     }
@@ -234,16 +374,165 @@ final class ChatModel: ObservableObject {
     /// turns, a failed request stays in the transcript with no answer and the
     /// model treats it as still open, answering the old query out of sequence
     /// during a later turn.
+    /// Smallest per-turn budget the escalation will try before it starts
+    /// dropping whole older turns.
+    nonisolated static let minimumTurnTokenBudget = 4_000
+
+    /// How one historical turn travels, before the request budget is applied.
+    enum TurnPlan {
+        /// Every message of the turn (minus a trailing unanswered call).
+        case whole
+        /// The query, an omission note, and as many newest rounds as fit.
+        case capped(Int)
+        /// The query plus one line saying the turn produced no answer.
+        case stub
+        /// Nothing at all.
+        case dropped
+    }
+
+    /// The model-facing messages for one plan.
+    nonisolated static func messages(for turn: Turn,
+                                     plan: TurnPlan) -> [Message] {
+        guard let query = turn.query else { return turn.messages }
+        switch plan {
+        case .whole:
+            return droppingTrailingOrphanCall(turn.messages)
+        case .capped(let budget):
+            return capped(turn, budget: budget)
+        case .stub:
+            return [query,
+                    Message(role: .assistant,
+                            text: unfinishedNotice(rounds: turn.toolRounds,
+                                                   failure: turn.failure))]
+        case .dropped:
+            return []
+        }
+    }
+
+    /// The natural plan for one turn, before the request budget is applied.
+    /// `isNewestHistory` is the turn the user is still talking about.
+    nonisolated static func plan(for turn: Turn, isNewestHistory: Bool,
+                                 perTurnBudget: Int) -> TurnPlan {
+        guard turn.query != nil else { return .whole }
+        if turn.answered && !turn.failed {
+            return .capped(perTurnBudget)
+        }
+        guard hasUnfinishedWork(turn) else { return .dropped }
+        // An unfinished turn carries only its query and the note, whatever its
+        // position: its tool output is what used to fill the window, and a
+        // follow-up ("continue") reads the note as the turn it refers to.
+        return .stub
+    }
+
+    /// One pass: turn plans -> the messages that travel, with a note at the
+    /// top when anything was left out.
+    nonisolated static func historyMessages(_ history: [Turn],
+                                            current: [Message],
+                                            perTurnBudget: Int,
+                                            stubEverything: Bool = false,
+                                            dropOldest: Int = 0,
+                                            capNewest: Int? = nil) -> [Message] {
+        var stored: [Message] = []
+        var omitted = false
+        for (index, turn) in history.enumerated() {
+            if index < dropOldest, turn.query != nil { continue }
+            let last = index == history.count - 1
+            var plan = plan(for: turn, isNewestHistory: last,
+                            perTurnBudget: perTurnBudget)
+            if last, let cap = capNewest {
+                switch plan {
+                case .whole:
+                    // Even the turn the user is talking about has to fit; keep
+                    // its newest rounds rather than the whole loop.
+                    plan = .capped(cap)
+                    omitted = true
+                case .stub:
+                    // The newest turn is also unfinished: cap it so its query
+                    // and note stay, and mark the loss of its rounds.
+                    plan = .capped(cap)
+                    omitted = true
+                case .capped, .dropped:
+                    break
+                }
+            }
+            if stubEverything, case .capped = plan, turn.query != nil {
+                plan = .stub
+                omitted = true
+            }
+            if case .capped(let budget) = plan,
+               turnCost(turn.messages) > budget {
+                omitted = true
+            }
+            if case .stub = plan, turn.toolRounds > 0, turn.answered {
+                omitted = true
+            }
+            stored.append(contentsOf: messages(for: turn, plan: plan))
+        }
+        // A trailing unanswered call must not end the request.
+        stored = droppingTrailingOrphanCall(stored)
+        if !current.isEmpty {
+            stored.append(contentsOf: droppingTrailingOrphanCall(current))
+        }
+        if omitted {
+            stored.insert(Message(role: .assistant, text: turnOmittedNotice),
+                          at: 0)
+        }
+        return stored
+    }
+
+    /// The model-facing history for one request.
+    ///
+    /// Only completed turns travel whole, plus the turn that triggered this run
+    /// (`turnStartIndex - 1` is its trigger — the just-sent user query, a
+    /// regenerated query or a dispatcher notice — and everything up to the
+    /// trailing assistant placeholder is that turn's live work).
+    ///
+    /// Every other turn still contributes its query, so a follow-up like
+    /// "continue" or "that exit 1 again" has an antecedent; what does not
+    /// travel is stale tool output, which is what used to fill the window. A
+    /// long turn is capped to its newest rounds, and when even that does not
+    /// fit `tokenBudget` the escalation below shrinks caps, then turns old
+    /// turns into one-line stubs, then drops the oldest outright — always with
+    /// the omission note, so the model never reads a gap as continuity.
+    ///
+    /// Failed and error rows never travel as themselves: an error row closing a
+    /// turn becomes part of that turn's stub, never a claim the model made.
     nonisolated static func modelHistory(from messages: [Message],
-                                         turnStartIndex: Int) -> [ChatMessage] {
+                                         turnStartIndex: Int,
+                                         tokenBudget: Int? = nil) -> [ChatMessage] {
         let count = messages.count
         guard count > 0 else { return [] }
         let boundary = max(0, min(turnStartIndex - 1, count))
-        var stored = completedHistory(Array(messages[..<boundary]))
-        // messages[count - 1] is the empty assistant placeholder this request
-        // just appended; from the trigger to it is the current turn.
-        if boundary < count - 1 {
-            stored.append(contentsOf: messages[boundary..<(count - 1)])
+        let history = turns(of: Array(messages[..<boundary]))
+        let current = boundary < count - 1
+            ? Array(messages[boundary..<(count - 1)]) : []
+        var stored = historyMessages(history, current: current,
+                                     perTurnBudget: turnTokenBudget)
+        if let budget = tokenBudget {
+            // Escalate only as far as it takes: a full-window request keeps the
+            // fine detail, a small one degrades to stubs instead of dropping
+            // the whole conversation.
+            let ladders: [(perTurn: Int, stubAll: Bool, drop: Int,
+                           capNewest: Int?)] = [
+                (turnTokenBudget, false, 0, nil),
+                (8_000, false, 0, nil),
+                (minimumTurnTokenBudget, false, 0, nil),
+                (minimumTurnTokenBudget, true, 0, nil),
+                (minimumTurnTokenBudget, true, 0, minimumTurnTokenBudget),
+                (minimumTurnTokenBudget, true, 1, minimumTurnTokenBudget),
+                (minimumTurnTokenBudget, true, 2, minimumTurnTokenBudget),
+                (minimumTurnTokenBudget, true, 3, minimumTurnTokenBudget),
+                (minimumTurnTokenBudget, true, history.count,
+                 minimumTurnTokenBudget),
+            ]
+            for step in ladders {
+                stored = historyMessages(history, current: current,
+                                         perTurnBudget: step.perTurn,
+                                         stubEverything: step.stubAll,
+                                         dropOldest: step.drop,
+                                         capNewest: step.capNewest)
+                if turnCost(stored) <= budget { break }
+            }
         }
         return stored
             .filter { !$0.isError && !($0.isNotice && $0.role == .assistant) }
@@ -2387,8 +2676,6 @@ final class ChatModel: ObservableObject {
             // too; only user-role dispatcher notices still travel to the model.
             // Incomplete turns (failed/stopped/cut off) are dropped whole so
             // their unanswered query is never re-answered out of sequence.
-            let rawHistory = ChatModel.modelHistory(from: messages,
-                                                    turnStartIndex: turnStartIndex)
             // Never send more than the model can hold: an over-long prompt
             // surfaces as a connection/HTTP error and loses the turn. The
             // budget covers the WHOLE request: system prefixes and the tool
@@ -2503,6 +2790,13 @@ final class ChatModel: ObservableObject {
             }
             let historyBudget = max(1_024, promptBudget - prefixCost - specCost
                                     - AgentTuning.promptSafetyMargin)
+            // Sized to the budget here, not after the fact: the turn walker can
+            // drop stale tool output and whole dead turns, which a flat
+            // most-recent-messages trimmer cannot (it would leave a request
+            // full of tool rows and no queries).
+            let rawHistory = ChatModel.modelHistory(from: messages,
+                                                    turnStartIndex: turnStartIndex,
+                                                    tokenBudget: historyBudget)
             let window = PromptWindow.trim(rawHistory, budget: historyBudget)
             if window.droppedMessages > 0 || window.truncated {
                 NSLog("cowcat.ai: prompt trimmed to %d history tokens "

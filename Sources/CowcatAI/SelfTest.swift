@@ -1348,9 +1348,11 @@ print(json.dumps(rows))
         // the old query at the top of the new reply.
         func historyMsg(_ role: ChatModel.Role, _ text: String,
                         toolCalls: [ToolCall] = [], isError: Bool = false,
-                        isNotice: Bool = false) -> ChatModel.Message {
-            ChatModel.Message(role: role, text: text, toolCalls: toolCalls,
-                              isError: isError, isNotice: isNotice)
+                        isNotice: Bool = false,
+                        toolCallId: String? = nil) -> ChatModel.Message {
+            ChatModel.Message(role: role, text: text, toolCallId: toolCallId,
+                              toolCalls: toolCalls, isError: isError,
+                              isNotice: isNotice)
         }
         let historyCall = ToolCall(id: "c1", name: "run_shell", arguments: "{}")
         let failedTurns: [ChatModel.Message] = [
@@ -1369,13 +1371,40 @@ print(json.dumps(rows))
         ]
         let failedHistory = ChatModel.modelHistory(
             from: failedTurns, turnStartIndex: failedTurns.count - 1)
+
         checks["incomplete_turn_dropped_from_history"] =
-            failedHistory.map(\.content) == [
-                "check fat bob's status please.", "Fat Bob is online.",
-                "Check status of llama-swap server jaspurr",
-            ]
-            && failedHistory.map(\.role) == ["user", "assistant", "user"]
+            failedHistory.first?.content == "check fat bob's status please."
+            && failedHistory.dropFirst().first?.content == "Fat Bob is online."
+            && failedHistory.last?.content == "Check status of llama-swap server jaspurr"
+            && failedHistory.last?.role == "user"
+            // The failed one-liner is gone entirely: no dangling query for the
+            // model to answer out of sequence.
             && !failedHistory.contains { $0.content.contains("BANANA") }
+            // The turn that failed mid tool loop keeps its query (the next
+            // message referred to it) as one line naming the failure, never as
+            // raw tool output or a claim the model made.
+            && failedHistory.contains {
+                $0.content == "fat bob is reported down in this app's settings."
+            }
+            && failedHistory.contains {
+                $0.content.contains("failed (router quota (exit 2)")
+            }
+            && !failedHistory.contains { $0.role == "tool" }
+            // The failure text is quoted inside the notice; the error row
+            // itself is not in the request at all (asserted below by role).
+            && !failedHistory.contains {
+                $0.role == "assistant"
+                && $0.content.contains("Rate limit hit")
+                && !$0.content.contains("failed (")
+            }
+            // ...and in order: the notice follows the query it describes, so
+            // the model reads it as that turn's ending, not a new statement.
+            && (failedHistory.firstIndex(where: {
+                    $0.content.contains("failed")
+                }) ?? -1)
+                > (failedHistory.firstIndex(where: {
+                    $0.content == "fat bob is reported down in this app's settings."
+                }) ?? -1)
         // The current turn's own tool round stays in the request.
         let toolRound: [ChatModel.Message] = [
             historyMsg(.user, "read a file"),
@@ -1420,6 +1449,172 @@ print(json.dumps(rows))
                 .map(\.content) == ["q", "ok", "DISPATCHER: done", "next"]
             && ChatModel.modelHistory(from: wakeFlow, turnStartIndex: 3)
                 .map(\.content) == ["DISPATCHER: done"]
+        // A turn abandoned mid tool loop is the ordinary shape of agent work:
+        // the next message still refers to it, so its query must travel. An
+        // older one carries a stub instead of its raw output.
+        let unfinishedOlder: [ChatModel.Message] = [
+            historyMsg(.user, "long agent task"),
+            historyMsg(.assistant, "[tool] run_shell",
+                       toolCalls: [ToolCall(id: "u1", name: "run_shell",
+                                            arguments: "{}")]),
+            historyMsg(.tool, "huge output", toolCallId: "u1"),
+            historyMsg(.user, "and now finish it"),
+            historyMsg(.assistant, "done"),
+            historyMsg(.user, "next"),
+            historyMsg(.assistant, ""),
+        ]
+        let olderHistory = ChatModel.modelHistory(
+            from: unfinishedOlder, turnStartIndex: unfinishedOlder.count - 1)
+        checks["unfinished_turn_keeps_antecedent"] =
+            olderHistory.contains { $0.role == "user"
+                                    && $0.content == "long agent task" }
+            && olderHistory.contains { $0.content.contains("no final answer") }
+        checks["unfinished_turn_drops_tool_output"] =
+            !olderHistory.contains { $0.role == "tool" }
+
+        // The newest turn is the one being talked about ("continue"), but it
+        // carries its query and the note that its work produced no answer. Its
+        // raw rounds are what made the model re-derive the same facts, so they
+        // do not travel either - only the live turn's own work does (below).
+        let unfinishedNewest: [ChatModel.Message] = [
+            historyMsg(.user, "long agent task"),
+            historyMsg(.assistant, "[tool] run_shell",
+                       toolCalls: [ToolCall(id: "v1", name: "run_shell",
+                                            arguments: "{}")]),
+            historyMsg(.tool, "the real detail", toolCallId: "v1"),
+            historyMsg(.assistant, "[tool] run_shell",
+                       toolCalls: [ToolCall(id: "v2", name: "run_shell",
+                                            arguments: "{}")]),
+            historyMsg(.tool, "more real detail", toolCallId: "v2"),
+            historyMsg(.user, "continue"),
+            historyMsg(.assistant, ""),
+        ]
+        let newestHistory = ChatModel.modelHistory(
+            from: unfinishedNewest, turnStartIndex: unfinishedNewest.count - 1)
+        checks["newest_unfinished_turn_keeps_its_work"] =
+            newestHistory.contains { $0.content == "long agent task" }
+            && newestHistory.contains {
+                $0.content.contains("no final answer")
+            }
+            && !newestHistory.contains { $0.role == "tool" }
+            && newestHistory.last?.content == "continue"
+            // The live turn's own tool output is the exception: it is what the
+            // current request is working on right now.
+            && ChatModel.modelHistory(
+                from: unfinishedNewest, turnStartIndex: 0)
+                .contains { $0.content == "the real detail" }
+
+        // A run interrupted between asking for tools and reading their results
+        // leaves a trailing call with no answer; a request must never end on
+        // such a call.
+        let orphanCall: [ChatModel.Message] = [
+            historyMsg(.user, "read the file"),
+            historyMsg(.assistant, "[tool] read_file",
+                       toolCalls: [ToolCall(id: "w1", name: "read_file",
+                                            arguments: "{}")]),
+            historyMsg(.user, "well?"),
+            historyMsg(.assistant, ""),
+        ]
+        let orphanHistory = ChatModel.modelHistory(
+            from: orphanCall, turnStartIndex: orphanCall.count - 1)
+        checks["trailing_orphan_call_dropped"] =
+            orphanHistory.allSatisfy { ($0.toolCalls ?? []).isEmpty }
+            && orphanHistory.last?.content == "well?"
+
+        // A query that ran nothing and never got an answer (the failed-query
+        // case) still stays out of history entirely.
+        let emptyQuery: [ChatModel.Message] = [
+            historyMsg(.user, "never ran"), historyMsg(.user, "next"),
+            historyMsg(.assistant, ""),
+        ]
+        checks["query_without_work_stays_dropped"] =
+            ChatModel.modelHistory(from: emptyQuery, turnStartIndex: 2)
+                .map(\.content) == ["next"]
+
+        // One long tool loop must not crowd out the other turns: the older turn
+        // is capped (query + omission notice + the newest rounds that fit), and
+        // the request gains a note that something was left out.
+        let bulk = String(repeating: "y", count: 24_000)
+        func bloatedTurn(_ label: String, id: String, answer: Bool)
+            -> [ChatModel.Message] {
+            var turn = [historyMsg(.user, "\(label) task")]
+            for round in 0..<8 {
+                let callID = "\(id)\(round)"
+                turn.append(historyMsg(
+                    .assistant, "[tool] run_shell",
+                    toolCalls: [ToolCall(id: callID, name: "run_shell",
+                                         arguments: "{}")]))
+                turn.append(historyMsg(.tool, bulk, toolCallId: callID))
+            }
+            if answer { turn.append(historyMsg(.assistant, "\(label) answer")) }
+            return turn
+        }
+        let bloat: [ChatModel.Message] =
+            bloatedTurn("older", id: "o", answer: true)
+            + bloatedTurn("recent", id: "r", answer: false)
+            + [historyMsg(.user, "go"), historyMsg(.assistant, "")]
+        let bloatHistory = ChatModel.modelHistory(from: bloat,
+                                                  turnStartIndex: bloat.count - 1)
+        let olderPart = Array(bloatHistory.prefix { $0.content != "recent task" })
+        let newestPart = bloatHistory.drop { $0.content != "recent task" }
+        checks["oversized_older_turn_capped"] =
+            olderPart.contains { $0.content == "older task" }
+            && olderPart.contains { $0.content.contains("Earlier turns omitted") }
+            && olderPart.filter { $0.role == "tool" }.count < 8
+            && ChatModel.cost(olderPart) <= ChatModel.turnTokenBudget
+        checks["newest_turn_kept_verbatim"] =
+            // The newest unfinished turn keeps its query and its note; its
+            // rounds are dropped like every other unfinished turn's.
+            newestPart.contains { $0.content == "recent task" }
+            && newestPart.contains {
+                $0.content.contains("no final answer")
+            }
+            && newestPart.filter { $0.role == "tool" }.count == 0
+        // Whatever the cap keeps must stay a valid transcript: every tool row
+        // answers a call that travelled with it, and no call travels alone.
+        var pairSafe = true
+        var pending: Set<String> = []
+        for message in bloatHistory {
+            if message.role == "assistant", let calls = message.toolCalls,
+               !calls.isEmpty {
+                pairSafe = pairSafe && pending.isEmpty
+                pending = Set(calls.map(\.id))
+            } else if message.role == "tool" {
+                pairSafe = pairSafe && pending.contains(message.toolCallId ?? "")
+                if let id = message.toolCallId { pending.remove(id) }
+            }
+        }
+        checks["capped_turn_keeps_call_result_pairs"] = pairSafe && pending.isEmpty
+
+        // A small budget must degrade the conversation instead of dropping it:
+        // the newest turn keeps its detail, older turns shrink to one line, and
+        // every request says that something was left out.
+        let tight = ChatModel.modelHistory(from: bloat, turnStartIndex: bloat.count - 1,
+                                           tokenBudget: 12_000)
+        checks["tight_budget_keeps_newest_turn"] =
+            tight.contains { $0.content == "recent task" }
+            && tight.contains { $0.content.contains("no final answer") }
+            && !tight.contains { $0.role == "tool" }
+            && ChatModel.cost(tight) <= 12_000
+        checks["tight_budget_stubs_older_turns"] =
+            tight.contains { $0.content.contains("older task") }
+            && tight.contains { $0.content.contains("Earlier turns omitted") }
+        // However tight it gets, the request stays a valid transcript.
+        var tightSafe = true
+        var tightPending: Set<String> = []
+        for message in tight {
+            if message.role == "assistant", let calls = message.toolCalls,
+               !calls.isEmpty {
+                tightSafe = tightSafe && tightPending.isEmpty
+                tightPending = Set(calls.map(\.id))
+            } else if message.role == "tool" {
+                tightSafe = tightSafe && tightPending.contains(message.toolCallId ?? "")
+                if let id = message.toolCallId { tightPending.remove(id) }
+            }
+        }
+        checks["tight_budget_keeps_call_result_pairs"] =
+            tightSafe && tightPending.isEmpty
+
         // A credits failure carries the router's free/local fallback model; a
         // generic provider failure must never claim to have one.
         let creditsFailure = RouterClient.failure(

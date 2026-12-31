@@ -4,6 +4,26 @@ All notable changes to cowcat.ai are documented here. Releases before
 v0.40.0 shipped as "pre-rename"; entries below use the current name.
 Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
 
+## v0.72.10.63 — 2026-12-31
+### Fixed
+- **Every turn now reaches the model, not just the ones that ended with a
+  written answer.** `ChatModel.completedHistory` kept a stored turn only when
+  it held a tool-call-free assistant text, so a turn abandoned on a tool round
+  (Stop, a superseded run, a rate limit) contributed nothing at all: not the
+  query, not its tool rounds, not its conclusions. In a live session 12 of 18
+  turns — every repo-work turn — never reached the model, so a follow-up like
+  "continue" arrived with no antecedent and the same facts were re-derived
+  (21 repeated shell commands in one transcript). Model history is now built
+  per turn (`ChatModel.Turn` + `modelHistory`'s turn walker): an unfinished
+  turn travels as its query plus one line naming what happened to it, a long
+  turn is capped to its newest rounds (`turnTokenBudget`, 24k) so one loop
+  cannot crowd out the rest, and the newest turn is never dropped. When even
+  that does not fit the request budget the escalation shrinks caps, then
+  stubs, then drops oldest-first — always with an omission note, so a gap is
+  never read as continuity. A request can no longer end on a tool call with
+  no result. `--ui-test` covers the unfinished-turn stub, the cap, the
+  call/result pairing under a tight budget and the orphaned-call case.
+
 ## v0.72.10.62 — 2026-12-31
 ### Fixed
 - **Daily token cap of 0 now means unlimited.** `bounds.daily_tokens = 0` in
