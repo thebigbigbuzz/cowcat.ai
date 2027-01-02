@@ -236,7 +236,7 @@ struct RouterDashboardView: View {
                     .toggleStyle(.switch).controlSize(.mini)
                     .accessibilityLabel("Mobile routing")
                     .accessibilityIdentifier("dashboard.mobileRouting")
-                    .help("Latency-biased routing and a 700-token output cap for every dispatcher call from this Mac.")
+                    .help("Latency-biased routing with a 700-token output cap.")
                 Toggle("Wake models", isOn: $routerControl.wakeLocalModels)
                     .toggleStyle(.switch).controlSize(.mini)
                     .accessibilityLabel("Wake models")
@@ -248,7 +248,7 @@ struct RouterDashboardView: View {
                     .toggleStyle(.switch).controlSize(.mini)
                     .accessibilityLabel("Paid models")
                     .accessibilityIdentifier("dashboard.paid")
-                    .help("Global paid-model switch for this Mac. Free models are tried first when off.")
+                    .help("Global paid-model switch. Free models are tried first.")
                 Toggle("Task text", isOn: $showTaskText)
                     .toggleStyle(.checkbox)
                     .accessibilityLabel("Task text")
@@ -374,7 +374,7 @@ struct RouterDashboardView: View {
                         .font(AppTheme.Text.micro)
                         .foregroundStyle(AppTheme.accent)
                         .monospacedDigit()
-                        .help("Served from the dispatcher's response cache: no provider tokens or quota consumed.")
+                        .help("Served from the dispatcher response cache (zero tokens/quota).")
                 }
             }
             HStack(spacing: 10) {

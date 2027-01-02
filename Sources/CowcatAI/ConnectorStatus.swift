@@ -467,12 +467,7 @@ struct StatusStripView: View {
         // draws its own row backgrounds, and a white-alpha capsule reads as
         // foreign chrome inside it (and disappears in light mode).
         .fixedSize()
-        .help("Cloud context limit. Auto sizes each request from the model's "
-              + "own context window, whichever provider serves it. Choose a "
-              + "value to send fewer prompt tokens than that to cloud models "
-              + "(Gemini, Copilot, LM Studio Cloud, HF, OpenRouter…); older "
-              + "messages are trimmed to fit. Local and LAN models are "
-              + "unaffected. With no published window, Auto assumes 32k.")
+        .help("Cloud context limit: caps prompt tokens sent to cloud models. Local and LAN models are unaffected.")
         .accessibilityLabel("Cloud context limit")
         .accessibilityValue(CloudContextLimit.label(for: cloudLimit))
         .accessibilityIdentifier("status.cloudContext")
