@@ -185,7 +185,7 @@ Both need a built app and local models and are not part of CI.
 
 ## Change policy
 
-**Pre-release development (2026-12-30).** The app is at 0.72.10.62 and the
+**Pre-release development (2027-01-01).** The app is at 0.72.10.63 and the
 dispatcher at 0.14.39. The 2026-12-20 feature freeze is no longer in force:
 maintainer-directed features, settings, UI, and dispatcher capabilities ship as
 patch-level bumps (0.72.10.xx; dispatcher 0.14.xx) and run the normal tests.

@@ -2,10 +2,10 @@
 
 | | |
 | --- | --- |
-| App version | **0.72.10.62** |
+| App version | **0.72.10.63** |
 | Dispatcher | **0.14.39** |
-| Release | [v0.72.10.62 (alpha)](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.62) |
-| Updated | 2026-12-30 |
+| Release | [v0.72.10.63 (alpha)](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.63) |
+| Updated | 2027-01-01 |
 
 ## Welcome
 
@@ -38,12 +38,12 @@ compatible local/LAN server, an LM Link peer, or a hosted provider.
 ### Install
 
 Download the Apple silicon (`arm64`) or Intel (`x86_64`) installer from the
-[current release](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.62).
+[current release](https://github.com/thebigbigbuzz/cowcat.ai/releases/tag/v0.72.10.63).
 The published `.pkg` and app are Developer ID signed, notarized, and stapled.
 Verify the matching `.sha256` file before installing:
 
 ```sh
-shasum -a 256 -c cowcat.ai-0.72.10.62-arm64.sha256
+shasum -a 256 -c cowcat.ai-0.72.10.63-arm64.sha256
 ```
 
 Use the `x86_64` checksum on Intel. Open the package to install cowcat.ai in
@@ -580,5 +580,5 @@ checks are identified there rather than implied to have passed.
 
 ---
 
-This guide describes **cowcat.ai 0.72.10.62** with dispatcher **0.14.39**.
+This guide describes **cowcat.ai 0.72.10.63** with dispatcher **0.14.39**.
 Earlier revisions are available in Git history and release notes.

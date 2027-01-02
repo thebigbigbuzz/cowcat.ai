@@ -1,18 +1,29 @@
 # Status and roadmap
 
-> **Pre-release alpha — 2026-12-31.** Current app: **0.72.10.62**. Dispatcher:
-> **0.14.39**. Latest published release: **v0.72.10.62**. Maintainer-directed
+> **Pre-release alpha — 2027-01-01.** Current app: **0.72.10.63**. Dispatcher:
+> **0.14.39**. Latest published release: **v0.72.10.63**. Maintainer-directed
 > features and fixes ship as patch-level releases; see
 > [DEVELOPING.md](DEVELOPING.md) for the change policy.
 
 ## Current release
 
-cowcat.ai 0.72.10.62 is available for Apple silicon (`arm64`) and Intel
+cowcat.ai 0.72.10.63 is available for Apple silicon (`arm64`) and Intel
 (`x86_64`) as signed, notarized, stapled `.pkg` installers. The app bundles its
 Python dispatcher runtime and requires macOS 14 or later.
 
 Release highlights:
 
+- **Every turn now reaches the model.** Model history is built per turn: an
+  unfinished turn travels as its query plus a line naming what happened to it,
+  long turns are capped to their newest rounds, the newest turn is never
+  dropped, and a request can no longer end on a tool call with no result.
+- **Auto prompt sizing uses each model's true context window.** Gemini,
+  open-network, local and LAN rows fill the window their catalog publishes,
+  minus room for the published reply ceiling; only an unknown window falls
+  back to a shared 32k default.
+- **One-line tooltips.** The cloud-context pulldown, Mobile routing and Paid
+  toggles, and the cache-hit counter state their behaviour in a single
+  sentence instead of a wrapped paragraph.
 - **Daily token cap of 0 means unlimited.** `bounds.daily_tokens = 0` lifts the
   dispatcher's daily token cap instead of refusing every call; daily request
   and daily token caps now share the 0 = unlimited rule, with per-minute rates
