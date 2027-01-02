@@ -24,6 +24,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: SemVer.
   no result. `--ui-test` covers the unfinished-turn stub, the cap, the
   call/result pairing under a tight budget and the orphaned-call case.
 
+### Changed
+- **Status-strip and router-dashboard tooltips now state their behaviour in one
+  line.** The cloud-context pulldown, Mobile routing and Paid toggles, and the
+  cache-hit counter each carried a multi-sentence `.help()` string that wrapped
+  across a macOS tooltip and buried the control's purpose. Each now reads as a
+  single sentence: cloud context caps the prompt tokens sent to cloud models
+  (local and LAN models unaffected); Mobile routing is latency-biased with a
+  700-token output cap; Paid is the global paid-model switch, with free models
+  tried first; cache hits are served from the dispatcher's response cache at
+  zero tokens and quota. No behaviour changes.
+
 ## v0.72.10.62 — 2026-12-31
 ### Fixed
 - **Daily token cap of 0 now means unlimited.** `bounds.daily_tokens = 0` in
